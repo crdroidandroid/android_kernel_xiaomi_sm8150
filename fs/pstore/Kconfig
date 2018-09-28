@@ -46,6 +46,7 @@ config PSTORE_COMPRESS
 choice
 	prompt "Default pstore compression algorithm"
 	depends on PSTORE_COMPRESS
+	optional
 	help
 	  This option chooses the default active compression algorithm.
 	  This change be changed at boot with "pstore.compress=..." on
