@@ -39,8 +39,6 @@
 #include "sde_vbif.h"
 #include "sde_plane.h"
 
-/* zpos flag the Xiaomi display HAL sets on the pressed FOD icon layer */
-#define FOD_PRESSED_LAYER_ZORDER	0x20000000u
 #include "sde_color_processing.h"
 #include "hfi_kms.h"
 #include "hfi_crtc.h"
