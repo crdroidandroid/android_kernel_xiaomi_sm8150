@@ -370,6 +370,7 @@
 	dr_mode = "otg";
 	extcon = <&pm8150b_pdphy>;
 	maximum-speed = "high-speed";
+	snps,usb2-lpm-disable;
 	phys = <&usb_1_hsphy>;
 	phy-names = "usb2-phy";
 
