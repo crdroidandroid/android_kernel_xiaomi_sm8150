@@ -2187,6 +2187,11 @@ static void _sde_crtc_blend_setup_mixer(struct drm_crtc *crtc,
 		if (cstate->fod_dim_layer)
 			_sde_crtc_setup_dim_layer_cfg(crtc, sde_crtc,
 					mixer, cstate->fod_dim_layer);
+
+		/* Setup global dimming layer if present */
+		if (cstate->global_dim_layer)
+			_sde_crtc_setup_dim_layer_cfg(crtc, sde_crtc, mixer,
+						      cstate->global_dim_layer);
 	}
 
 	_sde_crtc_program_lm_output_roi(crtc);
@@ -3186,7 +3191,8 @@ static void _sde_crtc_set_dim_layer_v1(struct drm_crtc *crtc,
 	}
 
 	count = dim_layer_v1.num_layers;
-	if (count > SDE_MAX_DIM_LAYERS) {
+	/* Reserve 1 layer for global dimming */
+	if (count > SDE_MAX_DIM_LAYERS - 1) {
 		SDE_ERROR("invalid number of dim_layers:%d", count);
 		return;
 	}
@@ -5376,6 +5382,107 @@ static void sde_crtc_fod_atomic_check(struct sde_crtc_state *cstate,
 			pstates[plane_idx].stage++;
 }
 
+static int _sde_crtc_setup_global_dim_layer(struct sde_crtc_state *cstate,
+					    u32 stage, u32 alpha)
+{
+	struct drm_crtc_state *crtc_state = &cstate->base;
+	struct drm_display_mode *mode = &crtc_state->adjusted_mode;
+	struct sde_hw_dim_layer *dim_layer = NULL;
+	struct sde_kms *kms;
+	u32 layer_stage;
+
+	/* Get KMS object */
+	kms = _sde_crtc_get_kms(crtc_state->crtc);
+	if (!kms || !kms->catalog) {
+		SDE_ERROR("No valid kms found\n");
+		return -EINVAL;
+	}
+
+	/* Check number of blending stages */
+	layer_stage = stage + SDE_STAGE_0;
+	if (layer_stage >= kms->catalog->mixer[0].sblk->maxblendstages) {
+		SDE_ERROR("Stage %u is greater than max (%u)\n", layer_stage,
+			  kms->catalog->mixer[0].sblk->maxblendstages);
+		return -EINVAL;
+	}
+
+	/* The last dimming layer is the state is reserved for global dimming */
+	dim_layer = &cstate->dim_layer[SDE_MAX_DIM_LAYERS - 1];
+
+	/* Setup the layer */
+	dim_layer->flags = SDE_DRM_DIM_LAYER_INCLUSIVE;
+	dim_layer->stage = layer_stage;
+	dim_layer->rect.x = 0;
+	dim_layer->rect.y = 0;
+	dim_layer->rect.w = mode->hdisplay;
+	dim_layer->rect.h = mode->vdisplay;
+	dim_layer->color_fill = (struct sde_mdss_color){0, 0, 0, alpha};
+
+	cstate->global_dim_layer = dim_layer;
+
+	return 0;
+}
+
+static int sde_crtc_get_dim_layer_alpha(struct sde_crtc_state *cstate,
+					enum msm_dim_layer_type type,
+					u32 *alpha)
+{
+	int i, rc = -ENOTSUPP;
+
+	for (i = 0; i < cstate->num_connectors; i++) {
+		rc = sde_connector_get_dim_layer_alpha(cstate->connectors[i],
+						       type, alpha);
+		if (rc >= 0)
+			break;
+	}
+
+	return rc;
+}
+
+static int sde_crtc_global_dim_atomic_check(struct sde_crtc_state *cstate,
+					    struct plane_state *pstates,
+					    int cnt)
+{
+	u32 alpha, stage = 0;
+	int i, rc = 0;
+
+	cstate->global_dim_layer = NULL;
+	cstate->global_dim_layer_type = MSM_DIM_LAYER_NONE;
+
+	rc = sde_crtc_get_dim_layer_alpha(cstate, MSM_DIM_LAYER_TOP, &alpha);
+	switch (rc) {
+	case 1:
+		break;
+	case 0:
+		SDE_DEBUG("Global dimming layer is disabled\n");
+		return 0;
+	case -ENOTSUPP:
+		SDE_DEBUG("No connector supports global dimming\n");
+		return 0;
+	default:
+		SDE_ERROR("Failed to get alpha for dimming layer, rc=%d\n", rc);
+		return rc;
+	}
+
+	cstate->global_dim_layer_type = MSM_DIM_LAYER_TOP;
+
+	/* Look for top-most stage */
+	for (i = 0; i < cnt; i++)
+		if (pstates[i].stage > stage)
+			stage = pstates[i].stage;
+
+	/* Dimming layer sits on top */
+	stage++;
+
+	rc = _sde_crtc_setup_global_dim_layer(cstate, stage, alpha);
+	if (rc) {
+		SDE_ERROR("Failed to setup global dimming layer\n");
+		cstate->global_dim_layer_type = MSM_DIM_LAYER_NONE;
+	}
+
+	return rc;
+}
+
 static int sde_crtc_atomic_check(struct drm_crtc *crtc,
 		struct drm_crtc_state *state)
 {
@@ -5560,6 +5667,13 @@ static int sde_crtc_atomic_check(struct drm_crtc *crtc,
 	}
 
 	sde_crtc_fod_atomic_check(cstate, pstates, cnt);
+
+	/* Check for global dimming */
+	if (!cstate->fod_dim_layer) {
+		rc = sde_crtc_global_dim_atomic_check(cstate, pstates, cnt);
+		if (rc)
+			goto end;
+	}
 
 	/* assign mixer stages based on sorted zpos property */
 	if (cnt > 0)

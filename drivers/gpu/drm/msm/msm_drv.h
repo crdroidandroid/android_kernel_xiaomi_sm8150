@@ -280,6 +280,16 @@ enum msm_event_wait {
 };
 
 /**
+ * enum msm_dim_layer_type - global dimming layer types
+ * @MSM_DIM_LAYER_NONE:	None (used to indicate there is no dimming active)
+ * @MSM_DIM_LAYER_TOP:	Top-most layer for global attentuation
+ */
+enum msm_dim_layer_type {
+	MSM_DIM_LAYER_NONE,
+	MSM_DIM_LAYER_TOP,
+};
+
+/**
  * struct msm_roi_alignment - region of interest alignment restrictions
  * @xstart_pix_align: left x offset alignment restriction
  * @width_pix_align: width alignment restriction
@@ -544,12 +554,12 @@ struct msm_roi_list {
 /**
  * struct - msm_display_kickoff_params - info for display features at kickoff
  * @rois: Regions of interest structure for mapping CRTC to Connector output
- * @qsync_mode: Qsync mode, where 0: disabled 1: continuous mode
- * @qsync_update: Qsync settings were changed/updated
+ * @dim_layer_type: Indicates currently present type of global dimming layer
  */
 struct msm_display_kickoff_params {
 	struct msm_roi_list *rois;
 	struct drm_msm_ext_hdr_metadata *hdr_meta;
+	enum msm_dim_layer_type dim_layer_type;
 };
 
 /**
