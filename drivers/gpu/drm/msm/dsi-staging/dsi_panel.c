@@ -871,6 +871,53 @@ int dsi_panel_set_hbm_enabled(struct dsi_panel *panel, bool status)
 	return rc;
 }
 
+enum msm_dim_layer_type dsi_panel_update_dimlayer(struct dsi_panel *panel,
+						  enum msm_dim_layer_type type)
+{
+	dsi_panel_acquire_panel_lock(panel);
+
+	/* Skip if type of dimlayer was not changed */
+	if (panel->dimlayer_type == type)
+		goto no_change;
+
+	if (type == MSM_DIM_LAYER_FOD) {
+		/* Switch to FOD mode */
+
+		/* Switch to HBM mode if:
+		 * - it is not already enabled by user
+		 * - we are coming from doze mode
+		 */
+		if (!panel->hbm_enabled || panel->doze_status)
+			dsi_panel_set_hbm(panel, true);
+	}
+	else if (panel->dimlayer_type == MSM_DIM_LAYER_FOD) {
+		if (!panel->doze_status) {
+			/* Switch to normal mode */
+
+			/* Switch-off HBM if it is not enabled by user */
+			if (!panel->hbm_enabled)
+				dsi_panel_set_hbm(panel, false);
+		} else {
+			/* Switch back to doze mode */
+			if (panel->hbm_enabled)
+				DSI_PANEL_SEND(panel,
+					       DISP_HBM_FOD_OFF_DOZE_HBM_ON);
+			else
+				DSI_PANEL_SEND(panel,
+					       DISP_HBM_FOD_OFF_DOZE_LBM_ON);
+		}
+	}
+
+	/* Swap new status with previous one */
+	type = xchg(&panel->dimlayer_type, type);
+
+no_change:
+	dsi_panel_release_panel_lock(panel);
+
+	/* Return previous dimming layer type */
+	return type;
+}
+
 int dsi_panel_set_esd_check(struct dsi_panel *panel) {
 	int rc = 0;
 

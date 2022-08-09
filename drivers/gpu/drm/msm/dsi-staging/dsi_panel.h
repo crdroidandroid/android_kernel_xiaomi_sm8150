@@ -258,6 +258,7 @@ struct dsi_panel {
 
 	bool doze_status;
 	bool hbm_enabled;
+	enum msm_dim_layer_type dimlayer_type;
 
 	bool cphy_esd_check;
 	struct delayed_work esd_work;
@@ -428,5 +429,8 @@ static inline bool dsi_panel_is_hbm_enabled(struct dsi_panel *panel)
 }
 
 int dsi_panel_set_hbm_enabled(struct dsi_panel *panel, bool status);
+
+enum msm_dim_layer_type dsi_panel_update_dimlayer(struct dsi_panel *panel,
+						  enum msm_dim_layer_type type);
 
 #endif /* _DSI_PANEL_H_ */
