@@ -5145,7 +5145,7 @@ static int dsi_display_sysfs_deinit(struct dsi_display *display)
 
 }
 
-void dsi_display_set_fod_ui(struct dsi_display *display, bool status)
+static void dsi_display_set_fod_ui(struct dsi_display *display, bool status)
 {
 	struct device *dev = &display->pdev->dev;
 	atomic_set(&display->fod_ui, status);
