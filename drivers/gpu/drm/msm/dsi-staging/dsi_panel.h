@@ -259,6 +259,7 @@ struct dsi_panel {
 
 	struct brightness_alpha_pair *dc_dim_lut;
 	u32 dc_dim_lut_count;
+	bool dc_dimming;
 
 	bool doze_status;
 	bool hbm_enabled;
