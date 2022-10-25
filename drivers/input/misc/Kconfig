@@ -200,6 +200,18 @@ config INPUT_PM8941_PWRKEY
 	  To compile this driver as a module, choose M here: the module
 	  will be called pm8941-pwrkey.
 
+config INPUT_QTI_HAPTICS
+	tristate "QTI haptics support"
+	depends on MFD_SPMI_PMIC
+	select INPUT_FF_MEMLESS
+	help
+	  This enables support for the haptics module found in the Qualcomm
+	  PMICs (pm8150b on SM8150), driven through the input force-feedback
+	  interface as on msm-5.4.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called qti-haptics.
+
 config INPUT_PM8XXX_VIBRATOR
 	tristate "Qualcomm PM8XXX vibrator support"
 	depends on MFD_PM8XXX || MFD_SPMI_PMIC
