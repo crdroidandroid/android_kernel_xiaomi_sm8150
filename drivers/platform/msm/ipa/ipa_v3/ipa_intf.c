@@ -720,22 +720,33 @@ ssize_t ipa3_read(struct file *filp, char __user *buf, size_t count,
 		if (msg) {
 			locked = 0;
 			mutex_unlock(&ipa3_ctx->msg_lock);
-			if (copy_to_user(buf, &msg->meta,
+			if (count < sizeof(struct ipa_msg_meta) ||
+			    copy_to_user(buf, &msg->meta,
 					  sizeof(struct ipa_msg_meta))) {
+				if (msg->buff)
+					msg->callback(msg->buff,
+						msg->meta.msg_len,
+						msg->meta.msg_type);
 				ret = -EFAULT;
 				kfree(msg);
 				msg = NULL;
 				break;
 			}
 			buf += sizeof(struct ipa_msg_meta);
+			count -= sizeof(struct ipa_msg_meta);
 			if (msg->buff) {
-				if (copy_to_user(buf, msg->buff,
+				if (count < msg->meta.msg_len ||
+				    copy_to_user(buf, msg->buff,
 						  msg->meta.msg_len)) {
+					msg->callback(msg->buff,
+						msg->meta.msg_len,
+						msg->meta.msg_type);
 					ret = -EFAULT;
 					kfree(msg);
 					msg = NULL;
 					break;
 				}
+				count -= msg->meta.msg_len;
 				buf += msg->meta.msg_len;
 				msg->callback(msg->buff, msg->meta.msg_len,
 					       msg->meta.msg_type);
