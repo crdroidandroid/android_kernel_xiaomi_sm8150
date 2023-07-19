@@ -514,12 +514,130 @@ static void get_vma_name(struct vm_area_struct *vma,
 	}
 }
 
+#if defined(CONFIG_ARM64) && CONFIG_ARM64_VA_BITS <= 40
+#define print_vma_hex10(out, val, clz_fn) \
+({									\
+	const typeof(val) __val = val;					\
+	char *const __out = out;					\
+	size_t __len;							\
+									\
+	if (__val) {							\
+		__len = (sizeof(__val) * 8 - clz_fn(__val) + 3) / 4;	\
+		switch (__len) {					\
+		case 10:						\
+			__out[9] = hex_asc[(__val >>  0) & 0xf];	\
+			__out[8] = hex_asc[(__val >>  4) & 0xf];	\
+			__out[7] = hex_asc[(__val >>  8) & 0xf];	\
+			__out[6] = hex_asc[(__val >> 12) & 0xf];	\
+			__out[5] = hex_asc[(__val >> 16) & 0xf];	\
+			__out[4] = hex_asc[(__val >> 20) & 0xf];	\
+			__out[3] = hex_asc[(__val >> 24) & 0xf];	\
+			__out[2] = hex_asc[(__val >> 28) & 0xf];	\
+			__out[1] = hex_asc[(__val >> 32) & 0xf];	\
+			__out[0] = hex_asc[(__val >> 36) & 0xf];	\
+			break;						\
+		case 9:							\
+			__out[8] = hex_asc[(__val >>  0) & 0xf];	\
+			__out[7] = hex_asc[(__val >>  4) & 0xf];	\
+			__out[6] = hex_asc[(__val >>  8) & 0xf];	\
+			__out[5] = hex_asc[(__val >> 12) & 0xf];	\
+			__out[4] = hex_asc[(__val >> 16) & 0xf];	\
+			__out[3] = hex_asc[(__val >> 20) & 0xf];	\
+			__out[2] = hex_asc[(__val >> 24) & 0xf];	\
+			__out[1] = hex_asc[(__val >> 28) & 0xf];	\
+			__out[0] = hex_asc[(__val >> 32) & 0xf];	\
+			break;						\
+		default:						\
+			__out[7] = hex_asc[(__val >>  0) & 0xf];	\
+			__out[6] = hex_asc[(__val >>  4) & 0xf];	\
+			__out[5] = hex_asc[(__val >>  8) & 0xf];	\
+			__out[4] = hex_asc[(__val >> 12) & 0xf];	\
+			__out[3] = hex_asc[(__val >> 16) & 0xf];	\
+			__out[2] = hex_asc[(__val >> 20) & 0xf];	\
+			__out[1] = hex_asc[(__val >> 24) & 0xf];	\
+			__out[0] = hex_asc[(__val >> 28) & 0xf];	\
+			__len = 8;					\
+			break;						\
+		}							\
+	} else {							\
+		memset(__out, '0', 8);		\
+		__len = 8;						\
+	}								\
+									\
+	__len;								\
+})
+
+#define print_vma_hex2(out, val) \
+({									\
+	const typeof(val) __val = val;					\
+	char *const __out = out;					\
+									\
+	__out[1] = hex_asc[(__val >>  0) & 0xf];			\
+	__out[0] = hex_asc[(__val >>  4) & 0xf];			\
+									\
+	2;								\
+})
+
+#endif
+
 static void show_vma_header_prefix(struct seq_file *m,
 				   unsigned long start, unsigned long end,
 				   vm_flags_t flags, unsigned long long pgoff,
 				   dev_t dev, unsigned long ino)
 {
+#if defined(CONFIG_ARM64) && CONFIG_ARM64_VA_BITS <= 40
+	size_t len;
+	char *out;
+#endif
+
 	seq_setwidth(m, 25 + sizeof(void *) * 6 - 1);
+
+#if defined(CONFIG_ARM64) && CONFIG_ARM64_VA_BITS <= 40
+	/* Offsets and device numbers are not limited by the VA size. */
+	if (unlikely(((start | end | pgoff) >> 40) ||
+		     MAJOR(dev) > 0xff || MINOR(dev) > 0xff))
+		goto generic;
+
+	/* Set the overflow status to get more memory if there's no space */
+	if (seq_get_buf(m, &out) < 65) {
+		seq_commit(m, -1);
+		return;
+	}
+
+	len = print_vma_hex10(out, start, __builtin_clzl);
+
+	out[len++] = '-';
+
+	len += print_vma_hex10(out + len, end, __builtin_clzl);
+
+	out[len++] = ' ';
+	out[len++] = "-r"[!!(flags & VM_READ)];
+	out[len++] = "-w"[!!(flags & VM_WRITE)];
+	out[len++] = "-x"[!!(flags & VM_EXEC)];
+	out[len++] = "ps"[!!(flags & VM_MAYSHARE)];
+	out[len++] = ' ';
+
+	len += print_vma_hex10(out + len, pgoff, __builtin_clzll);
+
+	out[len++] = ' ';
+
+	len += print_vma_hex2(out + len, MAJOR(dev));
+
+	out[len++] = ':';
+
+	len += print_vma_hex2(out + len, MINOR(dev));
+
+	out[len++] = ' ';
+
+	len += num_to_str(&out[len], 20, ino, 0);
+
+	out[len++] = ' ';
+
+	m->count += len;
+	return;
+
+generic:
+#endif
 	seq_put_hex_ll(m, NULL, start, 8);
 	seq_put_hex_ll(m, "-", end, 8);
 	seq_putc(m, ' ');
@@ -541,6 +659,37 @@ extern void susfs_sus_kstat_spoof_show_map_vma(struct inode *inode, dev_t *out_d
 extern struct srcu_struct susfs_srcu_open_redirect;
 extern int susfs_open_redirect_spoof_show_map_vma_srcu(struct inode *inode, unsigned long *out_ino, dev_t *out_dev, char **out_spoofed_name);
 #endif // #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+
+static void show_map_path(struct seq_file *m, const struct path *path)
+{
+	char *buf, *p, *end;
+	size_t size = seq_get_buf(m, &buf);
+	size_t len;
+
+	if (!size)
+		goto overflow;
+	p = d_path(path, buf, size);
+	if (IS_ERR(p))
+		goto overflow;
+
+	len = size - (p - buf) - 1;
+	if (unlikely(memchr(p, '\n', len))) {
+		end = mangle_path(buf, p, "\n");
+		if (!end)
+			goto overflow;
+		seq_commit(m, end - buf);
+		seq_putc(m, '\n');
+		return;
+	}
+
+	memmove(buf, p, len);
+	buf[len] = '\n';
+	seq_commit(m, len + 1);
+	return;
+
+overflow:
+	seq_commit(m, -1);
+}
 
 static void
 show_map_vma(struct seq_file *m, struct vm_area_struct *vma)
@@ -617,11 +766,14 @@ show_map_vma(struct seq_file *m, struct vm_area_struct *vma)
 	__fold_filemap_fixup_entry(&((struct proc_maps_private *)m->private)->iter, &end);
 
 	show_vma_header_prefix(m, start, end, flags, pgoff, dev, ino);
+	if (seq_has_overflowed(m))
+		return;
 
 	get_vma_name(vma, &path, &name, &name_fmt);
 	if (path) {
 		seq_pad(m, ' ');
-		seq_path(m, path, "\n");
+		show_map_path(m, path);
+		return;
 	} else if (name_fmt) {
 		seq_pad(m, ' ');
 		seq_printf(m, name_fmt, name);
