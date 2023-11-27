@@ -791,6 +791,10 @@ static int cam_fd_mgr_util_prepare_hw_update_entries(
 		if (cmd_desc[i].meta_data != CAM_FD_CMD_BUFFER_ID_CDM)
 			continue;
 
+		rc = cam_packet_util_validate_cmd_desc(&cmd_desc[i]);
+		if (rc)
+			return rc;
+
 		if (num_ent + 1 >= prepare->max_hw_update_entries) {
 			CAM_ERR(CAM_FD, "Insufficient  HW entries :%d %d",
 				num_ent, prepare->max_hw_update_entries);

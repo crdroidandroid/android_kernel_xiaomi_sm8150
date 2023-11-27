@@ -4090,6 +4090,10 @@ static int cam_icp_process_generic_cmd_buffer(
 		if (cmd_desc[i].meta_data != CAM_ICP_CMD_META_GENERIC_BLOB)
 			continue;
 
+		rc = cam_packet_util_validate_cmd_desc(&cmd_desc[i]);
+		if (rc)
+			return rc;
+
 		rc = cam_packet_util_process_generic_cmd_buffer(&cmd_desc[i],
 			cam_icp_packet_generic_blob_handler, &cmd_generic_blob);
 		if (rc)
@@ -4282,6 +4286,10 @@ static int cam_icp_mgr_config_stream_settings(
 		rc = -EINVAL;
 		goto end;
 	}
+
+	rc = cam_packet_util_validate_cmd_desc(cmd_desc);
+	if (rc)
+		goto end;
 
 	rc = cam_packet_util_process_generic_cmd_buffer(&cmd_desc[0],
 		cam_icp_packet_generic_blob_handler, &cmd_generic_blob);

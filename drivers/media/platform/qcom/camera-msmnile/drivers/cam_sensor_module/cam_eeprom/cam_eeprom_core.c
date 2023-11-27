@@ -605,6 +605,9 @@ static int32_t cam_eeprom_init_pkt_parser(struct cam_eeprom_ctrl_t *e_ctrl,
 		processed_cmd_buf_in_bytes = 0;
 		if (!total_cmd_buf_in_bytes)
 			continue;
+		rc = cam_packet_util_validate_cmd_desc(&cmd_desc[i]);
+		if (rc)
+			return rc;
 		rc = cam_mem_get_cpu_buf(cmd_desc[i].mem_handle,
 			&generic_pkt_addr, &pkt_len);
 		if (rc) {
