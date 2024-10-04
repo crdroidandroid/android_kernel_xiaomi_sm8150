@@ -3046,6 +3046,14 @@ static int ipa3_lcl_mdm_ssr_notifier_cb(struct notifier_block *this,
 		if (ipa3_ctx_get_flag(IPA_ENDP_DELAY_WA_EN))
 			ipa3_client_prod_post_shutdown_cleanup();
 
+		mutex_lock(&rmnet_ipa3_ctx->clock_vote.mutex);
+		while (rmnet_ipa3_ctx->clock_vote.cnt > 0) {
+			IPAWANDBG("ioctl: unvoting pending IPA clock\n");
+			rmnet_ipa3_ctx->clock_vote.cnt--;
+			IPA_ACTIVE_CLIENTS_DEC_SPECIAL("NETMGR");
+		}
+		mutex_unlock(&rmnet_ipa3_ctx->clock_vote.mutex);
+
 		IPAWANINFO("IPA AFTER_SHUTDOWN handling is complete\n");
 		break;
 #if IS_ENABLED(CONFIG_DEEPSLEEP)
