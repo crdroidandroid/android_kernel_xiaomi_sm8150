@@ -20,6 +20,8 @@ struct ufs_hba_priv {
 	 * the last disabler drops it back to zero. Guarded by ahit_mutex.
 	 */
 	int ahit_disable_depth;
+	/* Device command completion, replaces ufs_dev_cmd.complete */
+	struct completion dev_cmd_complete;
 };
 
 static inline struct ufs_hba_priv *to_hba_priv(struct ufs_hba *hba)
