@@ -25,7 +25,6 @@
 #include "msm_adreno_devfreq.h"
 
 static DEFINE_SPINLOCK(tz_lock);
-static DEFINE_SPINLOCK(sample_lock);
 /*
  * FLOOR is 5msec to capture up to 3 re-draws
  * per frame for 60fps content.
@@ -61,7 +60,8 @@ static DEFINE_SPINLOCK(sample_lock);
 
 /* A negative value represents elapsed time minus the suspend start time minus one. */
 static atomic64_t suspend_clock;
-static unsigned long acc_total, acc_relative_busy;
+/* The high and low halves hold total and normalized busy time. */
+static atomic64_t load_samples;
 
 static void tz_set_gpu_suspended(bool suspended)
 {
@@ -80,21 +80,11 @@ static ssize_t gpu_load_show(struct device *dev,
 		struct device_attribute *attr,
 		char *buf)
 {
-	unsigned long sysfs_busy_perc = 0;
-	/*
-	 * Average out the samples taken since last read
-	 * This will keep the average value in sync with
-	 * the client sampling duration.
-	 */
-	spin_lock(&sample_lock);
-	if (acc_total)
-		sysfs_busy_perc = (acc_relative_busy * 100) / acc_total;
+	u64 sample = atomic64_xchg(&load_samples, 0);
+	u32 total = upper_32_bits(sample);
+	u32 busy = lower_32_bits(sample);
 
-	/* Reset the parameters */
-	acc_total = 0;
-	acc_relative_busy = 0;
-	spin_unlock(&sample_lock);
-	return snprintf(buf, PAGE_SIZE, "%lu\n", sysfs_busy_perc);
+	return sysfs_emit(buf, "%llu\n", total ? div_u64((u64)busy * 100, total) : 0);
 }
 
 /*
@@ -160,24 +150,25 @@ static const struct device_attribute *adreno_tz_attr_list[] = {
 		NULL
 };
 
-void compute_work_load(struct devfreq_dev_status *stats,
-		struct devfreq_msm_adreno_tz_data *priv,
+static void compute_work_load(struct devfreq_dev_status *stats,
 		struct devfreq *devfreq)
 {
-	u64 busy;
+	s64 old = atomic64_read(&load_samples), next;
+	u64 busy = (u64)stats->busy_time * stats->current_frequency;
+	u64 total_sum, busy_sum;
 
-	spin_lock(&sample_lock);
-	/*
-	 * Keep collecting the stats till the client
-	 * reads it. Average of all samples and reset
-	 * is done when the entry is read
-	 */
-	acc_total += stats->total_time;
-	busy = (u64)stats->busy_time * stats->current_frequency;
 	do_div(busy, devfreq->profile->freq_table[0]);
-	acc_relative_busy += busy;
+	do {
+		total_sum = (u64)upper_32_bits(old) + stats->total_time;
+		busy_sum = (u64)lower_32_bits(old) + busy;
 
-	spin_unlock(&sample_lock);
+		/* Scale both counters together before either half wraps. */
+		while (total_sum > U32_MAX || busy_sum > U32_MAX) {
+			total_sum >>= 1;
+			busy_sum >>= 1;
+		}
+		next = (total_sum << 32) | busy_sum;
+	} while (!atomic64_try_cmpxchg(&load_samples, &old, next));
 }
 
 /* Trap into the TrustZone, and call funcs there. */
@@ -415,7 +406,7 @@ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
 		context_count =  *((int *)stats->private_data);
 
 	/* Update the GPU load statistics */
-	compute_work_load(stats, priv, devfreq);
+	compute_work_load(stats, devfreq);
 	/*
 	 * Do not waste CPU cycles running this algorithm if
 	 * the GPU just started, or if less than FLOOR time
