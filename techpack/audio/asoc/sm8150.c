@@ -4609,7 +4609,7 @@ static void *def_wcd_mbhc_cal(void)
 	btn_high = ((void *)&btn_cfg->_v_btn_low) +
 		(sizeof(btn_cfg->_v_btn_low[0]) * btn_cfg->num_btn);
 
-#ifdef CONFIG_MACH_XIAOMI_NABU
+#if defined(CONFIG_MACH_XIAOMI_VAYU) || defined(CONFIG_MACH_XIAOMI_NABU)
 	btn_high[0] = 75;
 	btn_high[1] = 225;
 	btn_high[2] = 450;
