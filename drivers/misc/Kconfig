@@ -627,6 +627,12 @@ config PKVM_SMC_FILTER
 
 	  Say N here unless you know what you are doing.
 
+config SIMTRAY_STATUS
+	tristate "Xiaomi SIM tray status"
+	depends on GPIOLIB && OF
+	help
+	  Say 'y' here to support SIM tray GPIO detection
+
 source "drivers/misc/c2port/Kconfig"
 source "drivers/misc/eeprom/Kconfig"
 source "drivers/misc/cb710/Kconfig"
