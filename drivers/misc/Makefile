@@ -77,3 +77,4 @@ obj-$(CONFIG_PKVM_SMC_FILTER)  += pkvm-smc/
 obj-$(CONFIG_QSEECOM)		+= qseecom/
 obj-y += raphael-smoke-reboot.o
 obj-$(CONFIG_SIMTRAY_STATUS)	+= simtray.o
+obj-$(CONFIG_AKM09970)		+= akm09970.o
