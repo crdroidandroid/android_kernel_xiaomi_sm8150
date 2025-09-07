@@ -78,3 +78,4 @@ obj-$(CONFIG_QSEECOM)		+= qseecom/
 obj-y += raphael-smoke-reboot.o
 obj-$(CONFIG_SIMTRAY_STATUS)	+= simtray.o
 obj-$(CONFIG_AKM09970)		+= akm09970.o
+obj-$(CONFIG_TI_DRV8846)	+= drv8846.o
