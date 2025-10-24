@@ -1979,7 +1979,7 @@ static int kgsl_cx_gdsc_event(struct notifier_block *nb,
 {
 	struct kgsl_pwrctrl *pwr = container_of(nb, struct kgsl_pwrctrl, cx_gdsc_nb);
 	struct kgsl_device *device = container_of(pwr, struct kgsl_device, pwrctrl);
-	u32 val;
+	u32 val = 0;
 
 	if (!pwr->cx_gdsc_wait)
 		return 0;
