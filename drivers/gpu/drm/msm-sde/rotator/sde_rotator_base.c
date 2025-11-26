@@ -267,11 +267,13 @@ u32 sde_mdp_get_ot_limit(u32 width, u32 height, u32 pixfmt, u32 fps, u32 is_rd)
 			ot_lim = 16;
 		}
 	} else if (IS_SDE_MAJOR_SAME(mdata->mdss_version,
+				SDE_MDP_HW_REV_500) ||
+				IS_SDE_MAJOR_SAME(mdata->mdss_version,
 				SDE_MDP_HW_REV_600) ||
 				IS_SDE_MAJOR_SAME(mdata->mdss_version,
 				SDE_MDP_HW_REV_870) ||
-                                IS_SDE_MAJOR_SAME(mdata->mdss_version,
-                                SDE_MDP_HW_REV_860) ||  is_yuv) {
+				IS_SDE_MAJOR_SAME(mdata->mdss_version,
+				SDE_MDP_HW_REV_860) ||  is_yuv) {
 		if (res <= (RES_1080p * 30))
 			ot_lim = 2;
 		else if (res <= (RES_1080p * 60))
