@@ -988,6 +988,13 @@ static int cam_lrme_mgr_hw_prepare_update(void *hw_mgr_priv,
 		goto error;
 	}
 
+	/*
+	 * The frame request only holds CAM_LRME_MAX_HW_ENTRIES entries, and
+	 * the CDM submit uses one more slot than num_hw_update_entries.
+	 */
+	if (args->max_hw_update_entries > CAM_LRME_MAX_HW_ENTRIES)
+		args->max_hw_update_entries = CAM_LRME_MAX_HW_ENTRIES;
+
 	rc = cam_lrme_mgr_util_prepare_hw_update_entries(hw_mgr, args,
 		&config_args, &kmd_buf);
 	if (rc) {
