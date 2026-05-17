@@ -336,7 +336,7 @@ static void event_handler(uint32_t opcode,
 		uint32_t token, uint32_t *payload, void *priv)
 {
 	struct msm_audio *prtd = priv;
-	struct snd_pcm_substream *substream = prtd->substream;
+	struct snd_pcm_substream *substream;
 	uint32_t *ptrmem = (uint32_t *)payload;
 	uint32_t idx = 0;
 	uint32_t size = 0;
@@ -344,10 +344,18 @@ static void event_handler(uint32_t opcode,
 	struct snd_soc_pcm_runtime *rtd;
 	int ret = 0;
 
+	if (!prtd) {
+		pr_err("%s: prtd is NULL in event_handler\n", __func__);
+		return;
+	}
+
 	switch (opcode) {
 	case ASM_DATA_EVENT_WRITE_DONE_V2: {
 		pr_debug("ASM_DATA_EVENT_WRITE_DONE_V2\n");
 		pr_debug("Buffer Consumed = 0x%08x\n", *ptrmem);
+		substream = READ_ONCE(prtd->substream);
+		if (!substream || READ_ONCE(prtd->closing))
+			return;
 		prtd->pcm_irq_pos += prtd->pcm_count;
 		if (atomic_read(&prtd->start))
 			snd_pcm_period_elapsed(substream);
@@ -375,6 +383,9 @@ static void event_handler(uint32_t opcode,
 		break;
 	case ASM_DATA_EVENT_READ_DONE_V2: {
 		pr_debug("ASM_DATA_EVENT_READ_DONE_V2\n");
+		substream = READ_ONCE(prtd->substream);
+		if (!substream || READ_ONCE(prtd->closing))
+			return;
 		buf_index = q6asm_get_buf_index_from_token(token);
 		if (buf_index >= CAPTURE_MAX_NUM_PERIODS) {
 			pr_err("%s: buffer index %u is out of range.\n",
@@ -445,6 +456,7 @@ static void event_handler(uint32_t opcode,
 	case ASM_STREAM_PP_EVENT:
 	case ASM_STREAM_CMD_ENCDEC_EVENTS: {
 		pr_debug("%s: ASM_STREAM_EVENT (0x%x)\n", __func__, opcode);
+		substream = READ_ONCE(prtd->substream);
 		if (!substream) {
 			pr_err("%s: substream is NULL.\n", __func__);
 			return;
@@ -468,6 +480,11 @@ static void event_handler(uint32_t opcode,
 	case APR_BASIC_RSP_RESULT: {
 		switch (payload[0]) {
 		case ASM_SESSION_CMD_RUN_V2:
+			substream = READ_ONCE(prtd->substream);
+			if (!substream) {
+				pr_err("%s: substream is NULL.\n", __func__);
+				return;
+			}
 			if (substream->stream
 				!= SNDRV_PCM_STREAM_PLAYBACK) {
 				atomic_set(&prtd->start, 1);
@@ -514,6 +531,7 @@ static void event_handler(uint32_t opcode,
 	break;
 	case RESET_EVENTS:
 		pr_debug("%s RESET_EVENTS\n", __func__);
+		substream = READ_ONCE(prtd->substream);
 		prtd->pcm_irq_pos += prtd->pcm_count;
 		atomic_inc(&prtd->out_count);
 		atomic_inc(&prtd->in_count);
@@ -1009,6 +1027,7 @@ static int msm_pcm_open(struct snd_pcm_substream *substream)
 		return -ENOMEM;
 
 	prtd->substream = substream;
+	prtd->closing = false;
 	prtd->audio_client = q6asm_audio_client_alloc(
 				(app_cb)event_handler, prtd);
 	if (!prtd->audio_client) {
@@ -1203,6 +1222,7 @@ static int msm_pcm_playback_close(struct snd_pcm_substream *substream)
 	uint32_t timeout;
 	int dir = 0;
 	int ret = 0;
+	int close_ret;
 	int port_id = 0, copp_idx = -1;
 	bool found = false;
 
@@ -1250,10 +1270,15 @@ static int msm_pcm_playback_close(struct snd_pcm_substream *substream)
 		if (!ret)
 			pr_err("%s: CMD_EOS failed, cmd_pending 0x%lx\n",
 			       __func__, prtd->cmd_pending);
-		q6asm_cmd(prtd->audio_client, CMD_CLOSE);
+		WRITE_ONCE(prtd->closing, true);
+		WRITE_ONCE(prtd->substream, NULL);
+		close_ret = q6asm_cmd(prtd->audio_client, CMD_CLOSE);
+		if (close_ret)
+			pr_err("%s: CMD_CLOSE failed: %d\n", __func__, close_ret);
 		q6asm_audio_client_buf_free_contiguous(dir,
 					prtd->audio_client);
 		q6asm_audio_client_free(prtd->audio_client);
+		prtd->audio_client = NULL;
 	}
 
 	found = msm_pcm_routing_get_portid_copp_idx(soc_prtd->dai_link->id,
@@ -1400,6 +1425,8 @@ static int msm_pcm_capture_close(struct snd_pcm_substream *substream)
 
 	mutex_lock(&pdata->lock);
 	if (prtd->audio_client) {
+		WRITE_ONCE(prtd->closing, true);
+		WRITE_ONCE(prtd->substream, NULL);
 		q6asm_cmd(prtd->audio_client, CMD_CLOSE);
 		q6asm_audio_client_buf_free_contiguous(dir,
 				prtd->audio_client);
