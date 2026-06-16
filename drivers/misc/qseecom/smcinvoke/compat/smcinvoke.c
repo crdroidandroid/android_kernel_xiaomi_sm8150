@@ -1937,11 +1937,6 @@ static void process_piggyback_cb_data(uint8_t *outbuf, size_t buf_len)
 	}
 
 	msg = (void *) outbuf;
-	if ((buf_len < msg->args[0].b.offset) ||
-		(buf_len - msg->args[0].b.offset < msg->args[0].b.size)) {
-		pr_err("%s: invalid scenario\n", __func__);
-		return;
-	}
 
 	FOR_ARGS(i, msg->hdr.counts, BI)
 	{
