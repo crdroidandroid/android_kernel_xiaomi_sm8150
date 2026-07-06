@@ -3694,9 +3694,12 @@ static int reg_dmav1_setup_vig_igc_common(struct sde_hw_reg_dma_ops *dma_ops,
 	u32 igc_base = ctx->cap->sblk->igc_blk[0].regdma_base;
 	u32 *addr[IGC_TBL_NUM];
 
-	if (hw_cfg->len != sizeof(struct drm_msm_igc_lut)) {
+	/* msm-5.4 HALs pass the LUT without the *_extended tables */
+	if (hw_cfg->len != sizeof(struct drm_msm_igc_lut) &&
+	    hw_cfg->len != offsetof(struct drm_msm_igc_lut, c0_extended)) {
 		DRM_ERROR("invalid size of payload len %d exp %zd\n",
 				hw_cfg->len, sizeof(struct drm_msm_igc_lut));
+		return -EINVAL;
 	}
 
 	data = kvzalloc(VIG_1D_LUT_IGC_LEN * sizeof(u32), GFP_KERNEL);
