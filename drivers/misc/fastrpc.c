@@ -627,6 +627,7 @@ static void fastrpc_channel_ctx_free(struct kref *ref)
 	cctx = container_of(ref, struct fastrpc_channel_ctx, refcount);
 
 	wakeup_source_unregister(cctx->wake_source);
+	idr_destroy(&cctx->ctx_idr);
 	kfree(cctx);
 }
 
