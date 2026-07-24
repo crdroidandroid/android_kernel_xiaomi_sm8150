@@ -2162,9 +2162,6 @@ static int fastrpc_req_munmap_impl(struct fastrpc_user *fl, struct fastrpc_buf *
 				      &args[0]);
 	if (!err) {
 		dev_dbg(dev, "unmmap\tpt 0x%09lx OK\n", buf->raddr);
-		spin_lock(&fl->lock);
-		list_del(&buf->node);
-		spin_unlock(&fl->lock);
 		fastrpc_buf_free(buf);
 	} else {
 		dev_err(dev, "unmmap\tpt 0x%09lx ERROR\n", buf->raddr);
@@ -2173,15 +2170,24 @@ static int fastrpc_req_munmap_impl(struct fastrpc_user *fl, struct fastrpc_buf *
 	return err;
 }
 
+static void fastrpc_mmap_list_add(struct fastrpc_user *fl, struct fastrpc_buf *buf)
+{
+	spin_lock(&fl->lock);
+	list_add_tail(&buf->node, &fl->mmaps);
+	spin_unlock(&fl->lock);
+}
+
 static int fastrpc_req_munmap_k(struct fastrpc_user *fl, struct fastrpc_req_munmap *reqp)
 {
 	struct fastrpc_buf *buf = NULL, *iter, *b;
 	struct fastrpc_req_munmap req = *reqp;
 	struct device *dev = fl->sctx->dev;
+	int err;
 
 	spin_lock(&fl->lock);
 	list_for_each_entry_safe(iter, b, &fl->mmaps, node) {
 		if ((iter->raddr == req.vaddrout) && (iter->size == req.size)) {
+			list_del(&iter->node);
 			buf = iter;
 			break;
 		}
@@ -2194,7 +2200,11 @@ static int fastrpc_req_munmap_k(struct fastrpc_user *fl, struct fastrpc_req_munm
 		return -EINVAL;
 	}
 
-	return fastrpc_req_munmap_impl(fl, buf);
+	err = fastrpc_req_munmap_impl(fl, buf);
+	if (err)
+		fastrpc_mmap_list_add(fl, buf);
+
+	return err;
 }
 
 static int fastrpc_req_munmap(struct fastrpc_user *fl, char __user *argp)
@@ -2207,7 +2217,11 @@ static int fastrpc_req_munmap(struct fastrpc_user *fl, char __user *argp)
 	return fastrpc_req_munmap_k(fl, &req);
 }
 
-/* On success the caller owns undoing the mapping if it cannot report it. */
+/*
+ * On success the caller owns undoing the mapping if it cannot report it,
+ * and adds buf to fl->mmaps (fastrpc_mmap_list_add()) once it has been
+ * reported, or when undoing the mapping fails.
+ */
 static int fastrpc_req_mmap_k(struct fastrpc_user *fl, struct fastrpc_req_mmap *reqp,
 			      struct fastrpc_buf **bufp)
 {
@@ -2293,10 +2307,6 @@ static int fastrpc_req_mmap_k(struct fastrpc_user *fl, struct fastrpc_req_mmap *
 		buf->assigned_vmids = src_perms;
 	}
 
-	spin_lock(&fl->lock);
-	list_add_tail(&buf->node, &fl->mmaps);
-	spin_unlock(&fl->lock);
-
 	dev_dbg(dev, "mmap\t\tpt 0x%09lx OK [len 0x%08llx]\n",
 		buf->raddr, buf->size);
 
@@ -2324,9 +2334,12 @@ static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
 		return err;
 
 	if (copy_to_user((void __user *)argp, &req, sizeof(req))) {
-		fastrpc_req_munmap_impl(fl, buf);
+		if (fastrpc_req_munmap_impl(fl, buf))
+			fastrpc_mmap_list_add(fl, buf);
 		return -EFAULT;
 	}
+
+	fastrpc_mmap_list_add(fl, buf);
 
 	return 0;
 }

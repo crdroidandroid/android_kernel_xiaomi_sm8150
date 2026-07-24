@@ -510,9 +510,11 @@ static int adsprpc_mmap(struct fastrpc_user *fl, void __user *argp)
 			return err;
 		req.vaddrout = up.vaddrout;
 		if (copy_to_user(argp, &req, sizeof(req))) {
-			fastrpc_req_munmap_impl(fl, buf);
+			if (fastrpc_req_munmap_impl(fl, buf))
+				fastrpc_mmap_list_add(fl, buf);
 			return -EFAULT;
 		}
+		fastrpc_mmap_list_add(fl, buf);
 		return 0;
 	}
 
