@@ -5831,7 +5831,7 @@ static void smb5_shutdown(struct platform_device *pdev)
 
 #if defined(CONFIG_MACH_XIAOMI_VAYU) || defined(CONFIG_MACH_XIAOMI_NABU)
 	/*fix PD bug.Set 0x1360 = 0x0c when shutdown*/
-	smblib_write(chg, USBIN_ADAPTER_ALLOW_CFG_REG, USBIN_ADAPTER_ALLOW_5V_TO_12V);
+	smblib_write(chg, USBIN_ADAPTER_ALLOW_OVERRIDE_REG, FORCE_NULL);
 #endif
 
 	/* force enable and rerun APSD */
