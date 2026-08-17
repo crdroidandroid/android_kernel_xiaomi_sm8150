@@ -1162,6 +1162,7 @@ err:
 static void ncm_tx_tasklet(unsigned long data)
 {
 	struct f_ncm	*ncm = (void *)data;
+	netdev_tx_t	ret;
 
 	if (ncm->timer_stopping)
 		return;
@@ -1176,9 +1177,13 @@ static void ncm_tx_tasklet(unsigned long data)
 		 * XXX and performed in some way outside of the ndo_start_xmit
 		 * XXX interface.
 		 */
-		ncm->netdev->netdev_ops->ndo_start_xmit(NULL, ncm->netdev);
+		ret = ncm->netdev->netdev_ops->ndo_start_xmit(NULL, ncm->netdev);
 
 		ncm->timer_force_tx = false;
+
+		if (ret == NETDEV_TX_BUSY && !ncm->timer_stopping)
+			hrtimer_start(&ncm->task_timer, TX_TIMEOUT_NSECS,
+				      HRTIMER_MODE_REL);
 	}
 }
 
