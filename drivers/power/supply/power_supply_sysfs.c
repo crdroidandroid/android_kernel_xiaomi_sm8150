@@ -141,6 +141,17 @@ static const char * const POWER_SUPPLY_CHARGE_BEHAVIOUR_TEXT[] = {
 	[POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO]		= "auto",
 	[POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE]	= "inhibit-charge",
 	[POWER_SUPPLY_CHARGE_BEHAVIOUR_FORCE_DISCHARGE]	= "force-discharge",
+static const char * const POWER_SUPPLY_TYPEC_MODE_TEXT[] = {
+	"Nothing attached",
+	"Sink attached",
+	"Powered cable w/ sink",
+	"Debug Accessory",
+	"Audio Adapter",
+	"Powered cable w/o sink",
+	"Source attached (default current)",
+	"Source attached (medium current)",
+	"Source attached (high current)",
+	"Non compliant",
 };
 
 static struct power_supply_attr power_supply_attrs[] = {
@@ -218,6 +229,28 @@ static struct power_supply_attr power_supply_attrs[] = {
 	POWER_SUPPLY_ATTR(MANUFACTURE_YEAR),
 	POWER_SUPPLY_ATTR(MANUFACTURE_MONTH),
 	POWER_SUPPLY_ATTR(MANUFACTURE_DAY),
+#if defined(CONFIG_BATT_VERIFY_BY_DS28E16)
+	/* battery verify properties start */
+	POWER_SUPPLY_ATTR(ROMID),
+	POWER_SUPPLY_ATTR(DS_STATUS),
+	POWER_SUPPLY_ATTR(PAGENUMBER),
+	POWER_SUPPLY_ATTR(PAGEDATA),
+	POWER_SUPPLY_ATTR(AUTHEN_RESULT),
+	POWER_SUPPLY_ATTR(SESSION_SEED),
+	POWER_SUPPLY_ATTR(S_SECRET),
+	POWER_SUPPLY_ATTR(CHALLENGE),
+	POWER_SUPPLY_ATTR(AUTH_ANON),
+	POWER_SUPPLY_ATTR(AUTH_BDCONST),
+	POWER_SUPPLY_ATTR(PAGE0_DATA),
+	POWER_SUPPLY_ATTR(PAGE1_DATA),
+	POWER_SUPPLY_ATTR(VERIFY_MODEL_NAME),
+	//POWER_SUPPLY_ATTR(MAXIM_BATT_CYCLE_COUNT),
+	POWER_SUPPLY_ATTR(CHIP_OK),
+	/* battery verify properties end */
+#endif
+	POWER_SUPPLY_ATTR(RESISTANCE),
+	POWER_SUPPLY_ENUM_ATTR(TYPEC_MODE),
+	POWER_SUPPLY_ATTR(SOH),
 	/* Properties of type `const char *' */
 	POWER_SUPPLY_ATTR(MODEL_NAME),
 	POWER_SUPPLY_ATTR(MANUFACTURER),
