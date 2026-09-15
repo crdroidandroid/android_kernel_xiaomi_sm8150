@@ -254,6 +254,8 @@ struct dsi_panel {
 	struct brightness_alpha_pair *fod_dim_lut;
 	u32 fod_dim_lut_count;
 
+	bool hbm_enabled;
+
 	bool cphy_esd_check;
 	struct delayed_work esd_work;
 
@@ -408,5 +410,18 @@ void dsi_panel_doubleclick_enable(bool on);
 
 int dsi_panel_lockdowninfo_param_read(struct dsi_panel *panel);
 #endif
+
+static inline bool dsi_panel_is_hbm_enabled(struct dsi_panel *panel)
+{
+	bool status;
+
+	dsi_panel_acquire_panel_lock(panel);
+	status = panel->hbm_enabled;
+	dsi_panel_release_panel_lock(panel);
+
+	return status;
+}
+
+int dsi_panel_set_hbm_enabled(struct dsi_panel *panel, bool status);
 
 #endif /* _DSI_PANEL_H_ */
