@@ -64,6 +64,8 @@
 		qcom,esd-err-irq-gpio = <&tlmm 5 0x2002>;
 
 		qcom,disp-doze-backlight-threshold = <8>;
+		qcom,disp-doze-lpm-backlight = <20>;
+		qcom,disp-doze-hbm-backlight = <266>;
 		qcom,disp-fod-off-dimming-delay = <85>;
 		qcom,disp-fod-dim-lut = <
 			/* brightness, alpha */
