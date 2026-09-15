@@ -254,6 +254,7 @@ struct dsi_panel {
 	struct brightness_alpha_pair *fod_dim_lut;
 	u32 fod_dim_lut_count;
 
+	bool doze_status;
 	bool hbm_enabled;
 
 	bool cphy_esd_check;
@@ -331,6 +332,8 @@ int dsi_panel_get_dfps_caps(struct dsi_panel *panel,
 			    struct dsi_dfps_capabilities *dfps_caps);
 
 int dsi_panel_pre_prepare(struct dsi_panel *panel);
+
+int dsi_panel_enable_doze(struct dsi_panel *panel);
 
 int dsi_panel_set_lp1(struct dsi_panel *panel);
 
