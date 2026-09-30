@@ -835,6 +835,16 @@ int ipa_pm_deregister(u32 hdl)
 	}
 	spin_unlock_irqrestore(&client->state_lock, flags);
 
+	/*
+	 * Make sure no deferred/delayed deactivation work is in flight (or
+	 * will be scheduled again) before we free this client below.
+	 * Without this, delayed_deferred_deactivate_work_func() can still be
+	 * dereferencing "client" on another CPU right after it drops
+	 * client->state_lock, racing with the kfree() here and causing a
+	 * use-after-free.
+	 */
+	cancel_delayed_work_sync(&client->deactivate_work);
+
 	mutex_lock(&ipa_pm_ctx->client_mutex);
 
 	/* nullify pointers in pipe array */
