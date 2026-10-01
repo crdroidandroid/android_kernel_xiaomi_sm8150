@@ -15,16 +15,10 @@
 #define LMH_CLUSTER1_NODE_ID		0x6370312D
 
 #define LMH_SUB_FN_THERMAL		0x54484D4C
-#define LMH_SUB_FN_CRNT			0x43524E54
-#define LMH_SUB_FN_REL			0x52454C00
-#define LMH_SUB_FN_BCL			0x42434C00
 
-#define LMH_ALGO_MODE_ENABLE		0x454E424C
 #define LMH_TH_HI_THRESHOLD		0x48494748
 #define LMH_TH_LOW_THRESHOLD		0x4C4F5700
 #define LMH_TH_ARM_THRESHOLD		0x41524D00
-
-#define LMH_ENABLE_ALGOS		1
 
 static int lmh_probe(struct platform_device *pdev)
 {
@@ -32,7 +26,6 @@ static int lmh_probe(struct platform_device *pdev)
 	struct device_node *np = dev->of_node;
 	struct device_node *cpu_node;
 	int temp_low, temp_high, temp_arm, cpu_id, ret;
-	unsigned int enable_alg;
 	u32 node_id;
 
 	if (!qcom_scm_is_available())
@@ -79,38 +72,6 @@ static int lmh_probe(struct platform_device *pdev)
 	if (!qcom_scm_lmh_dcvsh_available())
 		return -EINVAL;
 
-	enable_alg = (uintptr_t)of_device_get_match_data(dev);
-
-	if (enable_alg) {
-		ret = qcom_scm_lmh_dcvsh(LMH_SUB_FN_CRNT, LMH_ALGO_MODE_ENABLE, 1,
-					 LMH_NODE_DCVS, node_id, 0);
-		if (ret)
-			dev_err(dev, "Error %d enabling current subfunction\n", ret);
-
-		ret = qcom_scm_lmh_dcvsh(LMH_SUB_FN_REL, LMH_ALGO_MODE_ENABLE, 1,
-					 LMH_NODE_DCVS, node_id, 0);
-		if (ret)
-			dev_err(dev, "Error %d enabling reliability subfunction\n", ret);
-
-		ret = qcom_scm_lmh_dcvsh(LMH_SUB_FN_BCL, LMH_ALGO_MODE_ENABLE, 1,
-					 LMH_NODE_DCVS, node_id, 0);
-		if (ret)
-			dev_err(dev, "Error %d enabling BCL subfunction\n", ret);
-
-		ret = qcom_scm_lmh_dcvsh(LMH_SUB_FN_THERMAL, LMH_ALGO_MODE_ENABLE, 1,
-					 LMH_NODE_DCVS, node_id, 0);
-		if (ret) {
-			dev_err(dev, "Error %d enabling thermal subfunction\n", ret);
-			return ret;
-		}
-
-		ret = qcom_scm_lmh_profile_change(0x1);
-		if (ret) {
-			dev_err(dev, "Error %d changing profile\n", ret);
-			return ret;
-		}
-	}
-
 	/* Set default thermal trips */
 	ret = qcom_scm_lmh_dcvsh(LMH_SUB_FN_THERMAL, LMH_TH_ARM_THRESHOLD, temp_arm,
 				 LMH_NODE_DCVS, node_id, 0);
@@ -138,7 +99,6 @@ static int lmh_probe(struct platform_device *pdev)
 
 static const struct of_device_id lmh_table[] = {
 	{ .compatible = "qcom,sc8180x-lmh", },
-	{ .compatible = "qcom,sdm845-lmh", .data = (void *)LMH_ENABLE_ALGOS},
 	{ .compatible = "qcom,sm8150-lmh", },
 	{}
 };
