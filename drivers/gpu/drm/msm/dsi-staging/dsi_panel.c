@@ -905,12 +905,7 @@ enum msm_dim_layer_type dsi_panel_update_dimlayer(struct dsi_panel *panel,
 				dsi_panel_set_hbm(panel, false);
 		} else {
 			/* Switch back to doze mode */
-			if (panel->hbm_enabled)
-				DSI_PANEL_SEND(panel,
-					       DISP_HBM_FOD_OFF_DOZE_HBM_ON);
-			else
-				DSI_PANEL_SEND(panel,
-					       DISP_HBM_FOD_OFF_DOZE_LBM_ON);
+			dsi_panel_enable_doze(panel);
 		}
 	}
 	else if (panel->dimlayer_type == MSM_DIM_LAYER_TOP ||
