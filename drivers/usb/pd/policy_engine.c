@@ -3960,7 +3960,7 @@ static void request_9v_after_verify_work(struct work_struct *w)
 	kick_sm(pd, 0);
 
 	if (!wait_for_completion_timeout(&pd->is_ready,
-			msecs_to_jiffies(1000))) {
+			msecs_to_jiffies(2000))) {
 		usbpd_err(&pd->dev, "9V work: request timed out\n");
 		pd->send_request = false;
 		retry = true;
