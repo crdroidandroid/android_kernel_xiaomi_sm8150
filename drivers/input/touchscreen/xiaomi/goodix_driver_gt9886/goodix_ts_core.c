@@ -667,16 +667,7 @@ static ssize_t double_tap_store(struct kobject *kobj,
 		return -EINVAL;
 
 	goodix_core_data->double_wakeup = !!val;
-	if (goodix_core_data->fod_status == -1 ||
-	    goodix_core_data->fod_status == 100)
-		goodix_core_data->gesture_enabled =
-			goodix_core_data->double_wakeup |
-			goodix_core_data->aod_status;
-	else
-		goodix_core_data->gesture_enabled =
-			goodix_core_data->double_wakeup |
-			goodix_core_data->fod_status |
-			goodix_core_data->aod_status;
+	goodix_update_gesture_enabled(goodix_core_data);
 
 	return count;
 }
@@ -686,6 +677,107 @@ static struct tp_common_ops double_tap_ops = {
 	.store = double_tap_store,
 };
 #endif
+
+static ssize_t udfps_pressed_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	struct goodix_ts_core *core_data = dev_get_drvdata(dev);
+
+	return scnprintf(buf, PAGE_SIZE, "%i\n", core_data->udfps_pressed);
+}
+
+static ssize_t udfps_enabled_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	struct goodix_ts_core *core_data = dev_get_drvdata(dev);
+
+	return scnprintf(buf, PAGE_SIZE, "%i\n", core_data->udfps_enabled);
+}
+
+static ssize_t udfps_enabled_store(struct device *dev,
+				   struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	struct goodix_ts_core *core_data = dev_get_drvdata(dev);
+	bool val;
+
+	if (kstrtobool(buf, &val))
+		return -EINVAL;
+
+	core_data->udfps_enabled = val;
+	core_data->udfps_ctl = true;
+	goodix_update_gesture_enabled(core_data);
+	goodix_check_gesture_stat(true);
+
+	return count;
+}
+
+static ssize_t double_tap_pressed_show(struct device *dev,
+				       struct device_attribute *attr, char *buf)
+{
+	struct goodix_ts_core *core_data = dev_get_drvdata(dev);
+
+	return scnprintf(buf, PAGE_SIZE, "%i\n", core_data->double_tap_pressed);
+}
+
+static ssize_t double_tap_enabled_show(struct device *dev,
+				       struct device_attribute *attr, char *buf)
+{
+	struct goodix_ts_core *core_data = dev_get_drvdata(dev);
+
+	return scnprintf(buf, PAGE_SIZE, "%i\n", core_data->double_wakeup);
+}
+
+static ssize_t double_tap_enabled_store(struct device *dev,
+					struct device_attribute *attr,
+					const char *buf, size_t count)
+{
+	struct goodix_ts_core *core_data = dev_get_drvdata(dev);
+	bool val;
+
+	if (kstrtobool(buf, &val))
+		return -EINVAL;
+
+	core_data->double_wakeup = val;
+	core_data->double_tap_ctl = true;
+	goodix_update_gesture_enabled(core_data);
+	goodix_check_gesture_stat(true);
+
+	return count;
+}
+
+static ssize_t single_tap_pressed_show(struct device *dev,
+				       struct device_attribute *attr, char *buf)
+{
+	struct goodix_ts_core *core_data = dev_get_drvdata(dev);
+
+	return scnprintf(buf, PAGE_SIZE, "%i\n", core_data->single_tap_pressed);
+}
+
+static ssize_t single_tap_enabled_show(struct device *dev,
+				       struct device_attribute *attr, char *buf)
+{
+	struct goodix_ts_core *core_data = dev_get_drvdata(dev);
+
+	return scnprintf(buf, PAGE_SIZE, "%i\n", core_data->single_tap_enabled);
+}
+
+static ssize_t single_tap_enabled_store(struct device *dev,
+					struct device_attribute *attr,
+					const char *buf, size_t count)
+{
+	struct goodix_ts_core *core_data = dev_get_drvdata(dev);
+	bool val;
+
+	if (kstrtobool(buf, &val))
+		return -EINVAL;
+
+	core_data->single_tap_enabled = val;
+	goodix_update_gesture_enabled(core_data);
+	goodix_check_gesture_stat(true);
+
+	return count;
+}
 
 static DEVICE_ATTR(extmod_info, S_IRUGO, goodix_ts_extmod_show, NULL);
 static DEVICE_ATTR(driver_info, S_IRUGO, goodix_ts_driver_info_show, NULL);
@@ -697,6 +789,14 @@ static DEVICE_ATTR(read_cfg, S_IRUGO, goodix_ts_read_cfg_show, NULL);
 static DEVICE_ATTR(irq_info, S_IRUGO | S_IWUSR | S_IWGRP,
 		   goodix_ts_irq_info_show, goodix_ts_irq_info_store);
 static DEVICE_ATTR(tp_power_reset, S_IRUGO, goodix_ts_power_reset_show, NULL);
+static DEVICE_ATTR(udfps_pressed, 0444, udfps_pressed_show, NULL);
+static DEVICE_ATTR(udfps_enabled, 0664, udfps_enabled_show, udfps_enabled_store);
+static DEVICE_ATTR(double_tap_pressed, 0444, double_tap_pressed_show, NULL);
+static DEVICE_ATTR(double_tap_enabled, 0664, double_tap_enabled_show,
+		   double_tap_enabled_store);
+static DEVICE_ATTR(single_tap_pressed, 0444, single_tap_pressed_show, NULL);
+static DEVICE_ATTR(single_tap_enabled, 0664, single_tap_enabled_show,
+		   single_tap_enabled_store);
 
 static struct attribute *sysfs_attrs[] = {
 	&dev_attr_extmod_info.attr,
@@ -708,6 +808,12 @@ static struct attribute *sysfs_attrs[] = {
 	&dev_attr_read_cfg.attr,
 	&dev_attr_irq_info.attr,
 	&dev_attr_tp_power_reset.attr,
+	&dev_attr_udfps_pressed.attr,
+	&dev_attr_udfps_enabled.attr,
+	&dev_attr_double_tap_pressed.attr,
+	&dev_attr_double_tap_enabled.attr,
+	&dev_attr_single_tap_pressed.attr,
+	&dev_attr_single_tap_enabled.attr,
 	NULL,
 };
 
@@ -1268,9 +1374,8 @@ static ssize_t gtp_fod_status_store(struct kobject *kobj,
 {
 	sscanf(buf, "%u", &goodix_core_data->fod_status);
 
-	goodix_core_data->gesture_enabled = goodix_core_data->double_wakeup |
-					    goodix_core_data->fod_status;
-	goodix_check_gesture_stat(!!goodix_core_data->fod_status);
+	goodix_update_gesture_enabled(goodix_core_data);
+	goodix_check_gesture_stat(goodix_fod_gesture_wanted(goodix_core_data));
 
 	return count;
 }
@@ -1321,7 +1426,7 @@ static void goodix_switch_mode_work(struct work_struct *work)
 	if (value >= INPUT_EVENT_WAKUP_MODE_OFF &&
 	    value <= INPUT_EVENT_WAKUP_MODE_ON) {
 		info->double_wakeup = value - INPUT_EVENT_WAKUP_MODE_OFF;
-		info->gesture_enabled = info->double_wakeup | info->fod_status;
+		goodix_update_gesture_enabled(info);
 		/*goodix_gesture_enable(!!info->gesture_enabled);*/
 #ifdef CONFIG_GOODIX_HWINFO
 		snprintf(ch, sizeof(ch), "%s",
@@ -1686,25 +1791,27 @@ int goodix_ts_suspend(struct goodix_ts_core *core_data)
 							      ext_module);
 			if (r == EVT_CANCEL_SUSPEND) {
 				if (core_data->double_wakeup &&
-				    core_data->fod_status) {
+				    goodix_fod_gesture_wanted(core_data)) {
 					atomic_set(&core_data->suspend_stat,
 						   TP_GESTURE_DBCLK_FOD);
 				} else if (core_data->double_wakeup) {
 					atomic_set(&core_data->suspend_stat,
 						   TP_GESTURE_DBCLK);
-				} else if (core_data->fod_status) {
+				} else if (goodix_fod_gesture_wanted(core_data)) {
 					atomic_set(&core_data->suspend_stat,
 						   TP_GESTURE_FOD);
 				}
-				mutex_unlock(&goodix_modules.mutex);
 				ts_info("suspend_stat[%d]",
 					atomic_read(&core_data->suspend_stat));
 				ts_info("Canceled by module:%s",
 					ext_module->name);
-				if (!atomic_read(&core_data->suspend_stat))
+				if (!atomic_read(&core_data->suspend_stat)) {
 					ts_info("go suspend remaind work\n");
-				else
+				} else {
+					/* only unlock on the way out */
+					mutex_unlock(&goodix_modules.mutex);
 					goto out;
+				}
 			}
 		}
 	}
@@ -1895,6 +2002,9 @@ void goodix_ts_panel_notifier_callback(enum panel_event_notifier_tag tag,
 		if (!early)
 			break;
 		flush_workqueue(core_data->event_wq);
+		core_data->udfps_pressed = 0;
+		core_data->double_tap_pressed = 0;
+		core_data->single_tap_pressed = 0;
 		ts_info("core_data->suspend_stat = %d\n",
 			atomic_read(&core_data->suspend_stat));
 		ts_info("touchpanel resume");

@@ -474,6 +474,20 @@ struct goodix_ts_core {
 	int fp_pressed;
 	int fod_test;
 	int double_wakeup;
+	/*
+	 * Sensor style screen-off gestures (udfps, single and double tap
+	 * sensors in userspace): *_enabled arm the IC gesture modes, *_pressed
+	 * are set and sysfs_notify()'d on a gesture. udfps_ctl/double_tap_ctl
+	 * are set once userspace writes udfps_enabled/double_tap_enabled;
+	 * until then the legacy fod_status and KEY_WAKEUP paths apply.
+	 */
+	u8 udfps_pressed;
+	u8 udfps_enabled;
+	u8 double_tap_pressed;
+	u8 single_tap_pressed;
+	u8 single_tap_enabled;
+	bool udfps_ctl;
+	bool double_tap_ctl;
 	int result_type;
 	struct class *gtp_tp_class;
 	struct device *gtp_touch_dev;
@@ -773,6 +787,21 @@ extern void goodix_msg_printf(const char *fmt, ...);
 int goodix_gesture_enable(bool enable);
 
 int goodix_check_gesture_stat(bool enable);
+
+/* whether the IC FOD (long press / single tap) gesture mode is wanted */
+static inline bool goodix_fod_gesture_wanted(struct goodix_ts_core *cd)
+{
+	if (cd->udfps_ctl)
+		return cd->udfps_enabled || cd->single_tap_enabled;
+	return (cd->fod_status && cd->fod_status != -1 &&
+		cd->fod_status != 100) || cd->single_tap_enabled;
+}
+
+static inline void goodix_update_gesture_enabled(struct goodix_ts_core *cd)
+{
+	cd->gesture_enabled = cd->double_wakeup ||
+			      goodix_fod_gesture_wanted(cd) || cd->aod_status;
+}
 
 int goodix_get_lockdowninfo(struct goodix_ts_core *ts_core);
 extern int sync_read_rawdata(unsigned int reg, unsigned char *data,
