@@ -1198,14 +1198,20 @@ int cam_soc_util_get_dt_properties(struct cam_hw_soc_info *soc_info)
 			soc_info->dev_name);
 		rc = 0;
 	} else {
-		soc_info->irq_line =
-			platform_get_resource_byname(soc_info->pdev,
-			IORESOURCE_IRQ, soc_info->irq_name);
-		if (!soc_info->irq_line) {
+		/*
+		 * Since 5.18 the OF platform code creates no IRQ resources:
+		 * look the interrupt up by name and keep it in a resource.
+		 */
+		rc = platform_get_irq_byname(soc_info->pdev,
+			soc_info->irq_name);
+		if (rc < 0) {
 			CAM_ERR(CAM_UTIL, "no irq resource");
-			rc = -ENODEV;
-			return rc;
+			return -ENODEV;
 		}
+		soc_info->irq_res = (struct resource)
+			DEFINE_RES_IRQ_NAMED(rc, soc_info->irq_name);
+		soc_info->irq_line = &soc_info->irq_res;
+		rc = 0;
 	}
 
 	rc = cam_soc_util_get_dt_regulator_info(soc_info);

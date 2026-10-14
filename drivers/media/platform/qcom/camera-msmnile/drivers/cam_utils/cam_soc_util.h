@@ -128,6 +128,7 @@ struct cam_soc_gpio_data {
  * @dev_name:               Device Name
  * @irq_name:               Name of the irq associated with the device
  * @irq_line:               Irq resource
+ * @irq_res:                Storage for irq_line (6.1 creates no IRQ resources from DT)
  * @irq_data:               Private data that is passed when IRQ is requested
  * @num_mem_block:          Number of entry in the "reg-names"
  * @mem_block_name:         Array of the reg block name
@@ -173,6 +174,7 @@ struct cam_hw_soc_info {
 	const char                     *dev_name;
 	const char                     *irq_name;
 	struct resource                *irq_line;
+	struct resource                irq_res;
 	void                           *irq_data;
 
 	uint32_t                        num_mem_block;
