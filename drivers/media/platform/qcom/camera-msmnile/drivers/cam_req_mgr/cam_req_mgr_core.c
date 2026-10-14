@@ -353,14 +353,20 @@ static void __cam_req_mgr_reset_req_slot(struct cam_req_mgr_core_link *link,
 	struct cam_req_mgr_req_tbl   *tbl = link->req.l_tbl;
 	struct cam_req_mgr_req_queue *in_q = link->req.in_q;
 
+	/*
+	 * Check the index before using it: the trigger path can pass -1, and
+	 * reading in_q->slot[-1] trips the array bounds check (UBSAN trap).
+	 */
+	if (idx < 0 || idx >= in_q->num_slots)
+		return;
+
 	slot = &in_q->slot[idx];
 	CAM_DBG(CAM_CRM, "RESET: last applied idx %d: idx %d: slot->status %d",
 			in_q->last_applied_idx, idx, slot->status);
 
 	/* Check if CSL has already pushed new request*/
 	if (slot->status == CRM_SLOT_STATUS_REQ_ADDED ||
-		in_q->last_applied_idx == idx ||
-		idx < 0)
+		in_q->last_applied_idx == idx)
 		return;
 
 	/* Reset input queue slot */
