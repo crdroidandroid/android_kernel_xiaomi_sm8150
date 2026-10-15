@@ -193,6 +193,16 @@ static int msm_smmu_one_to_one_map(struct msm_mmu *mmu, uint64_t iova,
 	if (!client || !client->domain)
 		return -ENODEV;
 
+	/*
+	 * The splash region is already mapped 1:1 in the default domain when
+	 * it is described as a direct-mapped reserved region (iommu-addresses).
+	 */
+	if (iova == dest_address &&
+	    iommu_iova_to_phys(client->domain, iova) == dest_address &&
+	    iommu_iova_to_phys(client->domain, iova + size - 1) ==
+	    dest_address + size - 1)
+		return 0;
+
 #if (KERNEL_VERSION(6, 3, 0) <= LINUX_VERSION_CODE)
 	ret = iommu_map(client->domain, iova, dest_address,
 			size, prot, GFP_ATOMIC);
@@ -490,8 +500,9 @@ static int msm_smmu_fault_handler(struct iommu_domain *domain,
 
 	/* see iommu.h for fault flags definition */
 	SDE_EVT32(iova, flags);
-	DRM_ERROR("trigger dump, iova=0x%08lx, flags=0x%x\n", iova, flags);
-	DRM_ERROR("SMMU device:%s", client->dev ? client->dev->kobj.name : "");
+	/* A runaway scanout faults on every fetch: never flood the console */
+	dev_err_ratelimited(client->dev, "SMMU fault, iova=0x%08lx, flags=0x%x\n",
+			    iova, flags);
 
 	/*
 	 * return -ENOSYS to allow smmu driver to dump out useful
