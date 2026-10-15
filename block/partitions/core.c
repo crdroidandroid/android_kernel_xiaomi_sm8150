@@ -288,11 +288,13 @@ static const DEVICE_ATTR(whole_disk, 0444, whole_disk_show, NULL);
  * after all disk users are gone.
  */
 /*
- * raphael.ro_parts=name[,name...]: make GPT partitions with these names
- * read-only as they appear (test boots of a full OS that must not be able to
- * write, let alone format, those partitions).
+ * raphael.ro_parts=name[,name...] (or "*" for every named partition) and
+ * raphael.rw_parts=name[,name...] (exceptions): make GPT partitions
+ * read-only as they appear, for test boots of a full OS that must not be
+ * able to write, let alone format, the phone's partitions.
  */
 static char raphael_ro_parts[256];
+static char raphael_rw_parts[256];
 
 static int __init raphael_ro_parts_setup(char *str)
 {
@@ -301,23 +303,36 @@ static int __init raphael_ro_parts_setup(char *str)
 }
 __setup("raphael.ro_parts=", raphael_ro_parts_setup);
 
-static bool raphael_part_forced_ro(const char *name)
+static int __init raphael_rw_parts_setup(char *str)
 {
-	const char *p = raphael_ro_parts;
+	strscpy(raphael_rw_parts, str, sizeof(raphael_rw_parts));
+	return 1;
+}
+__setup("raphael.rw_parts=", raphael_rw_parts_setup);
+
+static bool raphael_name_in_list(const char *list, const char *name)
+{
 	size_t len = strlen(name);
 
-	if (!len)
-		return false;
+	while (*list) {
+		const char *end = strchrnul(list, ',');
 
-	while (*p) {
-		const char *end = strchrnul(p, ',');
-
-		if (end - p == len && !strncmp(p, name, len))
+		if ((end - list == 1 && *list == '*') ||
+		    (end - list == len && !strncmp(list, name, len)))
 			return true;
-		p = *end ? end + 1 : end;
+		list = *end ? end + 1 : end;
 	}
 
 	return false;
+}
+
+static bool raphael_part_forced_ro(const char *name)
+{
+	if (!name[0])
+		return false;
+
+	return raphael_name_in_list(raphael_ro_parts, name) &&
+	       !raphael_name_in_list(raphael_rw_parts, name);
 }
 
 static struct block_device *add_partition(struct gendisk *disk, int partno,
