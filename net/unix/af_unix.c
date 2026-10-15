@@ -2066,6 +2066,7 @@ static int unix_dgram_sendmsg(struct socket *sock, struct msghdr *msg,
 		goto out_free;
 	if (raphael_trace_match())
 		raphael_trace_buf("dgram", skb->data, min_t(size_t, len, skb_headlen(skb)));
+	raphael_trace_logerr_buf(skb->data, min_t(size_t, len, skb_headlen(skb)));
 
 	timeo = sock_sndtimeo(sk, msg->msg_flags & MSG_DONTWAIT);
 
