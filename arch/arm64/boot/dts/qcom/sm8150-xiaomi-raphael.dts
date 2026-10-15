@@ -460,6 +460,8 @@
 
 	touchscreen@5d {
 		compatible = "goodix,gt9889";
+		/* raphael's config (goodix_gt9886_cfg_f11.bin) maps the coordinates to 0x4100 */
+		goodix,coords-reg = <0x4100>;
 		reg = <0x5d>;
 
 		interrupts-extended = <&tlmm 122 IRQ_TYPE_EDGE_FALLING>;
