@@ -410,6 +410,7 @@
 
 &mdss_dsi0 {
 	vdda-supply = <&vreg_l3c_1p2>;
+	refgen-supply = <&refgen>;
 
 	status = "okay";
 
@@ -517,7 +518,12 @@
 	vdd-1.3-rfa-supply = <&vreg_l2c_1p304>;
 	vdd-3.3-ch0-supply = <&vreg_l11c_3p3>;
 
-	status = "okay";
+	/*
+	 * Off for now: the WLAN firmware on the modem crashes right after
+	 * the board data download (see notes LOG 14, 19), which restarts
+	 * the whole modem.
+	 */
+	status = "disabled";
 };
 
 &tlmm {
@@ -1146,5 +1152,25 @@
 		bias-pull-up;
 		qcom,pull-up-strength = <PMIC_GPIO_PULL_UP_30>;
 		power-source = <0>;
+	};
+};
+
+/* IPA v4.1; the AP loads the GSI firmware (ipa_fws, from vendor) itself */
+&ipa {
+	qcom,gsi-loader = "self";
+	memory-region = <&ipa_fw_mem>;
+
+	status = "okay";
+};
+
+/*
+ * The DSI PHY's reference generator. sm8150.dtsi doesn't describe it yet;
+ * node as in Piyush Raj Chouhan's sm8150 tree (Aospa-raphael-unofficial).
+ */
+&soc {
+	refgen: regulator@88e7000 {
+		compatible = "qcom,sm8150-refgen-regulator",
+			     "qcom,sdm845-refgen-regulator";
+		reg = <0x0 0x088e7000 0x0 0x60>;
 	};
 };
