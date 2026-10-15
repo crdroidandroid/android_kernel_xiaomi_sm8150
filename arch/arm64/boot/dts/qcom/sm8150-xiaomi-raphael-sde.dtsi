@@ -18,6 +18,25 @@
 #include <dt-bindings/clock/qcom,gcc-sm8150.h>
 #include <dt-bindings/interconnect/qcom,sm8150.h>
 
+/*
+ * The bootloader leaves MDP scanning out its splash from 0x9c000000. SDE
+ * finds the splash by a reserved-memory node named "splash_region" (and
+ * hands it over instead of resetting the pipeline), and the region is
+ * mapped 1:1 in the SDE SMMU context (iommu-addresses) before that context
+ * is attached, so the scanout never faults while the kernel takes over.
+ */
+/delete-node/ &cont_splash_mem;
+
+/ {
+	reserved-memory {
+		splash_region: splash_region@9c000000 {
+			reg = <0x0 0x9c000000 0x0 0x2400000>;
+			iommu-addresses = <&sde_smmu_unsec 0x0 0x9c000000 0x0 0x2400000>;
+			no-map;
+		};
+	};
+};
+
 &mdss {
 	status = "disabled";
 };
@@ -280,6 +299,7 @@
 		qcom,iommu-dma-addr-pool = <0x20000 0xfffe0000>;
 		qcom,iommu-faults = "non-fatal";
 		qcom,iommu-earlymap;
+		memory-region = <&splash_region>;
 	};
 
 sde_dsi0: qcom,mdss_dsi_ctrl0@ae94000 {
