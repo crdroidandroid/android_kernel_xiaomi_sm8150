@@ -1390,7 +1390,17 @@
 	qup_uart13_tx: qup-uart13-tx-state {
 		pins = "gpio45";
 		function = "qup13";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
 
+	qup_uart13_rx: qup-uart13-rx-state {
+		pins = "gpio46";
+		function = "qup13";
+		drive-strength = <2>;
+		bias-disable;
+	};
+};
 
 /*
  * Pop-up front camera, as msm-5.4 (raphael-sm8150.dtsi): DRV8846 step motor
@@ -1418,13 +1428,6 @@
 		function = "gpio";
 		drive-strength = <2>;
 		bias-pull-up;
-	};
-
-	qup_uart13_rx: qup-uart13-rx-state {
-		pins = "gpio46";
-		function = "qup13";
-		drive-strength = <2>;
-		bias-disable;
 	};
 
 	akm_irq_suspend: akm-irq-suspend-state {
