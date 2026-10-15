@@ -19,6 +19,7 @@
 #include <linux/iommu.h>
 #include <linux/mm.h>
 #include <linux/module.h>
+#include <linux/msm_ion.h>
 #include <linux/printk.h>
 #include <linux/scatterlist.h>
 #include <linux/swiotlb.h>
@@ -360,6 +361,19 @@ static void system_heap_dma_buf_release(struct dma_buf *dmabuf)
 	kfree(buffer);
 }
 
+/*
+ * dma_buf_get_flags() for msm-5.4 clients (msm_vidc): buffers of the
+ * "system" heap are CPU cached, "system-uncached" ones are not.
+ */
+static int system_heap_dma_buf_get_flags(struct dma_buf *dmabuf,
+					 unsigned long *flags)
+{
+	struct system_heap_buffer *buffer = dmabuf->priv;
+
+	*flags = buffer->uncached ? 0 : ION_FLAG_CACHED;
+	return 0;
+}
+
 static const struct dma_buf_ops system_heap_buf_ops = {
 	.attach = system_heap_attach,
 	.detach = system_heap_detach,
@@ -371,6 +385,7 @@ static const struct dma_buf_ops system_heap_buf_ops = {
 	.vmap = system_heap_vmap,
 	.vunmap = system_heap_vunmap,
 	.release = system_heap_dma_buf_release,
+	.get_flags = system_heap_dma_buf_get_flags,
 };
 
 static struct page *alloc_largest_available(unsigned long size,

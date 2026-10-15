@@ -1268,3 +1268,4 @@
 #include "sm8150-xiaomi-raphael-kgsl.dtsi"
 #include "sm8150-xiaomi-raphael-camera.dtsi"
 #include "sm8150-xiaomi-raphael-camera-sensor.dtsi"
+#include "sm8150-xiaomi-raphael-vidc.dtsi"
