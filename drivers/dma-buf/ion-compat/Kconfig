@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config DMABUF_ION_COMPAT
+	bool "Legacy /dev/ion for vendor userspace"
+	depends on DMABUF_HEAPS_SYSTEM && DMA_CMA && OF_RESERVED_MEM
+	help
+	  Provides /dev/ion with the ION ABI that Android 10+ libion and the
+	  Qualcomm msm-5.4 vendor blobs use (ION_IOC_NEW_ALLOC,
+	  ION_IOC_HEAP_QUERY, ION_IOC_ABI_VERSION), handing out dma-bufs.
+	  The system heap is served by the "system" and "system-uncached"
+	  DMA-BUF heaps; the msm contiguous heaps (qsecom, qsecom_ta, adsp,
+	  user_contig) come from the CMA regions listed by the
+	  "android,ion-compat" device tree node. Secure heaps are not
+	  provided.
+
+	  If unsure, say N.

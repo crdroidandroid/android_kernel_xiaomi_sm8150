@@ -103,6 +103,8 @@ bool qcom_scm_ice_available(void);
 int qcom_scm_ice_invalidate_key(u32 index);
 int qcom_scm_ice_set_key(u32 index, const u8 *key, u32 key_size,
 			 enum qcom_scm_ice_cipher cipher, u32 data_unit_size);
+int qcom_scm_derive_sw_secret(const u8 *eph_key, size_t eph_key_size,
+			      u8 *sw_secret, size_t sw_secret_size);
 
 bool qcom_scm_hdcp_available(void);
 int qcom_scm_hdcp_req(struct qcom_scm_hdcp_req *req, u32 req_cnt, u32 *resp);
@@ -137,6 +139,8 @@ bool qcom_scm_lmh_dcvsh_available(void);
 #define QCOM_SCM_GPU_TSENSE_EN_REQ BIT(3)
 
 int qcom_scm_gpu_init_regs(u32 gpu_req);
+int qcom_scm_qseecom_legacy_call(u32 cmd_id, u32 arginfo, const u64 *args,
+				 u64 *ret);
 
 int qcom_scm_shm_bridge_enable(void);
 int qcom_scm_shm_bridge_create(struct device *dev, u64 pfn_and_ns_perm_flags,

@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * QSEECOM (/dev/qseecom, for the vendor keymaster, gatekeeper and
+ * qseecomd), /dev/ion for the vendor blobs that still allocate through it,
+ * and TZ-unwrapped hardware-wrapped inline encryption keys.
+ * Values from the device tree raphael's 5.4 kernel boots with.
+ */
+
+/ {
+	reserved-memory {
+		/* 5.4: qseecom_ta_region, for trusted-app buffers */
+		qseecom_ta_mem: qseecom-ta-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1000000>;
+		};
+
+		/*
+		 * 5.4 ION heaps. qsecom used qseecom_region there, shared with
+		 * QSEECOM itself; here it gets its own pool of the same size.
+		 */
+		ion_qsecom_mem: ion-qsecom-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1400000>;
+		};
+
+		ion_adsp_mem: ion-adsp-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1000000>;
+		};
+
+		ion_user_contig_mem: ion-user-contig-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1000000>;
+		};
+	};
+
+	/* /dev/ion; heap ids are the 5.4 ones, secure heaps are not provided */
+	ion {
+		compatible = "android,ion-compat";
+		memory-region = <&ion_qsecom_mem>, <&qseecom_ta_mem>,
+				<&ion_adsp_mem>, <&ion_user_contig_mem>;
+		memory-region-names = "qsecom", "qsecom_ta", "adsp", "user_contig";
+	};
+};
+
+/* sm8150.dtsi already reserves 5.4's qseecom_region here; QSEECOM allocates from it */
+&qseecom_mem {
+	compatible = "shared-dma-pool";
+};
+
+&soc {
+	qseecom@87900000 {
+		compatible = "qcom,qseecom";
+		/* inside the TZ/"removed" ranges, which are no-map */
+		reg = <0x0 0x87900000 0x0 0x3e00000>;
+		reg-names = "secapp-region";
+		memory-region = <&qseecom_mem>;
+		qcom,hlos-num-ce-hw-instances = <1>;
+		qcom,hlos-ce-hw-instance = <0>;
+		qcom,qsee-ce-hw-instance = <0>;
+		qcom,disk-encrypt-pipe-pair = <2>;
+		qcom,support-fde;
+		qcom,no-clock-support;
+		qcom,fde-key-size;
+		qcom,appsbl-qseecom-support;
+		qcom,commonlib64-loaded-by-uefi;
+		qcom,qsee-reentrancy-support = <2>;
+	};
+};
+
+/* fstab: fileencryption=...+wrappedkey_v0, metadata_encryption=...:wrappedkey_v0 */
+&ufs_mem_hc {
+	qcom,ice-tz-wrapped-keys;
+};

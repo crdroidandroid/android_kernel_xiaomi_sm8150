@@ -93,4 +93,6 @@ menuconfig DMABUF_SYSFS_STATS
 
 source "drivers/dma-buf/heaps/Kconfig"
 
+source "drivers/dma-buf/ion-compat/Kconfig"
+
 endmenu

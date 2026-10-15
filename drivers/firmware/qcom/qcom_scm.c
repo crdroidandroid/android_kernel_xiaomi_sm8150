@@ -1257,6 +1257,61 @@ int qcom_scm_ice_set_key(u32 index, const u8 *key, u32 key_size,
 EXPORT_SYMBOL_GPL(qcom_scm_ice_set_key);
 
 /**
+ * qcom_scm_derive_sw_secret() - Derive the software secret of a wrapped key
+ * @eph_key: the ephemerally-wrapped key, as given to the kernel by vold
+ * @eph_key_size: its size in bytes
+ * @sw_secret: where to put the secret
+ * @sw_secret_size: the secret's size in bytes
+ *
+ * On SoCs whose TZ unwraps keys itself (no HWKM, e.g. SM8150), TZ derives
+ * the secret fscrypt uses for its non-inline keys from a wrapped key. Same
+ * call and arguments as Qualcomm's msm-5.4 qcom_scm_derive_raw_secret().
+ *
+ * Return: 0 on success; -errno on failure.
+ */
+int qcom_scm_derive_sw_secret(const u8 *eph_key, size_t eph_key_size,
+			      u8 *sw_secret, size_t sw_secret_size)
+{
+	struct qcom_scm_desc desc = {
+		.svc = QCOM_SCM_SVC_ES,
+		.cmd = QCOM_SCM_ES_DERIVE_SW_SECRET,
+		.arginfo = QCOM_SCM_ARGS(4, QCOM_SCM_RW, QCOM_SCM_VAL,
+					 QCOM_SCM_RW, QCOM_SCM_VAL),
+		.args[1] = eph_key_size,
+		.args[3] = sw_secret_size,
+		.owner = ARM_SMCCC_OWNER_SIP,
+	};
+	int ret;
+
+	void *keybuf __free(qcom_tzmem) = qcom_tzmem_alloc(__scm->mempool,
+							   eph_key_size,
+							   GFP_KERNEL);
+	if (!keybuf)
+		return -ENOMEM;
+
+	void *secretbuf __free(qcom_tzmem) = qcom_tzmem_alloc(__scm->mempool,
+							      sw_secret_size,
+							      GFP_KERNEL);
+	if (!secretbuf)
+		return -ENOMEM;
+
+	memcpy(keybuf, eph_key, eph_key_size);
+	memset(secretbuf, 0, sw_secret_size);
+	desc.args[0] = qcom_tzmem_to_phys(keybuf);
+	desc.args[2] = qcom_tzmem_to_phys(secretbuf);
+
+	ret = qcom_scm_call(__scm->dev, &desc, NULL);
+	if (!ret)
+		memcpy(sw_secret, secretbuf, sw_secret_size);
+
+	memzero_explicit(keybuf, eph_key_size);
+	memzero_explicit(secretbuf, sw_secret_size);
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(qcom_scm_derive_sw_secret);
+
+/**
  * qcom_scm_hdcp_available() - Check if secure environment supports HDCP.
  *
  * Return true if HDCP is supported, false if not.
@@ -1497,6 +1552,45 @@ int qcom_scm_gpu_init_regs(u32 gpu_req)
 	return qcom_scm_call(__scm->dev, &desc, NULL);
 }
 EXPORT_SYMBOL_GPL(qcom_scm_gpu_init_regs);
+
+/**
+ * qcom_scm_qseecom_legacy_call() - Raw SCM call for the legacy QSEECOM driver
+ * @cmd_id:  SMC function id as built by the QSEE interface (owner, service
+ *           and command packed together)
+ * @arginfo: argument descriptor
+ * @args:    MAX_QCOM_SCM_ARGS arguments
+ * @ret:     the three result registers
+ *
+ * The downstream QSEECOM driver (/dev/qseecom) builds its own SMC ids and
+ * argument descriptors; this passes them through qcom_scm_call() so it
+ * shares the SCM driver's locking and busy handling.
+ */
+int qcom_scm_qseecom_legacy_call(u32 cmd_id, u32 arginfo, const u64 *args,
+				 u64 *ret)
+{
+	struct qcom_scm_desc desc = {
+		.svc = (cmd_id & 0xff00) >> 8,
+		.cmd = cmd_id & 0xff,
+		.owner = (cmd_id & 0x3f000000) >> 24,
+		.arginfo = arginfo,
+	};
+	struct qcom_scm_res res;
+	int i, err;
+
+	if (!__scm)
+		return -EPROBE_DEFER;
+
+	for (i = 0; i < MAX_QCOM_SCM_ARGS; i++)
+		desc.args[i] = args[i];
+
+	err = qcom_scm_call(__scm->dev, &desc, &res);
+
+	for (i = 0; i < 3; i++)
+		ret[i] = res.result[i];
+
+	return err;
+}
+EXPORT_SYMBOL_GPL(qcom_scm_qseecom_legacy_call);
 
 static int qcom_scm_find_dload_address(struct device *dev, u64 *addr)
 {
