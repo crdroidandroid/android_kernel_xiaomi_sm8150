@@ -1211,3 +1211,4 @@
 
 /* Adreno 640 through KGSL (Android blobs) instead of msm/freedreno */
 #include "sm8150-xiaomi-raphael-kgsl.dtsi"
+#include "sm8150-xiaomi-raphael-audio.dtsi"
