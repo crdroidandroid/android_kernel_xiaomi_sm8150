@@ -357,6 +357,18 @@
 };
 
 /*
+ * Adreno 640 with its GMU. The zap shader (a640_zap.mdt) and the SQE/GMU
+ * firmware come from raphael's vendor firmware (qcom/ on the firmware path).
+ */
+&gpu {
+	status = "okay";
+};
+
+&gmu {
+	status = "okay";
+};
+
+/*
  * DSPs, loaded through TZ (PAS) from the modem partition's image/ directory
  * with raphael's firmware names. The modem (MPSS) waits for rmtfs.
  */
@@ -396,16 +408,13 @@
 
 /*
  * Stage 1: keep these off. On a retail device the CoreSight blocks and DCC
- * can hang or reset the SoC when touched, and the camera, video and GPU
- * clock controllers are not needed yet.
+ * can hang or reset the SoC when touched, and the camera and video clock
+ * controllers are not needed yet.
  */
 &{/soc@0/dma@10a2000} {
 	status = "disabled";
 };
 
-&{/soc@0/clock-controller@2c90000} {
-	status = "disabled";
-};
 
 &{/soc@0/stm@6002000} {
 	status = "disabled";
