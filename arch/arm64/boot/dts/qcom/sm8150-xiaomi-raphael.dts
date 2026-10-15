@@ -725,8 +725,8 @@
 	};
 };
 
-&{/soc/spmi@c440000/pmic@2} {
-	pm8150b_charger: charger {
+&{/soc/qcom,spmi@c440000/qcom,pm8150b@2} {
+	pm8150b_charger: qcom,qpnp-smb5 {
 		compatible = "qcom,pm8150-smb5";
 		#address-cells = <1>;
 		#size-cells = <0>;
@@ -998,7 +998,7 @@
 				   "pe_start";
 	};
 
-	pm8150b_fg: fuel-gauge {
+	pm8150b_fg: qpnp,fg {
 		compatible = "qcom,fg-gen4";
 		#address-cells = <1>;
 		#size-cells = <0>;
