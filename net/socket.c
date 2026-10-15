@@ -55,6 +55,7 @@
 #include <linux/bpf-cgroup.h>
 #include <linux/ethtool.h>
 #include <linux/mm.h>
+#include <linux/raphael-trace.h>
 #include <linux/socket.h>
 #include <linux/file.h>
 #include <linux/splice.h>
@@ -2407,7 +2408,12 @@ int __sys_getsockopt(int fd, int level, int optname, char __user *optval,
 SYSCALL_DEFINE5(getsockopt, int, fd, int, level, int, optname,
 		char __user *, optval, int __user *, optlen)
 {
-	return __sys_getsockopt(fd, level, optname, optval, optlen);
+	int ret = __sys_getsockopt(fd, level, optname, optval, optlen);
+
+	if (raphael_trace_match())
+		pr_info("rtrace %s[%d] getsockopt %d/%d = %d\n", current->comm,
+			task_pid_nr(current), level, optname, ret);
+	return ret;
 }
 
 /*

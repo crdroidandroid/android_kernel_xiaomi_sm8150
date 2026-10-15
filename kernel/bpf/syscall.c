@@ -2,6 +2,7 @@
 /* Copyright (c) 2011-2014 PLUMgrid, http://plumgrid.com
  */
 #include <linux/bpf.h>
+#include <linux/raphael-trace.h>
 #include <linux/bpf-cgroup.h>
 #include <linux/bpf_trace.h>
 #include <linux/bpf_lirc.h>
@@ -5779,7 +5780,12 @@ static int __sys_bpf(enum bpf_cmd cmd, bpfptr_t uattr, unsigned int size)
 
 SYSCALL_DEFINE3(bpf, int, cmd, union bpf_attr __user *, uattr, unsigned int, size)
 {
-	return __sys_bpf(cmd, USER_BPFPTR(uattr), size);
+	int ret = __sys_bpf(cmd, USER_BPFPTR(uattr), size);
+
+	if (raphael_trace_match())
+		pr_info("rtrace %s[%d] bpf cmd %d = %d\n", current->comm,
+			task_pid_nr(current), cmd, ret);
+	return ret;
 }
 
 static bool syscall_prog_is_valid_access(int off, int size,
