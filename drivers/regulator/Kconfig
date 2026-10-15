@@ -30,6 +30,15 @@ config REGULATOR_DEBUG
 	help
 	  Say yes here to enable debugging support.
 
+config REGULATOR_GENPD_SUPPLY
+	tristate "Power domain exposed as a regulator"
+	depends on PM_GENERIC_DOMAINS && OF
+	help
+	  Lets drivers written against GDSC/rail regulators (msm-5.4 msm_vidc,
+	  camera) use upstream power domains: a "raphael,genpd-supply" node
+	  with a power-domains (and optional required-opps) property becomes
+	  a regulator that switches that domain.
+
 config REGULATOR_FIXED_VOLTAGE
 	tristate "Fixed voltage regulator support"
 	help
