@@ -4,7 +4,10 @@
  * For unattended test boots of a full userspace that offers no remote
  * shell: the phone comes back to its normal (flashed) boot on its own.
  * raphael.smoke_reboot_cmd=<cmd> passes a restart command instead, e.g.
- * "bootloader" to land in fastboot with the pstore records still in RAM.
+ * "bootloader" to land in fastboot. While it is set, every restart of the
+ * test boot (init's reboot_on_failure, fatal reboots, ...) uses that
+ * command, so a failed test never boots the flashed system on top of
+ * state the test boot just wrote.
  */
 
 #include <linux/init.h>
@@ -28,6 +31,12 @@ static int __init raphael_smoke_cmd_setup(char *str)
 	return 1;
 }
 __setup("raphael.smoke_reboot_cmd=", raphael_smoke_cmd_setup);
+
+/* reboot-mode: restart command to use instead of @cmd, or @cmd itself */
+const char *raphael_smoke_reboot_cmd(const char *cmd)
+{
+	return raphael_smoke_cmd[0] ? raphael_smoke_cmd : cmd;
+}
 
 static void raphael_smoke_reboot_fn(struct work_struct *work)
 {

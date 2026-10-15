@@ -11,6 +11,9 @@
 #include <linux/reboot.h>
 #include <linux/reboot-mode.h>
 
+/* drivers/misc/raphael-smoke-reboot.c */
+const char *raphael_smoke_reboot_cmd(const char *cmd);
+
 #define PREFIX "mode-"
 
 struct mode_info {
@@ -46,6 +49,7 @@ static int reboot_mode_notify(struct notifier_block *this,
 	unsigned int magic;
 
 	reboot = container_of(this, struct reboot_mode_driver, reboot_notifier);
+	cmd = (void *)raphael_smoke_reboot_cmd(cmd);
 	magic = get_reboot_mode_magic(reboot, cmd);
 	if (magic)
 		reboot->write(reboot, magic);
