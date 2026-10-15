@@ -3,13 +3,75 @@
  * Copyright (c) 2016-2020, The Linux Foundation. All rights reserved.
  */
 
-#ifndef _LINUX_SLIMBUS_H
-#define _LINUX_SLIMBUS_H
+#ifndef _AUDIO_COMPAT_DSLIMBUS_H
+#define _AUDIO_COMPAT_DSLIMBUS_H
+/*
+ * raphael on 6.12: msm-5.4's downstream SLIMbus client API, served by
+ * techpack/audio/soc/slim_compat* on top of the upstream SLIMbus core and
+ * qcom-ngd-ctrl. The functions get dslim_ symbols so they don't collide
+ * with the upstream core's exports of the same names.
+ */
+#define slim_get_logical_addr		dslim_get_logical_addr
+#define slim_request_val_element	dslim_request_val_element
+#define slim_request_inf_element	dslim_request_inf_element
+#define slim_change_val_element		dslim_change_val_element
+#define slim_clear_inf_element		dslim_clear_inf_element
+#define slim_request_change_val_element	dslim_request_change_val_element
+#define slim_request_clear_inf_element	dslim_request_clear_inf_element
+#define slim_xfer_msg			dslim_xfer_msg
+#define slim_user_msg			dslim_user_msg
+#define slim_bulk_msg_write		dslim_bulk_msg_write
+#define slim_alloc_mgrports		dslim_alloc_mgrports
+#define slim_dealloc_mgrports		dslim_dealloc_mgrports
+#define slim_config_mgrports		dslim_config_mgrports
+#define slim_port_xfer			dslim_port_xfer
+#define slim_port_get_xfer_status	dslim_port_get_xfer_status
+#define slim_connect_src		dslim_connect_src
+#define slim_connect_sink		dslim_connect_sink
+#define slim_disconnect_ports		dslim_disconnect_ports
+#define slim_get_slaveport		dslim_get_slaveport
+#define slim_alloc_ch			dslim_alloc_ch
+#define slim_query_ch			dslim_query_ch
+#define slim_dealloc_ch			dslim_dealloc_ch
+#define slim_define_ch			dslim_define_ch
+#define slim_control_ch			dslim_control_ch
+#define slim_reservemsg_bw		dslim_reservemsg_bw
+#define slim_reconfigure_now		dslim_reconfigure_now
+#define slim_ctrl_clk_pause		dslim_ctrl_clk_pause
+#define slim_driver_register		dslim_driver_register
+#define slim_driver_unregister		dslim_driver_unregister
+#define slim_add_numbered_controller	dslim_add_numbered_controller
+#define slim_del_controller		dslim_del_controller
+#define slim_add_device			dslim_add_device
+#define slim_remove_device		dslim_remove_device
+#define slim_assign_laddr		dslim_assign_laddr
+#define slim_report_absent		dslim_report_absent
+#define slim_framer_booted		dslim_framer_booted
+#define slim_msg_response		dslim_msg_response
+#define slim_busnum_to_ctrl		dslim_busnum_to_ctrl
+#define slim_ctrl_add_boarddevs		dslim_ctrl_add_boarddevs
+#define slim_get_device_id		dslim_get_device_id
+#define slim_register_board_info	dslim_register_board_info
+#define of_register_slim_devices	dof_register_slim_devices
+#define slimbus_type			dslimbus_type
 #include <linux/module.h>
 #include <linux/device.h>
 #include <linux/mutex.h>
 #include <linux/mod_devicetable.h>
 #include <linux/of_irq.h>
+
+/*
+ * msm-5.4's name-based device ids, not 6.12's manufacturer/product ones
+ * from mod_devicetable.h (already included above, so it isn't renamed).
+ */
+#ifndef SLIMBUS_NAME_SIZE
+#define SLIMBUS_NAME_SIZE	32
+#endif
+#define slim_device_id		dslim_device_id
+struct slim_device_id {
+	char name[SLIMBUS_NAME_SIZE];
+	kernel_ulong_t driver_data;
+};
 
 /* Interfaces between SLIMbus manager drivers and SLIMbus infrastructure. */
 
@@ -705,6 +767,9 @@ struct slim_device {
 	struct mutex		sldev_reconf;
 	u32			pending_msgsl;
 	u32			cur_msgsl;
+	/* slim_compat: the upstream struct slim_device behind this one */
+	void			*compat_up;
+	const struct slim_device_id *compat_id;
 };
 #define to_slim_device(d) container_of(d, struct slim_device, dev)
 
@@ -1228,4 +1293,4 @@ static inline void slim_set_clientdata(struct slim_device *dev, void *data)
 	dev_set_drvdata(&dev->dev, data);
 }
 
-#endif /* _LINUX_SLIMBUS_H */
+#endif /* _AUDIO_COMPAT_DSLIMBUS_H */

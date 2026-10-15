@@ -137,6 +137,12 @@ COMMON_INC :=	-I$(AUDIO_ROOT)/$(COMMON_DIR)
 
 ############ SoC Modules ############
 
+# msm-5.4 SLIMbus client API on the upstream SLIMbus core (raphael on 6.12)
+ifdef CONFIG_RAPHAEL_SLIM_COMPAT
+	SLIM_COMPAT_OBJS += slim_compat_ds.o
+	SLIM_COMPAT_OBJS += slim_compat_up.o
+endif
+
 # for pinctrl WCD driver
 ifdef CONFIG_PINCTRL_WCD
 	PINCTRL_WCD_OBJS += pinctrl-wcd.o
@@ -213,6 +219,9 @@ GCOV_PROFILE := y
 endif
 
 # Module information used by KBuild framework
+obj-$(CONFIG_RAPHAEL_SLIM_COMPAT) += slim_compat_dlkm.o
+slim_compat_dlkm-y := $(SLIM_COMPAT_OBJS)
+
 obj-$(CONFIG_PINCTRL_WCD) += pinctrl_wcd_dlkm.o
 pinctrl_wcd_dlkm-y := $(PINCTRL_WCD_OBJS)
 
