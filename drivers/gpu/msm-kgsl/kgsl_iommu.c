@@ -1883,38 +1883,69 @@ static void kgsl_iommu_hold_smmu(struct kgsl_iommu *iommu)
 	if (iommu->smmu_rpm_held || !pdev)
 		return;
 
-	np = of_parse_phandle(pdev->dev.of_node, "iommus", 0);
-	if (!np) {
-		dev_err(&pdev->dev, "smmu hold: no iommus phandle\n");
-		return;
+	if (!iommu->smmu_rpm_dev) {
+		np = of_parse_phandle(pdev->dev.of_node, "iommus", 0);
+		if (!np) {
+			dev_err(&pdev->dev, "smmu hold: no iommus phandle\n");
+			return;
+		}
+
+		smmu_pdev = of_find_device_by_node(np);
+		of_node_put(np);
+		if (!smmu_pdev) {
+			dev_err(&pdev->dev, "smmu hold: no SMMU device\n");
+			return;
+		}
+
+		if (!pm_runtime_enabled(&smmu_pdev->dev)) {
+			dev_info(&pdev->dev, "smmu hold: %s has no runtime PM\n",
+				 dev_name(&smmu_pdev->dev));
+			put_device(&smmu_pdev->dev);
+			return;
+		}
+
+		/* The device reference is kept for the lifetime of the GPU */
+		iommu->smmu_rpm_dev = &smmu_pdev->dev;
+		dev_info(&pdev->dev, "smmu hold: %s held while the GPU is powered\n",
+			 dev_name(iommu->smmu_rpm_dev));
 	}
 
-	smmu_pdev = of_find_device_by_node(np);
-	of_node_put(np);
-	if (!smmu_pdev) {
-		dev_err(&pdev->dev, "smmu hold: no SMMU device\n");
-		return;
-	}
-
-	if (!pm_runtime_enabled(&smmu_pdev->dev)) {
-		dev_info(&pdev->dev, "smmu hold: %s has no runtime PM\n",
-			 dev_name(&smmu_pdev->dev));
-		put_device(&smmu_pdev->dev);
-		return;
-	}
-
-	ret = pm_runtime_resume_and_get(&smmu_pdev->dev);
+	ret = pm_runtime_resume_and_get(iommu->smmu_rpm_dev);
 	if (ret) {
 		dev_err(&pdev->dev, "smmu hold: resume %s failed %d\n",
-			dev_name(&smmu_pdev->dev), ret);
-		put_device(&smmu_pdev->dev);
+			dev_name(iommu->smmu_rpm_dev), ret);
 		return;
 	}
 
-	/* Keep both references for the lifetime of the GPU */
 	iommu->smmu_rpm_held = true;
-	dev_info(&pdev->dev, "smmu hold: %s kept active\n",
-		 dev_name(&smmu_pdev->dev));
+}
+
+/*
+ * kgsl_iommu_smmu_rpm - Hold or release the GPU SMMU around GPU CX power
+ * @mmu: Pointer to the KGSL MMU
+ * @on: true right after the GPU CX GDSC is enabled, false right before it is
+ *	disabled
+ *
+ * Holding the SMMU only while CX is powered keeps the context banks intact
+ * while the GPU and GMU run, and still lets CX collapse when the GPU
+ * slumbers. A permanent hold kept CX on, so the CX collapse that
+ * kgsl_pwrctrl_enable_cx_gdsc() waits for never came: every wake from
+ * slumber stalled 5 s ("GPU CX wait timeout") and the UI froze.
+ */
+void kgsl_iommu_smmu_rpm(struct kgsl_mmu *mmu, bool on)
+{
+	struct kgsl_iommu *iommu = &mmu->iommu;
+
+	if (on) {
+		kgsl_iommu_hold_smmu(iommu);
+		return;
+	}
+
+	if (!iommu->smmu_rpm_held)
+		return;
+
+	iommu->smmu_rpm_held = false;
+	pm_runtime_put_sync(iommu->smmu_rpm_dev);
 }
 
 static int kgsl_iommu_start(struct kgsl_mmu *mmu)
