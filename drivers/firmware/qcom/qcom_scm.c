@@ -1498,6 +1498,45 @@ int qcom_scm_gpu_init_regs(u32 gpu_req)
 }
 EXPORT_SYMBOL_GPL(qcom_scm_gpu_init_regs);
 
+/**
+ * qcom_scm_qseecom_legacy_call() - Raw SCM call for the legacy QSEECOM driver
+ * @cmd_id:  SMC function id as built by the QSEE interface (owner, service
+ *           and command packed together)
+ * @arginfo: argument descriptor
+ * @args:    MAX_QCOM_SCM_ARGS arguments
+ * @ret:     the three result registers
+ *
+ * The downstream QSEECOM driver (/dev/qseecom) builds its own SMC ids and
+ * argument descriptors; this passes them through qcom_scm_call() so it
+ * shares the SCM driver's locking and busy handling.
+ */
+int qcom_scm_qseecom_legacy_call(u32 cmd_id, u32 arginfo, const u64 *args,
+				 u64 *ret)
+{
+	struct qcom_scm_desc desc = {
+		.svc = (cmd_id & 0xff00) >> 8,
+		.cmd = cmd_id & 0xff,
+		.owner = (cmd_id & 0x3f000000) >> 24,
+		.arginfo = arginfo,
+	};
+	struct qcom_scm_res res;
+	int i, err;
+
+	if (!__scm)
+		return -EPROBE_DEFER;
+
+	for (i = 0; i < MAX_QCOM_SCM_ARGS; i++)
+		desc.args[i] = args[i];
+
+	err = qcom_scm_call(__scm->dev, &desc, &res);
+
+	for (i = 0; i < 3; i++)
+		ret[i] = res.result[i];
+
+	return err;
+}
+EXPORT_SYMBOL_GPL(qcom_scm_qseecom_legacy_call);
+
 static int qcom_scm_find_dload_address(struct device *dev, u64 *addr)
 {
 	struct device_node *tcsr;
