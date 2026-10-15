@@ -575,6 +575,7 @@ int smb5_iio_set_prop(struct smb_charger *chg, int channel, int val)
 #ifdef CONFIG_MACH_XIAOMI_SM8150
 	case PSY_IIO_TYPE_RECHECK:
 		rc = smblib_set_prop_type_recheck(chg, val);
+		break;
 #endif
 	case PSY_IIO_THERM_ICL_LIMIT:
 		if (!is_client_vote_enabled(chg->usb_icl_votable,
