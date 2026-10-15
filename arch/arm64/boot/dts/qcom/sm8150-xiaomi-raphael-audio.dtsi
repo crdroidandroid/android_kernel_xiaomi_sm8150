@@ -7,10 +7,15 @@
  * and raphael-sm8150.dtsi (TFA9874), Copyright (c) 2018-2020 The Linux
  * Foundation, (C) 2019 XiaoMi, Inc.
  *
- * The WCD934x (tavil) codec and its SLIMbus stack aren't ported yet: the
- * card lists no "tavil_codec", so the machine driver uses the stub codec
- * for those links. The speaker path is QUAT MI2S -> TFA9874 on i2c1.
+ * The WCD9340 (tavil) codec sits on the LPASS SLIMbus: upstream slim-ngd +
+ * BAM (as SDM845), with the msm-5.4 codec drivers bound through
+ * techpack/audio/soc/slim_compat. "tavil_codec" is matched by name (its
+ * component has no of_node). The speaker path is QUAT MI2S -> TFA9874 on
+ * i2c1.
  */
+
+#include <dt-bindings/clock/qcom,rpmh.h>
+#include <dt-bindings/clock/qcom,audio-ext-clk.h>
 
 #include "sm8150-xiaomi-raphael-audio-lpass.dtsi"
 
@@ -28,6 +33,150 @@
 		qcom,clk-div = <192>;
 		qcom,clk-mult = <10>;
 	};
+
+	/* sm8150-audio-overlay.dtsi */
+	wcd9xxx_intc: wcd9xxx-irq {
+		compatible = "qcom,wcd9xxx-irq";
+		interrupt-controller;
+		#interrupt-cells = <1>;
+		interrupt-parent = <&tlmm>;
+		qcom,gpio-connect = <&tlmm 123 0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&wcd_intr_default>;
+	};
+
+	wcd_rst_gpio: msm-cdc-pinctrl-143 {
+		compatible = "qcom,msm-cdc-pinctrl";
+		qcom,cdc-rst-n-gpio = <&tlmm 143 0>;
+		pinctrl-names = "aud_active", "aud_sleep";
+		pinctrl-0 = <&cdc_reset_active>;
+		pinctrl-1 = <&cdc_reset_sleep>;
+	};
+
+	/* codec MCLK from the PMIC's LN_BB_CLK2 */
+	clock_audio_lnbb: audio-ext-clk-lnbb {
+		compatible = "qcom,audio-ref-clk";
+		qcom,codec-ext-clk-src = <AUDIO_PMIC_LNBB_CLK>;
+		clock-names = "osr_clk";
+		clocks = <&rpmhcc RPMH_LN_BB_CLK2>;
+		#clock-cells = <1>;
+	};
+
+	/*
+	 * LPASS SLIMbus, as upstream sdm845.dtsi (same block, addresses and
+	 * interrupts as 5.4 sm8150.dtsi slim_aud). The ADSP is the bus
+	 * manager; BAM pipes 3/4 are this NGD's message queues (sdm845 values,
+	 * 5.4 read them from the hardware).
+	 */
+	slimbam: dma-controller@17184000 {
+		compatible = "qcom,bam-v1.7.4", "qcom,bam-v1.7.0";
+		qcom,controlled-remotely;
+		reg = <0 0x17184000 0 0x2c000>;
+		num-channels = <23>;
+		interrupts = <GIC_SPI 164 IRQ_TYPE_LEVEL_HIGH>;
+		#dma-cells = <1>;
+		qcom,ee = <1>;
+		qcom,num-ees = <4>;
+		iommus = <&apps_smmu 0x1b46 0x8>,
+			 <&apps_smmu 0x1b4d 0x2>,
+			 <&apps_smmu 0x1b50 0x1>;
+	};
+
+	slim: slim-ngd@171c0000 {
+		compatible = "qcom,slim-ngd-v2.1.0";
+		reg = <0 0x171c0000 0 0x2c000>;
+		interrupts = <GIC_SPI 163 IRQ_TYPE_LEVEL_HIGH>;
+		dmas = <&slimbam 3>, <&slimbam 4>;
+		dma-names = "rx", "tx";
+		iommus = <&apps_smmu 0x1b46 0x8>,
+			 <&apps_smmu 0x1b4d 0x2>,
+			 <&apps_smmu 0x1b50 0x1>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		ngd@1 {
+			reg = <1>;
+			#address-cells = <2>;
+			#size-cells = <0>;
+
+			/* WCD9340 interface device (5.4: tavil-slim-ifd) */
+			wcd934x_ifd: ifd@0,0 {
+				compatible = "slim217,250";
+				reg = <0 0>;
+			};
+
+			/* WCD9340 (5.4: wcd934x_cdc, tavil-slim-pgd) */
+			wcd934x_cdc: codec@1,0 {
+				compatible = "slim217,250";
+				reg = <1 0>;
+				qcom,slim-compat-name = "tavil-slim-pgd";
+
+				interrupt-parent = <&wcd9xxx_intc>;
+				interrupts = <0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16
+					      17 18 19 20 21 22 23 24 25 26 27 28 29
+					      30 31>;
+
+				qcom,wcd-rst-gpio-node = <&wcd_rst_gpio>;
+
+				clock-names = "wcd_clk";
+				clocks = <&clock_audio_lnbb AUDIO_PMIC_LNBB_CLK>;
+
+				/* supplies and loads as 5.4 */
+				cdc-vdd-buck-supply = <&vreg_s4a_1p8>;
+				qcom,cdc-vdd-buck-voltage = <1800000 1800000>;
+				qcom,cdc-vdd-buck-current = <650000>;
+
+				cdc-buck-sido-supply = <&vreg_s4a_1p8>;
+				qcom,cdc-buck-sido-voltage = <1800000 1800000>;
+				qcom,cdc-buck-sido-current = <500000>;
+
+				cdc-vdd-tx-h-supply = <&vreg_s4a_1p8>;
+				qcom,cdc-vdd-tx-h-voltage = <1800000 1800000>;
+				qcom,cdc-vdd-tx-h-current = <25000>;
+
+				cdc-vdd-rx-h-supply = <&vreg_s4a_1p8>;
+				qcom,cdc-vdd-rx-h-voltage = <1800000 1800000>;
+				qcom,cdc-vdd-rx-h-current = <25000>;
+
+				cdc-vddpx-1-supply = <&vreg_s4a_1p8>;
+				qcom,cdc-vddpx-1-voltage = <1800000 1800000>;
+				qcom,cdc-vddpx-1-current = <10000>;
+
+				cdc-vdd-3v3-supply = <&vreg_bob>;
+				qcom,cdc-vdd-3v3-voltage = <3300000 3300000>;
+				qcom,cdc-vdd-3v3-current = <16800>;
+
+				qcom,cdc-static-supplies = "cdc-vdd-buck",
+							   "cdc-buck-sido",
+							   "cdc-vdd-tx-h",
+							   "cdc-vdd-rx-h",
+							   "cdc-vddpx-1",
+							   "cdc-vdd-3v3";
+
+				/* xiaomi/common/sm8150-audio-overlay.dtsi */
+				qcom,cdc-micbias1-mv = <2700>;
+				qcom,cdc-micbias2-mv = <1800>;
+				qcom,cdc-micbias3-mv = <2700>;
+				qcom,cdc-micbias4-mv = <2700>;
+
+				qcom,cdc-mclk-clk-rate = <9600000>;
+				qcom,cdc-slim-ifd = "tavil-slim-ifd";
+				qcom,cdc-slim-ifd-elemental-addr = [00 00 50 02 17 02];
+				qcom,cdc-dmic-sample-rate = <4800000>;
+				qcom,cdc-mad-dmic-rate = <600000>;
+
+				qcom,wdsp-cmpnt-dev-name = "tavil_codec";
+
+				/* the codec's own GPIOs (sm8150-wcd.dtsi) */
+				tavil_wcd: wcd-pinctrl@5 {
+					compatible = "qcom,wcd-pinctrl";
+					qcom,gpios-count = <5>;
+					gpio-controller;
+					#gpio-cells = <2>;
+				};
+			};
+		};
+	};
 };
 
 &audio_apr {
@@ -44,9 +193,26 @@
 			qcom,auxpcm-audio-intf = <1>;
 			qcom,msm-mi2s-master = <1>, <1>, <1>, <1>, <1>;
 			qcom,wsa-max-devs = <0>;
-			qcom,msm-mbhc-hphl-swh = <0>;
-			qcom,msm-mbhc-gnd-swh = <0>;
+			/* raphael-audio-overlay.dtsi */
+			qcom,msm-mbhc-hphl-swh = <1>;
+			qcom,msm-mbhc-gnd-swh = <1>;
 			qcom,msm-mbhc-usbc-audio-supported = <0>;
+			qcom,audio-routing =
+				"AIF4 VI", "MCLK",
+				"RX_BIAS", "MCLK",
+				"MADINPUT", "MCLK",
+				"hifi amp", "LINEOUT1",
+				"hifi amp", "LINEOUT2",
+				"AMIC2", "Headset Mic",
+				"Headset Mic", "MIC BIAS2",
+				"AMIC3", "ANCRight Headset Mic",
+				"ANCRight Headset Mic", "MIC BIAS3",
+				"AMIC1", "ANCLeft Headset Mic",
+				"ANCLeft Headset Mic", "MIC BIAS1",
+				"AMIC4", "ANCRight Headset Mic",
+				"ANCRight Headset Mic", "MIC BIAS1",
+				"AMIC5", "Analog Mic5",
+				"Analog Mic5", "MIC BIAS4";
 
 			pinctrl-names = "quat_mi2s_enable", "quat_mi2s_disable",
 					"quat_tdm_enable", "quat_tdm_disable";
@@ -121,7 +287,7 @@
 					"msm-dai-q6-tdm.36912", "msm-dai-q6-tdm.36913",
 					"msm-dai-q6-tdm.36928", "msm-dai-q6-tdm.36929";
 
-			/* no "tavil_codec": the WCD934x isn't ported yet */
+			/* "tavil_codec" is matched by device name, see above */
 			asoc-codec = <&stub_codec>, <&tfa98xx>;
 			asoc-codec-names = "msm-stub-codec.1", "tfa98xx.1-0034";
 		};
@@ -147,6 +313,31 @@
 };
 
 &tlmm {
+	/* sm8150-pinctrl.dtsi: WCD934x interrupt and reset */
+	wcd_intr_default: wcd-intr-default-state {
+		pins = "gpio123";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+		input-enable;
+	};
+
+	cdc_reset_active: cdc-reset-active-state {
+		pins = "gpio143";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-down;
+		output-high;
+	};
+
+	cdc_reset_sleep: cdc-reset-sleep-state {
+		pins = "gpio143";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+		output-low;
+	};
+
 	quat_mi2s_active: quat-mi2s-active-state {
 		pins = "gpio137", "gpio138";
 		function = "qua_mi2s";
