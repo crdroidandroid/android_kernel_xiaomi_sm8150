@@ -87,6 +87,17 @@
 		vin-supply = <&vph_pwr>;
 	};
 
+	/* Panel VCI enable on GPIO 99, left on by the bootloader (5.4: disp_vci_vreg) */
+	disp_vci_vreg: disp-vci-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "disp_vci_vreg";
+		gpio = <&tlmm 99 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <4000>;
+		regulator-boot-on;
+		regulator-always-on;
+	};
+
 	reserved-memory {
 		/*
 		 * raphael's XBL/AOP block is 0x85e00000-0x85f1ffff; sm8150.dtsi
@@ -260,6 +271,24 @@
 			regulator-always-on;
 		};
 
+		/* Panel VCI 3.0 V (5.4: vci-supply) */
+		vreg_l13a_3p0: ldo13 {
+			regulator-name = "vreg_l13a_3p0";
+			regulator-min-microvolt = <3000000>;
+			regulator-max-microvolt = <3000000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-always-on;
+		};
+
+		/* Panel VDDIO 1.8 V (5.4: vddio-supply, 1.8-1.88 V, init 1.8 V) */
+		vreg_l14a_1p8: ldo14 {
+			regulator-name = "vreg_l14a_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-always-on;
+		};
+
 		/* USB HS PHY 1.8 V */
 		vreg_l12a_1p8: ldo12 {
 			regulator-name = "vreg_l12a_1p8";
@@ -289,6 +318,44 @@
 	status = "okay";
 };
 
+/* Display: MDSS/DPU, DSI0 and the Samsung EA8076 command-mode panel */
+&mdss {
+	status = "okay";
+};
+
+&mdss_dsi0 {
+	vdda-supply = <&vreg_l3c_1p2>;
+
+	status = "okay";
+
+	panel@0 {
+		compatible = "samsung,ea8076";
+		reg = <0>;
+
+		reset-gpios = <&tlmm 6 GPIO_ACTIVE_LOW>;
+
+		pinctrl-0 = <&panel_reset_n &panel_te>;
+		pinctrl-names = "default";
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&mdss_dsi0_out>;
+			};
+		};
+	};
+};
+
+&mdss_dsi0_out {
+	data-lanes = <0 1 2 3>;
+	remote-endpoint = <&panel_in>;
+};
+
+&mdss_dsi0_phy {
+	vdds-supply = <&vreg_l5a_0p88>;
+
+	status = "okay";
+};
+
 /*
  * DSPs, loaded through TZ (PAS) from the modem partition's image/ directory
  * with raphael's firmware names. The modem (MPSS) waits for rmtfs.
@@ -311,13 +378,26 @@
 &tlmm {
 	/* Owned by TrustZone: reading them from Linux resets the SoC */
 	gpio-reserved-ranges = <0 4>, <126 4>;
+
+	panel_reset_n: panel-reset-n-state {
+		pins = "gpio6";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	panel_te: panel-te-state {
+		pins = "gpio8";
+		function = "mdp_vsync";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
 };
 
 /*
  * Stage 1: keep these off. On a retail device the CoreSight blocks and DCC
- * can hang or reset the SoC when touched, and the display, camera, video
- * and GPU clock controllers are not needed yet (dispcc could disturb the
- * splash framebuffer).
+ * can hang or reset the SoC when touched, and the camera, video and GPU
+ * clock controllers are not needed yet.
  */
 &{/soc@0/dma@10a2000} {
 	status = "disabled";
@@ -423,6 +503,3 @@
 	status = "disabled";
 };
 
-&{/soc@0/clock-controller@af00000} {
-	status = "disabled";
-};
