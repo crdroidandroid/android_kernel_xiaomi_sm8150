@@ -368,6 +368,21 @@ static const char * const cp_smb5_ext_iio_chan[] = {
 	[SMB_EN_REASON] = "smb_en_reason",
 };
 
+static int cp_smb5_iio_init(struct smb1390 *chip);
+
+/*
+ * The SMB5 channels are first requested at probe, which can run before SMB5
+ * has registered its IIO device. Retry until they resolve; a hard failure is
+ * kept as an ERR_PTR and not retried.
+ */
+static bool smb1390_smb5_chans_ready(struct smb1390 *chip)
+{
+	if (!chip->smb5_iio_chan_list)
+		cp_smb5_iio_init(chip);
+
+	return !IS_ERR_OR_NULL(chip->smb5_iio_chan_list);
+}
+
 static int cp_read_iio_prop(struct smb1390 *chip,
 		enum iio_type type, int iio_chan_id, int *val)
 {
@@ -375,7 +390,7 @@ static int cp_read_iio_prop(struct smb1390 *chip,
 	int rc;
 
 	if (type == QPNP_SMB5) {
-		if (IS_ERR_OR_NULL(chip->smb5_iio_chan_list))
+		if (!smb1390_smb5_chans_ready(chip))
 			return -ENODEV;
 		iio_chan = chip->smb5_iio_chan_list[iio_chan_id];
 	} else {
@@ -485,7 +500,7 @@ static bool smb1390_is_adapter_cc_mode(struct smb1390 *chip)
 {
 	int rc, val = 0;
 
-	if (IS_ERR_OR_NULL(chip->smb5_iio_chan_list))
+	if (!smb1390_smb5_chans_ready(chip))
 		return false;
 
 	rc = cp_read_iio_prop(chip, QPNP_SMB5, ADAPTER_CC_MODE, &val);
