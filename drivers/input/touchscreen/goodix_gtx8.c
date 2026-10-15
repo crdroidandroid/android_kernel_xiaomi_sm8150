@@ -109,16 +109,27 @@ static void gtx8_report(struct gtx8_ts *ts, const u8 *buf, int touch_num)
 	input_sync(ts->input);
 }
 
+/* DEBUG: touch bring-up under Android (revert before release) */
+static unsigned int gtx8_dbg_irqs, gtx8_dbg_reports, gtx8_dbg_errs;
+
 static irqreturn_t gtx8_irq(int irq, void *data)
 {
 	struct gtx8_ts *ts = data;
+
+	if (!(++gtx8_dbg_irqs % 500))
+		dev_info(&ts->client->dev, "dbg: %u irqs, %u reports, %u read errors\n",
+			 gtx8_dbg_irqs, gtx8_dbg_reports, gtx8_dbg_errs);
 	u8 buf[GTX8_HEAD_LEN + GTX8_BYTES_PER_COORD * GTX8_MAX_CONTACTS];
 	int touch_num, ret;
 
 	ret = gtx8_read(ts, ts->coords_reg, buf,
 			GTX8_HEAD_LEN + GTX8_BYTES_PER_COORD);
-	if (ret)
+	if (ret) {
+		gtx8_dbg_errs++;
+		dev_err_ratelimited(&ts->client->dev, "dbg: read %d (irq %u)\n",
+				    ret, gtx8_dbg_irqs);
 		goto out;
+	}
 
 	/* buf[0]: event status, buf[1]: touch count in the low nibble */
 	if (!(buf[0] & GTX8_TOUCH_EVENT))
@@ -142,6 +153,9 @@ static irqreturn_t gtx8_irq(int irq, void *data)
 		goto clear;
 	}
 
+	if (gtx8_dbg_reports++ < 5)
+		dev_info(&ts->client->dev, "dbg: touch %d at %u,%u\n", touch_num,
+			 buf[3] | (buf[4] << 8), buf[5] | (buf[6] << 8));
 	gtx8_report(ts, buf, touch_num);
 
 clear:
@@ -236,6 +250,8 @@ static int gtx8_probe(struct i2c_client *client)
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to request irq\n");
 
+	dev_info(dev, "dbg: registered, irq %d, coords reg %#x\n", client->irq,
+		 ts->coords_reg);
 	return 0;
 }
 
