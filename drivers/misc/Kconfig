@@ -637,6 +637,14 @@ config MSM_BT_POWER
 	  a raw UART, so the kernel Bluetooth stack is not needed.
 
 
+config WLAN_STATE_CTRL
+	tristate "/dev/wlan driver state control for the Qualcomm Wi-Fi HAL"
+	depends on NET
+	help
+	  Provides /dev/wlan, where Qualcomm's libwifi-hal writes "ON" and
+	  "OFF" (WIFI_DRIVER_STATE_CTRL_PARAM). "ON" waits for wlan0 to
+	  appear, for upstream WLAN drivers that create it on their own.
+
 source "drivers/misc/c2port/Kconfig"
 source "drivers/misc/eeprom/Kconfig"
 source "drivers/misc/cb710/Kconfig"
