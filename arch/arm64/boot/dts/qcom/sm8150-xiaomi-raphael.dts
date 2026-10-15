@@ -66,6 +66,27 @@
 		};
 	};
 
+	vph_pwr: vph-pwr-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "vph_pwr";
+		regulator-min-microvolt = <3700000>;
+		regulator-max-microvolt = <3700000>;
+	};
+
+	/*
+	 * S4A is owned by the always-on processor on SM8150 (a "stub"
+	 * regulator downstream): model it as fixed, with no control.
+	 */
+	vreg_s4a_1p8: pm8150-s4 {
+		compatible = "regulator-fixed";
+		regulator-name = "vreg_s4a_1p8";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+		regulator-boot-on;
+		vin-supply = <&vph_pwr>;
+	};
+
 	reserved-memory {
 		/*
 		 * raphael's XBL/AOP block is 0x85e00000-0x85f1ffff; sm8150.dtsi
@@ -158,6 +179,25 @@
 	reg = <0x0 0x8be00000 0x0 0x2200000>;
 };
 
+/* UFS 2.1: VCC + VCCQ2 only (no VCCQ), as on raphael's 5.4 kernel */
+&ufs_mem_hc {
+	reset-gpios = <&tlmm 175 GPIO_ACTIVE_LOW>;
+
+	vcc-supply = <&vreg_l10a_2p95>;
+	vcc-max-microamp = <750000>;
+	vccq2-supply = <&vreg_s4a_1p8>;
+	vccq2-max-microamp = <750000>;
+
+	status = "okay";
+};
+
+&ufs_mem_phy {
+	vdda-phy-supply = <&vreg_l5a_0p88>;
+	vdda-pll-supply = <&vreg_l3c_1p2>;
+
+	status = "okay";
+};
+
 /*
  * USB device mode at high speed for a serial-gadget console. raphael's
  * Type-C port is USB 2.0 only (the QMP USB3/DP PHY isn't wired), so only
@@ -202,11 +242,20 @@
 			regulator-always-on;
 		};
 
-		/* USB HS PHY core (vdda-pll) */
+		/* USB HS PHY core (vdda-pll), UFS PHY core (vdda-phy) */
 		vreg_l5a_0p88: ldo5 {
 			regulator-name = "vreg_l5a_0p88";
 			regulator-min-microvolt = <880000>;
 			regulator-max-microvolt = <880000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-always-on;
+		};
+
+		/* UFS VCC: 2.95-2.96 V (vcc-voltage-level on 5.4) */
+		vreg_l10a_2p95: ldo10 {
+			regulator-name = "vreg_l10a_2p95";
+			regulator-min-microvolt = <2950000>;
+			regulator-max-microvolt = <2960000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 			regulator-always-on;
 		};
@@ -216,6 +265,20 @@
 			regulator-name = "vreg_l12a_1p8";
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-always-on;
+		};
+	};
+
+	regulators-1 {
+		compatible = "qcom,pm8150l-rpmh-regulators";
+		qcom,pmic-id = "c";
+
+		/* UFS PHY PLL */
+		vreg_l3c_1p2: ldo3 {
+			regulator-name = "vreg_l3c_1p2";
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 			regulator-always-on;
 		};
