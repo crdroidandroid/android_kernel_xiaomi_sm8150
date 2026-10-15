@@ -2626,6 +2626,9 @@ void a6xx_gmu_remove(struct kgsl_device *device)
 #define A6XX_RDPM_MX_OFFSET 0xf00
 #define A6XX_RDPM_CX_OFFSET 0xf18
 
+/* DEBUG raphael 6.12 bring-up: trace the GMU probe steps; drop once it works */
+#define KGSL_GMU_PROBE_STEP(step) dev_info(&pdev->dev, "gmu probe: %s\n", step)
+
 int a6xx_gmu_probe(struct kgsl_device *device,
 		struct platform_device *pdev)
 {
@@ -2655,21 +2658,25 @@ int a6xx_gmu_probe(struct kgsl_device *device,
 		}
 	}
 
+	KGSL_GMU_PROBE_STEP("rdpm");
 	/* Setup any rdpm register ranges */
 	gmu_core_rdpm_probe(device);
 
 	device->gmu_core.rdpm_cx_offset = A6XX_RDPM_CX_OFFSET;
 	device->gmu_core.rdpm_mx_offset = A6XX_RDPM_MX_OFFSET;
 
+	KGSL_GMU_PROBE_STEP("gdscs");
 	/* Set up GMU gdscs */
 	ret = kgsl_pwrctrl_probe_gdscs(device, pdev);
 	if (ret)
 		return ret;
 
+	KGSL_GMU_PROBE_STEP("clk");
 	ret = gmu_core_clk_probe(device);
 	if (ret < 0)
 		return ret;
 
+	KGSL_GMU_PROBE_STEP("iommu");
 	/* Set up GMU IOMMU and shared memory with GMU */
 	ret = gmu_core_iommu_init(device);
 	if (ret)
@@ -2683,16 +2690,19 @@ int a6xx_gmu_probe(struct kgsl_device *device,
 		device->gmu_core.num_vmas = ARRAY_SIZE(a6xx_gmu_vma_legacy);
 	}
 
+	KGSL_GMU_PROBE_STEP("regs");
 	/* Map and reserve GMU CSRs registers */
 	ret = a6xx_gmu_reg_probe(adreno_dev);
 	if (ret)
 		goto error;
 
+	KGSL_GMU_PROBE_STEP("rpmh tables");
 	/* Populates RPMh configurations */
 	ret = a6xx_build_rpmh_tables(adreno_dev);
 	if (ret)
 		goto error;
 
+	KGSL_GMU_PROBE_STEP("idle state");
 	/* Set up GMU idle state */
 	if (ADRENO_FEATURE(adreno_dev, ADRENO_IFPC)) {
 		gmu->idle_level = GPU_HW_IFPC;
@@ -2702,6 +2712,7 @@ int a6xx_gmu_probe(struct kgsl_device *device,
 		gmu->idle_level = GPU_HW_ACTIVE;
 	}
 
+	KGSL_GMU_PROBE_STEP("acd");
 	a6xx_gmu_acd_probe(device, gmu, pdev->dev.of_node);
 
 	set_bit(GMU_ENABLED, &device->gmu_core.flags);
@@ -2726,6 +2737,7 @@ int a6xx_gmu_probe(struct kgsl_device *device,
 	(void) kobject_init_and_add(&gmu->log_kobj, &log_kobj_type, &dev->kobj, "log");
 	(void) kobject_init_and_add(&gmu->stats_kobj, &stats_kobj_type, &dev->kobj, "stats");
 
+	KGSL_GMU_PROBE_STEP("irq");
 	gmu->irq = kgsl_request_irq(GMU_PDEV(device), "kgsl_gmu_irq",
 								a6xx_gmu_irq_handler, device);
 
@@ -3476,10 +3488,12 @@ static int a6xx_gmu_bind(struct device *dev, struct device *master, void *data)
 	const struct a6xx_gpudev *a6xx_gpudev = to_a6xx_gpudev(gpudev);
 	int ret;
 
+	dev_info(dev, "gmu bind: probe\n");
 	ret = a6xx_gmu_probe(device, to_platform_device(dev));
 	if (ret)
 		return ret;
 
+	dev_info(dev, "gmu bind: hfi probe\n");
 	if (a6xx_gpudev->hfi_probe) {
 		ret = a6xx_gpudev->hfi_probe(adreno_dev);
 

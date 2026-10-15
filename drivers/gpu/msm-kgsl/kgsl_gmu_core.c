@@ -728,6 +728,7 @@ int gmu_core_iommu_init(struct kgsl_device *device)
 	qcom_iommu_set_fault_model(device->gmu_core.domain,
 		QCOM_IOMMU_FAULT_MODEL_NO_STALL);
 
+	dev_info(GMU_PDEV_DEV(device), "gmu core: iommu attach\n"); /* DEBUG bring-up */
 	ret = iommu_attach_device(device->gmu_core.domain, gmu_pdev_dev);
 	if (!ret) {
 		iommu_set_fault_handler(device->gmu_core.domain,
@@ -1237,8 +1238,10 @@ int gmu_core_clk_probe(struct kgsl_device *device)
 	struct gmu_core_device *gmu = &device->gmu_core;
 	int tbl_size, num_freqs, num_perf_ddr_bw, offset, ret, i;
 
+	dev_info(GMU_PDEV_DEV(device), "gmu core: hub opp\n"); /* DEBUG bring-up */
 	build_hub_opp_table(device);
 
+	dev_info(GMU_PDEV_DEV(device), "gmu core: clk bulk\n"); /* DEBUG bring-up */
 	ret = devm_clk_bulk_get_all(GMU_PDEV_DEV(device), &gmu->clks);
 	if (ret < 0)
 		return ret;
