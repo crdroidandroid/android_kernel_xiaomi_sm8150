@@ -19,6 +19,7 @@
 #include <dt-bindings/iio/qcom,spmi-vadc.h>
 #include <dt-bindings/iio/qti_power_supply_iio.h>
 #include <dt-bindings/input/input.h>
+#include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
 #include "sm8150.dtsi"
@@ -687,6 +688,15 @@
 		qcom,pre-scaling = <1 3>;
 		label = "chg_sbux";
 	};
+
+	/* SMB1390 die temperature (5.4: smb1355_therm, cp_die_temp) */
+	channel@4e {
+		reg = <ADC5_AMUX_THM2_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		qcom,pre-scaling = <1 1>;
+		label = "smb1390_therm";
+	};
 };
 
 &pm8150_0 {
@@ -730,7 +740,14 @@
 			      <&pm8150b_fg PSY_IIO_CYCLE_COUNT>,
 			      <&pm8150b_fg PSY_IIO_CHARGE_FULL_DESIGN>,
 			      <&pm8150b_fg PSY_IIO_TIME_TO_FULL_NOW>,
-			      <&pm8150b_fg PSY_IIO_CONSTANT_CHARGE_VOLTAGE>;
+			      <&pm8150b_fg PSY_IIO_CONSTANT_CHARGE_VOLTAGE>,
+			      <&smb1390_cp PSY_IIO_PARALLEL_MODE>,
+			      <&smb1390_cp PSY_IIO_PARALLEL_OUTPUT_MODE>,
+			      <&smb1390_cp PSY_IIO_CP_ENABLE>,
+			      <&smb1390_cp PSY_IIO_CP_ILIM>,
+			      <&smb1390_cp PSY_IIO_CP_DIE_TEMP>,
+			      <&smb1390_cp PSY_IIO_MIN_ICL>,
+			      <&smb1390_cp PSY_IIO_CP_SWITCHER_EN>;
 		io-channel-names = "mid_voltage", "usb_in_voltage", "chg_temp",
 				   "usb_in_current", "sbux_res", "vph_voltage",
 				   "die_temp", "debug_battery", "voltage_ocv",
@@ -739,7 +756,9 @@
 				   "voltage_max", "charge_full", "resistance_id",
 				   "temp", "charge_counter", "cycle_count",
 				   "charge_full_design", "time_to_full_now",
-				   "constant_charge_voltage";
+				   "constant_charge_voltage", "cp_parallel_mode",
+				   "cp_parallel_output_mode", "cp_enable", "cp_ilim",
+				   "cp_die_temp", "cp_min_icl", "cp_switcher_en";
 
 		qcom,battery-data = <&raphael_batterydata>;
 		qcom,chg-term-src = <1>;
@@ -994,5 +1013,82 @@
 					  "dma-grant",
 					  "mem-attn";
 		};
+	};
+};
+
+/*
+ * SMB1390 divide-by-2 charge pump on QUP SE4 (i2c@890000), behind the QTI
+ * I2C PMIC driver. Its STAT/IRQ line is PM8150B GPIO6. As on 5.4: single
+ * charge pump, the slave at 0x18 isn't fitted.
+ */
+&qupv3_id_0 {
+	status = "okay";
+};
+
+&gpi_dma0 {
+	status = "okay";
+};
+
+&i2c4 {
+	status = "okay";
+
+	smb1390: pmic@10 {
+		compatible = "qcom,i2c-pmic";
+		reg = <0x10>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		interrupts-extended = <&spmi_bus 0x2 0xc5 0x0 IRQ_TYPE_LEVEL_LOW>;
+		interrupt-controller;
+		#interrupt-cells = <3>;
+		qcom,periph-map = <0x10>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&smb_stat_default>;
+
+		smb1390_cp: charge-pump {
+			compatible = "qcom,smb1390-charger-psy";
+			interrupt-parent = <&smb1390>;
+			#io-channel-cells = <1>;
+			io-channels = <&pm8150b_adc ADC5_AMUX_THM2_100K_PU>,
+				      <&pm8150b_charger PSY_IIO_SMB_EN_MODE>,
+				      <&pm8150b_charger PSY_IIO_SMB_EN_REASON>,
+				      <&pm8150b_charger PSY_IIO_USB_INPUT_CURRENT_SETTLED>,
+				      <&pm8150b_charger PSY_IIO_AICL_DONE>,
+				      <&pm8150b_charger PSY_IIO_ADAPTER_CC_MODE>,
+				      <&pm8150b_charger PSY_IIO_PD_CURRENT_MAX>;
+			io-channel-names = "cp_die_temp", "smb_en_mode",
+					   "smb_en_reason", "input_current_settled",
+					   "aicl_done", "adapter_cc_mode",
+					   "pd_current_max";
+
+			core {
+				interrupts = <0x10 0x00 0x03>,
+					     <0x10 0x01 0x03>,
+					     <0x10 0x02 0x03>,
+					     <0x10 0x03 0x03>,
+					     <0x10 0x04 0x03>,
+					     <0x10 0x05 0x01>,
+					     <0x10 0x06 0x01>,
+					     <0x10 0x07 0x01>;
+				interrupt-names = "switcher-off-window",
+						  "switcher-off-fault",
+						  "tsd-fault",
+						  "irev-fault",
+						  "vph-ov-hard",
+						  "vph-ov-soft",
+						  "ilim",
+						  "temp-alarm";
+			};
+		};
+	};
+};
+
+&pm8150b_gpios {
+	smb_stat_default: smb-stat-default-state {
+		pins = "gpio6";
+		function = PMIC_GPIO_FUNC_NORMAL;
+		input-enable;
+		bias-pull-up;
+		qcom,pull-up-strength = <PMIC_GPIO_PULL_UP_30>;
+		power-source = <0>;
 	};
 };
