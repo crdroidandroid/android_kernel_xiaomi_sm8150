@@ -148,6 +148,14 @@ config UIO_HV_GENERIC
 
 	  If you compile this as a module, it will be called uio_hv_generic.
 
+config UIO_QCOM_SHAREDMEM
+	tristate "UIO view of Qualcomm shared memory regions"
+	depends on OF && OF_RESERVED_MEM
+	help
+	  Publishes a reserved-memory region (e.g. the modem's rmtfs buffer)
+	  as a UIO device, the way msm-5.4's msm_sharedmem did, for Qualcomm's
+	  rmt_storage.
+
 config UIO_DFL
 	tristate "Generic driver for DFL (Device Feature List) bus"
 	depends on FPGA_DFL
