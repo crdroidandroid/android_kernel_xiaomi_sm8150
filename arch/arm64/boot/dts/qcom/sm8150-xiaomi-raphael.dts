@@ -559,104 +559,104 @@
  * can hang or reset the SoC when touched, and the camera and video clock
  * controllers are not needed yet.
  */
-&{/soc@0/dma@10a2000} {
+&{/soc/dma@10a2000} {
 	status = "disabled";
 };
 
 
-&{/soc@0/stm@6002000} {
+&{/soc/stm@6002000} {
 	status = "disabled";
 };
 
-&{/soc@0/funnel@6041000} {
+&{/soc/funnel@6041000} {
 	status = "disabled";
 };
 
-&{/soc@0/funnel@6042000} {
+&{/soc/funnel@6042000} {
 	status = "disabled";
 };
 
-&{/soc@0/funnel@6043000} {
+&{/soc/funnel@6043000} {
 	status = "disabled";
 };
 
-&{/soc@0/funnel@6045000} {
+&{/soc/funnel@6045000} {
 	status = "disabled";
 };
 
-&{/soc@0/replicator@6046000} {
+&{/soc/replicator@6046000} {
 	status = "disabled";
 };
 
-&{/soc@0/etf@6047000} {
+&{/soc/etf@6047000} {
 	status = "disabled";
 };
 
-&{/soc@0/etr@6048000} {
+&{/soc/etr@6048000} {
 	status = "disabled";
 };
 
-&{/soc@0/replicator@604a000} {
+&{/soc/replicator@604a000} {
 	status = "disabled";
 };
 
-&{/soc@0/funnel@6b08000} {
+&{/soc/funnel@6b08000} {
 	status = "disabled";
 };
 
-&{/soc@0/etf@6b09000} {
+&{/soc/etf@6b09000} {
 	status = "disabled";
 };
 
-&{/soc@0/replicator@6b0a000} {
+&{/soc/replicator@6b0a000} {
 	status = "disabled";
 };
 
-&{/soc@0/etm@7040000} {
+&{/soc/etm@7040000} {
 	status = "disabled";
 };
 
-&{/soc@0/etm@7140000} {
+&{/soc/etm@7140000} {
 	status = "disabled";
 };
 
-&{/soc@0/etm@7240000} {
+&{/soc/etm@7240000} {
 	status = "disabled";
 };
 
-&{/soc@0/etm@7340000} {
+&{/soc/etm@7340000} {
 	status = "disabled";
 };
 
-&{/soc@0/etm@7440000} {
+&{/soc/etm@7440000} {
 	status = "disabled";
 };
 
-&{/soc@0/etm@7540000} {
+&{/soc/etm@7540000} {
 	status = "disabled";
 };
 
-&{/soc@0/etm@7640000} {
+&{/soc/etm@7640000} {
 	status = "disabled";
 };
 
-&{/soc@0/etm@7740000} {
+&{/soc/etm@7740000} {
 	status = "disabled";
 };
 
-&{/soc@0/funnel@7800000} {
+&{/soc/funnel@7800000} {
 	status = "disabled";
 };
 
-&{/soc@0/funnel@7810000} {
+&{/soc/funnel@7810000} {
 	status = "disabled";
 };
 
-&{/soc@0/clock-controller@ab00000} {
+&{/soc/clock-controller@ab00000} {
 	status = "disabled";
 };
 
-&{/soc@0/clock-controller@ad00000} {
+&{/soc/clock-controller@ad00000} {
 	status = "disabled";
 };
 
@@ -717,7 +717,7 @@
 	};
 };
 
-&{/soc@0/spmi@c440000/pmic@2} {
+&{/soc/spmi@c440000/pmic@2} {
 	pm8150b_charger: charger {
 		compatible = "qcom,pm8150-smb5";
 		#address-cells = <1>;
@@ -1181,13 +1181,13 @@
 
 /*
  * Android first-stage mount: AVB vbmeta partition list and the boot device
- * (as in raphael's 5.4 DT; the UFS host is under soc@0 here).
+ * (as in raphael's 5.4 DT; the SoC bus is named "soc" as on 5.4).
  */
 / {
 	firmware {
 		android {
 			compatible = "android,firmware";
-			boot_devices = "soc@0/1d84000.ufshc";
+			boot_devices = "soc/1d84000.ufshc";
 
 			vbmeta {
 				compatible = "android,vbmeta";
