@@ -20,12 +20,9 @@ static inline int qcom_scm_pas_shutdown_retry(u32 peripheral)
 	return qcom_scm_pas_shutdown(peripheral);
 }
 
-/* TODO raphael 6.12: needs the MP_CP_SMMU_APERTURE_ID call in qcom_scm */
-static inline int qcom_scm_kgsl_set_smmu_aperture(unsigned int num_context_bank)
-{
-	return -EOPNOTSUPP;
-}
+/* qcom_scm_kgsl_set_smmu_aperture() is real: drivers/firmware/qcom/qcom_scm.c */
 
+/* A640 has no LPAC */
 static inline int qcom_scm_kgsl_set_smmu_lpac_aperture(unsigned int num_context_bank)
 {
 	return -EOPNOTSUPP;
