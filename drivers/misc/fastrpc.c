@@ -2332,6 +2332,14 @@ static int fastrpc_device_register(struct device *dev, struct fastrpc_channel_ct
 	return err;
 }
 
+#if IS_ENABLED(CONFIG_QCOM_FASTRPC_ADSPRPC)
+#include "fastrpc_adsprpc.c"
+#else
+static inline void adsprpc_channel_set(int domain_id, struct fastrpc_channel_ctx *cctx) { }
+static inline int adsprpc_register(void) { return 0; }
+static inline void adsprpc_unregister(void) { }
+#endif
+
 static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 {
 	struct device *rdev = &rpdev->dev;
@@ -2448,6 +2456,8 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 	if (err)
 		goto populate_error;
 
+	adsprpc_channel_set(domain_id, data);
+
 	return 0;
 
 populate_error:
@@ -2479,6 +2489,8 @@ static void fastrpc_rpmsg_remove(struct rpmsg_device *rpdev)
 	struct fastrpc_buf *buf, *b;
 	struct fastrpc_user *user;
 	unsigned long flags;
+
+	adsprpc_channel_set(cctx->domain_id, NULL);
 
 	/* No invocations past this point */
 	spin_lock_irqsave(&cctx->lock, flags);
@@ -2573,12 +2585,21 @@ static int fastrpc_init(void)
 		return ret;
 	}
 
+	ret = adsprpc_register();
+	if (ret < 0) {
+		pr_err("fastrpc: failed to register the adsprpc nodes\n");
+		unregister_rpmsg_driver(&fastrpc_driver);
+		platform_driver_unregister(&fastrpc_cb_driver);
+		return ret;
+	}
+
 	return 0;
 }
 module_init(fastrpc_init);
 
 static void fastrpc_exit(void)
 {
+	adsprpc_unregister();
 	platform_driver_unregister(&fastrpc_cb_driver);
 	unregister_rpmsg_driver(&fastrpc_driver);
 }

@@ -298,6 +298,15 @@ config QCOM_FASTRPC
 	  applications DSP processor. Say M if you want to enable this
 	  module.
 
+config QCOM_FASTRPC_ADSPRPC
+	bool "msm-5.4 adsprpc ioctl ABI for FastRPC"
+	depends on QCOM_FASTRPC
+	help
+	  Also expose the DSPs through /dev/adsprpc-smd, /dev/adsprpc-smd-secure
+	  and /dev/{m,s,c}dsprpc-smd with the msm-5.4 adsprpc ioctl ABI, as used
+	  by vendor userspace built for those kernels (libadsprpc and the
+	  adsprpcd, cdsprpcd and sscrpcd daemons). 64-bit userspace only.
+
 config SGI_GRU
 	tristate "SGI GRU driver"
 	depends on X86_UV && SMP
