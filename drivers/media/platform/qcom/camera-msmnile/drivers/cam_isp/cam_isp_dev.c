@@ -188,10 +188,10 @@ static const struct component_ops cam_isp_dev_component_ops = {
 	.unbind = cam_isp_dev_component_unbind,
 };
 
-static int cam_isp_dev_remove(struct platform_device *pdev)
+static void cam_isp_dev_remove(struct platform_device *pdev)
 {
 	component_del(&pdev->dev, &cam_isp_dev_component_ops);
-	return 0;
+	return;
 }
 
 static int cam_isp_dev_probe(struct platform_device *pdev)

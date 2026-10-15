@@ -1008,13 +1008,9 @@ static int cam_sync_create_debugfs(void)
 		return -ENOMEM;
 	}
 
-	if (!debugfs_create_bool("trigger_cb_without_switch",
+	debugfs_create_bool("trigger_cb_without_switch",
 		0644, sync_dev->dentry,
-		&trigger_cb_without_switch)) {
-		CAM_ERR(CAM_SYNC,
-			"failed to create trigger_cb_without_switch entry");
-		return -ENOMEM;
-	}
+		&trigger_cb_without_switch);
 
 	return 0;
 }
@@ -1059,9 +1055,9 @@ static int cam_sync_component_bind(struct device *dev,
 	sync_dev->vdev->ioctl_ops = &g_cam_sync_ioctl_ops;
 	sync_dev->vdev->minor     = -1;
 	sync_dev->vdev->device_caps |= V4L2_CAP_VIDEO_CAPTURE;
-	sync_dev->vdev->vfl_type  = VFL_TYPE_GRABBER;
+	sync_dev->vdev->vfl_type  = VFL_TYPE_VIDEO;
 	rc = video_register_device(sync_dev->vdev,
-		VFL_TYPE_GRABBER, -1);
+		VFL_TYPE_VIDEO, -1);
 	if (rc < 0) {
 		CAM_ERR(CAM_SYNC,
 			"video device registration failure rc = %d, name = %s, device_caps = %d",
@@ -1145,10 +1141,10 @@ static int cam_sync_probe(struct platform_device *pdev)
 	return rc;
 }
 
-static int cam_sync_remove(struct platform_device *pdev)
+static void cam_sync_remove(struct platform_device *pdev)
 {
 	component_del(&pdev->dev, &cam_sync_component_ops);
-	return 0;
+	return;
 }
 
 static const struct of_device_id cam_sync_dt_match[] = {

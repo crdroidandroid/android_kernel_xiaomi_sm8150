@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+config SPECTRA_CAMERA
+	tristate "Qualcomm Spectra camera (msm-5.4 sm8150 camera-msmnile)"
+	depends on ARCH_QCOM && VIDEO_DEV && MEDIA_CONTROLLER && IOMMU_API
+	select VIDEO_V4L2_SUBDEV_API
+	select DMA_SHARED_BUFFER
+	help
+	  The Qualcomm Spectra (Titan 175) camera stack of the msm-5.4 sm8150
+	  kernel: request manager, sync, SMMU, CPAS, CDM and the hardware
+	  blocks the vendor CamX HAL drives through /dev/media* and
+	  /dev/v4l-subdev*.
+
+if SPECTRA_CAMERA
+
+config SPECTRA_ISP
+	bool "Spectra IFE/CSID (ISP)"
+	default y
+
+config SPECTRA_ICP
+	bool "Spectra ICP (A5, IPE, BPS)"
+	default y
+
+config SPECTRA_JPEG
+	bool "Spectra JPEG encoder / DMA"
+	default y
+
+config SPECTRA_FD
+	bool "Spectra face detection"
+	default y
+
+config SPECTRA_LRME
+	bool "Spectra LRME"
+	default y
+
+config SPECTRA_SENSOR
+	bool "Spectra sensor module (CCI, CSIPHY, sensors, actuator, EEPROM, OIS, flash)"
+	default y
+
+endif

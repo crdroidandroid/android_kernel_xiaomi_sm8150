@@ -218,10 +218,10 @@ int cam_bps_probe(struct platform_device *pdev)
 	return rc;
 }
 
-static int cam_bps_remove(struct platform_device *pdev)
+static void cam_bps_remove(struct platform_device *pdev)
 {
 	component_del(&pdev->dev, &cam_bps_component_ops);
-	return 0;
+	return;
 }
 
 static const struct of_device_id cam_bps_dt_match[] = {

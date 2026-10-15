@@ -5,6 +5,8 @@
  */
 
 #include <linux/interconnect.h>
+#include <linux/interconnect-provider.h>
+#include <linux/of.h>
 #include "cam_soc_bus.h"
 
 /**
@@ -71,6 +73,57 @@ end:
 	return rc;
 }
 
+/* drivers/interconnect/core.c: path between two nodes, by node name */
+struct icc_path *icc_get(struct device *dev, const char *src, const char *dst);
+
+/*
+ * msm-5.4 looked bus client paths up by global node id. Upstream resolves
+ * "interconnects" endpoints through their provider: do that for the bus
+ * client's own DT node (a child of the camera device), then ask for the
+ * path between the two nodes by name, keeping the endpoint tag.
+ */
+static struct icc_path *cam_soc_bus_icc_get(struct device *dev,
+	struct device_node *np)
+{
+	struct of_phandle_args src_args, dst_args;
+	struct icc_node_data *src, *dst;
+	struct icc_path *path;
+	int rc;
+
+	if (!np || !of_property_present(np, "interconnects"))
+		return ERR_PTR(-ENODEV);
+
+	rc = of_parse_phandle_with_args(np, "interconnects",
+		"#interconnect-cells", 0, &src_args);
+	if (rc)
+		return ERR_PTR(rc);
+	of_node_put(src_args.np);
+
+	rc = of_parse_phandle_with_args(np, "interconnects",
+		"#interconnect-cells", 1, &dst_args);
+	if (rc)
+		return ERR_PTR(rc);
+	of_node_put(dst_args.np);
+
+	src = of_icc_get_from_provider(&src_args);
+	if (IS_ERR(src))
+		return ERR_CAST(src);
+
+	dst = of_icc_get_from_provider(&dst_args);
+	if (IS_ERR(dst)) {
+		kfree(src);
+		return ERR_CAST(dst);
+	}
+
+	path = icc_get(dev, src->node->name, dst->node->name);
+	if (!IS_ERR_OR_NULL(path) && (src->tag || dst->tag))
+		icc_set_tag(path, src->tag | dst->tag);
+
+	kfree(src);
+	kfree(dst);
+	return path;
+}
+
 int cam_soc_bus_client_register(struct platform_device *pdev,
 	struct device_node *dev_node, void **client,
 	struct cam_soc_bus_client_common_data *common_data)
@@ -99,10 +152,9 @@ int cam_soc_bus_client_register(struct platform_device *pdev,
 
 	bus_client->client_data = bus_client_data;
 	bus_client->common_data = common_data;
-	bus_client_data->icc_data = icc_get(&pdev->dev,
-		bus_client->common_data->src_id,
-		bus_client->common_data->dst_id);
-	if (!bus_client_data->icc_data) {
+	bus_client_data->icc_data = cam_soc_bus_icc_get(&pdev->dev, dev_node);
+	if (IS_ERR_OR_NULL(bus_client_data->icc_data)) {
+		bus_client_data->icc_data = NULL;
 		CAM_ERR(CAM_UTIL, "failed in register bus client");
 		rc = -EINVAL;
 		goto error;

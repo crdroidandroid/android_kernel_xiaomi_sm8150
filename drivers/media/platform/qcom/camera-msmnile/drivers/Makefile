@@ -1,11 +1,28 @@
 # SPDX-License-Identifier: GPL-2.0-only
 
-cameratree := $(srctree)/techpack/camera-msmnile/drivers
+cameratree := $(srctree)/drivers/media/platform/qcom/camera-msmnile/drivers
+
+ccflags-y += -I$(srctree)/drivers/media/platform/qcom/camera-msmnile/compat/include
+# msm-5.4 structures end in [1] arrays used as flexible arrays
+ccflags-y += -Wno-array-bounds
+# printk format widths of the msm-5.4 code (32-bit era types)
+ccflags-y += -Wno-format -Wno-format-extra-args
+# msm-5.4 code: unannotated case fallthroughs, and one always-true state
+# check in cam_sensor_core.c kept as msm-5.4 behaves
+ccflags-y += -Wno-implicit-fallthrough -Wno-tautological-overlap-compare
+# error labels left without users once debugfs_create_*() stopped failing
+ccflags-y += -Wno-unused-label
+# HFI packets end in [1] payload arrays sized at allocation; FORTIFY reads
+# them literally
+CFLAGS_cam_icp/icp_hw/icp_hw_mgr/cam_icp_hw_mgr.o += -D__NO_FORTIFY
+ccflags-y += -include $(srctree)/drivers/media/platform/qcom/camera-msmnile/compat/include/cam_compat_612.h
 
 cam_include_dirs := $(shell dirname `find $(cameratree) -name '*.h'` | uniq)
 ccflags-y += $(addprefix -I,$(cam_include_dirs))
 
-ccflags-y += -I$(srctree)/techpack/camera-msmnile/include/uapi/camera
+ccflags-y += -I$(srctree)/drivers/media/platform/qcom/camera-msmnile/include/uapi/camera
+ccflags-y += -I$(srctree)/drivers/media/platform/qcom/camera-msmnile/include/uapi
+ccflags-y += -I$(srctree)/drivers/media/platform/qcom/camera-msmnile/include
 ccflags-y += -I$(srctree)
 
 camera-y := \
@@ -151,8 +168,3 @@ camera-$(CONFIG_SPECTRA_SENSOR) += \
 camera-y += camera_main.o
 
 obj-$(CONFIG_SPECTRA_CAMERA) += camera.o
-
-ifeq ($(CONFIG_SPECTRA_CAMERA), m)
-$(info "SPECTRA CAMERA IS BUILT AS DLKM")
-BOARD_VENDOR_KERNEL_MODULES +=  $(KERNEL_MODULES_OUT)/camera.ko
-endif

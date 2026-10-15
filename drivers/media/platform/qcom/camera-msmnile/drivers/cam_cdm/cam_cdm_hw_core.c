@@ -80,15 +80,10 @@ static int cam_hw_cdm_create_debugfs_entry(void)
 	if (!debugfs_entry.dentry)
 		return -ENOMEM;
 
-	if (!debugfs_create_bool("dump_register",
+	debugfs_create_bool("dump_register",
 		0644,
 		debugfs_entry.dentry,
-		&debugfs_entry.dump_register)) {
-		CAM_ERR(CAM_CDM,
-			"failed to create dump_register entry");
-		rc = -ENOMEM;
-		goto err;
-	}
+		&debugfs_entry.dump_register);
 
 	return rc;
 err:
@@ -1172,10 +1167,10 @@ int cam_hw_cdm_probe(struct platform_device *pdev)
 	return rc;
 }
 
-int cam_hw_cdm_remove(struct platform_device *pdev)
+void cam_hw_cdm_remove(struct platform_device *pdev)
 {
 	component_del(&pdev->dev, &cam_hw_cdm_component_ops);
-	return 0;
+	return;
 }
 
 struct platform_driver cam_hw_cdm_driver = {

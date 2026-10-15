@@ -221,10 +221,10 @@ static int cam_jpeg_enc_probe(struct platform_device *pdev)
 	return rc;
 }
 
-static int cam_jpeg_enc_remove(struct platform_device *pdev)
+static void cam_jpeg_enc_remove(struct platform_device *pdev)
 {
 	component_del(&pdev->dev, &cam_jpeg_enc_component_ops);
-	return 0;
+	return;
 }
 
 static const struct of_device_id cam_jpeg_enc_dt_match[] = {

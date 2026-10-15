@@ -251,10 +251,10 @@ static int32_t cam_csiphy_platform_probe(struct platform_device *pdev)
 	return rc;
 }
 
-static int32_t cam_csiphy_device_remove(struct platform_device *pdev)
+static void cam_csiphy_device_remove(struct platform_device *pdev)
 {
 	component_del(&pdev->dev, &cam_csiphy_component_ops);
-	return 0;
+	return;
 }
 
 static const struct of_device_id cam_csiphy_dt_match[] = {

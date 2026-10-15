@@ -17,6 +17,6 @@
 
 irqreturn_t cam_csid_ppi_irq(int irq_num, void *data);
 int cam_csid_ppi_probe(struct platform_device *pdev);
-int cam_csid_ppi_remove(struct platform_device *pdev);
+void cam_csid_ppi_remove(struct platform_device *pdev);
 
 #endif /*_CAM_CSID_PPI_DEV_H_ */

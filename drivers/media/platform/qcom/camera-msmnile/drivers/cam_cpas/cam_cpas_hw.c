@@ -54,7 +54,8 @@ static int cam_cpas_util_parse_bus_node(struct platform_device *pdev,
 			}
 
 			of_node_put(src_args.np);
-			if (src_args.args_count != 1) {
+			/* 1 cell (msm-5.4) or node + tag (upstream) */
+			if (src_args.args_count < 1 || src_args.args_count > 2) {
 				CAM_ERR(CAM_CPAS,
 					"Invalid number of src args: %d",
 					src_args.args_count);
@@ -73,7 +74,7 @@ static int cam_cpas_util_parse_bus_node(struct platform_device *pdev,
 			}
 
 			of_node_put(dst_args.np);
-			if (dst_args.args_count != 1) {
+			if (dst_args.args_count < 1 || dst_args.args_count > 2) {
 				CAM_ERR(CAM_CPAS,
 					"Invalid number of ahb dst args: %d",
 					dst_args.args_count);
