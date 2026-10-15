@@ -33,51 +33,6 @@ static inline int qcom_scm_kgsl_dcvs_tuning(u32 mingap, u32 penalty, u32 numbusy
 	return -EOPNOTSUPP;
 }
 
-static inline int qcom_scm_io_reset(void)
-{
-	return -EOPNOTSUPP;
-}
-
-/* No TrustZone GPU DCVS: the msm-adreno-tz governor can't be used */
-static inline bool qcom_scm_dcvs_core_available(void)
-{
-	return false;
-}
-
-static inline bool qcom_scm_dcvs_ca_available(void)
-{
-	return false;
-}
-
-static inline int qcom_scm_dcvs_reset(void)
-{
-	return -EOPNOTSUPP;
-}
-
-static inline int qcom_scm_dcvs_init_v2(phys_addr_t addr, size_t size, int *version)
-{
-	return -EOPNOTSUPP;
-}
-
-static inline int qcom_scm_dcvs_init_ca_v2(phys_addr_t addr, size_t size)
-{
-	return -EOPNOTSUPP;
-}
-
-static inline int qcom_scm_dcvs_update(int level, s64 total_time, s64 busy_time)
-{
-	return -EOPNOTSUPP;
-}
-
-static inline int qcom_scm_dcvs_update_v2(int level, s64 total_time, s64 busy_time)
-{
-	return -EOPNOTSUPP;
-}
-
-static inline int qcom_scm_dcvs_update_ca_v2(int level, s64 total_time,
-					     s64 busy_time, int context_count)
-{
-	return -EOPNOTSUPP;
-}
+/* io_reset and the TrustZone GPU DCVS calls are real: drivers/firmware/qcom/qcom_scm.c */
 
 #endif
