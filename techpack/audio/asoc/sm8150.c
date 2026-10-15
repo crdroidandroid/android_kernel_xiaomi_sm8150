@@ -4,6 +4,7 @@
  */
 
 #include <linux/clk.h>
+#include <audio_compat_pcm.h>
 #include <linux/delay.h>
 #include <linux/gpio.h>
 #include <linux/of_gpio.h>
@@ -158,6 +159,27 @@ struct msm_pinctrl_info {
 	enum pinctrl_pin_state curr_state;
 	atomic_t pinctrl_ref_count;
 };
+
+/*
+ * raphael on Linux 6.12 without the WCD934x/WSA881x codec drivers: their
+ * calls do nothing, so the machine module has no symbols that nothing
+ * exports (the card uses the stub codec instead, see msm_replace_absent_wcd).
+ */
+#if !defined(CONFIG_SND_SOC_WCD934X)
+#define tavil_mb_pull_down(...)			(-ENODEV)
+#define tavil_set_spkr_mode(...)		(0)
+#define tavil_set_spkr_gain_offset(...)		(0)
+#define tavil_mbhc_hs_detect(...)		(-ENODEV)
+#define tavil_codec_info_create_codec_entry(...)	(0)
+#define tavil_cdc_mclk_enable(...)		(0)
+#define tavil_cdc_mclk_tx_enable(...)		(0)
+#endif
+#if !defined(CONFIG_SND_SOC_WSA881X)
+#define wsa881x_set_channel_map(...)		(0)
+#define wsa881x_codec_info_create_codec_entry(...)	(0)
+#endif
+
+static bool msm_wcd_absent(struct device *dev);
 
 struct msm_asoc_mach_data {
 	struct snd_info_entry *codec_root;
@@ -5311,7 +5333,6 @@ static struct snd_soc_dai_link msm_common_dai_links[] = {
 		.stream_name = "MultiMedia1",
 		.dynamic = 1,
 #if IS_ENABLED(CONFIG_AUDIO_QGKI)
-		.async_ops = ASYNC_DPCM_SND_SOC_PREPARE,
 #endif /* CONFIG_AUDIO_QGKI */
 		.dpcm_playback = 1,
 		.dpcm_capture = 1,
@@ -5370,7 +5391,6 @@ static struct snd_soc_dai_link msm_common_dai_links[] = {
 		.stream_name = "MultiMedia3",
 		.dynamic = 1,
 #if IS_ENABLED(CONFIG_AUDIO_QGKI)
-		.async_ops = ASYNC_DPCM_SND_SOC_PREPARE,
 #endif /* CONFIG_AUDIO_QGKI */
 		.dpcm_playback = 1,
 		.trigger = {SND_SOC_DPCM_TRIGGER_POST,
@@ -5417,7 +5437,6 @@ static struct snd_soc_dai_link msm_common_dai_links[] = {
 		.stream_name = "Compress1",
 		.dynamic = 1,
 #if IS_ENABLED(CONFIG_AUDIO_QGKI)
-		.async_ops = ASYNC_DPCM_SND_SOC_HW_PARAMS,
 #endif /* CONFIG_AUDIO_QGKI */
 		.dpcm_playback = 1,
 		.dpcm_capture = 1,
@@ -5490,7 +5509,6 @@ static struct snd_soc_dai_link msm_common_dai_links[] = {
 		.stream_name = "MultiMedia5",
 		.dynamic = 1,
 #if IS_ENABLED(CONFIG_AUDIO_QGKI)
-		.async_ops = ASYNC_DPCM_SND_SOC_PREPARE,
 #endif /* CONFIG_AUDIO_QGKI */
 		.dpcm_playback = 1,
 		.dpcm_capture = 1,
@@ -6717,6 +6735,10 @@ static int msm_snd_card_tavil_late_probe(struct snd_soc_card *card)
 	struct snd_soc_component *component;
 	int ret = 0;
 	void *mbhc_calibration;
+
+	/* no WCD: no headset detection to start */
+	if (msm_wcd_absent(card->dev))
+		return 0;
 #ifdef CONFIG_SND_SOC_CS35L41_FOR_CEPH
 	struct snd_soc_dai_link *dai_link;
 	struct snd_soc_codec *cs35l41_codec;
@@ -7000,7 +7022,6 @@ static struct snd_soc_dai_link msm_stub_fe_dai_links[] = {
 		.name = "MSMSTUB Media1",
 		.stream_name = "MultiMedia1",
 		.dynamic = 1,
-		.async_ops = ASYNC_DPCM_SND_SOC_PREPARE,
 		.dpcm_playback = 1,
 		.dpcm_capture = 1,
 		.trigger = {SND_SOC_DPCM_TRIGGER_POST,
@@ -7314,6 +7335,11 @@ static int sm8150_ssr_enable(struct device *dev, void *data)
 				goto err;
 			}
 			component = snd_soc_rtdcom_lookup(rtd, "tavil_codec");
+			if (!component && msm_wcd_absent(dev)) {
+				/* no WCD: its AFE config has nothing to set */
+				ret = 0;
+				goto err;
+			}
 			if (!component) {
 				dev_err(dev, "%s: component is NULL\n",
 					__func__);
@@ -7397,6 +7423,43 @@ static int msm_audio_ssr_register(struct device *dev)
 	return ret;
 }
 
+/*
+ * raphael on Linux 6.12: the WCD934x (tavil) codec and its SLIMbus stack
+ * aren't ported yet. When the card's DT lists no "tavil_codec", the links
+ * that would use it get the stub codec instead, so the card still
+ * registers with all FE/BE PCMs and routing controls; the speaker path
+ * (QUAT MI2S -> TFA9874) doesn't involve the WCD.
+ */
+static bool msm_wcd_absent(struct device *dev)
+{
+	return of_property_match_string(dev->of_node, "asoc-codec-names",
+					"tavil_codec") < 0;
+}
+
+static void msm_replace_absent_wcd(struct snd_soc_card *card)
+{
+	struct snd_soc_dai_link *dai_link = card->dai_link;
+	int i, j, n = 0;
+
+	for (i = 0; i < card->num_links; i++) {
+		for (j = 0; j < dai_link[i].num_codecs; j++) {
+			struct snd_soc_dai_link_component *c =
+				&dai_link[i].codecs[j];
+
+			if (!c->name || strcmp(c->name, "tavil_codec"))
+				continue;
+			c->name = "msm-stub-codec.1";
+			c->dai_name = (c->dai_name && strstr(c->dai_name, "_rx")) ?
+				"msm-stub-rx" : "msm-stub-tx";
+			n++;
+		}
+		if (dai_link[i].init == &msm_audrx_init)
+			dai_link[i].init = NULL;
+	}
+	dev_info(card->dev, "%s: no WCD codec, %d link codecs use the stub\n",
+		 __func__, n);
+}
+
 static int msm_asoc_machine_probe(struct platform_device *pdev)
 {
 	struct snd_soc_card *card;
@@ -7452,7 +7515,15 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
 		goto err;
 	}
 
-	ret = snd_soc_of_parse_audio_routing(card, "qcom,audio-routing");
+	if (msm_wcd_absent(&pdev->dev))
+		msm_replace_absent_wcd(card);
+
+	/* the routes are to codec widgets: none without the WCD */
+	if (of_property_present(pdev->dev.of_node, "qcom,audio-routing"))
+		ret = snd_soc_of_parse_audio_routing(card,
+						     "qcom,audio-routing");
+	else
+		ret = 0;
 	if (ret) {
 		dev_err(&pdev->dev, "parse audio routing failed, err:%d\n",
 			ret);
