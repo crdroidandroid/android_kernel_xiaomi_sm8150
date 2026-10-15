@@ -208,8 +208,8 @@
 		qcom,sde-max-dest-scaler-output-linewidth = <0xa00>;
 		qcom,sde-max-bw-low-kbps = <0xc35000>;
 		qcom,sde-max-bw-high-kbps = <0xc35000>;
-		qcom,sde-min-core-ib-kbps = <0x00>;
-		qcom,sde-min-llcc-ib-kbps = <0x00>;
+		qcom,sde-min-core-ib-kbps = <2400000>;
+		qcom,sde-min-llcc-ib-kbps = <800000>;
 		qcom,sde-min-dram-ib-kbps = <0xc3500>;
 		qcom,sde-dram-channels = <0x02>;
 		qcom,sde-num-nrt-paths = <0x00>;
