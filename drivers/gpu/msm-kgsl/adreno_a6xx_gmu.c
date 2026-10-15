@@ -21,6 +21,9 @@
 #include "adreno.h"
 #include "adreno_a6xx.h"
 #include "adreno_trace.h"
+#include <linux/cpufreq.h>
+#include <linux/devfreq.h>
+
 #include "kgsl_bus.h"
 #include "kgsl_device.h"
 #include "kgsl_gmu_core.h"
@@ -2382,7 +2385,7 @@ gdsc_off:
 	return ret;
 }
 
-static int a6xx_gmu_boot(struct adreno_device *adreno_dev)
+static int __a6xx_gmu_boot(struct adreno_device *adreno_dev)
 {
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 	struct a6xx_gmu_device *gmu = to_a6xx_gmu(adreno_dev);
@@ -2875,7 +2878,7 @@ static void a6xx_fusa_init(struct adreno_device *adreno_dev)
 	iounmap(fusa_virt);
 }
 
-static int a6xx_gpu_boot(struct adreno_device *adreno_dev)
+static int __a6xx_gpu_boot(struct adreno_device *adreno_dev)
 {
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 	int ret;
@@ -2949,6 +2952,108 @@ err:
 	a6xx_gmu_power_off(adreno_dev);
 
 	return ret;
+}
+
+/*
+ * DEBUG (raphael 6.12 bring-up): msm_kgsl.perfmon_sec=N logs, every N
+ * seconds, how the GPU and CPUs are clocked and how often and how slowly the
+ * GMU/GPU booted out of slumber. Off by default. Revert before release.
+ */
+static unsigned int a6xx_perfmon_sec;
+static struct kgsl_device *a6xx_perf_device;
+static void a6xx_perfmon_fn(struct work_struct *work);
+static DECLARE_DELAYED_WORK(a6xx_perfmon_work, a6xx_perfmon_fn);
+
+/* Writable at runtime: setting it (re)starts the periodic log */
+static int a6xx_perfmon_set(const char *val, const struct kernel_param *kp)
+{
+	int ret = param_set_uint(val, kp);
+
+	if (!ret && a6xx_perfmon_sec && a6xx_perf_device)
+		mod_delayed_work(system_wq, &a6xx_perfmon_work,
+				 a6xx_perfmon_sec * HZ);
+	return ret;
+}
+
+static const struct kernel_param_ops a6xx_perfmon_ops = {
+	.set = a6xx_perfmon_set,
+	.get = param_get_uint,
+};
+module_param_cb(perfmon_sec, &a6xx_perfmon_ops, &a6xx_perfmon_sec, 0600);
+
+static struct {
+	unsigned int gmu_boots, gpu_boots;
+	u64 gmu_max_us, gpu_max_us, gmu_total_us, gpu_total_us;
+} a6xx_perf;
+static DEFINE_SPINLOCK(a6xx_perf_lock);
+
+static void a6xx_perf_account(bool gmu, ktime_t start)
+{
+	u64 us = ktime_us_delta(ktime_get(), start);
+
+	spin_lock(&a6xx_perf_lock);
+	if (gmu) {
+		a6xx_perf.gmu_boots++;
+		a6xx_perf.gmu_total_us += us;
+		a6xx_perf.gmu_max_us = max(a6xx_perf.gmu_max_us, us);
+	} else {
+		a6xx_perf.gpu_boots++;
+		a6xx_perf.gpu_total_us += us;
+		a6xx_perf.gpu_max_us = max(a6xx_perf.gpu_max_us, us);
+	}
+	spin_unlock(&a6xx_perf_lock);
+}
+
+static int a6xx_gmu_boot(struct adreno_device *adreno_dev)
+{
+	ktime_t start = ktime_get();
+	int ret = __a6xx_gmu_boot(adreno_dev);
+
+	a6xx_perf_account(true, start);
+	return ret;
+}
+
+static int a6xx_gpu_boot(struct adreno_device *adreno_dev)
+{
+	ktime_t start = ktime_get();
+	int ret = __a6xx_gpu_boot(adreno_dev);
+
+	a6xx_perf_account(false, start);
+	return ret;
+}
+
+static void a6xx_perfmon_fn(struct work_struct *work)
+{
+	struct kgsl_device *device = a6xx_perf_device;
+	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
+	struct devfreq *df = device->pwrscale.devfreqptr;
+	typeof(a6xx_perf) p;
+
+	spin_lock(&a6xx_perf_lock);
+	p = a6xx_perf;
+	memset(&a6xx_perf, 0, sizeof(a6xx_perf));
+	spin_unlock(&a6xx_perf_lock);
+
+	pr_warn("kgsl perf: state %d lvl %u (%u MHz) devfreq %lu MHz | gmu boots %u avg %llu max %llu us | gpu boots %u avg %llu max %llu us | cpu %u/%u/%u MHz\n",
+		device->state, pwr->active_pwrlevel,
+		pwr->pwrlevels[pwr->active_pwrlevel].gpu_freq / 1000000,
+		df ? df->previous_freq / 1000000 : 0UL,
+		p.gmu_boots, p.gmu_boots ? div64_u64(p.gmu_total_us, p.gmu_boots) : 0,
+		p.gmu_max_us,
+		p.gpu_boots, p.gpu_boots ? div64_u64(p.gpu_total_us, p.gpu_boots) : 0,
+		p.gpu_max_us,
+		cpufreq_quick_get(0) / 1000, cpufreq_quick_get(4) / 1000,
+		cpufreq_quick_get(7) / 1000);
+
+	if (a6xx_perfmon_sec)
+		schedule_delayed_work(&a6xx_perfmon_work, a6xx_perfmon_sec * HZ);
+}
+
+static void a6xx_perfmon_start(struct kgsl_device *device)
+{
+	a6xx_perf_device = device;
+	if (a6xx_perfmon_sec)
+		schedule_delayed_work(&a6xx_perfmon_work, a6xx_perfmon_sec * HZ);
 }
 
 static void gmu_idle_timer(struct timer_list *t)
@@ -3413,6 +3518,8 @@ int a6xx_gmu_device_probe(struct platform_device *pdev,
 	INIT_WORK(&device->idle_check_ws, gmu_idle_check);
 
 	timer_setup(&device->idle_timer, gmu_idle_timer, 0);
+
+	a6xx_perfmon_start(device);
 
 	return 0;
 }
