@@ -347,7 +347,8 @@
 		vreg_l14a_1p8: ldo14 {
 			regulator-name = "vreg_l14a_1p8";
 			regulator-min-microvolt = <1800000>;
-			regulator-max-microvolt = <1800000>;
+			/* 5.4 range: the SDE panel supply asks for 1.88 V on vddio */
+			regulator-max-microvolt = <1880000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 			regulator-always-on;
 		};
