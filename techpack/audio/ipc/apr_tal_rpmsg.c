@@ -214,6 +214,18 @@ static int apr_tal_rpmsg_probe(struct rpmsg_device *rpdev)
 
 	ret = of_property_read_string(rpdev->dev.parent->of_node,
 				   "mbox-names", &dest);
+	if (ret < 0) {
+		/*
+		 * Upstream glink edges have no msm-5.4 "mbox-names"; they are
+		 * labelled "lpass" (ADSP) or "modem" (MPSS).
+		 */
+		ret = of_property_read_string(rpdev->dev.parent->of_node,
+					      "label", &dest);
+		if (!ret && !strcmp(dest, "lpass"))
+			dest = "adsp";
+		else if (!ret && !strcmp(dest, "modem"))
+			dest = "mpss";
+	}
 
 	if(ret < 0){
 		pr_err("%s no parent source pid found\n", __func__);

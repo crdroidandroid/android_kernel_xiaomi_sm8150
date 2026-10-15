@@ -19,6 +19,11 @@
 #include <linux/time64.h>
 #include <linux/timekeeping.h>
 #include <linux/device.h>
+#include <linux/cpu.h>
+#include <linux/gpio.h>
+#include <linux/pinctrl/consumer.h>
+#include <linux/pm_qos.h>
+#include <linux/slab.h>
 
 /* removed in 6.8: strlcpy() with its return value (length of src) */
 static inline size_t audio_compat_strlcpy(char *dest, const char *src,
@@ -105,6 +110,17 @@ struct snd_codec_metadata {
 /* PM_QOS_CPU_DMA_LATENCY became the CPU latency QoS API in 5.7 */
 #define pm_qos_request_active cpu_latency_qos_request_active
 #define pm_qos_remove_request cpu_latency_qos_remove_request
+
+/* removed/renamed in 6.x */
+#ifndef SLAB_MEM_SPREAD
+#define SLAB_MEM_SPREAD 0
+#endif
+#define PM_QOS_CPU_DMA_LAT_DEFAULT_VALUE PM_QOS_CPU_LATENCY_DEFAULT_VALUE
+#ifndef GPIOF_DIR_IN
+#define GPIOF_DIR_IN GPIOF_IN
+#endif
+/* devm-requested GPIOs are released with the device anyway */
+#define devm_gpio_free(dev, gpio) do { (void)(dev); (void)(gpio); } while (0)
 
 /* removed in 5.9 */
 #define snd_soc_component_read32(c, r) snd_soc_component_read(c, r)

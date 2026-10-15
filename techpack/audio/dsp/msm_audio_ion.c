@@ -938,3 +938,5 @@ void msm_audio_ion_exit(void)
 
 MODULE_DESCRIPTION("MSM Audio ION module");
 MODULE_LICENSE("GPL v2");
+/* 6.12: dma-buf exports are in the DMA_BUF symbol namespace */
+MODULE_IMPORT_NS(DMA_BUF);

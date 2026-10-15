@@ -256,4 +256,31 @@ static const struct snd_compress_ops o##_cops = {			\
 }
 #define AUDIO_COMPAT_COMPRESS_OPS(o) (&o##_cops)
 
+/*
+ * msm-5.4 machine drivers look runtimes up by dai_link name;
+ * 6.12's snd_soc_get_pcm_runtime() takes the dai_link.
+ */
+static inline struct snd_soc_pcm_runtime *
+audio_compat_get_pcm_runtime(struct snd_soc_card *card, const char *name)
+{
+	struct snd_soc_pcm_runtime *rtd;
+
+	for_each_card_rtds(card, rtd)
+		if (rtd->dai_link->name && !strcmp(rtd->dai_link->name, name))
+			return rtd;
+	return NULL;
+}
+#define snd_soc_get_pcm_runtime(card, name) \
+	audio_compat_get_pcm_runtime(card, name)
+
+/*
+ * Xiaomi hwinfo on msm-5.4: sm8150.c adds the TFA9874 QUAT MI2S speaker
+ * links on raphael. This kernel only runs on raphael.
+ */
+#define HARDWARE_PLATFORM_RAPHAEL	2
+static inline int get_hw_version_platform(void)
+{
+	return HARDWARE_PLATFORM_RAPHAEL;
+}
+
 #endif
