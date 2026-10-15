@@ -356,6 +356,15 @@ static void ion_compat_release(struct dma_buf *dmabuf)
 	kfree(buffer);
 }
 
+/* dma_buf_get_flags() for msm-5.4 clients: report ION_FLAG_CACHED */
+static int ion_compat_get_flags(struct dma_buf *dmabuf, unsigned long *flags)
+{
+	struct ion_compat_buffer *buffer = dmabuf->priv;
+
+	*flags = buffer->cached ? ION_FLAG_CACHED : 0;
+	return 0;
+}
+
 static const struct dma_buf_ops ion_compat_buf_ops = {
 	.attach = ion_compat_attach,
 	.detach = ion_compat_detach,
@@ -367,6 +376,7 @@ static const struct dma_buf_ops ion_compat_buf_ops = {
 	.vmap = ion_compat_vmap,
 	.vunmap = ion_compat_vunmap,
 	.release = ion_compat_release,
+	.get_flags = ion_compat_get_flags,
 };
 
 /* Write the zeroed pages back so uncached mappings never see stale data */
@@ -547,30 +557,6 @@ struct dma_buf *ion_alloc(size_t len, unsigned int heap_id_mask,
 	return ion_compat_alloc(len, heap_id_mask, flags);
 }
 EXPORT_SYMBOL_GPL(ion_alloc);
-
-/*
- * msm-5.4 dma_buf_get_flags(): our CMA heaps record whether a buffer is
- * cached; the system heaps are the "system" (cached) and "system-uncached"
- * DMA-BUF heaps. Anything else is reported uncached and non-secure.
- */
-int dma_buf_get_flags(struct dma_buf *dmabuf, unsigned long *flags)
-{
-	*flags = 0;
-	if (!dmabuf)
-		return -EINVAL;
-
-	if (dmabuf->ops == &ion_compat_buf_ops) {
-		struct ion_compat_buffer *buffer = dmabuf->priv;
-
-		if (buffer->cached)
-			*flags |= ION_FLAG_CACHED;
-	} else if (dmabuf->exp_name && !strcmp(dmabuf->exp_name, "system")) {
-		*flags |= ION_FLAG_CACHED;
-	}
-
-	return 0;
-}
-EXPORT_SYMBOL_GPL(dma_buf_get_flags);
 
 static int ion_compat_query_heaps(struct ion_heap_query *query)
 {
