@@ -2584,9 +2584,12 @@ static int kgsl_iommu_setup_context(struct kgsl_mmu *mmu,
 
 	/* Create a new context */
 	context->domain = kgsl_iommu_domain_alloc(&context->pdev->dev);
-	if (!context->domain) {
+	/* iommu_paging_domain_alloc() returns an ERR_PTR, not NULL, on failure */
+	if (IS_ERR_OR_NULL(context->domain)) {
+		ret = context->domain ? PTR_ERR(context->domain) : -ENODEV;
+		context->domain = NULL;
 		/*FIXME: Put back the pdev here? */
-		return -ENODEV;
+		return ret;
 	}
 
 	qcom_iommu_set_fault_model(context->domain, QCOM_IOMMU_FAULT_MODEL_NON_FATAL);
@@ -2728,7 +2731,9 @@ static int iommu_probe_secure_context(struct kgsl_device *device,
 	ratelimit_default_init(&context->ratelimit);
 
 	context->domain = kgsl_iommu_domain_alloc(&context->pdev->dev);
-	if (!context->domain) {
+	/* iommu_paging_domain_alloc() returns an ERR_PTR, not NULL, on failure */
+	if (IS_ERR_OR_NULL(context->domain)) {
+		context->domain = NULL;
 		/* FIXME: put away the device */
 		return -ENODEV;
 	}
