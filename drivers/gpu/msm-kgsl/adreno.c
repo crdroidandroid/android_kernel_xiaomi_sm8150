@@ -1521,7 +1521,14 @@ int adreno_device_probe(struct platform_device *pdev,
 	if (ADRENO_GPUREV(adreno_dev) >= 600)
 		kgsl_mmu_set_feature(device, KGSL_MMU_SMMU_APERTURE);
 
-	if (ADRENO_FEATURE(adreno_dev, ADRENO_IOCOHERENT))
+	/*
+	 * raphael 6.12: the upstream GPU SMMU/io-pgtable setup does not give
+	 * the IO-coherent (snooping) GPU accesses msm-5.4's downstream SMMU
+	 * did; CPU-written buffers mapped IOMMU_CACHE came out as noise. Keep
+	 * the GPU non-coherent: userspace then does the cache maintenance.
+	 */
+	if (ADRENO_FEATURE(adreno_dev, ADRENO_IOCOHERENT) &&
+	    !IS_ENABLED(CONFIG_MACH_XIAOMI_SM8150))
 		kgsl_mmu_set_feature(device, KGSL_MMU_IO_COHERENT);
 
 	/*

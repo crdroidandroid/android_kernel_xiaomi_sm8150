@@ -1113,8 +1113,9 @@ static void kgsl_iommu_print_fault(struct kgsl_mmu *mmu,
 		drawctxt ? kgsl_context_type(drawctxt->type) : "ANY");
 
 	dev_crit(device->dev,
-		"context=%s TTBR0=0x%llx (%s %s fault)\n",
+		"context=%s TTBR0=0x%llx default=0x%llx (%s %s fault)\n",
 		ctxt->name, ptbase,
+		mmu->defaultpagetable ? MMU_SW_PT_BASE(MMU_DEFAULT_TTBR0(device)) : 0ULL,
 		(flags & IOMMU_FAULT_WRITE) ? "write" : "read", fault_type);
 
 	if (gpudev->iommu_fault_block) {
@@ -1875,18 +1876,45 @@ static bool kgsl_iommu_ctx_terminated_on_fault(struct kgsl_mmu *mmu)
 static void kgsl_iommu_hold_smmu(struct kgsl_iommu *iommu)
 {
 	struct platform_device *pdev = iommu->user_context.pdev;
-	struct device *smmu_dev;
+	struct platform_device *smmu_pdev;
+	struct device_node *np;
+	int ret;
 
-	if (iommu->smmu_rpm_held || !pdev || !pdev->dev.iommu ||
-	    !pdev->dev.iommu->iommu_dev)
+	if (iommu->smmu_rpm_held || !pdev)
 		return;
 
-	smmu_dev = pdev->dev.iommu->iommu_dev->dev;
-	if (!smmu_dev || !pm_runtime_enabled(smmu_dev))
+	np = of_parse_phandle(pdev->dev.of_node, "iommus", 0);
+	if (!np) {
+		dev_err(&pdev->dev, "smmu hold: no iommus phandle\n");
 		return;
+	}
 
-	if (!WARN_ON(pm_runtime_resume_and_get(smmu_dev)))
-		iommu->smmu_rpm_held = true;
+	smmu_pdev = of_find_device_by_node(np);
+	of_node_put(np);
+	if (!smmu_pdev) {
+		dev_err(&pdev->dev, "smmu hold: no SMMU device\n");
+		return;
+	}
+
+	if (!pm_runtime_enabled(&smmu_pdev->dev)) {
+		dev_info(&pdev->dev, "smmu hold: %s has no runtime PM\n",
+			 dev_name(&smmu_pdev->dev));
+		put_device(&smmu_pdev->dev);
+		return;
+	}
+
+	ret = pm_runtime_resume_and_get(&smmu_pdev->dev);
+	if (ret) {
+		dev_err(&pdev->dev, "smmu hold: resume %s failed %d\n",
+			dev_name(&smmu_pdev->dev), ret);
+		put_device(&smmu_pdev->dev);
+		return;
+	}
+
+	/* Keep both references for the lifetime of the GPU */
+	iommu->smmu_rpm_held = true;
+	dev_info(&pdev->dev, "smmu hold: %s kept active\n",
+		 dev_name(&smmu_pdev->dev));
 }
 
 static int kgsl_iommu_start(struct kgsl_mmu *mmu)

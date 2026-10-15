@@ -405,6 +405,34 @@ static u64 a6xx_get_user_profiling_ib(struct adreno_ringbuffer *rb,
 	return 4;
 }
 
+/*
+ * raphael 6.12: re-issue the pagetable switch for a per-process context even
+ * when it is still the active one on this ringbuffer, so a context bank that
+ * was rewritten behind the CP's back (e.g. by an SMMU reset to the default
+ * TTBR0) is corrected at the next submission instead of faulting until the
+ * next context switch.
+ */
+static int a6xx_rb_pagetable_reassert(struct adreno_device *adreno_dev,
+		struct adreno_ringbuffer *rb, struct adreno_context *drawctxt)
+{
+	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
+	struct kgsl_pagetable *pagetable = adreno_drawctxt_get_pagetable(drawctxt);
+	u32 cmds[24];
+	int count;
+
+	if (!kgsl_mmu_is_perprocess(&device->mmu) ||
+	    pagetable == device->mmu.defaultpagetable)
+		return 0;
+
+	count = a6xx_rb_pagetable_switch(adreno_dev, rb, drawctxt, pagetable,
+			cmds);
+	if (!count)
+		return 0;
+
+	return a6xx_ringbuffer_addcmds(adreno_dev, rb, NULL, F_NOTPROTECTED,
+			cmds, count, 0, NULL);
+}
+
 static int a6xx_drawctxt_switch(struct adreno_device *adreno_dev,
 		struct adreno_ringbuffer *rb,
 		struct adreno_context *drawctxt)
@@ -413,7 +441,7 @@ static int a6xx_drawctxt_switch(struct adreno_device *adreno_dev,
 	int ret;
 
 	if (rb->drawctxt_active == drawctxt)
-		return 0;
+		return a6xx_rb_pagetable_reassert(adreno_dev, rb, drawctxt);
 
 	if (kgsl_context_detached(&drawctxt->base))
 		return -ENOENT;
