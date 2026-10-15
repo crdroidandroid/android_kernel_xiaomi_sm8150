@@ -65,6 +65,9 @@ enum {
 	DSI_PLL_5NM,
 	DSI_PLL_10NM,
 	DSI_PLL_14NM,
+	DSI_PLL_7NM,
+	DSI_PLL_7NM_V2,
+	DSI_PLL_7NM_V4_1,
 	DSI_UNKNOWN_PLL,
 };
 
@@ -222,6 +225,9 @@ int dsi_pll_clock_register_5nm(struct platform_device *pdev,
 int dsi_pll_clock_register_4nm(struct platform_device *pdev, struct dsi_pll_resource *pll_res);
 int dsi_pll_clock_register_3nm(struct platform_device *pdev, struct dsi_pll_resource *pll_res);
 
+int dsi_pll_clock_register_7nm(struct platform_device *pdev,
+				struct dsi_pll_resource *pll_res);
+
 int dsi_pll_clock_register_14nm(struct platform_device *pdev,
 				struct dsi_pll_resource *pll_res);
 
@@ -235,4 +241,6 @@ int dsi_pll_program_slave(struct dsi_pll_resource *pll_res, bool skip_op);
 int dsi_pll_5nm_program_slave(struct dsi_pll_resource *pll_res, bool skip_op);
 
 int dsi_pll_4nm_program_slave(struct dsi_pll_resource *pll_res, bool skip_op);
+
+int dsi_pll_7nm_program_slave(struct dsi_pll_resource *pll_res, bool skip_op);
 #endif

@@ -364,6 +364,8 @@ u32 dsi_ctrl_hw_22_log_line_count(struct dsi_ctrl_hw *ctrl, bool cmd_mode);
 /* PLL specific functions */
 int dsi_catalog_phy_pll_setup(struct dsi_phy_hw *phy, u32 pll_ver);
 int dsi_pll_5nm_configure(void *pll, bool commit);
+int dsi_pll_7nm_configure(void *pll, bool commit);
+int dsi_pll_7nm_toggle(void *pll, bool prepare);
 int dsi_pll_5nm_toggle(void *pll, bool prepare);
 int dsi_pll_4nm_configure(void *pll, bool commit);
 int dsi_pll_4nm_toggle(void *pll, bool prepare);
