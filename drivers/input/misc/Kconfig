@@ -179,6 +179,15 @@ config INPUT_PCSPKR
 	  To compile this driver as a module, choose M here: the
 	  module will be called pcspkr.
 
+config INPUT_GOODIX_FP
+	tristate "Goodix TEE fingerprint sensor"
+	depends on OF && GPIOLIB && NET
+	help
+	  Say Y here for the Goodix fingerprint sensor found on Xiaomi
+	  SM8150 phones. It provides /dev/goodix_fp (power, reset and the
+	  finger interrupt) for the vendor fingerprint HAL; the sensor data
+	  path is owned by the Goodix trusted application.
+
 config INPUT_PM8941_PWRKEY
 	tristate "Qualcomm PM8941 power key support"
 	depends on MFD_SPMI_PMIC

@@ -78,6 +78,18 @@
 		};
 	};
 
+	/*
+	 * Goodix in-display fingerprint (msm-5.4 raphael-sm8150.dtsi
+	 * fingerprint_goodix): the sensor's SPI belongs to TZ; Linux only
+	 * drives reset, the finger interrupt and the power enable.
+	 */
+	fingerprint-goodix {
+		compatible = "goodix,fingerprint";
+		reset-gpios = <&tlmm 37 GPIO_ACTIVE_LOW>;
+		irq-gpios = <&tlmm 118 GPIO_ACTIVE_HIGH>;
+		power-gpios = <&tlmm 125 GPIO_ACTIVE_HIGH>;
+	};
+
 	vph_pwr: vph-pwr-regulator {
 		compatible = "regulator-fixed";
 		regulator-name = "vph_pwr";
