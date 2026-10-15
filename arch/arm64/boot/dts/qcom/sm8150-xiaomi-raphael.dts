@@ -729,7 +729,8 @@
 			      <&pm8150b_fg PSY_IIO_CHARGE_COUNTER>,
 			      <&pm8150b_fg PSY_IIO_CYCLE_COUNT>,
 			      <&pm8150b_fg PSY_IIO_CHARGE_FULL_DESIGN>,
-			      <&pm8150b_fg PSY_IIO_TIME_TO_FULL_NOW>;
+			      <&pm8150b_fg PSY_IIO_TIME_TO_FULL_NOW>,
+			      <&pm8150b_fg PSY_IIO_CONSTANT_CHARGE_VOLTAGE>;
 		io-channel-names = "mid_voltage", "usb_in_voltage", "chg_temp",
 				   "usb_in_current", "sbux_res", "vph_voltage",
 				   "die_temp", "debug_battery", "voltage_ocv",
@@ -737,7 +738,8 @@
 				   "cc_soc", "current_now", "voltage_now",
 				   "voltage_max", "charge_full", "resistance_id",
 				   "temp", "charge_counter", "cycle_count",
-				   "charge_full_design", "time_to_full_now";
+				   "charge_full_design", "time_to_full_now",
+				   "constant_charge_voltage";
 
 		qcom,battery-data = <&raphael_batterydata>;
 		qcom,chg-term-src = <1>;
