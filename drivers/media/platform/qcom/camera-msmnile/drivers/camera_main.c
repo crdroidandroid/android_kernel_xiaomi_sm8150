@@ -203,10 +203,19 @@ static void __camera_exit(int i, int j)
 	}
 }
 
+/* camera.disable=1: leave the camera stack unregistered (bring-up valve) */
+static bool camera_disable;
+module_param_named(disable, camera_disable, bool, 0444);
+
 static int camera_init(void)
 {
 	int rc;
 	uint i, j, num_inits;
+
+	if (camera_disable) {
+		pr_info("camera: disabled by camera.disable\n");
+		return 0;
+	}
 
 	rc = camera_verify_submodules();
 	if (rc)
@@ -239,6 +248,9 @@ end_init:
 
 static void camera_exit(void)
 {
+	if (camera_disable)
+		return;
+
 	__camera_exit(ARRAY_SIZE(submodule_table), 0);
 
 	CAM_INFO(CAM_UTIL, "Spectra camera driver exited!");
