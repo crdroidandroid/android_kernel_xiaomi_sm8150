@@ -17,6 +17,7 @@
 
 #include <dt-bindings/gpio/gpio.h>
 #include "sm8150.dtsi"
+#include "sm8150-xiaomi-raphael-dtbo-sink.dtsi"
 
 /*
  * Firmware regions that sit elsewhere on raphael than in sm8150.dtsi.
