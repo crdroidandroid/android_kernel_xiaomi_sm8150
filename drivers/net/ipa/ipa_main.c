@@ -728,6 +728,51 @@ static void ipa_validate_build(void)
 	BUILD_BUG_ON(!ipa_aggr_granularity_val(IPA_AGGR_GRANULARITY));
 }
 
+/*
+ * Android serves firmware from /vendor through ueventd, which only exists
+ * once userspace is up: a GSI firmware load at probe then finds nothing.
+ * Keep the driver bound and retry from here until the firmware appears.
+ */
+#define IPA_FW_RETRY_DELAY	(2 * HZ)
+#define IPA_FW_RETRY_MAX	60
+
+static void ipa_fw_retry_work(struct work_struct *work)
+{
+	struct ipa *ipa = container_of(to_delayed_work(work), struct ipa,
+				       fw_retry);
+	struct device *dev = ipa->dev;
+	int ret;
+
+	if (ipa->setup_complete)
+		return;
+
+	ret = ipa_firmware_load(dev);
+	if (ret == -ENOENT || ret == -EAGAIN) {
+		if (++ipa->fw_tries < IPA_FW_RETRY_MAX)
+			queue_delayed_work(system_long_wq, &ipa->fw_retry,
+					   IPA_FW_RETRY_DELAY);
+		else
+			dev_err(dev, "GSI firmware never appeared\n");
+		return;
+	}
+	if (ret)
+		return;
+
+	ret = pm_runtime_get_sync(dev);
+	if (ret < 0) {
+		dev_err(dev, "error %d getting power for setup\n", ret);
+		goto out_power_put;
+	}
+	ret = ipa_setup(ipa);
+	WARN(ret != 0, "error %d from ipa_setup()\n", ret);
+	if (!ret)
+		dev_info(dev, "GSI firmware loaded after %u retries\n",
+			 ipa->fw_tries);
+out_power_put:
+	pm_runtime_mark_last_busy(dev);
+	(void)pm_runtime_put_autosuspend(dev);
+}
+
 static enum ipa_firmware_loader ipa_firmware_loader(struct device *dev)
 {
 	bool modem_init;
@@ -849,6 +894,7 @@ static int ipa_probe(struct platform_device *pdev)
 	}
 
 	ipa->dev = dev;
+	INIT_DELAYED_WORK(&ipa->fw_retry, ipa_fw_retry_work);
 	dev_set_drvdata(dev, ipa);
 	ipa->interrupt = interrupt;
 	ipa->power = power;
@@ -906,6 +952,12 @@ static int ipa_probe(struct platform_device *pdev)
 	if (loader == IPA_LOADER_SELF) {
 		/* The AP is loading GSI firmware; do so now */
 		ret = ipa_firmware_load(dev);
+		if (ret == -ENOENT || ret == -EAGAIN) {
+			dev_info(dev, "GSI firmware not available yet, retrying\n");
+			queue_delayed_work(system_long_wq, &ipa->fw_retry,
+					   IPA_FW_RETRY_DELAY);
+			goto done;
+		}
 		if (ret)
 			goto err_deconfig;
 	} /* Otherwise loader == IPA_LOADER_SKIP */
@@ -956,6 +1008,8 @@ static void ipa_remove(struct platform_device *pdev)
 	ipa = dev_get_drvdata(&pdev->dev);
 	dev = ipa->dev;
 	WARN_ON(dev != &pdev->dev);
+
+	cancel_delayed_work_sync(&ipa->fw_retry);
 
 	power = ipa->power;
 	interrupt = ipa->interrupt;
