@@ -4228,10 +4228,6 @@ static void _sde_plane_atomic_disable(struct drm_plane *plane,
 	}
 }
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
-static void _sde_plane_atomic_update(struct drm_plane *plane,
-				struct drm_plane_state *old_state)
-#else
 int sde_plane_is_fod_layer(const struct drm_plane_state *drm_state)
 {
 	struct sde_plane_state *pstate;
@@ -4244,6 +4240,10 @@ int sde_plane_is_fod_layer(const struct drm_plane_state *drm_state)
 	return sde_plane_get_property(pstate, PLANE_PROP_FOD);
 }
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
+static void _sde_plane_atomic_update(struct drm_plane *plane,
+				struct drm_plane_state *old_state)
+#else
 static void sde_plane_atomic_update(struct drm_plane *plane,
 				struct drm_plane_state *old_state)
 #endif
