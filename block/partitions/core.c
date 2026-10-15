@@ -287,6 +287,39 @@ static const DEVICE_ATTR(whole_disk, 0444, whole_disk_show, NULL);
  * Must be called either with open_mutex held, before a disk can be opened or
  * after all disk users are gone.
  */
+/*
+ * raphael.ro_parts=name[,name...]: make GPT partitions with these names
+ * read-only as they appear (test boots of a full OS that must not be able to
+ * write, let alone format, those partitions).
+ */
+static char raphael_ro_parts[256];
+
+static int __init raphael_ro_parts_setup(char *str)
+{
+	strscpy(raphael_ro_parts, str, sizeof(raphael_ro_parts));
+	return 1;
+}
+__setup("raphael.ro_parts=", raphael_ro_parts_setup);
+
+static bool raphael_part_forced_ro(const char *name)
+{
+	const char *p = raphael_ro_parts;
+	size_t len = strlen(name);
+
+	if (!len)
+		return false;
+
+	while (*p) {
+		const char *end = strchrnul(p, ',');
+
+		if (end - p == len && !strncmp(p, name, len))
+			return true;
+		p = *end ? end + 1 : end;
+	}
+
+	return false;
+}
+
 static struct block_device *add_partition(struct gendisk *disk, int partno,
 				sector_t start, sector_t len, int flags,
 				struct partition_meta_info *info)
@@ -355,6 +388,12 @@ static struct block_device *add_partition(struct gendisk *disk, int partno,
 		bdev->bd_meta_info = kmemdup(info, sizeof(*info), GFP_KERNEL);
 		if (!bdev->bd_meta_info)
 			goto out_put;
+
+		if (raphael_part_forced_ro(info->volname)) {
+			bdev_set_flag(bdev, BD_READ_ONLY);
+			pr_info("%s: partition \"%s\" forced read-only\n",
+				dev_name(pdev), info->volname);
+		}
 	}
 
 	/* delay uevent until 'holders' subdir is created */
