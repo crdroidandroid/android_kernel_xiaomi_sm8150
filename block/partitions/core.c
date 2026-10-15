@@ -10,6 +10,7 @@
 #include <linux/ctype.h>
 #include <linux/vmalloc.h>
 #include <linux/raid/detect.h>
+#include <linux/raphael-shadow.h>
 #include "check.h"
 
 static int (*const check_part[])(struct parsed_partitions *) = {
@@ -405,9 +406,20 @@ static struct block_device *add_partition(struct gendisk *disk, int partno,
 			goto out_put;
 
 		if (raphael_part_forced_ro(info->volname)) {
-			bdev_set_flag(bdev, BD_READ_ONLY);
-			pr_info("%s: partition \"%s\" forced read-only\n",
-				dev_name(pdev), info->volname);
+			/*
+			 * The modem EFS partitions get a RAM shadow instead:
+			 * writable for rmt_storage, never written to UFS.
+			 */
+			if (raphael_shadow_wanted(info->volname) &&
+			    !raphael_shadow_add(bdev, start, len,
+						info->volname)) {
+				pr_info("%s: partition \"%s\" shadowed in RAM\n",
+					dev_name(pdev), info->volname);
+			} else {
+				bdev_set_flag(bdev, BD_READ_ONLY);
+				pr_info("%s: partition \"%s\" forced read-only\n",
+					dev_name(pdev), info->volname);
+			}
 		}
 	}
 
