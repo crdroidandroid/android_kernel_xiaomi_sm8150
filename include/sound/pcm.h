@@ -507,6 +507,8 @@ struct snd_pcm_substream {
 #endif /* CONFIG_SND_VERBOSE_PROCFS */
 	/* misc flags */
 	unsigned int hw_opened: 1;
+	/* msm-5.4 audio-kernel hostless PCMs: DSP-to-DSP, no host buffer */
+	unsigned int hw_no_buffer: 1;
 	unsigned int managed_buffer_alloc:1;
 #ifdef CONFIG_SND_PCM_XRUN_DEBUG
 	unsigned int xrun_counter; /* number of times xrun happens */

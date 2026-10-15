@@ -885,6 +885,34 @@ config_err:
  * then initialized and any private data can be allocated. This also calls
  * startup for the cpu DAI, component, machine and codec DAI.
  */
+/*
+ * msm-5.4 audio-kernel hostless PCMs ("ANDROID: ASoC: core - add hostless
+ * DAI support"): the DSP moves the data, the host only needs a token
+ * buffer with these constraints.
+ */
+static const struct snd_pcm_hardware no_host_hardware = {
+	.info			= SNDRV_PCM_INFO_MMAP |
+				  SNDRV_PCM_INFO_MMAP_VALID |
+				  SNDRV_PCM_INFO_INTERLEAVED |
+				  SNDRV_PCM_INFO_PAUSE |
+				  SNDRV_PCM_INFO_RESUME,
+	.formats		= SNDRV_PCM_FMTBIT_S16_LE |
+				  SNDRV_PCM_FMTBIT_S24_LE |
+				  SNDRV_PCM_FMTBIT_S24_3LE |
+				  SNDRV_PCM_FMTBIT_S32_LE,
+	.period_bytes_min	= PAGE_SIZE >> 2,
+	.period_bytes_max	= PAGE_SIZE >> 1,
+	.periods_min		= 2,
+	.periods_max		= 4,
+	/* PAGE_SIZE alone is not enough for all the sizes userspace asks for */
+	.buffer_bytes_max	= PAGE_SIZE * 4,
+};
+
+static bool soc_pcm_no_host(struct snd_soc_pcm_runtime *rtd)
+{
+	return rtd->dai_link->no_host_mode == SND_SOC_DAI_LINK_NO_HOST;
+}
+
 static int __soc_pcm_open(struct snd_soc_pcm_runtime *rtd,
 			  struct snd_pcm_substream *substream)
 {
@@ -904,6 +932,9 @@ static int __soc_pcm_open(struct snd_soc_pcm_runtime *rtd,
 	ret = soc_pcm_components_open(substream);
 	if (ret < 0)
 		goto err;
+
+	if (soc_pcm_no_host(rtd))
+		snd_soc_set_runtime_hwparams(substream, &no_host_hardware);
 
 	ret = snd_soc_link_startup(substream);
 	if (ret < 0)
@@ -1081,7 +1112,11 @@ static int soc_pcm_hw_clean(struct snd_soc_pcm_runtime *rtd,
 static int __soc_pcm_hw_free(struct snd_soc_pcm_runtime *rtd,
 			     struct snd_pcm_substream *substream)
 {
-	return soc_pcm_hw_clean(rtd, substream, 0);
+	int ret = soc_pcm_hw_clean(rtd, substream, 0);
+
+	if (soc_pcm_no_host(rtd))
+		snd_pcm_lib_free_pages(substream);
+	return ret;
 }
 
 /* hw_free PCM ops for non-DPCM streams */
@@ -1115,6 +1150,14 @@ static int __soc_pcm_hw_params(struct snd_soc_pcm_runtime *rtd,
 	ret = soc_pcm_params_symmetry(substream, params);
 	if (ret)
 		goto out;
+
+	/* hostless links take the back end's fixups */
+	if (soc_pcm_no_host(rtd) && rtd->dai_link->be_hw_params_fixup) {
+		ret = rtd->dai_link->be_hw_params_fixup(rtd, params);
+		if (ret < 0)
+			dev_err(rtd->card->dev, "ASoC: fixup failed for %s\n",
+				rtd->dai_link->name);
+	}
 
 	ret = snd_soc_link_hw_params(substream, params);
 	if (ret < 0)
@@ -1195,6 +1238,18 @@ static int __soc_pcm_hw_params(struct snd_soc_pcm_runtime *rtd,
 	}
 
 	ret = snd_soc_pcm_component_hw_params(substream, params);
+	if (ret < 0)
+		goto out;
+
+	/* a page for hostless IO; no DMA device is involved */
+	if (soc_pcm_no_host(rtd)) {
+		substream->dma_buffer.dev.type = SNDRV_DMA_TYPE_VMALLOC;
+		substream->dma_buffer.dev.dev = NULL;
+		substream->dma_buffer.private_data = NULL;
+		ret = snd_pcm_lib_malloc_pages(substream, PAGE_SIZE);
+		if (ret > 0)
+			ret = 0;
+	}
 out:
 	if (ret < 0)
 		soc_pcm_hw_clean(rtd, substream, 1);
@@ -3042,6 +3097,14 @@ int soc_new_pcm(struct snd_soc_pcm_runtime *rtd, int num)
 		if (capture)
 			pcm->streams[SNDRV_PCM_STREAM_CAPTURE].substream->private_data = rtd;
 		goto out;
+	}
+
+	/* hostless PCMs: no host IO is performed */
+	if (rtd->dai_link->no_host_mode) {
+		if (pcm->streams[SNDRV_PCM_STREAM_PLAYBACK].substream)
+			pcm->streams[SNDRV_PCM_STREAM_PLAYBACK].substream->hw_no_buffer = 1;
+		if (pcm->streams[SNDRV_PCM_STREAM_CAPTURE].substream)
+			pcm->streams[SNDRV_PCM_STREAM_CAPTURE].substream->hw_no_buffer = 1;
 	}
 
 	/* ASoC PCM operations */
