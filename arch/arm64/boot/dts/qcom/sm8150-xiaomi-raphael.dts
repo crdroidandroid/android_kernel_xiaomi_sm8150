@@ -1174,3 +1174,5 @@
 		reg = <0x0 0x088e7000 0x0 0x60>;
 	};
 };
+
+#include "sm8150-xiaomi-raphael-sde.dtsi"
