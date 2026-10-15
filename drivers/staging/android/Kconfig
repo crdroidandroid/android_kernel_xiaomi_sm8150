@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0
 config ASHMEM
 	bool "Enable the Anonymous Shared Memory Subsystem"
-	depends on SHMEM && RUST
+	depends on SHMEM
 	help
 	  The ashmem subsystem is a new shared memory allocator, similar to
 	  POSIX SHM but with different behavior and sporting a simpler
@@ -9,3 +9,6 @@ config ASHMEM
 
 	  It is, in theory, a good memory allocator for low-memory devices,
 	  because it can discard shared memory units when under memory pressure.
+
+	  Built from the Rust driver when CONFIG_RUST is set, otherwise from
+	  the C driver (ashmem_c.c).
