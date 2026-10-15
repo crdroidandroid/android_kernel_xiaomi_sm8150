@@ -183,6 +183,8 @@ struct kgsl_iommu {
 	atomic_t clk_enable_count;
 	/** @smmu_rpm_held: A runtime PM reference on the GPU SMMU is held */
 	bool smmu_rpm_held;
+	/** @smmu_rpm_dev: The GPU SMMU device the reference is taken on */
+	struct device *smmu_rpm_dev;
 	struct clk_bulk_data *clks;
 	int num_clks;
 	struct kgsl_memdesc *smmu_info;
@@ -244,5 +246,8 @@ int kgsl_set_smmu_aperture(struct kgsl_device *device,
  */
 int kgsl_set_smmu_lpac_aperture(struct kgsl_device *device,
 		struct kgsl_iommu_context *context);
+
+struct kgsl_mmu;
+void kgsl_iommu_smmu_rpm(struct kgsl_mmu *mmu, bool on);
 
 #endif

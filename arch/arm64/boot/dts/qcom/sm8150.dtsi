@@ -3701,7 +3701,12 @@
 					<&gem_noc MASTER_AMPSS_M0 0 &config_noc SLAVE_USB3 0>;
 			interconnect-names = "usb-ddr", "apps-usb";
 
-			usb_1_dwc3: usb@a600000 {
+			/*
+			 * dwc3@, not usb@: the UDC is then "a600000.dwc3", the name the
+			 * msm-5.4 based vendor init and USB gadget HAL write to
+			 * /config/usb_gadget/g1/UDC (vendor.usb.controller).
+			 */
+			usb_1_dwc3: dwc3@a600000 {
 				compatible = "snps,dwc3";
 				reg = <0 0x0a600000 0 0xcd00>;
 				interrupts = <GIC_SPI 133 IRQ_TYPE_LEVEL_HIGH>;
@@ -4242,7 +4247,7 @@
 			#thermal-sensor-cells = <1>;
 		};
 
-		spmi_bus: spmi@c440000 {
+		spmi_bus: qcom,spmi@c440000 {
 			compatible = "qcom,spmi-pmic-arb";
 			reg = <0x0 0x0c440000 0x0 0x0001100>,
 			      <0x0 0x0c600000 0x0 0x2000000>,

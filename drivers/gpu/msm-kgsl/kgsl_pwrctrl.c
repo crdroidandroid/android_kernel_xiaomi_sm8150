@@ -1696,6 +1696,8 @@ int kgsl_pwrctrl_enable_cx_gdsc(struct kgsl_device *device)
 
 	if (ret)
 		dev_err(device->dev, "Failed to enable CX gdsc, error %d\n", ret);
+	else
+		kgsl_iommu_smmu_rpm(&device->mmu, true);
 
 	kgsl_mmu_send_tlb_hint(&device->mmu,
 		skip_tlb_flush ? KGSL_MMU_TLB_HINT_SKIP_FLUSH : 0);
@@ -1732,13 +1734,27 @@ void kgsl_pwrctrl_disable_cx_gdsc(struct kgsl_device *device)
 
 	kgsl_mmu_send_tlb_hint(&device->mmu,
 		KGSL_MMU_TLB_HINT_SKIP_MGNT | KGSL_MMU_TLB_HINT_SKIP_FLUSH);
+	kgsl_iommu_smmu_rpm(&device->mmu, false);
 	reinit_completion(&pwr->cx_gdsc_gate);
 	pwr->cx_gdsc_wait = true;
 
-	if (pwr->cx_regulator)
+	if (pwr->cx_regulator) {
 		regulator_disable(pwr->cx_regulator);
-	else
-		pm_runtime_put_sync(pwr->gmu_cx_pd);
+		return;
+	}
+
+	pm_runtime_put_sync(pwr->gmu_cx_pd);
+
+	/*
+	 * genpd powers the domain off synchronously in the put above, and the
+	 * GENPD_NOTIFY_OFF notifier completes cx_gdsc_gate from there. If it is
+	 * still pending, another consumer keeps the domain on: no collapse will
+	 * follow, so the next power up must not wait 5 s for one.
+	 */
+	if (pwr->cx_gdsc_wait) {
+		pwr->cx_gdsc_wait = false;
+		complete_all(&pwr->cx_gdsc_gate);
+	}
 }
 
 void kgsl_pwrctrl_disable_gx_gdsc(struct kgsl_device *device)

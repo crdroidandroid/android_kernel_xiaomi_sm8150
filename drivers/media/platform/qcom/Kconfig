@@ -4,3 +4,5 @@ comment "Qualcomm media platform drivers"
 
 source "drivers/media/platform/qcom/camss/Kconfig"
 source "drivers/media/platform/qcom/venus/Kconfig"
+source "drivers/media/platform/qcom/camera-msmnile/Kconfig"
+source "drivers/media/platform/qcom/msm-vidc/Kconfig"

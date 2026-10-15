@@ -39,7 +39,7 @@
 };
 
 &spmi_bus {
-	pmic@4 {
+	qcom,pm8150l@4 {
 		compatible = "qcom,pm8150l", "qcom,spmi-pmic";
 		reg = <0x4 SPMI_USID>;
 		#address-cells = <1>;
@@ -109,7 +109,7 @@
 		};
 	};
 
-	pmic@5 {
+	qcom,pm8150l@5 {
 		compatible = "qcom,pm8150l", "qcom,spmi-pmic";
 		reg = <0x5 SPMI_USID>;
 		#address-cells = <1>;

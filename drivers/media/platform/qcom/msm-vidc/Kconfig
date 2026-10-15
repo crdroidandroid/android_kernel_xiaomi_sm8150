@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+config MSM_VIDC_V4L2
+	tristate "Qualcomm msm_vidc V4L2 video codec driver (msm-5.4 ABI)"
+	depends on V4L_MEM2MEM_DRIVERS && VIDEO_DEV
+	depends on ARCH_QCOM || COMPILE_TEST
+	depends on INTERCONNECT && IOMMU_API
+	select QCOM_MDT_LOADER
+	select QCOM_SCM
+	select VIDEOBUF2_CORE
+	select VIDEOBUF2_V4L2
+	select V4L2_MEM2MEM_DEV
+	help
+	  The downstream msm_vidc driver from the msm-5.4 video_kona techpack,
+	  for SM8150 (msmnile) venus. It registers /dev/video32 (decoder) and
+	  /dev/video33 (encoder) with the private controls the vendor Codec2
+	  HAL (libqcodec2) expects. Upstream's venus driver serves standard
+	  V4L2 clients instead; enable only one of the two for a device.

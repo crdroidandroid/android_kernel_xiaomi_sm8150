@@ -39,6 +39,8 @@ struct gtx8_ts {
 	struct regulator_bulk_data supplies[2];
 	u16 coords_reg;
 	u32 max_contacts;
+	unsigned int read_errors;	/* consecutive failed event reads */
+	unsigned long last_reset;	/* jiffies of the last recovery reset */
 };
 
 static int gtx8_read(struct gtx8_ts *ts, u16 reg, u8 *buf, u16 len)
@@ -112,6 +114,35 @@ static void gtx8_report(struct gtx8_ts *ts, const u8 *buf, int touch_num)
 /* DEBUG: touch bring-up under Android (revert before release) */
 static unsigned int gtx8_dbg_irqs, gtx8_dbg_reports, gtx8_dbg_errs;
 
+static void gtx8_reset(struct gtx8_ts *ts);
+
+/*
+ * The panel and the touch IC share I/O power and reset timing on raphael, and
+ * msm-5.4 re-initialised the IC from a panel notifier on unblank. Without that
+ * hook, recover when the IC stops answering: release all contacts so nothing
+ * stays pressed, then reset it, at most once every two seconds.
+ */
+static void gtx8_recover(struct gtx8_ts *ts)
+{
+	int i;
+
+	if (time_before(jiffies, ts->last_reset + 2 * HZ))
+		return;
+	ts->last_reset = jiffies;
+
+	for (i = 0; i < ts->max_contacts; i++) {
+		input_mt_slot(ts->input, i);
+		input_mt_report_slot_inactive(ts->input);
+	}
+	input_mt_sync_frame(ts->input);
+	input_sync(ts->input);
+
+	dev_warn(&ts->client->dev, "no response after %u reads, resetting\n",
+		 ts->read_errors);
+	gtx8_reset(ts);
+	ts->read_errors = 0;
+}
+
 static irqreturn_t gtx8_irq(int irq, void *data)
 {
 	struct gtx8_ts *ts = data;
@@ -125,11 +156,14 @@ static irqreturn_t gtx8_irq(int irq, void *data)
 	ret = gtx8_read(ts, ts->coords_reg, buf,
 			GTX8_HEAD_LEN + GTX8_BYTES_PER_COORD);
 	if (ret) {
+		if (++ts->read_errors >= 5)
+			gtx8_recover(ts);
 		gtx8_dbg_errs++;
 		dev_err_ratelimited(&ts->client->dev, "dbg: read %d (irq %u)\n",
 				    ret, gtx8_dbg_irqs);
 		goto out;
 	}
+	ts->read_errors = 0;
 
 	/* buf[0]: event status, buf[1]: touch count in the low nibble */
 	if (!(buf[0] & GTX8_TOUCH_EVENT))

@@ -11,6 +11,14 @@ menuconfig SPMI
 
 if SPMI
 
+config SPMI_MSM_LEGACY_NAMES
+	bool "Name SPMI devices like msm-5.4 (spmi<bus>-<usid>)"
+	help
+	  Name SPMI devices "spmi0-02" instead of "0-02", as the msm-5.4
+	  kernels did, so Android vendor SELinux policies written for those
+	  kernels label the PMIC sysfs nodes (battery, usb, rtc, leds) under
+	  them. Say N unless running such a vendor image.
+
 config SPMI_HISI3670
 	tristate "Hisilicon 3670 SPMI Controller"
 	select IRQ_DOMAIN_HIERARCHY

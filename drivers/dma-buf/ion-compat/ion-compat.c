@@ -26,6 +26,7 @@
 #include <linux/miscdevice.h>
 #include <linux/mm.h>
 #include <linux/module.h>
+#include <linux/msm_ion.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/of_reserved_mem.h>
@@ -72,9 +73,7 @@ struct ion_heap_query {
 /* msm-5.4 reports 2: heaps are modular and ids are fixed */
 #define ION_COMPAT_ABI_VERSION	2
 
-#define ION_FLAG_CACHED		BIT(0)
-/* msm-5.4 msm_ion.h: ION_FLAG_SECURE and the ION_FLAG_CP_* bits */
-#define ION_FLAG_SECURE		BIT(31)
+/* ION_FLAG_CACHED, ION_FLAG_SECURE: <linux/msm_ion.h>; all ION_FLAG_CP_* bits */
 #define ION_FLAGS_CP_MASK	0x6ffe8000
 
 /* msm-5.4 heap types, as ION_IOC_HEAP_QUERY reported them */
@@ -358,6 +357,15 @@ static void ion_compat_release(struct dma_buf *dmabuf)
 	kfree(buffer);
 }
 
+/* dma_buf_get_flags() for msm-5.4 clients: report ION_FLAG_CACHED */
+static int ion_compat_get_flags(struct dma_buf *dmabuf, unsigned long *flags)
+{
+	struct ion_compat_buffer *buffer = dmabuf->priv;
+
+	*flags = buffer->cached ? ION_FLAG_CACHED : 0;
+	return 0;
+}
+
 static const struct dma_buf_ops ion_compat_buf_ops = {
 	.attach = ion_compat_attach,
 	.detach = ion_compat_detach,
@@ -369,6 +377,7 @@ static const struct dma_buf_ops ion_compat_buf_ops = {
 	.vmap = ion_compat_vmap,
 	.vunmap = ion_compat_vunmap,
 	.release = ion_compat_release,
+	.get_flags = ion_compat_get_flags,
 };
 
 /* Write the zeroed pages back so uncached mappings never see stale data */
@@ -538,6 +547,21 @@ static struct dma_buf *ion_compat_alloc(size_t len, u32 heap_id_mask, u32 flags)
 
 	return dmabuf;
 }
+
+/*
+ * msm-5.4 kernel ion_alloc() for in-kernel users that still allocate by
+ * heap mask (the msm-5.4 camera driver's cam_mem_mgr, msm_vidc's internal
+ * buffers): same heaps, ids, flags and secure-allocation refusal as
+ * ION_IOC_ALLOC.
+ */
+struct dma_buf *ion_alloc(size_t len, unsigned int heap_id_mask,
+			  unsigned int flags)
+{
+	if (!ion_compat_dev)
+		return ERR_PTR(-EPROBE_DEFER);
+	return ion_compat_alloc(len, heap_id_mask, flags);
+}
+EXPORT_SYMBOL_GPL(ion_alloc);
 
 /**
  * ion_compat_kernel_alloc - allocate a DMA-BUF from the msm-5.4 ION heaps

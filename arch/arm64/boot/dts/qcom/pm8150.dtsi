@@ -40,7 +40,7 @@
 };
 
 &spmi_bus {
-	pm8150_0: pmic@0 {
+	pm8150_0: qcom,pm8150@0 {
 		compatible = "qcom,pm8150", "qcom,spmi-pmic";
 		reg = <0x0 SPMI_USID>;
 		#address-cells = <1>;
@@ -118,7 +118,7 @@
 			status = "disabled";
 		};
 
-		rtc@6000 {
+		qcom,pm8150_rtc {
 			compatible = "qcom,pm8941-rtc";
 			reg = <0x6000>, <0x6100>;
 			reg-names = "rtc", "alarm";
@@ -136,7 +136,7 @@
 		};
 	};
 
-	pmic@1 {
+	qcom,pm8150@1 {
 		compatible = "qcom,pm8150", "qcom,spmi-pmic";
 		reg = <0x1 SPMI_USID>;
 		#address-cells = <1>;

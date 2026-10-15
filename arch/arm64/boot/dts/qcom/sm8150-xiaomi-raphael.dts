@@ -78,6 +78,18 @@
 		};
 	};
 
+	/*
+	 * Goodix in-display fingerprint (msm-5.4 raphael-sm8150.dtsi
+	 * fingerprint_goodix): the sensor's SPI belongs to TZ; Linux only
+	 * drives reset, the finger interrupt and the power enable.
+	 */
+	fingerprint-goodix {
+		compatible = "goodix,fingerprint";
+		reset-gpios = <&tlmm 37 GPIO_ACTIVE_LOW>;
+		irq-gpios = <&tlmm 118 GPIO_ACTIVE_HIGH>;
+		power-gpios = <&tlmm 125 GPIO_ACTIVE_HIGH>;
+	};
+
 	vph_pwr: vph-pwr-regulator {
 		compatible = "regulator-fixed";
 		regulator-name = "vph_pwr";
@@ -269,6 +281,14 @@
 };
 
 &usb_1 {
+	/*
+	 * The controller runs HS-only on the HS PHY, without the QMP USB3 PHY,
+	 * so nothing provides a PIPE clock: use the UTMI clock instead. Without
+	 * this the core only worked when the bootloader's fastboot had left the
+	 * USB3 PHY running (fastboot boot), not after a cold boot.
+	 */
+	qcom,select-utmi-as-pipe-clk;
+
 	status = "okay";
 };
 
@@ -289,6 +309,27 @@
 	regulators-0 {
 		compatible = "qcom,pm8150-rpmh-regulators";
 		qcom,pmic-id = "a";
+
+		/*
+		 * Camera rails, msm-5.4 ranges (sm8150-regulator.dtsi; L17 as
+		 * raphael-sm8150-camera-sensor.dtsi sets it). Not always-on:
+		 * the camera driver votes them while a sensor is powered.
+		 */
+		vreg_s5a_1p9: smps5 {
+			regulator-name = "vreg_s5a_1p9";
+			regulator-min-microvolt = <1904000>;
+			regulator-max-microvolt = <2040000>;
+		};
+
+		vreg_l17a_3p1: ldo17 {
+			regulator-name = "vreg_l17a_3p1";
+			regulator-min-microvolt = <3100000>;
+			regulator-max-microvolt = <3100000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
+						   RPMH_REGULATOR_MODE_HPM>;
+			regulator-allow-set-load;
+		};
 
 		/* WLAN CX/MX 0.752 V (5.4: vdd-cx-mx, qcom,vdd-cx-mx-config) */
 		vreg_l1a_0p752: ldo1 {
@@ -367,6 +408,20 @@
 	regulators-1 {
 		compatible = "qcom,pm8150l-rpmh-regulators";
 		qcom,pmic-id = "c";
+
+		/* Camera rails, msm-5.4 ranges (sm8150-regulator.dtsi) */
+		vreg_s8c_1p35: smps8 {
+			regulator-name = "vreg_s8c_1p35";
+			regulator-min-microvolt = <1352000>;
+			regulator-max-microvolt = <1352000>;
+		};
+
+		vreg_bob: bob {
+			regulator-name = "vreg_bob";
+			regulator-min-microvolt = <3008000>;
+			regulator-max-microvolt = <4000000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
+		};
 
 		/* WLAN RFA 1.304 V (5.4: vdd-1.3-rfa) */
 		vreg_l2c_1p304: ldo2 {
@@ -511,6 +566,19 @@
 &remoteproc_mpss {
 	firmware-name = "modem.mdt";
 	status = "okay";
+};
+
+/*
+ * Android's msm-5.4 style DSP boot triggers (/sys/kernel/boot_<dsp>/boot,
+ * /dev/subsys_<dsp>) for the PAS remoteprocs above.
+ */
+/ {
+	raphael-dsp-boot {
+		compatible = "xiaomi,raphael-dsp-boot";
+		qcom,adsp = <&remoteproc_adsp>;
+		qcom,cdsp = <&remoteproc_cdsp>;
+		qcom,slpi = <&remoteproc_slpi>;
+	};
 };
 
 /* WCN3998 Wi-Fi: its firmware runs on the modem; WLAN rails as on 5.4 */
@@ -717,8 +785,8 @@
 	};
 };
 
-&{/soc/spmi@c440000/pmic@2} {
-	pm8150b_charger: charger {
+&{/soc/qcom,spmi@c440000/qcom,pm8150b@2} {
+	pm8150b_charger: qcom,qpnp-smb5 {
 		compatible = "qcom,pm8150-smb5";
 		#address-cells = <1>;
 		#size-cells = <0>;
@@ -934,7 +1002,7 @@
 		};
 	};
 
-	pm8150b_pdphy: usb-pdphy@1700 {
+	pm8150b_pdphy: qcom,usb-pdphy@1700 {
 		compatible = "qcom,qpnp-pdphy";
 		reg = <0x1700>;
 		vdd-pdphy-supply = <&vreg_l2a_3p072>;
@@ -990,7 +1058,7 @@
 				   "pe_start";
 	};
 
-	pm8150b_fg: fuel-gauge {
+	pm8150b_fg: qpnp,fg {
 		compatible = "qcom,fg-gen4";
 		#address-cells = <1>;
 		#size-cells = <0>;
@@ -1096,7 +1164,7 @@
 &i2c4 {
 	status = "okay";
 
-	smb1390: pmic@10 {
+	smb1390: qcom,smb1390@10 {
 		compatible = "qcom,i2c-pmic";
 		reg = <0x10>;
 		#address-cells = <1>;
@@ -1108,7 +1176,7 @@
 		pinctrl-names = "default";
 		pinctrl-0 = <&smb_stat_default>;
 
-		smb1390_cp: charge-pump {
+		smb1390_cp: qcom,charge_pump {
 			compatible = "qcom,smb1390-charger-psy";
 			interrupt-parent = <&smb1390>;
 			#io-channel-cells = <1>;
@@ -1211,4 +1279,7 @@
 
 /* Adreno 640 through KGSL (Android blobs) instead of msm/freedreno */
 #include "sm8150-xiaomi-raphael-kgsl.dtsi"
+#include "sm8150-xiaomi-raphael-camera.dtsi"
+#include "sm8150-xiaomi-raphael-camera-sensor.dtsi"
+#include "sm8150-xiaomi-raphael-vidc.dtsi"
 #include "sm8150-xiaomi-raphael-audio.dtsi"
