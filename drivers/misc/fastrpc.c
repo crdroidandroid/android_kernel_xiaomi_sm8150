@@ -1263,10 +1263,10 @@ static bool is_session_rejected(struct fastrpc_user *fl, bool unsigned_pd_reques
 	return false;
 }
 
-static int fastrpc_init_create_static_process(struct fastrpc_user *fl,
-					      char __user *argp)
+static int fastrpc_init_create_static_process_k(struct fastrpc_user *fl,
+						struct fastrpc_init_create_static *initp)
 {
-	struct fastrpc_init_create_static init;
+	struct fastrpc_init_create_static init = *initp;
 	struct fastrpc_invoke_args *args;
 	struct fastrpc_phy_page pages[1];
 	char *name;
@@ -1282,11 +1282,6 @@ static int fastrpc_init_create_static_process(struct fastrpc_user *fl,
 	args = kcalloc(FASTRPC_CREATE_STATIC_PROCESS_NARGS, sizeof(*args), GFP_KERNEL);
 	if (!args)
 		return -ENOMEM;
-
-	if (copy_from_user(&init, argp, sizeof(init))) {
-		err = -EFAULT;
-		goto err;
-	}
 
 	if (init.namelen > INIT_FILE_NAMELEN_MAX) {
 		err = -EINVAL;
@@ -1382,10 +1377,21 @@ err:
 	return err;
 }
 
-static int fastrpc_init_create_process(struct fastrpc_user *fl,
-					char __user *argp)
+static int fastrpc_init_create_static_process(struct fastrpc_user *fl,
+					      char __user *argp)
 {
-	struct fastrpc_init_create init;
+	struct fastrpc_init_create_static init;
+
+	if (copy_from_user(&init, argp, sizeof(init)))
+		return -EFAULT;
+
+	return fastrpc_init_create_static_process_k(fl, &init);
+}
+
+static int fastrpc_init_create_process_k(struct fastrpc_user *fl,
+					 struct fastrpc_init_create *initp)
+{
+	struct fastrpc_init_create init = *initp;
 	struct fastrpc_invoke_args *args;
 	struct fastrpc_phy_page pages[1];
 	struct fastrpc_map *map = NULL;
@@ -1406,11 +1412,6 @@ static int fastrpc_init_create_process(struct fastrpc_user *fl,
 	args = kcalloc(FASTRPC_CREATE_PROCESS_NARGS, sizeof(*args), GFP_KERNEL);
 	if (!args)
 		return -ENOMEM;
-
-	if (copy_from_user(&init, argp, sizeof(init))) {
-		err = -EFAULT;
-		goto err;
-	}
 
 	if (init.attrs & FASTRPC_MODE_UNSIGNED_MODULE)
 		unsigned_module = true;
@@ -1496,6 +1497,17 @@ err:
 	kfree(args);
 
 	return err;
+}
+
+static int fastrpc_init_create_process(struct fastrpc_user *fl,
+					char __user *argp)
+{
+	struct fastrpc_init_create init;
+
+	if (copy_from_user(&init, argp, sizeof(init)))
+		return -EFAULT;
+
+	return fastrpc_init_create_process_k(fl, &init);
 }
 
 static struct fastrpc_session_ctx *fastrpc_session_alloc(
@@ -1856,14 +1868,11 @@ static int fastrpc_req_munmap_impl(struct fastrpc_user *fl, struct fastrpc_buf *
 	return err;
 }
 
-static int fastrpc_req_munmap(struct fastrpc_user *fl, char __user *argp)
+static int fastrpc_req_munmap_k(struct fastrpc_user *fl, struct fastrpc_req_munmap *reqp)
 {
 	struct fastrpc_buf *buf = NULL, *iter, *b;
-	struct fastrpc_req_munmap req;
+	struct fastrpc_req_munmap req = *reqp;
 	struct device *dev = fl->sctx->dev;
-
-	if (copy_from_user(&req, argp, sizeof(req)))
-		return -EFAULT;
 
 	spin_lock(&fl->lock);
 	list_for_each_entry_safe(iter, b, &fl->mmaps, node) {
@@ -1883,20 +1892,29 @@ static int fastrpc_req_munmap(struct fastrpc_user *fl, char __user *argp)
 	return fastrpc_req_munmap_impl(fl, buf);
 }
 
-static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
+static int fastrpc_req_munmap(struct fastrpc_user *fl, char __user *argp)
+{
+	struct fastrpc_req_munmap req;
+
+	if (copy_from_user(&req, argp, sizeof(req)))
+		return -EFAULT;
+
+	return fastrpc_req_munmap_k(fl, &req);
+}
+
+/* On success the caller owns undoing the mapping if it cannot report it. */
+static int fastrpc_req_mmap_k(struct fastrpc_user *fl, struct fastrpc_req_mmap *reqp,
+			      struct fastrpc_buf **bufp)
 {
 	struct fastrpc_invoke_args args[3] = { [0 ... 2] = { 0 } };
 	struct fastrpc_buf *buf = NULL;
 	struct fastrpc_mmap_req_msg req_msg;
 	struct fastrpc_mmap_rsp_msg rsp_msg;
 	struct fastrpc_phy_page pages;
-	struct fastrpc_req_mmap req;
+	struct fastrpc_req_mmap req = *reqp;
 	struct device *dev = fl->sctx->dev;
 	int err;
 	u32 sc;
-
-	if (copy_from_user(&req, argp, sizeof(req)))
-		return -EFAULT;
 
 	if (req.flags != ADSP_MMAP_ADD_PAGES && req.flags != ADSP_MMAP_REMOTE_HEAP_ADDR) {
 		dev_err(dev, "flag not supported 0x%x\n", req.flags);
@@ -1968,20 +1986,38 @@ static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
 	list_add_tail(&buf->node, &fl->mmaps);
 	spin_unlock(&fl->lock);
 
-	if (copy_to_user((void __user *)argp, &req, sizeof(req))) {
-		err = -EFAULT;
-		goto err_assign;
-	}
-
 	dev_dbg(dev, "mmap\t\tpt 0x%09lx OK [len 0x%08llx]\n",
 		buf->raddr, buf->size);
 
+	*reqp = req;
+	*bufp = buf;
 	return 0;
 
 err_assign:
 	fastrpc_req_munmap_impl(fl, buf);
 
 	return err;
+}
+
+static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
+{
+	struct fastrpc_req_mmap req;
+	struct fastrpc_buf *buf;
+	int err;
+
+	if (copy_from_user(&req, argp, sizeof(req)))
+		return -EFAULT;
+
+	err = fastrpc_req_mmap_k(fl, &req, &buf);
+	if (err)
+		return err;
+
+	if (copy_to_user((void __user *)argp, &req, sizeof(req))) {
+		fastrpc_req_munmap_impl(fl, buf);
+		return -EFAULT;
+	}
+
+	return 0;
 }
 
 static int fastrpc_req_mem_unmap_impl(struct fastrpc_user *fl, struct fastrpc_mem_unmap *req)
@@ -2038,21 +2074,17 @@ static int fastrpc_req_mem_unmap(struct fastrpc_user *fl, char __user *argp)
 	return fastrpc_req_mem_unmap_impl(fl, &req);
 }
 
-static int fastrpc_req_mem_map(struct fastrpc_user *fl, char __user *argp)
+static int fastrpc_req_mem_map_k(struct fastrpc_user *fl, struct fastrpc_mem_map *reqp)
 {
 	struct fastrpc_invoke_args args[4] = { [0 ... 3] = { 0 } };
 	struct fastrpc_mem_map_req_msg req_msg = { 0 };
 	struct fastrpc_mmap_rsp_msg rsp_msg = { 0 };
-	struct fastrpc_mem_unmap req_unmap = { 0 };
 	struct fastrpc_phy_page pages = { 0 };
-	struct fastrpc_mem_map req;
+	struct fastrpc_mem_map req = *reqp;
 	struct device *dev = fl->sctx->dev;
 	struct fastrpc_map *map = NULL;
 	int err;
 	u32 sc;
-
-	if (copy_from_user(&req, argp, sizeof(req)))
-		return -EFAULT;
 
 	/* create SMMU mapping */
 	err = fastrpc_map_create(fl, req.fd, req.length, 0, &map);
@@ -2097,15 +2129,7 @@ static int fastrpc_req_mem_map(struct fastrpc_user *fl, char __user *argp)
 	map->raddr = rsp_msg.vaddr;
 
 	/* let the client know the address to use */
-	req.vaddrout = rsp_msg.vaddr;
-
-	if (copy_to_user((void __user *)argp, &req, sizeof(req))) {
-		/* unmap the memory and release the buffer */
-		req_unmap.vaddr = (uintptr_t) rsp_msg.vaddr;
-		req_unmap.length = map->len;
-		fastrpc_req_mem_unmap_impl(fl, &req_unmap);
-		return -EFAULT;
-	}
+	reqp->vaddrout = rsp_msg.vaddr;
 
 	return 0;
 
@@ -2113,6 +2137,31 @@ err_invoke:
 	fastrpc_map_put(map);
 
 	return err;
+}
+
+static int fastrpc_req_mem_map(struct fastrpc_user *fl, char __user *argp)
+{
+	struct fastrpc_mem_unmap req_unmap = { 0 };
+	struct fastrpc_mem_map req;
+	int err;
+
+	if (copy_from_user(&req, argp, sizeof(req)))
+		return -EFAULT;
+
+	err = fastrpc_req_mem_map_k(fl, &req);
+	if (err)
+		return err;
+
+	if (copy_to_user((void __user *)argp, &req, sizeof(req))) {
+		/* unmap the memory and release the buffer */
+		req_unmap.fd = req.fd;
+		req_unmap.vaddr = req.vaddrout;
+		req_unmap.length = req.length;
+		fastrpc_req_mem_unmap_impl(fl, &req_unmap);
+		return -EFAULT;
+	}
+
+	return 0;
 }
 
 static long fastrpc_device_ioctl(struct file *file, unsigned int cmd,
