@@ -6480,6 +6480,92 @@ static int dsi_display_get_display_node_count(struct dsi_display *display)
  * @data:       Pointer to private data
  * Returns:     Zero on success
  */
+/*
+ * Xiaomi FOD (in-display fingerprint) interface, as on msm-5.4 raphael:
+ * fod_ui (0444) reports whether the pressed FOD layer is on screen (the
+ * crtc's FOD dim layer is active) and is sysfs_notify'd on changes;
+ * fod_hbm (0220) sends the panel's HBM-FOD on/off command sets.
+ */
+static struct dsi_display *dsi_primary_display;
+
+struct dsi_display *get_primary_display(void)
+{
+	return dsi_primary_display;
+}
+
+void dsi_display_set_fod_ui(struct dsi_display *display, bool status)
+{
+	atomic_set(&display->fod_ui, status);
+	sysfs_notify(&display->pdev->dev.kobj, NULL, "fod_ui");
+}
+
+static ssize_t fod_ui_show(struct device *dev, struct device_attribute *attr,
+			   char *buf)
+{
+	struct dsi_display *display = dev_get_drvdata(dev);
+
+	if (!display)
+		return -EINVAL;
+
+	return sysfs_emit(buf, "%d\n", atomic_read(&display->fod_ui));
+}
+
+static ssize_t fod_hbm_store(struct device *dev, struct device_attribute *attr,
+			     const char *buf, size_t count)
+{
+	struct dsi_display *display = dev_get_drvdata(dev);
+	struct dsi_panel *panel;
+	unsigned int val;
+	int rc;
+
+	if (!display || !display->panel)
+		return -EINVAL;
+	panel = display->panel;
+
+	rc = kstrtouint(buf, 10, &val);
+	if (rc)
+		return rc;
+
+	/*
+	 * Outside a commit the DSI clocks may be off: hold the panel lock and
+	 * vote them on around the command, as dsi_display_check_status() does.
+	 */
+	dsi_panel_acquire_panel_lock(panel);
+	if (!panel->panel_initialized) {
+		rc = -EAGAIN;
+		goto unlock;
+	}
+
+	rc = dsi_display_clk_ctrl(display->dsi_clk_handle,
+				  DSI_CORE_CLK | DSI_LINK_CLK, DSI_CLK_ON);
+	if (rc) {
+		DSI_ERR("fod_hbm: failed to enable DSI clocks: %d\n", rc);
+		goto unlock;
+	}
+
+	rc = dsi_panel_set_fod_hbm(panel, !!val);
+
+	dsi_display_clk_ctrl(display->dsi_clk_handle,
+			     DSI_CORE_CLK | DSI_LINK_CLK, DSI_CLK_OFF);
+unlock:
+	dsi_panel_release_panel_lock(panel);
+
+	return rc ? rc : count;
+}
+
+static DEVICE_ATTR(fod_ui, 0444, fod_ui_show, NULL);
+static DEVICE_ATTR(fod_hbm, 0220, NULL, fod_hbm_store);
+
+static struct attribute *dsi_display_fod_attrs[] = {
+	&dev_attr_fod_ui.attr,
+	&dev_attr_fod_hbm.attr,
+	NULL,
+};
+
+static const struct attribute_group dsi_display_fod_attr_group = {
+	.attrs = dsi_display_fod_attrs,
+};
+
 static int dsi_display_bind(struct device *dev,
 		struct device *master,
 		void *data)
@@ -6686,6 +6772,14 @@ static int dsi_display_bind(struct device *dev,
 		display->display_type = "primary";
 	}
 
+	atomic_set(&display->fod_ui, 0);
+	if (!strcmp(display->display_type, "primary")) {
+		dsi_primary_display = display;
+		if (sysfs_create_group(&display->pdev->dev.kobj,
+				       &dsi_display_fod_attr_group))
+			DSI_ERR("[%s] failed to create FOD sysfs\n", display->name);
+	}
+
 	goto error;
 
 error_host_deinit:
@@ -6731,6 +6825,12 @@ static void dsi_display_unbind(struct device *dev,
 	if (!display || !display->panel_node) {
 		DSI_ERR("invalid display\n");
 		return;
+	}
+
+	if (display == dsi_primary_display) {
+		sysfs_remove_group(&display->pdev->dev.kobj,
+				   &dsi_display_fod_attr_group);
+		dsi_primary_display = NULL;
 	}
 
 	mutex_lock(&display->display_lock);

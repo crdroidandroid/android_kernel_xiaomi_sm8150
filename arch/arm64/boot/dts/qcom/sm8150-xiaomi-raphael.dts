@@ -19,6 +19,7 @@
 #include <dt-bindings/iio/qcom,spmi-vadc.h>
 #include <dt-bindings/iio/qti_power_supply_iio.h>
 #include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
 #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
@@ -433,6 +434,14 @@
 		};
 
 		/* UFS PHY PLL */
+		/* AK09970 pop-up camera hall sensor (5.4: pm8150l_l8, vdd-supply) */
+		vreg_l8c_1p8: ldo8 {
+			regulator-name = "vreg_l8c_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
 		vreg_l3c_1p2: ldo3 {
 			regulator-name = "vreg_l3c_1p2";
 			regulator-min-microvolt = <1200000>;
@@ -1381,6 +1390,32 @@
 	qup_uart13_tx: qup-uart13-tx-state {
 		pins = "gpio45";
 		function = "qup13";
+
+
+/*
+ * Pop-up front camera, as msm-5.4 (raphael-sm8150.dtsi): DRV8846 step motor
+ * driven by the pm8150l PWM on PMIC GPIO10 (5.4 pm8150l_pwm@bc00 index 1 =
+ * LPG channel 0xbd00 = upstream pm8150l LPG index 4), the AK09970 hall sensor
+ * that reports the camera position (the vendor motor daemon does the drop
+ * detection with it), and the SIM tray detect GPIO. Timings and pin
+ * settings are 5.4's.
+ */
+&pm8150l_gpios {
+	pwm_out_gpio10_default: pwm-out-gpio10-default-state {
+		pins = "gpio10";
+		function = "func1";
+		bias-disable;
+		power-source = <1>;
+		output-low;
+		qcom,drive-strength = <3>;
+		drive-push-pull;
+	};
+};
+
+&tlmm {
+	akm_irq_active: akm-irq-active-state {
+		pins = "gpio11";
+		function = "gpio";
 		drive-strength = <2>;
 		bias-pull-up;
 	};
@@ -1390,5 +1425,205 @@
 		function = "qup13";
 		drive-strength = <2>;
 		bias-disable;
+	};
+
+	akm_irq_suspend: akm-irq-suspend-state {
+		pins = "gpio11";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	akm_reset_active: akm-reset-active-state {
+		pins = "gpio27";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+		output-low;
+	};
+
+	akm_reset_suspend: akm-reset-suspend-state {
+		pins = "gpio27";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	motor_gpio_default: motor-gpio-default-state {
+		pins = "gpio9", "gpio21", "gpio33", "gpio35", "gpio130";
+		function = "gpio";
+		bias-pull-up;
+		drive-strength = <2>;
+	};
+};
+
+&i2c4 {
+	akm09970@c {
+		compatible = "akm,akm09970";
+		reg = <0xc>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <120 0>;
+		akm,gpio-reset = <&tlmm 11 0x00>;
+		akm,gpio-irq = <&tlmm 27 0x00>;
+		akm,measure-freq-hz = <100>;
+		vdd-supply = <&vreg_l8c_1p8>;
+		pinctrl-names = "akm09970_gpio_active", "akm09970_gpio_suspend";
+		pinctrl-0 = <&akm_irq_active &akm_reset_active>;
+		pinctrl-1 = <&akm_irq_suspend &akm_reset_suspend>;
+	};
+};
+
+&pm8150l_lpg {
+	status = "okay";
+
+	/*
+	 * raphael's single-colour notification LED. 5.4 drove it from the
+	 * tri-LED green channel (LPG 0xb200) and named it "white" for the
+	 * lights HAL; red and blue stay unused.
+	 */
+	led@2 {
+		reg = <2>;
+		color = <LED_COLOR_ID_WHITE>;
+		label = "white";
+	};
+};
+
+&soc {
+	ti,drv8846@0 {
+		compatible = "ti,drv8846";
+		pwms = <&pm8150l_lpg 4 1000000>;
+		motor,gpio-mode0 = <&tlmm 21 0x00>;
+		motor,gpio-mode1 = <&tlmm 33 0x00>;
+		motor,gpio-sleep = <&tlmm 35 0x00>;
+		motor,gpio-dir = <&tlmm 9 0x00>;
+		motor,gpio-pwren = <&tlmm 130 0x00>;
+
+		motor,rampup-pwm-period-ns = <625000>;
+		motor,rampup-duration-ms = <50>;
+		motor,high-pwm-period-ns = <52083>;
+		motor,high-duration-ms = <720>;
+		motor,rampdown-pwm-period-ns = <625000>;
+		motor,rampdown-duration-ms = <50>;
+		motor,step-mode = <2>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&pwm_out_gpio10_default &motor_gpio_default>;
+	};
+
+	simtray {
+		compatible = "xiaomi,simtray-status";
+		status-gpio = <&tlmm 112 0x00>;
+	};
+};
+
+/*
+ * pm8150b haptics driving raphael's ERM vibrator (qti-haptics, input
+ * force feedback for the QTI vibrator HAL). Values are msm-5.4's effective
+ * ones: the pm8150b.dtsi base node with raphael-sm8150.dtsi's overrides
+ * (ERM, 3000 mV, its six waveforms at 3000 mV, the base play rates).
+ */
+&spmi_bus {
+	qcom,pm8150b@3 {
+		pm8150b_haptics: qcom,haptics@c000 {
+			compatible = "qcom,haptics";
+			reg = <0xc000>;
+			interrupts = <0x3 0xc0 0x0 IRQ_TYPE_EDGE_BOTH>,
+				     <0x3 0xc0 0x1 IRQ_TYPE_EDGE_BOTH>;
+			interrupt-names = "hap-sc-irq", "hap-play-irq";
+			qcom,actuator-type = "erm";
+			qcom,vmax-mv = <3000>;
+			qcom,play-rate-us = <6667>;
+			qcom,lra-resonance-sig-shape = "sine";
+			qcom,lra-auto-resonance-mode = "qwd";
+			qcom,lra-allow-variable-play-rate;
+
+			wf_0 {
+				/* CLICK */
+				qcom,effect-id = <0>;
+				qcom,wf-vmax-mv = <3000>;
+				qcom,wf-pattern = [3e 3e 3e];
+				qcom,wf-play-rate-us = <6667>;
+				qcom,wf-brake-pattern = [01 00 00 00];
+				qcom,lra-auto-resonance-disable;
+			};
+			wf_1 {
+				/* DOUBLE CLICK */
+				qcom,effect-id = <1>;
+				qcom,wf-vmax-mv = <3000>;
+				qcom,wf-pattern = [7e 7e 02 02 02 02 02 02];
+				qcom,wf-play-rate-us = <7143>;
+				qcom,wf-repeat-count = <2>;
+				qcom,wf-s-repeat-count = <1>;
+				qcom,lra-auto-resonance-disable;
+			};
+			wf_2 {
+				/* TICK */
+				qcom,effect-id = <2>;
+				qcom,wf-vmax-mv = <3000>;
+				qcom,wf-pattern = [7e 7e];
+				qcom,wf-play-rate-us = <4000>;
+				qcom,lra-auto-resonance-disable;
+			};
+			wf_3 {
+				/* THUD */
+				qcom,effect-id = <3>;
+				qcom,wf-vmax-mv = <3000>;
+				qcom,wf-pattern = [7e 7e 7e];
+				qcom,wf-play-rate-us = <6667>;
+				qcom,lra-auto-resonance-disable;
+			};
+			wf_4 {
+				/* POP */
+				qcom,effect-id = <4>;
+				qcom,wf-vmax-mv = <3000>;
+				qcom,wf-pattern = [7e 7e];
+				qcom,wf-play-rate-us = <5000>;
+				qcom,lra-auto-resonance-disable;
+			};
+			wf_5 {
+				/* HEAVY CLICK */
+				qcom,effect-id = <5>;
+				qcom,wf-vmax-mv = <3000>;
+				qcom,wf-pattern = [7e 7e 7e];
+				qcom,wf-play-rate-us = <6667>;
+				qcom,wf-brake-pattern = [03 00 00 00];
+				qcom,lra-auto-resonance-disable;
+			};
+		};
+	};
+};
+
+/* Volume keys, as msm-5.4: volume-up on pm8150 GPIO6, volume-down on RESIN */
+&pon_resin {
+	linux,code = <KEY_VOLUMEDOWN>;
+	status = "okay";
+};
+
+&pm8150_gpios {
+	key_vol_up_default: key-vol-up-default-state {
+		pins = "gpio6";
+		function = "normal";
+		input-enable;
+		bias-pull-up;
+		power-source = <1>;
+	};
+};
+
+/ {
+	gpio-keys {
+		compatible = "gpio-keys";
+		label = "gpio-keys";
+		pinctrl-names = "default";
+		pinctrl-0 = <&key_vol_up_default>;
+
+		key-vol-up {
+			label = "volume_up";
+			gpios = <&pm8150_gpios 6 GPIO_ACTIVE_LOW>;
+			linux,input-type = <1>;
+			linux,code = <KEY_VOLUMEUP>;
+			wakeup-source;
+			debounce-interval = <15>;
+			linux,can-disable;
+		};
 	};
 };

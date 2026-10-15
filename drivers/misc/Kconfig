@@ -654,6 +654,26 @@ config WLAN_STATE_CTRL
 	  "OFF" (WIFI_DRIVER_STATE_CTRL_PARAM). "ON" waits for wlan0 to
 	  appear, for upstream WLAN drivers that create it on their own.
 
+config SIMTRAY_STATUS
+	tristate "Xiaomi SIM tray status"
+	depends on GPIOLIB && OF
+	help
+	  Say 'y' here to support SIM tray GPIO detection
+
+config AKM09970
+	tristate "AKM AK09970 digital hall sensor support"
+	depends on I2C
+	help
+	  Say Y here if you have AKM Sensortec's AK09970 magnet
+	  sensor hooked to an I2C bus (Xiaomi pop-up camera position).
+
+config TI_DRV8846
+	tristate "TI DRV8846 step motor driver IC"
+	depends on PWM && GPIOLIB && OF
+	help
+	  Say 'y' here to include support for the H-Bridge Stepper
+	  Motor Driver of the Xiaomi pop-up front camera.
+
 source "drivers/misc/c2port/Kconfig"
 source "drivers/misc/eeprom/Kconfig"
 source "drivers/misc/cb710/Kconfig"

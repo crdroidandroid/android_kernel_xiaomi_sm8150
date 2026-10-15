@@ -369,6 +369,8 @@ struct dsi_display {
 	struct dsi_display_ops display_ops;
 
 	bool enabled;
+
+	atomic_t fod_ui;
 };
 
 int dsi_display_dev_probe(struct platform_device *pdev);
@@ -1128,5 +1130,9 @@ int dsi_display_get_phandle_count(struct dsi_display *display,
 int dsi_display_get_phandle_index(
 		struct dsi_display *display,
 		const char *propname, int count, int index);
+
+struct dsi_display *get_primary_display(void);
+
+void dsi_display_set_fod_ui(struct dsi_display *display, bool status);
 
 #endif /* _DSI_DISPLAY_H_ */
