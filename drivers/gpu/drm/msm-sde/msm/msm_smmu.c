@@ -594,7 +594,7 @@ static int msm_smmu_probe(struct platform_device *pdev)
 		client->dev->dma_parms = devm_kzalloc(client->dev,
 				sizeof(*client->dev->dma_parms), GFP_KERNEL);
 	dma_set_max_seg_size(client->dev, (unsigned int)DMA_BIT_MASK(32));
-	dma_set_seg_boundary(client->dev, (unsigned long)DMA_BIT_MASK(64));
+	dma_set_seg_boundary(client->dev, ULONG_MAX);
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0))
 	qcom_iommu_set_fault_handler(client->domain,

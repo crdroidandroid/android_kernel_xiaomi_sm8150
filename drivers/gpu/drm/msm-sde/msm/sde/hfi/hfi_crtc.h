@@ -11,6 +11,7 @@
 #include "hfi_utils.h"
 #include "hfi_adapter.h"
 #include "hfi_defs_display.h"
+#include "hfi_pack_unpack_common.h"
 
 enum hfi_crtc_event {
 	HFI_CRTC_EVENT_LTM,
@@ -72,12 +73,6 @@ struct hfi_hw_fence {
 	u32 h_synx;
 };
 
-/**
- * hfi_crtc_set_pending_enc_mask - helper to set/reset the enc mask for caching
- * @sde_crtc: Pointer to sde crtc struct
- * @enc_mask: input encoder mask to cache
- */
-void hfi_crtc_set_pending_enc_mask(struct sde_crtc *sde_crtc, u32 enc_mask);
 
 #if IS_ENABLED(CONFIG_MDSS_HFI)
 /**
