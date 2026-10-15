@@ -16,7 +16,11 @@
 /dts-v1/;
 
 #include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
 #include "sm8150.dtsi"
+#include "pm8150.dtsi"
+#include "pm8150b.dtsi"
+#include "pm8150l.dtsi"
 #include "sm8150-xiaomi-raphael-dtbo-sink.dtsi"
 
 /*
@@ -173,6 +177,10 @@
 	maximum-speed = "high-speed";
 	phys = <&usb_1_hsphy>;
 	phy-names = "usb2-phy";
+};
+
+&pon_pwrkey {
+	status = "okay";
 };
 
 &tlmm {
