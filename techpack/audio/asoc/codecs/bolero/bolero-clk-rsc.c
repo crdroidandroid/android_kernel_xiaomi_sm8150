@@ -724,7 +724,7 @@ err:
 	return ret;
 }
 
-static int bolero_clk_rsc_remove(struct platform_device *pdev)
+static int bolero_clk_rsc_remove_int(struct platform_device *pdev)
 {
 	struct bolero_clk_rsc *priv = dev_get_drvdata(&pdev->dev);
 
@@ -736,6 +736,11 @@ static int bolero_clk_rsc_remove(struct platform_device *pdev)
 	mutex_destroy(&priv->fs_gen_lock);
 
 	return 0;
+}
+
+static void bolero_clk_rsc_remove(struct platform_device *pdev)
+{
+	bolero_clk_rsc_remove_int(pdev);
 }
 
 static const struct of_device_id bolero_clk_rsc_dt_match[] = {

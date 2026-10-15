@@ -14765,7 +14765,7 @@ err_cdc_pwr:
 	return ret;
 }
 
-static int tasha_remove(struct platform_device *pdev)
+static int tasha_remove_int(struct platform_device *pdev)
 {
 	struct tasha_priv *tasha;
 	int count = 0;
@@ -14789,6 +14789,11 @@ static int tasha_remove(struct platform_device *pdev)
 	snd_soc_unregister_component(&pdev->dev);
 	devm_kfree(&pdev->dev, tasha);
 	return 0;
+}
+
+static void tasha_remove(struct platform_device *pdev)
+{
+	tasha_remove_int(pdev);
 }
 
 static struct platform_driver tasha_codec_driver = {

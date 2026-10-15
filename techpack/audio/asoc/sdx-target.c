@@ -3611,7 +3611,7 @@ err:
 	return ret;
 }
 
-static int mdm_asoc_machine_remove(struct platform_device *pdev)
+static int mdm_asoc_machine_remove_int(struct platform_device *pdev)
 {
 	struct snd_soc_card *card = platform_get_drvdata(pdev);
 	struct mdm_machine_data *pdata = snd_soc_card_get_drvdata(card);
@@ -3626,6 +3626,11 @@ static int mdm_asoc_machine_remove(struct platform_device *pdev)
 	snd_soc_unregister_card(card);
 
 	return 0;
+}
+
+static void mdm_asoc_machine_remove(struct platform_device *pdev)
+{
+	mdm_asoc_machine_remove_int(pdev);
 }
 
 static struct platform_driver mdm_asoc_machine_driver = {

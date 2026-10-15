@@ -2822,12 +2822,17 @@ static int rouleur_probe(struct platform_device *pdev)
 					&rouleur_comp_ops, match);
 }
 
-static int rouleur_remove(struct platform_device *pdev)
+static int rouleur_remove_int(struct platform_device *pdev)
 {
 	component_master_del(&pdev->dev, &rouleur_comp_ops);
 	dev_set_drvdata(&pdev->dev, NULL);
 
 	return 0;
+}
+
+static void rouleur_remove(struct platform_device *pdev)
+{
+	rouleur_remove_int(pdev);
 }
 
 #ifdef CONFIG_PM_SLEEP

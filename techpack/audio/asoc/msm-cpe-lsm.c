@@ -4,6 +4,7 @@
  */
 
 #include <linux/init.h>
+#include <audio_compat_pcm.h>
 #include <linux/module.h>
 #include <linux/device.h>
 #include <linux/slab.h>
@@ -353,8 +354,8 @@ static int msm_cpe_lsm_lab_stop(struct snd_pcm_substream *substream)
 	lsm_ops = &cpe->lsm_ops;
 	afe_ops = &cpe->afe_ops;
 	session = lsm_d->lsm_session;
-	if (rtd->cpu_dai)
-		dma_data = snd_soc_dai_get_dma_data(rtd->cpu_dai,
+	if (snd_soc_rtd_to_cpu(rtd, 0))
+		dma_data = snd_soc_dai_get_dma_data(snd_soc_rtd_to_cpu(rtd, 0),
 					substream);
 	if (!dma_data || !dma_data->dai_channel_ctl) {
 		dev_err(rtd->dev,
@@ -398,7 +399,7 @@ static int msm_cpe_lsm_lab_stop(struct snd_pcm_substream *substream)
 			"%s: PRE ch teardown failed, err = %d\n",
 			__func__, rc);
 	/* continue with teardown even if any intermediate step fails */
-	rc = dma_data->dai_channel_ctl(dma_data, rtd->cpu_dai, false);
+	rc = dma_data->dai_channel_ctl(dma_data, snd_soc_rtd_to_cpu(rtd, 0), false);
 	if (rc)
 		dev_err(rtd->dev,
 			"%s: open data failed %d\n", __func__, rc);
@@ -595,8 +596,8 @@ static int msm_cpe_lab_thread(void *data)
 	}
 
 	rtd = substream->private_data;
-	if (rtd->cpu_dai)
-		dma_data = snd_soc_dai_get_dma_data(rtd->cpu_dai,
+	if (snd_soc_rtd_to_cpu(rtd, 0))
+		dma_data = snd_soc_dai_get_dma_data(snd_soc_rtd_to_cpu(rtd, 0),
 					substream);
 	if (!dma_data || !dma_data->dai_channel_ctl) {
 		pr_err("%s: dma_data is not set\n", __func__);
@@ -617,7 +618,7 @@ static int msm_cpe_lab_thread(void *data)
 		goto done;
 	}
 
-	rc = dma_data->dai_channel_ctl(dma_data, rtd->cpu_dai, true);
+	rc = dma_data->dai_channel_ctl(dma_data, snd_soc_rtd_to_cpu(rtd, 0), true);
 	if (rc) {
 		dev_err(rtd->dev,
 			"%s: open data failed %d\n", __func__, rc);
@@ -1104,8 +1105,8 @@ static int msm_cpe_lsm_ioctl_shared(struct snd_pcm_substream *substream,
 			"%s: %s, lab_enable = %d\n",
 			__func__, "SNDRV_LSM_LAB_CONTROL",
 			session->lab_enable);
-		if (rtd->cpu_dai)
-			dma_data = snd_soc_dai_get_dma_data(rtd->cpu_dai,
+		if (snd_soc_rtd_to_cpu(rtd, 0))
+			dma_data = snd_soc_dai_get_dma_data(snd_soc_rtd_to_cpu(rtd, 0),
 						substream);
 		if (!dma_data || !dma_data->dai_channel_ctl) {
 			dev_err(rtd->dev,
@@ -1267,7 +1268,7 @@ static int msm_cpe_lsm_ioctl_shared(struct snd_pcm_substream *substream,
 					"%s: Lab Disable Failed rc %d\n",
 				       __func__, rc);
 
-			dma_data = snd_soc_dai_get_dma_data(rtd->cpu_dai,
+			dma_data = snd_soc_dai_get_dma_data(snd_soc_rtd_to_cpu(rtd, 0),
 							substream);
 			if (!dma_data || !dma_data->dai_channel_ctl)
 				dev_err(rtd->dev,
@@ -3284,7 +3285,7 @@ static int msm_asoc_cpe_lsm_probe(struct snd_soc_component *component)
 	return 0;
 }
 
-static const struct snd_pcm_ops msm_cpe_lsm_ops = {
+static const struct audio_compat_pcm_ops msm_cpe_lsm_ops = {
 	.open = msm_cpe_lsm_open,
 	.close = msm_cpe_lsm_close,
 	.ioctl = msm_cpe_lsm_ioctl,
@@ -3297,10 +3298,11 @@ static const struct snd_pcm_ops msm_cpe_lsm_ops = {
 	.compat_ioctl = msm_cpe_lsm_ioctl_compat,
 #endif /* CONFIG_AUDIO_QGKI */
 };
+AUDIO_COMPAT_PCM_BRIDGE(msm_cpe_lsm_ops);
 
 static struct snd_soc_component_driver msm_soc_cpe_component = {
 	.name = DRV_NAME,
-	.ops = &msm_cpe_lsm_ops,
+	AUDIO_COMPAT_PCM_COMPONENT(msm_cpe_lsm_ops),
 	.probe = msm_asoc_cpe_lsm_probe,
 };
 
@@ -3324,10 +3326,15 @@ static int msm_cpe_lsm_probe(struct platform_device *pdev)
  *
  * Deregister the ASoC platform driver
  */
-static int msm_cpe_lsm_remove(struct platform_device *pdev)
+static int msm_cpe_lsm_remove_int(struct platform_device *pdev)
 {
 	snd_soc_unregister_commponent(&pdev->dev);
 	return 0;
+}
+
+static void msm_cpe_lsm_remove(struct platform_device *pdev)
+{
+	msm_cpe_lsm_remove_int(pdev);
 }
 
 static const struct of_device_id msm_cpe_lsm_dt_match[] = {

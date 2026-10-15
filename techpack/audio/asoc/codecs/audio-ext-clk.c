@@ -293,7 +293,7 @@ err:
 	return ret;
 }
 
-static int audio_ref_clk_remove(struct platform_device *pdev)
+static int audio_ref_clk_remove_int(struct platform_device *pdev)
 {
 	struct pinctrl_info *pnctrl_info = &audio_ap_clk2.pnctrl_info;
 
@@ -308,6 +308,11 @@ static int audio_ref_clk_remove(struct platform_device *pdev)
 	}
 
 	return 0;
+}
+
+static void audio_ref_clk_remove(struct platform_device *pdev)
+{
+	audio_ref_clk_remove_int(pdev);
 }
 
 static const struct of_device_id audio_ref_clk_match[] = {

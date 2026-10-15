@@ -1605,7 +1605,7 @@ err_ret:
 	return ret;
 }
 
-static int wcd_spi_remove(struct spi_device *spi)
+static int wcd_spi_remove_int(struct spi_device *spi)
 {
 	struct wcd_spi_priv *wcd_spi = spi_get_drvdata(spi);
 
@@ -1618,6 +1618,11 @@ static int wcd_spi_remove(struct spi_device *spi)
 	spi_set_drvdata(spi, NULL);
 
 	return 0;
+}
+
+static void wcd_spi_remove(struct spi_device *spi)
+{
+	wcd_spi_remove_int(spi);
 }
 
 #ifdef CONFIG_PM

@@ -615,7 +615,7 @@ static int msm_mdf_cb_probe(struct device *dev)
 	return 0;
 }
 
-static int msm_mdf_remove(struct platform_device *pdev)
+static int msm_mdf_remove_int(struct platform_device *pdev)
 {
 	int rc = 0, i;
 
@@ -629,6 +629,11 @@ static int msm_mdf_remove(struct platform_device *pdev)
 	mdf_mem_data.device_status = 0;
 
 	return rc;
+}
+
+static void msm_mdf_remove(struct platform_device *pdev)
+{
+	msm_mdf_remove_int(pdev);
 }
 
 static int msm_mdf_probe(struct platform_device *pdev)

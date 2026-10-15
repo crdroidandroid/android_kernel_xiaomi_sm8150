@@ -8,6 +8,7 @@
 
 
 #include <linux/init.h>
+#include <audio_compat_pcm.h>
 #include <linux/err.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
@@ -1616,7 +1617,7 @@ static int msm_pcm_compat_ioctl(struct snd_pcm_substream *substream,
 #define msm_pcm_compat_ioctl NULL
 #endif
 
-static const struct snd_pcm_ops msm_pcm_ops = {
+static const struct audio_compat_pcm_ops msm_pcm_ops = {
 	.open           = msm_pcm_open,
 	.copy_user	= msm_pcm_copy,
 	.hw_params	= msm_pcm_hw_params,
@@ -1630,6 +1631,7 @@ static const struct snd_pcm_ops msm_pcm_ops = {
 	.pointer        = msm_pcm_pointer,
 	.mmap		= msm_pcm_mmap,
 };
+AUDIO_COMPAT_PCM_BRIDGE(msm_pcm_ops);
 
 static int msm_pcm_adsp_stream_cmd_put(struct snd_kcontrol *kcontrol,
 				struct snd_ctl_elem_value *ucontrol)
@@ -3825,10 +3827,11 @@ static snd_pcm_sframes_t msm_pcm_delay_blk(struct snd_pcm_substream *substream,
 }
 #endif /* CONFIG_AUDIO_QGKI */
 
+AUDIO_COMPAT_PCM_NEW(msm_asoc_pcm_new);
 static struct snd_soc_component_driver msm_soc_component = {
 	.name		= DRV_NAME,
-	.ops		= &msm_pcm_ops,
-	.pcm_new	= msm_asoc_pcm_new,
+	AUDIO_COMPAT_PCM_COMPONENT(msm_pcm_ops),
+	.pcm_construct = AUDIO_COMPAT_PCM_CONSTRUCT(msm_asoc_pcm_new),
 #if IS_ENABLED(CONFIG_AUDIO_QGKI)
 	.delay_blk      = msm_pcm_delay_blk,
 #endif /* CONFIG_AUDIO_QGKI */
@@ -3883,7 +3886,7 @@ static int msm_pcm_probe(struct platform_device *pdev)
 					NULL, 0);
 }
 
-static int msm_pcm_remove(struct platform_device *pdev)
+static int msm_pcm_remove_int(struct platform_device *pdev)
 {
 	struct msm_plat_data *pdata;
 	int i = 0;
@@ -3900,6 +3903,11 @@ static int msm_pcm_remove(struct platform_device *pdev)
 	kfree(pdata);
 	snd_soc_unregister_component(&pdev->dev);
 	return 0;
+}
+
+static void msm_pcm_remove(struct platform_device *pdev)
+{
+	msm_pcm_remove_int(pdev);
 }
 static const struct of_device_id msm_pcm_dt_match[] = {
 	{.compatible = "qcom,msm-pcm-dsp"},

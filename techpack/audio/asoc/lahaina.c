@@ -9730,7 +9730,7 @@ err:
 	return ret;
 }
 
-static int msm_asoc_machine_remove(struct platform_device *pdev)
+static int msm_asoc_machine_remove_int(struct platform_device *pdev)
 {
 	struct snd_soc_card *card = platform_get_drvdata(pdev);
 	struct msm_asoc_mach_data *pdata = NULL;
@@ -9744,6 +9744,11 @@ static int msm_asoc_machine_remove(struct platform_device *pdev)
 	msm_audio_remove_qos_request();
 
 	return 0;
+}
+
+static void msm_asoc_machine_remove(struct platform_device *pdev)
+{
+	msm_asoc_machine_remove_int(pdev);
 }
 
 static struct platform_driver lahaina_asoc_machine_driver = {

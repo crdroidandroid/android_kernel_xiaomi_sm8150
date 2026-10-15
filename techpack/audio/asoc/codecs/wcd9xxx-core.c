@@ -1223,7 +1223,7 @@ fail:
 	return ret;
 }
 
-static int wcd9xxx_i2c_remove(struct i2c_client *client)
+static int wcd9xxx_i2c_remove_int(struct i2c_client *client)
 {
 	struct wcd9xxx *wcd9xxx;
 	struct wcd9xxx_pdata *pdata = client->dev.platform_data;
@@ -1235,6 +1235,11 @@ static int wcd9xxx_i2c_remove(struct i2c_client *client)
 	wcd9xxx_device_exit(wcd9xxx);
 	dev_set_drvdata(&client->dev, NULL);
 	return 0;
+}
+
+static void wcd9xxx_i2c_remove(struct i2c_client *client)
+{
+	wcd9xxx_i2c_remove_int(client);
 }
 
 static int wcd9xxx_dt_parse_slim_interface_dev_info(struct device *dev,

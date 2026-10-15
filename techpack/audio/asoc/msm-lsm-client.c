@@ -4,6 +4,7 @@
  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 #include <linux/init.h>
+#include <audio_compat_pcm.h>
 #include <linux/err.h>
 #include <linux/module.h>
 #include <linux/time.h>
@@ -3705,7 +3706,7 @@ static int msm_lsm_add_controls(struct snd_soc_pcm_runtime *rtd)
 	return ret;
 }
 
-static const struct snd_pcm_ops msm_lsm_ops = {
+static const struct audio_compat_pcm_ops msm_lsm_ops = {
 	.open           = msm_lsm_open,
 	.close          = msm_lsm_close,
 	.ioctl          = msm_lsm_ioctl,
@@ -3717,6 +3718,7 @@ static const struct snd_pcm_ops msm_lsm_ops = {
 	.copy_user      = msm_lsm_pcm_copy,
 	.pointer        = msm_lsm_pcm_pointer,
 };
+AUDIO_COMPAT_PCM_BRIDGE(msm_lsm_ops);
 
 static int msm_asoc_lsm_new(struct snd_soc_pcm_runtime *rtd)
 {
@@ -3740,10 +3742,11 @@ static int msm_asoc_lsm_probe(struct snd_soc_component *component)
 	return 0;
 }
 
+AUDIO_COMPAT_PCM_NEW(msm_asoc_lsm_new);
 static struct snd_soc_component_driver msm_soc_component = {
 	.name		= DRV_NAME,
-	.ops		= &msm_lsm_ops,
-	.pcm_new	= msm_asoc_lsm_new,
+	AUDIO_COMPAT_PCM_COMPONENT(msm_lsm_ops),
+	.pcm_construct = AUDIO_COMPAT_PCM_CONSTRUCT(msm_asoc_lsm_new),
 	.probe		= msm_asoc_lsm_probe,
 };
 
@@ -3762,7 +3765,7 @@ static int msm_lsm_probe(struct platform_device *pdev)
 					  NULL, 0);
 }
 
-static int msm_lsm_remove(struct platform_device *pdev)
+static int msm_lsm_remove_int(struct platform_device *pdev)
 {
 	struct lsm_char_dev *lsm_dev;
 	lsm_dev = dev_get_drvdata(&pdev->dev);
@@ -3771,6 +3774,11 @@ static int msm_lsm_remove(struct platform_device *pdev)
 	snd_soc_unregister_component(&pdev->dev);
 
 	return 0;
+}
+
+static void msm_lsm_remove(struct platform_device *pdev)
+{
+	msm_lsm_remove_int(pdev);
 }
 
 static const struct of_device_id msm_lsm_client_dt_match[] = {

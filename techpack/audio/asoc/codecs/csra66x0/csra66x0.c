@@ -1462,7 +1462,7 @@ err_debugfs:
 #endif
 }
 
-static int csra66x0_i2c_remove(struct i2c_client *client_i2c)
+static int csra66x0_i2c_remove_int(struct i2c_client *client_i2c)
 {
 	struct csra66x0_priv *csra66x0 = i2c_get_clientdata(client_i2c);
 
@@ -1480,6 +1480,11 @@ static int csra66x0_i2c_remove(struct i2c_client *client_i2c)
 	snd_soc_unregister_component(&i2c_client->dev);
 
 	return 0;
+}
+
+static void csra66x0_i2c_remove(struct i2c_client *client_i2c)
+{
+	csra66x0_i2c_remove_int(client_i2c);
 }
 
 static const struct i2c_device_id csra66x0_i2c_id[] = {

@@ -4,6 +4,7 @@
 
 
 #include <linux/init.h>
+#include <audio_compat_pcm.h>
 #include <linux/err.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
@@ -126,7 +127,7 @@ static enum hrtimer_restart afe_hrtimer_rec_callback(struct hrtimer *hrt)
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	u32 mem_map_handle = 0;
-	int port_id = rtd->cpu_dai->id;
+	int port_id = snd_soc_rtd_to_cpu(rtd, 0)->id;
 	int ret;
 
 	mem_map_handle = afe_req_mmap_handle(prtd->audio_client);
@@ -270,7 +271,7 @@ static void pcm_afe_process_rx_pkt(uint32_t opcode,
 	substream =  prtd->substream;
 	runtime = substream->runtime;
 	rtd = substream->private_data;
-	port_id = rtd->cpu_dai->id;
+	port_id = snd_soc_rtd_to_cpu(rtd, 0)->id;
 	pr_debug("%s\n", __func__);
 	spin_lock_irqsave(&prtd->dsp_lock, dsp_flags);
 	switch (opcode) {
@@ -371,7 +372,7 @@ static int msm_afe_playback_prepare(struct snd_pcm_substream *substream)
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct pcm_afe_info *prtd = runtime->private_data;
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct snd_soc_dai *dai = rtd->cpu_dai;
+	struct snd_soc_dai *dai = snd_soc_rtd_to_cpu(rtd, 0);
 	int ret = 0;
 
 	pr_debug("%s: sample_rate=%d\n", __func__, runtime->rate);
@@ -393,7 +394,7 @@ static int msm_afe_capture_prepare(struct snd_pcm_substream *substream)
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct pcm_afe_info *prtd = runtime->private_data;
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct snd_soc_dai *dai = rtd->cpu_dai;
+	struct snd_soc_dai *dai = snd_soc_rtd_to_cpu(rtd, 0);
 	int ret = 0;
 
 	pr_debug("%s\n", __func__);
@@ -551,7 +552,7 @@ static int msm_afe_capture_copy(struct snd_pcm_substream *substream,
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct pcm_afe_info *prtd = runtime->private_data;
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	int port_id = rtd->cpu_dai->id;
+	int port_id = snd_soc_rtd_to_cpu(rtd, 0)->id;
 	char *hwbuf = runtime->dma_area + hwoff;
 	u32 mem_map_handle = 0;
 
@@ -648,7 +649,7 @@ static int msm_afe_close(struct snd_pcm_substream *substream)
 		return -EINVAL;
 	}
 	rtd = substream->private_data;
-	dai = rtd->cpu_dai;
+	dai = snd_soc_rtd_to_cpu(rtd, 0);
 	runtime = substream->runtime;
 	prtd = runtime->private_data;
 
@@ -845,7 +846,7 @@ static snd_pcm_uframes_t msm_afe_pointer(struct snd_pcm_substream *substream)
 	return bytes_to_frames(runtime, (prtd->pcm_irq_pos));
 }
 
-static const struct snd_pcm_ops msm_afe_ops = {
+static const struct audio_compat_pcm_ops msm_afe_ops = {
 	.open           = msm_afe_open,
 	.copy_user      = msm_afe_copy,
 	.hw_params	= msm_afe_hw_params,
@@ -855,6 +856,7 @@ static const struct snd_pcm_ops msm_afe_ops = {
 	.mmap		= msm_afe_mmap,
 	.pointer	= msm_afe_pointer,
 };
+AUDIO_COMPAT_PCM_BRIDGE(msm_afe_ops);
 
 
 static int msm_asoc_pcm_new(struct snd_soc_pcm_runtime *rtd)
@@ -874,10 +876,11 @@ static int msm_afe_afe_probe(struct snd_soc_component *component)
 	return 0;
 }
 
+AUDIO_COMPAT_PCM_NEW(msm_asoc_pcm_new);
 static struct snd_soc_component_driver msm_soc_component = {
 	.name		= DRV_NAME,
-	.ops		= &msm_afe_ops,
-	.pcm_new	= msm_asoc_pcm_new,
+	AUDIO_COMPAT_PCM_COMPONENT(msm_afe_ops),
+	.pcm_construct = AUDIO_COMPAT_PCM_CONSTRUCT(msm_asoc_pcm_new),
 	.probe		= msm_afe_afe_probe,
 };
 
@@ -889,11 +892,16 @@ static int msm_afe_probe(struct platform_device *pdev)
 				   &msm_soc_component, NULL, 0);
 }
 
-static int msm_afe_remove(struct platform_device *pdev)
+static int msm_afe_remove_int(struct platform_device *pdev)
 {
 	pr_debug("%s\n", __func__);
 	snd_soc_unregister_component(&pdev->dev);
 	return 0;
+}
+
+static void msm_afe_remove(struct platform_device *pdev)
+{
+	msm_afe_remove_int(pdev);
 }
 static const struct of_device_id msm_pcm_afe_dt_match[] = {
 	{.compatible = "qcom,msm-pcm-afe"},

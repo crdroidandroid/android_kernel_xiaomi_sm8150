@@ -4,6 +4,7 @@
  */
 
 #include <linux/init.h>
+#include <audio_compat_pcm.h>
 #include <linux/err.h>
 #include <linux/module.h>
 #include <linux/time.h>
@@ -1443,7 +1444,7 @@ done:
 	return ret;
 }
 
-static const struct snd_pcm_ops msm_pcm_ops = {
+static const struct audio_compat_pcm_ops msm_pcm_ops = {
 	.open           = msm_pcm_open,
 	.hw_params      = msm_pcm_hw_params,
 	.prepare        = msm_pcm_prepare,
@@ -1452,6 +1453,7 @@ static const struct snd_pcm_ops msm_pcm_ops = {
 	.copy_user      = msm_pcm_copy,
 	.close          = msm_pcm_close,
 };
+AUDIO_COMPAT_PCM_BRIDGE(msm_pcm_ops);
 
 static int msm_asoc_pcm_new(struct snd_soc_pcm_runtime *rtd)
 {
@@ -1472,10 +1474,11 @@ static int msm_pcm_hpcm_probe(struct snd_soc_component *component)
 	return 0;
 }
 
+AUDIO_COMPAT_PCM_NEW(msm_asoc_pcm_new);
 static struct snd_soc_component_driver msm_soc_component = {
 	.name		= DRV_NAME,
-	.ops		= &msm_pcm_ops,
-	.pcm_new	= msm_asoc_pcm_new,
+	AUDIO_COMPAT_PCM_COMPONENT(msm_pcm_ops),
+	.pcm_construct = AUDIO_COMPAT_PCM_CONSTRUCT(msm_asoc_pcm_new),
 	.probe		= msm_pcm_hpcm_probe,
 };
 
@@ -1487,10 +1490,15 @@ static int msm_pcm_probe(struct platform_device *pdev)
 					  NULL, 0);
 }
 
-static int msm_pcm_remove(struct platform_device *pdev)
+static int msm_pcm_remove_int(struct platform_device *pdev)
 {
 	snd_soc_unregister_component(&pdev->dev);
 	return 0;
+}
+
+static void msm_pcm_remove(struct platform_device *pdev)
+{
+	msm_pcm_remove_int(pdev);
 }
 
 static const struct of_device_id msm_voice_host_pcm_dt_match[] = {

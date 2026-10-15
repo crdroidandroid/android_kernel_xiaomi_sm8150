@@ -344,7 +344,7 @@ err_pctrl_get:
 	return ret;
 }
 
-static int msm_cdc_pinctrl_remove(struct platform_device *pdev)
+static int msm_cdc_pinctrl_remove_int(struct platform_device *pdev)
 {
 	struct msm_cdc_pinctrl_info *gpio_data;
 
@@ -362,6 +362,11 @@ static int msm_cdc_pinctrl_remove(struct platform_device *pdev)
 	devm_kfree(&pdev->dev, gpio_data);
 
 	return 0;
+}
+
+static void msm_cdc_pinctrl_remove(struct platform_device *pdev)
+{
+	msm_cdc_pinctrl_remove_int(pdev);
 }
 
 static const struct of_device_id msm_cdc_pinctrl_match[] = {

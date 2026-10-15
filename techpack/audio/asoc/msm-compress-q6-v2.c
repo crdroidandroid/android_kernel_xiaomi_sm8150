@@ -6,6 +6,7 @@
 
 
 #include <linux/init.h>
+#include <audio_compat_pcm.h>
 #include <linux/err.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
@@ -5753,11 +5754,12 @@ static struct snd_compr_ops msm_compr_ops = {
 	.get_caps		= msm_compr_get_caps,
 	.get_codec_caps		= msm_compr_get_codec_caps,
 };
+AUDIO_COMPAT_COMPR_BRIDGE(msm_compr_ops);
 
 static struct snd_soc_component_driver msm_soc_component = {
 	.name		= DRV_NAME,
 	.probe		= msm_compr_probe,
-	.compr_ops	= &msm_compr_ops,
+	.compress_ops = AUDIO_COMPAT_COMPRESS_OPS(msm_compr_ops),
 };
 
 static int msm_compr_dev_probe(struct platform_device *pdev)
@@ -5776,7 +5778,7 @@ static int msm_compr_dev_probe(struct platform_device *pdev)
 					&msm_soc_component, NULL, 0);
 }
 
-static int msm_compr_remove(struct platform_device *pdev)
+static int msm_compr_remove_int(struct platform_device *pdev)
 {
 	int i = 0;
 	struct msm_compr_pdata *pdata = NULL;
@@ -5791,6 +5793,11 @@ static int msm_compr_remove(struct platform_device *pdev)
 
 	snd_soc_unregister_component(&pdev->dev);
 	return 0;
+}
+
+static void msm_compr_remove(struct platform_device *pdev)
+{
+	msm_compr_remove_int(pdev);
 }
 
 static const struct of_device_id msm_compr_dt_match[] = {

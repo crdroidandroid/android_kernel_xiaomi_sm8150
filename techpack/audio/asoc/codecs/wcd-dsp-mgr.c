@@ -1333,7 +1333,7 @@ err_dt_parse:
 	return ret;
 }
 
-static int wdsp_mgr_remove(struct platform_device *pdev)
+static int wdsp_mgr_remove_int(struct platform_device *pdev)
 {
 	struct device *mdev = &pdev->dev;
 	struct wdsp_mgr_priv *wdsp = dev_get_drvdata(mdev);
@@ -1347,6 +1347,11 @@ static int wdsp_mgr_remove(struct platform_device *pdev)
 	dev_set_drvdata(mdev, NULL);
 
 	return 0;
+}
+
+static void wdsp_mgr_remove(struct platform_device *pdev)
+{
+	wdsp_mgr_remove_int(pdev);
 };
 
 static const struct of_device_id wdsp_mgr_dt_match[] = {

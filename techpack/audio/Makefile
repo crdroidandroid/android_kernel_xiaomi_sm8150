@@ -1,4 +1,7 @@
 # auto-detect subdirs
+ifeq ($(CONFIG_RAPHAEL_AUDIO_TECHPACK), y)
+include $(srctree)/techpack/audio/config/raphael612auto.conf
+endif
 ifneq ($(CONFIG_ARCH_QTI_VM), y)
 ifeq ($(CONFIG_QTI_QUIN_GVM), y)
 include $(srctree)/techpack/audio/config/gvmauto.conf
@@ -41,8 +44,13 @@ LINUXINCLUDE    += \
                 -I$(srctree)/techpack/audio/include/uapi \
                 -I$(srctree)/techpack/audio/include/uapi/audio \
                 -I$(srctree)/techpack/audio/include/asoc \
-                -I$(srctree)/techpack/audio/include
+                -I$(srctree)/techpack/audio/include \
+                -I$(srctree)/techpack/audio/compat/include
 
+ifeq ($(CONFIG_RAPHAEL_AUDIO_TECHPACK), y)
+LINUXINCLUDE    += \
+                -include $(srctree)/techpack/audio/config/raphael612autoconf.h
+endif
 ifeq ($(CONFIG_QTI_QUIN_GVM), y)
 LINUXINCLUDE    += \
                 -include $(srctree)/techpack/audio/config/gvmautoconf.h
@@ -83,6 +91,9 @@ ifeq ($(CONFIG_ARCH_SM6150), y)
 LINUXINCLUDE    += \
                 -include $(srctree)/techpack/audio/config/sm6150autoconf.h
 endif
+# the msm-5.4 code builds with warnings on 6.12's compilers
+subdir-ccflags-y += -Wno-error
+
 obj-y += soc/
 obj-y += dsp/
 obj-y += ipc/

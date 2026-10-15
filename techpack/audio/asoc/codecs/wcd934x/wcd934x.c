@@ -11595,7 +11595,7 @@ err_resmgr:
 	return ret;
 }
 
-static int tavil_remove(struct platform_device *pdev)
+static int tavil_remove_int(struct platform_device *pdev)
 {
 	struct tavil_priv *tavil;
 	int count = 0;
@@ -11633,6 +11633,11 @@ static int tavil_remove(struct platform_device *pdev)
 	wcd_resmgr_remove(tavil->resmgr);
 	devm_kfree(&pdev->dev, tavil);
 	return 0;
+}
+
+static void tavil_remove(struct platform_device *pdev)
+{
+	tavil_remove_int(pdev);
 }
 
 static struct platform_driver tavil_codec_driver = {

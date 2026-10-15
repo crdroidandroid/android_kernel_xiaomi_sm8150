@@ -3,6 +3,7 @@
  */
 
 #include <linux/init.h>
+#include <audio_compat_pcm.h>
 #include <linux/err.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
@@ -1634,6 +1635,7 @@ static struct snd_compr_ops msm_transcode_loopback_ops = {
 	.get_caps		= msm_transcode_loopback_get_caps,
 	.set_metadata		= msm_transcode_loopback_set_metadata,
 };
+AUDIO_COMPAT_COMPR_BRIDGE(msm_transcode_loopback_ops);
 
 
 static int msm_transcode_loopback_probe(struct snd_soc_component *component)
@@ -1667,11 +1669,12 @@ static void msm_transcode_loopback_remove(struct snd_soc_component *component)
 	return;
 }
 
+AUDIO_COMPAT_PCM_NEW(msm_transcode_loopback_new);
 static struct snd_soc_component_driver msm_soc_component = {
 	.name		= DRV_NAME,
 	.probe		= msm_transcode_loopback_probe,
-	.compr_ops	= &msm_transcode_loopback_ops,
-	.pcm_new	= msm_transcode_loopback_new,
+	.compress_ops = AUDIO_COMPAT_COMPRESS_OPS(msm_transcode_loopback_ops),
+	.pcm_construct = AUDIO_COMPAT_PCM_CONSTRUCT(msm_transcode_loopback_new),
 	.remove		= msm_transcode_loopback_remove,
 };
 
@@ -1684,10 +1687,15 @@ static int msm_transcode_dev_probe(struct platform_device *pdev)
 					NULL, 0);
 }
 
-static int msm_transcode_remove(struct platform_device *pdev)
+static int msm_transcode_remove_int(struct platform_device *pdev)
 {
 	snd_soc_unregister_component(&pdev->dev);
 	return 0;
+}
+
+static void msm_transcode_remove(struct platform_device *pdev)
+{
+	msm_transcode_remove_int(pdev);
 }
 
 static const struct of_device_id msm_transcode_loopback_dt_match[] = {

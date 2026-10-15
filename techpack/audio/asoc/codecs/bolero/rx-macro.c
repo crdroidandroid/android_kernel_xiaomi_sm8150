@@ -4316,7 +4316,7 @@ err_reg_macro:
 	return ret;
 }
 
-static int rx_macro_remove(struct platform_device *pdev)
+static int rx_macro_remove_int(struct platform_device *pdev)
 {
 	struct rx_macro_priv *rx_priv = NULL;
 	u16 count = 0;
@@ -4337,6 +4337,11 @@ static int rx_macro_remove(struct platform_device *pdev)
 	mutex_destroy(&rx_priv->swr_clk_lock);
 	kfree(rx_priv->swr_ctrl_data);
 	return 0;
+}
+
+static void rx_macro_remove(struct platform_device *pdev)
+{
+	rx_macro_remove_int(pdev);
 }
 
 static const struct of_device_id rx_macro_dt_match[] = {

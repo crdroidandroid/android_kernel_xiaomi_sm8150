@@ -1650,7 +1650,7 @@ err:
 	return ret;
 }
 
-static int wsa881x_i2c_remove(struct i2c_client *client)
+static int wsa881x_i2c_remove_int(struct i2c_client *client)
 {
 	struct wsa881x_pdata *wsa881x = client->dev.platform_data;
 
@@ -1668,6 +1668,11 @@ static int wsa881x_i2c_remove(struct i2c_client *client)
 	i2c_set_clientdata(client, NULL);
 	kfree(wsa881x);
 	return 0;
+}
+
+static void wsa881x_i2c_remove(struct i2c_client *client)
+{
+	wsa881x_i2c_remove_int(client);
 }
 
 #ifdef CONFIG_PM_SLEEP

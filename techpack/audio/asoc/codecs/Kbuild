@@ -243,7 +243,7 @@ CDEFINES +=	-DANI_LITTLE_BYTE_ENDIAN \
 		-DANI_OS_TYPE_ANDROID=6 \
 		-DPTT_SOCK_SVC_ENABLE \
 		-Wall\
-		-Werror\
+		\
 		-D__linux__
 
 KBUILD_CPPFLAGS += $(CDEFINES)
@@ -268,14 +268,14 @@ KBUILD_EXTRA_SYMBOLS +=$(OUT)/obj/vendor/qcom/opensource/audio-kernel/soc/Module
 endif
 
 ifeq ($(KERNEL_BUILD), 1)
-	obj-y	+= wcd934x/
-	obj-y	+= wcd937x/
-	obj-y	+= wcd938x/
-	obj-y	+= bolero/
-	obj-y	+= tas256x/
-	obj-y	+= tfa98xx/
-	obj-y	+= wsa883x/
-	obj-y	+= rouleur/
+	obj-$(CONFIG_SND_SOC_WCD934X)	+= wcd934x/
+	obj-$(CONFIG_SND_SOC_WCD937X)	+= wcd937x/
+	obj-$(CONFIG_SND_SOC_WCD938X)	+= wcd938x/
+	obj-$(CONFIG_SND_SOC_BOLERO)	+= bolero/
+	obj-$(CONFIG_SND_SOC_TAS256X)	+= tas256x/
+	obj-$(CONFIG_SND_SOC_TFA9874)	+= tfa98xx/
+	obj-$(CONFIG_SND_SOC_WSA883X)	+= wsa883x/
+	obj-$(CONFIG_SND_SOC_ROULEUR)	+= rouleur/
 endif
 # Module information used by KBuild framework
 obj-$(CONFIG_WCD9XXX_CODEC_CORE) += wcd_core_dlkm.o

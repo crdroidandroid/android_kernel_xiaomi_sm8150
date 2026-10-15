@@ -963,10 +963,15 @@ err:
 	return ret;
 }
 
-static int msm_asoc_machine_remove(struct platform_device *pdev)
+static int msm_asoc_machine_remove_int(struct platform_device *pdev)
 {
 	misc_deregister(&virt_sndcard_ctl_misc);
 	return 0;
+}
+
+static void msm_asoc_machine_remove(struct platform_device *pdev)
+{
+	msm_asoc_machine_remove_int(pdev);
 }
 
 static struct platform_driver gvm_asoc_machine_driver = {

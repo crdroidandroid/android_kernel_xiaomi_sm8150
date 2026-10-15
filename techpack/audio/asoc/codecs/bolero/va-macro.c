@@ -3247,7 +3247,7 @@ reg_macro_fail:
 	return ret;
 }
 
-static int va_macro_remove(struct platform_device *pdev)
+static int va_macro_remove_int(struct platform_device *pdev)
 {
 	struct va_macro_priv *va_priv;
 	int count = 0;
@@ -3272,6 +3272,11 @@ static int va_macro_remove(struct platform_device *pdev)
 	if (va_priv->is_used_va_swr_gpio)
 		mutex_destroy(&va_priv->swr_clk_lock);
 	return 0;
+}
+
+static void va_macro_remove(struct platform_device *pdev)
+{
+	va_macro_remove_int(pdev);
 }
 
 

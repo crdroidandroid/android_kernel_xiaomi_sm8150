@@ -235,4 +235,17 @@ config SND_SOC_X1E80100
 	  X1E80100 SoC-based systems.
 	  Say Y or M if you want to use audio device on this SoCs.
 
+config RAPHAEL_AUDIO_TECHPACK
+	bool "msm-5.4 audio-kernel (techpack/audio) for raphael Android"
+	depends on ARCH_QCOM && SND_SOC && RPMSG && QCOM_RPROC_COMMON
+	select SND_SOC_COMPRESS
+	select SND_HWDEP
+	select REGMAP_I2C
+	help
+	  Builds the downstream Qualcomm audio-kernel (APR, QDSP6 drivers,
+	  msm-pcm-* ASoC platform, the sm8150 machine driver and the WCD
+	  codecs) from techpack/audio as modules. It provides the ALSA card,
+	  PCM devices and mixer controls that the msm-5.4 based vendor audio
+	  HAL of the raphael Android build expects.
+
 endif #SND_SOC_QCOM

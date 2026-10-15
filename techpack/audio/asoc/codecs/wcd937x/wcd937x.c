@@ -3514,12 +3514,17 @@ static int wcd937x_probe(struct platform_device *pdev)
 					&wcd937x_comp_ops, match);
 }
 
-static int wcd937x_remove(struct platform_device *pdev)
+static int wcd937x_remove_int(struct platform_device *pdev)
 {
 	component_master_del(&pdev->dev, &wcd937x_comp_ops);
 	dev_set_drvdata(&pdev->dev, NULL);
 
 	return 0;
+}
+
+static void wcd937x_remove(struct platform_device *pdev)
+{
+	wcd937x_remove_int(pdev);
 }
 
 #ifdef CONFIG_PM_SLEEP

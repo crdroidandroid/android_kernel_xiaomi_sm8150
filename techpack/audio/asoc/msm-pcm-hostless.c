@@ -4,6 +4,7 @@
  */
 
 #include <linux/init.h>
+#include <audio_compat_pcm.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/of_device.h>
@@ -24,13 +25,14 @@ static int msm_pcm_hostless_prepare(struct snd_pcm_substream *substream)
 	return 0;
 }
 
-static const struct snd_pcm_ops msm_pcm_hostless_ops = {
+static const struct audio_compat_pcm_ops msm_pcm_hostless_ops = {
 	.prepare = msm_pcm_hostless_prepare
 };
+AUDIO_COMPAT_PCM_BRIDGE(msm_pcm_hostless_ops);
 
 static struct snd_soc_component_driver msm_soc_hostless_component = {
 	.name		= DRV_NAME,
-	.ops		= &msm_pcm_hostless_ops,
+	AUDIO_COMPAT_PCM_COMPONENT(msm_pcm_hostless_ops),
 };
 
 static int msm_pcm_hostless_probe(struct platform_device *pdev)
@@ -42,10 +44,15 @@ static int msm_pcm_hostless_probe(struct platform_device *pdev)
 				NULL, 0);
 }
 
-static int msm_pcm_hostless_remove(struct platform_device *pdev)
+static int msm_pcm_hostless_remove_int(struct platform_device *pdev)
 {
 	snd_soc_unregister_component(&pdev->dev);
 	return 0;
+}
+
+static void msm_pcm_hostless_remove(struct platform_device *pdev)
+{
+	msm_pcm_hostless_remove_int(pdev);
 }
 
 static const struct of_device_id msm_pcm_hostless_dt_match[] = {

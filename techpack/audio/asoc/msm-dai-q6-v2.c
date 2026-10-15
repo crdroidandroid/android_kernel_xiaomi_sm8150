@@ -3234,8 +3234,8 @@ static int msm_dai_q6_set_fmt(struct snd_soc_dai *dai, unsigned int fmt)
 }
 
 static int msm_dai_q6_set_channel_map(struct snd_soc_dai *dai,
-				unsigned int tx_num, unsigned int *tx_slot,
-				unsigned int rx_num, unsigned int *rx_slot)
+				unsigned int tx_num, const unsigned int *tx_slot,
+				unsigned int rx_num, const unsigned int *rx_slot)
 
 {
 	int rc = 0;
@@ -3339,6 +3339,11 @@ static int msm_dai_q6_spk_digital_mute(struct snd_soc_dai *dai,
 	return 0;
 }
 
+static int msm_dai_q6_spk_digital_mute_stream(struct snd_soc_dai *dai, int mute, int stream)
+{
+	return msm_dai_q6_spk_digital_mute(dai, mute);
+}
+
 static struct snd_soc_dai_ops msm_dai_q6_ops = {
 	.prepare	= msm_dai_q6_prepare,
 	.hw_params	= msm_dai_q6_hw_params,
@@ -3353,7 +3358,8 @@ static struct snd_soc_dai_ops msm_dai_slimbus_0_rx_ops = {
 	.shutdown	= msm_dai_q6_shutdown,
 	.set_fmt	= msm_dai_q6_set_fmt,
 	.set_channel_map = msm_dai_q6_set_channel_map,
-	.digital_mute = msm_dai_q6_spk_digital_mute,
+	.mute_stream = msm_dai_q6_spk_digital_mute_stream,
+	.no_capture_mute = 1,
 };
 
 static int msm_dai_q6_cal_info_put(struct snd_kcontrol *kcontrol,
@@ -5392,7 +5398,7 @@ fail_pdata_nomem:
 	return rc;
 }
 
-static int msm_auxpcm_dev_remove(struct platform_device *pdev)
+static int msm_auxpcm_dev_remove_int(struct platform_device *pdev)
 {
 	struct msm_dai_q6_auxpcm_dai_data *dai_data;
 
@@ -5405,6 +5411,11 @@ static int msm_auxpcm_dev_remove(struct platform_device *pdev)
 	kfree(pdev->dev.platform_data);
 
 	return 0;
+}
+
+static void msm_auxpcm_dev_remove(struct platform_device *pdev)
+{
+	msm_auxpcm_dev_remove_int(pdev);
 }
 
 static const struct of_device_id msm_auxpcm_dev_dt_match[] = {
@@ -7264,10 +7275,15 @@ rtn:
 	return rc;
 }
 
-static int msm_dai_q6_mi2s_dev_remove(struct platform_device *pdev)
+static int msm_dai_q6_mi2s_dev_remove_int(struct platform_device *pdev)
 {
 	snd_soc_unregister_component(&pdev->dev);
 	return 0;
+}
+
+static void msm_dai_q6_mi2s_dev_remove(struct platform_device *pdev)
+{
+	msm_dai_q6_mi2s_dev_remove_int(pdev);
 }
 
 static int msm_dai_q6_dai_meta_mi2s_probe(struct snd_soc_dai *dai)
@@ -7919,10 +7935,15 @@ rtn:
 	return rc;
 }
 
-static int msm_dai_q6_meta_mi2s_dev_remove(struct platform_device *pdev)
+static int msm_dai_q6_meta_mi2s_dev_remove_int(struct platform_device *pdev)
 {
 	snd_soc_unregister_component(&pdev->dev);
 	return 0;
+}
+
+static void msm_dai_q6_meta_mi2s_dev_remove(struct platform_device *pdev)
+{
+	msm_dai_q6_meta_mi2s_dev_remove_int(pdev);
 }
 
 static const struct snd_soc_component_driver msm_dai_q6_component = {
@@ -8190,10 +8211,15 @@ register_uplink_capture:
 	return rc;
 }
 
-static int msm_dai_q6_dev_remove(struct platform_device *pdev)
+static int msm_dai_q6_dev_remove_int(struct platform_device *pdev)
 {
 	snd_soc_unregister_component(&pdev->dev);
 	return 0;
+}
+
+static void msm_dai_q6_dev_remove(struct platform_device *pdev)
+{
+	msm_dai_q6_dev_remove_int(pdev);
 }
 
 static const struct of_device_id msm_dai_q6_dev_dt_match[] = {
@@ -8229,10 +8255,15 @@ static int msm_dai_q6_probe(struct platform_device *pdev)
 	return rc;
 }
 
-static int msm_dai_q6_remove(struct platform_device *pdev)
+static int msm_dai_q6_remove_int(struct platform_device *pdev)
 {
 	of_platform_depopulate(&pdev->dev);
 	return 0;
+}
+
+static void msm_dai_q6_remove(struct platform_device *pdev)
+{
+	msm_dai_q6_remove_int(pdev);
 }
 
 static const struct of_device_id msm_dai_q6_dt_match[] = {
@@ -8264,9 +8295,14 @@ static int msm_dai_mi2s_q6_probe(struct platform_device *pdev)
 	return rc;
 }
 
-static int msm_dai_mi2s_q6_remove(struct platform_device *pdev)
+static int msm_dai_mi2s_q6_remove_int(struct platform_device *pdev)
 {
 	return 0;
+}
+
+static void msm_dai_mi2s_q6_remove(struct platform_device *pdev)
+{
+	msm_dai_mi2s_q6_remove_int(pdev);
 }
 
 static const struct of_device_id msm_dai_mi2s_dt_match[] = {
@@ -8370,10 +8406,15 @@ static int msm_dai_q6_spdif_dev_probe(struct platform_device *pdev)
 	return rc;
 }
 
-static int msm_dai_q6_spdif_dev_remove(struct platform_device *pdev)
+static int msm_dai_q6_spdif_dev_remove_int(struct platform_device *pdev)
 {
 	snd_soc_unregister_component(&pdev->dev);
 	return 0;
+}
+
+static void msm_dai_q6_spdif_dev_remove(struct platform_device *pdev)
+{
+	msm_dai_q6_spdif_dev_remove_int(pdev);
 }
 
 static const struct of_device_id msm_dai_q6_spdif_dt_match[] = {
@@ -8630,9 +8671,14 @@ rtn:
 	return rc;
 }
 
-static int msm_dai_tdm_q6_remove(struct platform_device *pdev)
+static int msm_dai_tdm_q6_remove_int(struct platform_device *pdev)
 {
 	return 0;
+}
+
+static void msm_dai_tdm_q6_remove(struct platform_device *pdev)
+{
+	msm_dai_tdm_q6_remove_int(pdev);
 }
 
 static const struct of_device_id msm_dai_tdm_dt_match[] = {
@@ -11134,8 +11180,8 @@ static int msm_dai_q6_tdm_set_sysclk(struct snd_soc_dai *dai,
 }
 
 static int msm_dai_q6_tdm_set_channel_map(struct snd_soc_dai *dai,
-				unsigned int tx_num, unsigned int *tx_slot,
-				unsigned int rx_num, unsigned int *rx_slot)
+				unsigned int tx_num, const unsigned int *tx_slot,
+				unsigned int rx_num, const unsigned int *rx_slot)
 {
 	int rc = 0;
 	struct msm_dai_q6_tdm_dai_data *dai_data =
@@ -11704,7 +11750,7 @@ static int msm_dai_q6_tdm_prepare(struct snd_pcm_substream *substream,
 		dev_get_drvdata(dai->dev);
 	u16 group_id = dai_data->group_cfg.tdm_cfg.group_id;
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	int index = rtd->cpu_dai->id;
+	int index = snd_soc_rtd_to_cpu(rtd, 0)->id;
 	int sample_rate = dai_data->rate;
 	int group_idx = 0;
 	atomic_t *group_ref = NULL;
@@ -11829,7 +11875,7 @@ static void msm_dai_q6_tdm_shutdown(struct snd_pcm_substream *substream,
 	atomic_t *group_ref = NULL;
 	int intf_idx =  PORT_ID_TO_INTF_IDX(dai->id);
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct snd_soc_dai *cpu_dai = rtd->cpu_dai;
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	int index = cpu_dai->id;
 	int sample_rate = dai_data->rate;
 
@@ -15488,7 +15534,7 @@ rtn:
 	return rc;
 }
 
-static int msm_dai_q6_tdm_dev_remove(struct platform_device *pdev)
+static int msm_dai_q6_tdm_dev_remove_int(struct platform_device *pdev)
 {
 	struct msm_dai_q6_tdm_dai_data *dai_data =
 		dev_get_drvdata(&pdev->dev);
@@ -15498,6 +15544,11 @@ static int msm_dai_q6_tdm_dev_remove(struct platform_device *pdev)
 	kfree(dai_data);
 
 	return 0;
+}
+
+static void msm_dai_q6_tdm_dev_remove(struct platform_device *pdev)
+{
+	msm_dai_q6_tdm_dev_remove_int(pdev);
 }
 
 static const struct of_device_id msm_dai_q6_tdm_dev_dt_match[] = {
@@ -15623,8 +15674,8 @@ static int msm_dai_q6_dai_cdc_dma_remove(struct snd_soc_dai *dai)
 }
 
 static int msm_dai_q6_cdc_dma_set_channel_map(struct snd_soc_dai *dai,
-			unsigned int tx_num_ch, unsigned int *tx_ch_mask,
-			unsigned int rx_num_ch, unsigned int *rx_ch_mask)
+			unsigned int tx_num_ch, const unsigned int *tx_ch_mask,
+			unsigned int rx_num_ch, const unsigned int *rx_ch_mask)
 
 {
 	int rc = 0;
@@ -15802,6 +15853,11 @@ static int msm_dai_q6_cdc_dma_digital_mute(struct snd_soc_dai *dai,
 	return 0;
 }
 
+static int msm_dai_q6_cdc_dma_digital_mute_stream(struct snd_soc_dai *dai, int mute, int stream)
+{
+	return msm_dai_q6_cdc_dma_digital_mute(dai, mute);
+}
+
 static struct snd_soc_dai_ops msm_dai_q6_cdc_dma_ops = {
 	.prepare          = msm_dai_q6_cdc_dma_prepare,
 	.hw_params        = msm_dai_q6_cdc_dma_hw_params,
@@ -15814,7 +15870,8 @@ static struct snd_soc_dai_ops msm_dai_q6_cdc_wsa_dma_ops = {
 	.hw_params        = msm_dai_q6_cdc_dma_hw_params,
 	.shutdown         = msm_dai_q6_cdc_dma_shutdown,
 	.set_channel_map = msm_dai_q6_cdc_dma_set_channel_map,
-	.digital_mute = msm_dai_q6_cdc_dma_digital_mute,
+	.mute_stream = msm_dai_q6_cdc_dma_digital_mute_stream,
+	.no_capture_mute = 1,
 };
 
 static struct snd_soc_dai_driver msm_dai_q6_cdc_dma_dai[] = {
@@ -16445,10 +16502,15 @@ static int msm_dai_q6_cdc_dma_dev_probe(struct platform_device *pdev)
 	return -ENODEV;
 }
 
-static int msm_dai_q6_cdc_dma_dev_remove(struct platform_device *pdev)
+static int msm_dai_q6_cdc_dma_dev_remove_int(struct platform_device *pdev)
 {
 	snd_soc_unregister_component(&pdev->dev);
 	return 0;
+}
+
+static void msm_dai_q6_cdc_dma_dev_remove(struct platform_device *pdev)
+{
+	msm_dai_q6_cdc_dma_dev_remove_int(pdev);
 }
 
 static const struct of_device_id msm_dai_q6_cdc_dma_dev_dt_match[] = {
@@ -16483,10 +16545,15 @@ static int msm_dai_cdc_dma_q6_probe(struct platform_device *pdev)
 	return rc;
 }
 
-static int msm_dai_cdc_dma_q6_remove(struct platform_device *pdev)
+static int msm_dai_cdc_dma_q6_remove_int(struct platform_device *pdev)
 {
 	of_platform_depopulate(&pdev->dev);
 	return 0;
+}
+
+static void msm_dai_cdc_dma_q6_remove(struct platform_device *pdev)
+{
+	msm_dai_cdc_dma_q6_remove_int(pdev);
 }
 
 static const struct of_device_id msm_dai_cdc_dma_dt_match[] = {

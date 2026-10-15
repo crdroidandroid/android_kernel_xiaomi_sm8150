@@ -22,6 +22,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/fs.h>
 #include <linux/highmem.h>
+#include <linux/ion_compat.h>
 #include <linux/miscdevice.h>
 #include <linux/mm.h>
 #include <linux/module.h>
@@ -537,6 +538,38 @@ static struct dma_buf *ion_compat_alloc(size_t len, u32 heap_id_mask, u32 flags)
 
 	return dmabuf;
 }
+
+/**
+ * ion_compat_kernel_alloc - allocate a DMA-BUF from the msm-5.4 ION heaps
+ * @len: size in bytes
+ * @heap_id_mask: msm-5.4 heap id bits (ION_HEAP(id))
+ * @flags: msm-5.4 ION flags (ION_FLAG_CACHED)
+ *
+ * In-kernel counterpart of ION_IOC_ALLOC for drivers ported from msm-5.4
+ * (the audio-kernel's msm_audio_ion), so they get the same buffers libion
+ * users get from /dev/ion.
+ */
+struct dma_buf *ion_compat_kernel_alloc(size_t len, unsigned int heap_id_mask,
+					unsigned int flags)
+{
+	return ion_compat_alloc(len, heap_id_mask, flags);
+}
+EXPORT_SYMBOL_GPL(ion_compat_kernel_alloc);
+
+/**
+ * ion_compat_dma_buf_cached - whether a buffer is CPU cached
+ * @dmabuf: a buffer from ion_compat_kernel_alloc() or /dev/ion
+ *
+ * Return: true for cached ION or "system" heap buffers.
+ */
+bool ion_compat_dma_buf_cached(struct dma_buf *dmabuf)
+{
+	if (dmabuf->ops == &ion_compat_buf_ops)
+		return ((struct ion_compat_buffer *)dmabuf->priv)->cached;
+
+	return dmabuf->exp_name && !strcmp(dmabuf->exp_name, "system");
+}
+EXPORT_SYMBOL_GPL(ion_compat_dma_buf_cached);
 
 static int ion_compat_query_heaps(struct ion_heap_query *query)
 {

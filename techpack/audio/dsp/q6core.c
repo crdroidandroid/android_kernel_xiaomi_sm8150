@@ -2130,11 +2130,16 @@ err:
 	return rc;
 }
 
-static int q6core_remove(struct platform_device *pdev)
+static int q6core_remove_int(struct platform_device *pdev)
 {
 	snd_event_client_deregister(&pdev->dev);
 	of_platform_depopulate(&pdev->dev);
 	return 0;
+}
+
+static void q6core_remove(struct platform_device *pdev)
+{
+	q6core_remove_int(pdev);
 }
 
 static const struct of_device_id q6core_of_match[]  = {

@@ -4477,7 +4477,7 @@ err:
 	return ret;
 }
 
-static int wcd938x_remove(struct platform_device *pdev)
+static int wcd938x_remove_int(struct platform_device *pdev)
 {
 	struct wcd938x_priv *wcd938x = NULL;
 
@@ -4488,6 +4488,11 @@ static int wcd938x_remove(struct platform_device *pdev)
 	dev_set_drvdata(&pdev->dev, NULL);
 
 	return 0;
+}
+
+static void wcd938x_remove(struct platform_device *pdev)
+{
+	wcd938x_remove_int(pdev);
 }
 
 #ifdef CONFIG_PM_SLEEP

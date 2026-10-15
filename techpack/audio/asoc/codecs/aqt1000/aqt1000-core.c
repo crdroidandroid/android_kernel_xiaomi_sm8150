@@ -543,7 +543,7 @@ fail:
 	return ret;
 }
 
-static int aqt1000_i2c_remove(struct i2c_client *client)
+static int aqt1000_i2c_remove_int(struct i2c_client *client)
 {
 	struct aqt1000 *aqt;
 	struct aqt1000_pdata *pdata = client->dev.platform_data;
@@ -557,6 +557,11 @@ static int aqt1000_i2c_remove(struct i2c_client *client)
 	aqt1000_device_exit(aqt);
 	dev_set_drvdata(&client->dev, NULL);
 	return 0;
+}
+
+static void aqt1000_i2c_remove(struct i2c_client *client)
+{
+	aqt1000_i2c_remove_int(client);
 }
 
 #ifdef CONFIG_PM

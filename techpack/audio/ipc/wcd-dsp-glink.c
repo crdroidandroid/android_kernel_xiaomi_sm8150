@@ -722,7 +722,7 @@ done:
 	return ret;
 }
 
-static int wdsp_glink_remove(struct platform_device *pdev)
+static int wdsp_glink_remove_int(struct platform_device *pdev)
 {
 	struct wdsp_glink_priv *wpriv = platform_get_drvdata(pdev);
 
@@ -740,6 +740,11 @@ static int wdsp_glink_remove(struct platform_device *pdev)
 	}
 
 	return 0;
+}
+
+static void wdsp_glink_remove(struct platform_device *pdev)
+{
+	wdsp_glink_remove_int(pdev);
 }
 
 static const struct of_device_id wdsp_glink_of_match[] = {

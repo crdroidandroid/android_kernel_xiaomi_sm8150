@@ -3511,7 +3511,7 @@ err_reg_macro:
 	return ret;
 }
 
-static int tx_macro_remove(struct platform_device *pdev)
+static int tx_macro_remove_int(struct platform_device *pdev)
 {
 	struct tx_macro_priv *tx_priv = NULL;
 	u16 count = 0;
@@ -3537,6 +3537,11 @@ static int tx_macro_remove(struct platform_device *pdev)
 		mutex_destroy(&tx_priv->swr_clk_lock);
 	bolero_unregister_macro(&pdev->dev, TX_MACRO);
 	return 0;
+}
+
+static void tx_macro_remove(struct platform_device *pdev)
+{
+	tx_macro_remove_int(pdev);
 }
 
 

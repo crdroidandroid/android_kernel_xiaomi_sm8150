@@ -1431,7 +1431,7 @@ static int bolero_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int bolero_remove(struct platform_device *pdev)
+static int bolero_remove_int(struct platform_device *pdev)
 {
 	struct bolero_priv *priv = dev_get_drvdata(&pdev->dev);
 
@@ -1444,6 +1444,11 @@ static int bolero_remove(struct platform_device *pdev)
 	mutex_destroy(&priv->clk_lock);
 	mutex_destroy(&priv->vote_lock);
 	return 0;
+}
+
+static void bolero_remove(struct platform_device *pdev)
+{
+	bolero_remove_int(pdev);
 }
 
 #ifdef CONFIG_PM

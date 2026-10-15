@@ -340,7 +340,7 @@ error_return:
 	return ret;
 }
 
-static int adsp_loader_remove(struct platform_device *pdev)
+static int adsp_loader_remove_int(struct platform_device *pdev)
 {
 	struct adsp_loader_private *priv = NULL;
 
@@ -361,6 +361,11 @@ static int adsp_loader_remove(struct platform_device *pdev)
 	}
 
 	return 0;
+}
+
+static void adsp_loader_remove(struct platform_device *pdev)
+{
+	adsp_loader_remove_int(pdev);
 }
 
 static int adsp_loader_probe(struct platform_device *pdev)
