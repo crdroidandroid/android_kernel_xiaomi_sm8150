@@ -636,6 +636,24 @@ config PKVM_SMC_FILTER
 
 	  Say N here unless you know what you are doing.
 
+config MSM_BT_POWER
+	tristate "Bluetooth power switch for Qualcomm WCN399x (QTI Bluetooth HAL)"
+	depends on RFKILL && REGULATOR && OF
+	help
+	  Switches the supplies of a Qualcomm WCN399x Bluetooth chip through
+	  the "bt_power" rfkill device and /dev/btpower, as the Qualcomm
+	  Bluetooth HAL expects (msm-5.4 ABI). The HAL itself runs HCI over
+	  a raw UART, so the kernel Bluetooth stack is not needed.
+
+
+config WLAN_STATE_CTRL
+	tristate "/dev/wlan driver state control for the Qualcomm Wi-Fi HAL"
+	depends on NET
+	help
+	  Provides /dev/wlan, where Qualcomm's libwifi-hal writes "ON" and
+	  "OFF" (WIFI_DRIVER_STATE_CTRL_PARAM). "ON" waits for wlan0 to
+	  appear, for upstream WLAN drivers that create it on their own.
+
 source "drivers/misc/c2port/Kconfig"
 source "drivers/misc/eeprom/Kconfig"
 source "drivers/misc/cb710/Kconfig"

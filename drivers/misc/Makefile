@@ -76,3 +76,5 @@ obj-$(CONFIG_UID_SYS_STATS)	+= uid_sys_stats.o
 obj-$(CONFIG_PKVM_SMC_FILTER)  += pkvm-smc/
 obj-$(CONFIG_QSEECOM)		+= qseecom/
 obj-y += raphael-smoke-reboot.o
+obj-$(CONFIG_MSM_BT_POWER)	+= btpower.o
+obj-$(CONFIG_WLAN_STATE_CTRL)	+= wlan_state.o

@@ -589,11 +589,18 @@
 	vdd-3.3-ch0-supply = <&vreg_l11c_3p3>;
 
 	/*
-	 * Off for now: the WLAN firmware on the modem crashes right after
-	 * the board data download (see notes LOG 14, 19), which restarts
-	 * the whole modem.
+	 * msm-5.4 runs this WLAN firmware with the legacy icnss driver, which
+	 * sends no host capability request and no board data: the firmware
+	 * loads its own bdwlan.* from the modem file system. Every board file
+	 * ath10k downloaded made it crash (notes LOG 14, 19), so follow the
+	 * icnss flow. The driver only probes with ath10k_snoc.enable=1
+	 * (CONFIG_ATH10K_SNOC_DEFAULT_OFF) until this is confirmed on the
+	 * phone, since a WLAN firmware crash restarts the whole modem.
 	 */
-	status = "disabled";
+	qcom,snoc-host-cap-skip-quirk;
+	qcom,snoc-skip-bdf-download;
+
+	status = "okay";
 };
 
 &tlmm {
@@ -1283,3 +1290,74 @@
 #include "sm8150-xiaomi-raphael-camera-sensor.dtsi"
 #include "sm8150-xiaomi-raphael-vidc.dtsi"
 #include "sm8150-xiaomi-raphael-audio.dtsi"
+
+/*
+ * Bluetooth (WCN3998) for the Qualcomm Bluetooth HAL, as on msm-5.4:
+ * the HAL runs HCI itself over a raw UART that must be /dev/ttyHS0
+ * (QUP SE13, 4-wire, alias hsuart0) and switches the chip through the
+ * "bt_power" rfkill device and /dev/btpower. No hci_qca/serdev child, so
+ * the tty stays free for the HAL.
+ */
+/ {
+	aliases {
+		hsuart0 = &uart13;
+	};
+
+	bt_wcn3990: bt-wcn3990 {
+		compatible = "qcom,wcn3990";
+
+		/*
+		 * msm-5.4 raphael enables only these two (its "ldo" L11C
+		 * supply is not in the driver's WCN399x table).
+		 */
+		qcom,bt-vdd-core-supply = <&vreg_l7a_1p8>;
+		qcom,bt-vdd-pa-supply = <&vreg_l2c_1p304>;
+		qcom,bt-vdd-core-config = <1800000 1800000 1 0>;
+		qcom,bt-vdd-pa-config = <1304000 1304000 1 0>;
+	};
+};
+
+&qupv3_id_2 {
+	uart13: serial@c8c000 {
+		compatible = "qcom,geni-uart";
+		reg = <0x0 0x00c8c000 0x0 0x4000>;
+		clocks = <&gcc GCC_QUPV3_WRAP2_S3_CLK>;
+		clock-names = "se";
+		pinctrl-0 = <&qup_uart13_cts>, <&qup_uart13_rts>,
+			    <&qup_uart13_tx>, <&qup_uart13_rx>;
+		pinctrl-names = "default";
+		interrupts = <GIC_SPI 585 IRQ_TYPE_LEVEL_HIGH>;
+		status = "okay";
+	};
+};
+
+/* msm-5.4 qupv3_se13 active states */
+&tlmm {
+	qup_uart13_cts: qup-uart13-cts-state {
+		pins = "gpio43";
+		function = "qup13";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	qup_uart13_rts: qup-uart13-rts-state {
+		pins = "gpio44";
+		function = "qup13";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	qup_uart13_tx: qup-uart13-tx-state {
+		pins = "gpio45";
+		function = "qup13";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	qup_uart13_rx: qup-uart13-rx-state {
+		pins = "gpio46";
+		function = "qup13";
+		drive-strength = <2>;
+		bias-disable;
+	};
+};
