@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 /*
  * QSEECOM (/dev/qseecom, for the vendor keymaster, gatekeeper and
- * qseecomd) and TZ-unwrapped hardware-wrapped inline encryption keys.
+ * qseecomd), /dev/ion for the vendor blobs that still allocate through it,
+ * and TZ-unwrapped hardware-wrapped inline encryption keys.
  * Values from the device tree raphael's 5.4 kernel boots with.
  */
 
@@ -15,6 +16,42 @@
 			alignment = <0x0 0x400000>;
 			size = <0x0 0x1000000>;
 		};
+
+		/*
+		 * 5.4 ION heaps. qsecom used qseecom_region there, shared with
+		 * QSEECOM itself; here it gets its own pool of the same size.
+		 */
+		ion_qsecom_mem: ion-qsecom-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1400000>;
+		};
+
+		ion_adsp_mem: ion-adsp-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1000000>;
+		};
+
+		ion_user_contig_mem: ion-user-contig-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1000000>;
+		};
+	};
+
+	/* /dev/ion; heap ids are the 5.4 ones, secure heaps are not provided */
+	ion {
+		compatible = "android,ion-compat";
+		memory-region = <&ion_qsecom_mem>, <&qseecom_ta_mem>,
+				<&ion_adsp_mem>, <&ion_user_contig_mem>;
+		memory-region-names = "qsecom", "qsecom_ta", "adsp", "user_contig";
 	};
 };
 
