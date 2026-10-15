@@ -153,6 +153,28 @@
 	reg = <0x0 0x8be00000 0x0 0x2200000>;
 };
 
+/*
+ * USB device mode at high speed for a serial-gadget console. raphael's
+ * Type-C port is USB 2.0 only (the QMP USB3/DP PHY isn't wired), so only
+ * the HS PHY is used. Its supplies are left to the regulator core's dummy
+ * regulators: the bootloader leaves them on for fastboot, and no real rail
+ * is controlled from here yet.
+ */
+&usb_1_hsphy {
+	status = "okay";
+};
+
+&usb_1 {
+	status = "okay";
+};
+
+&usb_1_dwc3 {
+	dr_mode = "peripheral";
+	maximum-speed = "high-speed";
+	phys = <&usb_1_hsphy>;
+	phy-names = "usb2-phy";
+};
+
 &tlmm {
 	/* Owned by TrustZone: reading them from Linux resets the SoC */
 	gpio-reserved-ranges = <0 4>, <126 4>;
