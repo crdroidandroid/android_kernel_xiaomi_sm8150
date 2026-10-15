@@ -16,6 +16,8 @@
 /dts-v1/;
 
 #include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/iio/qcom,spmi-vadc.h>
+#include <dt-bindings/iio/qti_power_supply_iio.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
@@ -23,6 +25,7 @@
 #include "pm8150.dtsi"
 #include "pm8150b.dtsi"
 #include "pm8150l.dtsi"
+#include "sm8150-xiaomi-raphael-battery.dtsi"
 #include "sm8150-xiaomi-raphael-dtbo-sink.dtsi"
 
 /*
@@ -648,3 +651,346 @@
 	status = "disabled";
 };
 
+/*
+ * PM8150B charger (SMB5) and FG gen4 fuel gauge, driven by the CLO/raphael
+ * 5.4 drivers. Every charging value is the one raphael's 5.4 device tree
+ * uses. Not yet described: the SMB1390 charge pump (I2C), the USB PD PHY,
+ * the PBS (FG calibration levels) and the PHY's DP/DM regulator.
+ */
+&pm8150b_adc {
+	channel@7 {
+		reg = <ADC5_USB_IN_I>;
+		qcom,pre-scaling = <1 1>;
+		label = "usb_in_i_uv";
+	};
+
+	channel@8 {
+		reg = <ADC5_USB_IN_V_16>;
+		qcom,pre-scaling = <1 16>;
+		label = "usb_in_v_div_16";
+	};
+
+	channel@1e {
+		reg = <ADC5_MID_CHG_DIV6>;
+		qcom,pre-scaling = <1 6>;
+		label = "chg_mid";
+	};
+
+	channel@83 {
+		reg = <ADC5_VPH_PWR>;
+		qcom,pre-scaling = <1 3>;
+		label = "vph_pwr";
+	};
+
+	channel@99 {
+		reg = <ADC5_SBUx>;
+		qcom,pre-scaling = <1 3>;
+		label = "chg_sbux";
+	};
+};
+
+&pm8150_0 {
+	pm8150_sdam_2: nvram@b100 {
+		compatible = "qcom,spmi-sdam";
+		reg = <0xb100>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges = <0 0xb100 0x100>;
+	};
+};
+
+&{/soc@0/spmi@c440000/pmic@2} {
+	pm8150b_charger: charger {
+		compatible = "qcom,pm8150-smb5";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		#cooling-cells = <2>;
+		#io-channel-cells = <1>;
+
+		io-channels = <&pm8150b_adc ADC5_MID_CHG_DIV6>,
+			      <&pm8150b_adc ADC5_USB_IN_V_16>,
+			      <&pm8150b_adc ADC5_CHG_TEMP>,
+			      <&pm8150b_adc ADC5_USB_IN_I>,
+			      <&pm8150b_adc ADC5_SBUx>,
+			      <&pm8150b_adc ADC5_VPH_PWR>,
+			      <&pm8150b_adc ADC5_DIE_TEMP>,
+			      <&pm8150b_fg PSY_IIO_DEBUG_BATTERY>,
+			      <&pm8150b_fg PSY_IIO_VOLTAGE_OCV>,
+			      <&pm8150b_fg PSY_IIO_VOLTAGE_AVG>,
+			      <&pm8150b_fg PSY_IIO_CAPACITY>,
+			      <&pm8150b_fg PSY_IIO_REAL_CAPACITY>,
+			      <&pm8150b_fg PSY_IIO_CC_SOC>,
+			      <&pm8150b_fg PSY_IIO_CURRENT_NOW>,
+			      <&pm8150b_fg PSY_IIO_VOLTAGE_NOW>,
+			      <&pm8150b_fg PSY_IIO_VOLTAGE_MAX>,
+			      <&pm8150b_fg PSY_IIO_CHARGE_FULL>,
+			      <&pm8150b_fg PSY_IIO_RESISTANCE_ID>,
+			      <&pm8150b_fg PSY_IIO_TEMP>,
+			      <&pm8150b_fg PSY_IIO_CHARGE_COUNTER>,
+			      <&pm8150b_fg PSY_IIO_CYCLE_COUNT>,
+			      <&pm8150b_fg PSY_IIO_CHARGE_FULL_DESIGN>,
+			      <&pm8150b_fg PSY_IIO_TIME_TO_FULL_NOW>;
+		io-channel-names = "mid_voltage", "usb_in_voltage", "chg_temp",
+				   "usb_in_current", "sbux_res", "vph_voltage",
+				   "die_temp", "debug_battery", "voltage_ocv",
+				   "voltage_avg", "capacity", "real_capacity",
+				   "cc_soc", "current_now", "voltage_now",
+				   "voltage_max", "charge_full", "resistance_id",
+				   "temp", "charge_counter", "cycle_count",
+				   "charge_full_design", "time_to_full_now";
+
+		qcom,battery-data = <&raphael_batterydata>;
+		qcom,chg-term-src = <1>;
+		qcom,chg-term-current-ma = <(-220)>;
+		qcom,charger-temp-max = <800>;
+		qcom,smb-temp-max = <800>;
+		qcom,sec-charger-config = <1>;
+		qcom,usb-icl-ua = <2800000>;
+		qcom,fcc-max-ua = <5100000>;
+		qcom,fv-max-uv = <4400000>;
+		qcom,auto-recharge-soc = <99>;
+		qcom,wd-bark-time-secs = <16>;
+		qcom,distinguish-qc-class-ab;
+		qcom,lpd-disable;
+		qcom,sw-jeita-enable;
+		qcom,step-charging-enable;
+		qcom,thermal-mitigation = <0x2dc6c0 0x2ab980 0x27ac40 0x249f00 0x2191c0 0x200b20 0x1e8480 0x1b7740 0x186a00 0x16e360 0x155cc0 0x124f80 0xf4240 0xdbba0 0xc3500 0x7a120>;
+		qcom,thermal-mitigation-icl = <0x2ab980 0x2932e0 0x27ac40 0x249f00 0x249f00 0x249f00 0x249f00 0x249f00 0x249f00 0x200b20 0x1cfde0 0x19f0a0 0x16e360 0x13d620 0xf4240 0xb71b0>;
+		qcom,thermal-mitigation-dcp = <0x1b7740 0x1b7740 0x1b7740 0x1b7740 0x1b7740 0x1b7740 0x1b7740 0x1b7740 0x1b7740 0x19f0a0 0x186a00 0x155cc0 0x124f80 0x10c8e0 0x10c8e0 0xf4240>;
+		qcom,thermal-mitigation-qc2 = <0x16e360 0x16e360 0x16e360 0x16e360 0x162010 0x155cc0 0x149970 0x13d620 0x13d620 0x124f80 0xf4240 0xdbba0 0xcf850 0xb71b0 0x9eb10 0x7a120>;
+		qcom,thermal-fcc-qc3-normal = <0x30d400 0x2dc6c0 0x2ab980 0x27ac40 0x2625a0 0x249f00 0x231860 0x2191c0 0x200b20 0x1b7740 0x186a00 0x155cc0 0x124f80 0xf4240 0xb71b0 0xb71b0>;
+		qcom,thermal-fcc-qc3-cp = <0x36ee80 0x36ee80 0x36ee80 0x3567e0 0x33e140 0x325aa0 0x325aa0 0x30d400 0x2f4d60 0x2ab980 0x249f00 0x2191c0 0x1e8480 0x13d620 0xf4240 0xaae60>;
+		qcom,thermal-fcc-qc3-classb-cp = <0x4dd1e0 0x493e00 0x4630c0 0x432380 0x401640 0x3d0900 0x3d0900 0x3d0900 0x3d0900 0x36ee80 0x33e140 0x30d400 0x2dc6c0 0x2191c0 0xf4240 0xaae60>;
+		qcom,thermal-mitigation-pd-base = <0x2dc6c0 0x2ab980 0x27ac40 0x2625a0 0x2625a0 0x2625a0 0x2625a0 0x2625a0 0x2625a0 0x249f00 0x2191c0 0x1e8480 0x186a00 0x13d620 0xf4240 0x7a120>;
+		qcom,thermal-fcc-pps-cp = <0x4dd1e0 0x4c4b40 0x4ac4a0 0x493e00 0x4630c0 0x432380 0x401640 0x3d0900 0x39fbc0 0x36ee80 0x33e140 0x30d400 0x2dc6c0 0x2191c0 0xf4240 0x7a120>;
+		qcom,thermal-mitigation-dc = <0x2191c0 0x1e8480 0x1b7740 0x186a00 0x155cc0 0x124f80 0x10c8e0 0xf4240 0xdbba0 0xc3500 0xaae60 0x927c0 0x7a120 0x61a80 0x493e0 0x30d40>;
+		qcom,lpd_hwversion = <0xa8c0 0xd160 0x186a0 0x1d8a8 0x38a40 0x493e0 0x89350 0xdbba0>;
+
+		chgr@1000 {
+			reg = <0x1000>;
+			interrupts = <0x02 0x10 0x00 0x01>,
+				     <0x02 0x10 0x01 0x01>,
+				     <0x02 0x10 0x02 0x01>,
+				     <0x02 0x10 0x03 0x01>,
+				     <0x02 0x10 0x04 0x01>,
+				     <0x02 0x10 0x06 0x03>,
+				     <0x02 0x10 0x07 0x03>;
+			interrupt-names = "chgr-error",
+					  "chg-state-change",
+					  "step-chg-state-change",
+					  "step-chg-soc-update-fail",
+					  "step-chg-soc-update-req",
+					  "vph-alarm",
+					  "vph-drop-prechg";
+		};
+
+		dcdc@1100 {
+			reg = <0x1100>;
+			interrupts = <0x02 0x11 0x00 0x03>,
+				     <0x02 0x11 0x01 0x03>,
+				     <0x02 0x11 0x02 0x03>,
+				     <0x02 0x11 0x04 0x03>,
+				     <0x02 0x11 0x05 0x03>,
+				     <0x02 0x11 0x06 0x03>,
+				     <0x02 0x11 0x07 0x03>;
+			interrupt-names = "otg-fail",
+					  "otg-oc-disable-sw",
+					  "otg-oc-hiccup",
+					  "high-duty-cycle",
+					  "input-current-limiting",
+					  "concurrent-mode-disable",
+					  "switcher-power-ok";
+		};
+
+		batif@1200 {
+			reg = <0x1200>;
+			interrupts = <0x02 0x12 0x00 0x01>,
+				     <0x02 0x12 0x02 0x03>,
+				     <0x02 0x12 0x03 0x03>,
+				     <0x02 0x12 0x04 0x03>,
+				     <0x02 0x12 0x05 0x03>,
+				     <0x02 0x12 0x06 0x03>,
+				     <0x02 0x12 0x07 0x03>;
+			interrupt-names = "bat-temp",
+					  "bat-ov",
+					  "bat-low",
+					  "bat-therm-or-id-missing",
+					  "bat-terminal-missing",
+					  "buck-oc",
+					  "vph-ov";
+		};
+
+		usb@1300 {
+			reg = <0x1300>;
+			interrupts = <0x02 0x13 0x00 0x03>,
+				     <0x02 0x13 0x01 0x03>,
+				     <0x02 0x13 0x02 0x03>,
+				     <0x02 0x13 0x03 0x03>,
+				     <0x02 0x13 0x04 0x03>,
+				     <0x02 0x13 0x05 0x03>,
+				     <0x02 0x13 0x06 0x01>,
+				     <0x02 0x13 0x07 0x01>;
+			interrupt-names = "usbin-collapse",
+					  "usbin-vashdn",
+					  "usbin-uv",
+					  "usbin-ov",
+					  "usbin-plugin",
+					  "usbin-revi-change",
+					  "usbin-src-change",
+					  "usbin-icl-change";
+		};
+
+		dc@1400 {
+			reg = <0x1400>;
+			interrupts = <0x02 0x14 0x01 0x03>,
+				     <0x02 0x14 0x02 0x03>,
+				     <0x02 0x14 0x03 0x03>,
+				     <0x02 0x14 0x04 0x03>,
+				     <0x02 0x14 0x05 0x03>,
+				     <0x02 0x14 0x06 0x03>,
+				     <0x02 0x14 0x07 0x03>;
+			interrupt-names = "dcin-vashdn",
+					  "dcin-uv",
+					  "dcin-ov",
+					  "dcin-plugin",
+					  "dcin-revi",
+					  "dcin-pon",
+					  "dcin-en";
+		};
+
+		typec@1500 {
+			reg = <0x1500>;
+			interrupts = <0x02 0x15 0x00 0x01>,
+				     <0x02 0x15 0x01 0x03>,
+				     <0x02 0x15 0x02 0x01>,
+				     <0x02 0x15 0x03 0x03>,
+				     <0x02 0x15 0x04 0x01>,
+				     <0x02 0x15 0x05 0x01>,
+				     <0x02 0x15 0x06 0x03>,
+				     <0x02 0x15 0x07 0x01>;
+			interrupt-names = "typec-or-rid-detect-change",
+					  "typec-vpd-detect",
+					  "typec-cc-state-change",
+					  "typec-vconn-oc",
+					  "typec-vbus-change",
+					  "typec-attach-detach",
+					  "typec-legacy-cable-detect",
+					  "typec-try-snk-src-detect";
+		};
+
+		misc@1600 {
+			reg = <0x1600>;
+			interrupts = <0x02 0x16 0x00 0x01>,
+				     <0x02 0x16 0x01 0x01>,
+				     <0x02 0x16 0x02 0x03>,
+				     <0x02 0x16 0x03 0x03>,
+				     <0x02 0x16 0x04 0x03>,
+				     <0x02 0x16 0x06 0x03>,
+				     <0x02 0x16 0x07 0x03>;
+			interrupt-names = "wdog-snarl",
+					  "wdog-bark",
+					  "aicl-fail",
+					  "aicl-done",
+					  "smb-en",
+					  "temp-change",
+					  "temp-change-smb";
+		};
+
+		pm8150b_vbus_out: qcom,smb5-vbus {
+			regulator-name = "smb5-vbus";
+		};
+
+		pm8150b_vconn: qcom,smb5-vconn {
+			regulator-name = "smb5-vconn";
+		};
+	};
+
+	pm8150b_fg: fuel-gauge {
+		compatible = "qcom,fg-gen4";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		#io-channel-cells = <1>;
+
+		io-channels = <&pm8150b_charger PSY_IIO_CHARGE_DONE>,
+			      <&pm8150b_charger PSY_IIO_RECHARGE_SOC>;
+		io-channel-names = "charge_done", "recharge_soc";
+		nvmem = <&pm8150_sdam_2>;
+		nvmem-names = "fg_sdam";
+
+		qcom,battery-data = <&raphael_batterydata>;
+		qcom,rapid-soc-dec-en;
+		qcom,fg-sys-term-current = <(-300)>;
+		qcom,fg-cutoff-voltage = <3400>;
+		qcom,fg-cutoff-current = <200>;
+		qcom,fg-empty-voltage = <3100>;
+		qcom,fg-batt-temp-delta = <6>;
+		qcom,fg-force-load-profile;
+		qcom,cl-max-decrement = <300>;
+		qcom,cl-ibat-flt-thresh-ma = <0>;
+		qcom,five-pin-battery;
+		qcom,fg-esr-timer-chg-fast = <0 7>;
+		qcom,fg-esr-timer-dischg-fast = <0 7>;
+		qcom,fg-esr-timer-chg-slow = <0 96>;
+		qcom,fg-esr-timer-dischg-slow = <0 96>;
+		qcom,fg-esr-cal-soc-thresh = <26 230>;
+		qcom,fg-esr-cal-temp-thresh = <10 40>;
+
+		fg-batt-soc@4000 {
+			reg = <0x4000>;
+			interrupts = <0x02 0x40 0x00 0x03>,
+				     <0x02 0x40 0x01 0x03>,
+				     <0x02 0x40 0x02 0x01>,
+				     <0x02 0x40 0x03 0x01>,
+				     <0x02 0x40 0x04 0x03>,
+				     <0x02 0x40 0x05 0x01>,
+				     <0x02 0x40 0x06 0x03>,
+				     <0x02 0x40 0x07 0x03>;
+			interrupt-names = "soc-update",
+					  "soc-ready",
+					  "bsoc-delta",
+					  "msoc-delta",
+					  "msoc-low",
+					  "msoc-empty",
+					  "msoc-high",
+					  "msoc-full";
+		};
+
+		fg-batt-info@4100 {
+			reg = <0x4100>;
+			interrupts = <0x02 0x41 0x00 0x03>,
+				     <0x02 0x41 0x01 0x03>,
+				     <0x02 0x41 0x03 0x01>;
+			interrupt-names = "vbatt-low",
+					  "vbatt-pred-delta",
+					  "esr-delta";
+		};
+
+		fg-rradc@4200 {
+			reg = <0x4200>;
+			interrupts = <0x02 0x42 0x00 0x03>,
+				     <0x02 0x42 0x01 0x03>,
+				     <0x02 0x42 0x02 0x03>,
+				     <0x02 0x42 0x03 0x03>,
+				     <0x02 0x42 0x04 0x03>;
+			interrupt-names = "batt-missing",
+					  "batt-id",
+					  "batt-temp-delta",
+					  "batt-temp-hot",
+					  "batt-temp-cold";
+		};
+
+		fg-memif@4300 {
+			reg = <0x4300>;
+			interrupts = <0x02 0x43 0x00 0x03>,
+				     <0x02 0x43 0x01 0x03>,
+				     <0x02 0x43 0x02 0x03>,
+				     <0x02 0x43 0x03 0x01>,
+				     <0x02 0x43 0x04 0x02>;
+			interrupt-names = "ima-rdy",
+					  "ima-xcp",
+					  "dma-xcp",
+					  "dma-grant",
+					  "mem-attn";
+		};
+	};
+};
