@@ -568,6 +568,19 @@
 	status = "okay";
 };
 
+/*
+ * Android's msm-5.4 style DSP boot triggers (/sys/kernel/boot_<dsp>/boot,
+ * /dev/subsys_<dsp>) for the PAS remoteprocs above.
+ */
+/ {
+	raphael-dsp-boot {
+		compatible = "xiaomi,raphael-dsp-boot";
+		qcom,adsp = <&remoteproc_adsp>;
+		qcom,cdsp = <&remoteproc_cdsp>;
+		qcom,slpi = <&remoteproc_slpi>;
+	};
+};
+
 /* WCN3998 Wi-Fi: its firmware runs on the modem; WLAN rails as on 5.4 */
 &wifi {
 	vdd-0.8-cx-mx-supply = <&vreg_l1a_0p752>;

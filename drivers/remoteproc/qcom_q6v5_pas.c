@@ -683,7 +683,7 @@ static void adsp_unassign_memory_region(struct qcom_adsp *adsp)
 	}
 }
 
-static int adsp_probe(struct platform_device *pdev)
+static int __adsp_probe(struct platform_device *pdev, const char **step)
 {
 	const struct adsp_data *desc;
 	struct qcom_adsp *adsp;
@@ -696,6 +696,7 @@ static int adsp_probe(struct platform_device *pdev)
 	if (!desc)
 		return -EINVAL;
 
+	*step = "scm";
 	if (!qcom_scm_is_available())
 		return -EPROBE_DEFER;
 
@@ -745,32 +746,39 @@ static int adsp_probe(struct platform_device *pdev)
 	}
 	platform_set_drvdata(pdev, adsp);
 
+	*step = "wakeup";
 	ret = device_init_wakeup(adsp->dev, true);
 	if (ret)
 		goto free_rproc;
 
+	*step = "memory-region";
 	ret = adsp_alloc_memory_region(adsp);
 	if (ret)
 		goto free_rproc;
 
+	*step = "assign-memory";
 	ret = adsp_assign_memory_region(adsp);
 	if (ret)
 		goto free_rproc;
 
+	*step = "clock";
 	ret = adsp_init_clock(adsp);
 	if (ret)
 		goto unassign_mem;
 
+	*step = "regulator";
 	ret = adsp_init_regulator(adsp);
 	if (ret)
 		goto unassign_mem;
 
+	*step = "power-domains";
 	ret = adsp_pds_attach(&pdev->dev, adsp->proxy_pds,
 			      desc->proxy_pd_names);
 	if (ret < 0)
 		goto unassign_mem;
 	adsp->proxy_pd_count = ret;
 
+	*step = "q6v5-init (irqs/smem-state)";
 	ret = qcom_q6v5_init(&adsp->q6v5, pdev, rproc, desc->crash_reason_smem, desc->load_state,
 			     qcom_pas_handover);
 	if (ret)
@@ -779,6 +787,7 @@ static int adsp_probe(struct platform_device *pdev)
 	qcom_add_glink_subdev(rproc, &adsp->glink_subdev, desc->ssr_name);
 	qcom_add_smd_subdev(rproc, &adsp->smd_subdev);
 	qcom_add_pdm_subdev(rproc, &adsp->pdm_subdev);
+	*step = "sysmon";
 	adsp->sysmon = qcom_add_sysmon_subdev(rproc,
 					      desc->sysmon_name,
 					      desc->ssctl_id);
@@ -788,6 +797,7 @@ static int adsp_probe(struct platform_device *pdev)
 	}
 
 	qcom_add_ssr_subdev(rproc, &adsp->ssr_subdev, desc->ssr_name);
+	*step = "rproc_add";
 	ret = rproc_add(rproc);
 	if (ret)
 		goto remove_ssr_sysmon;
@@ -808,6 +818,22 @@ unassign_mem:
 	adsp_unassign_memory_region(adsp);
 free_rproc:
 	device_init_wakeup(adsp->dev, false);
+
+	return ret;
+}
+
+/* DEBUG: say why the PAS remoteprocs do not appear on Android (revert before release) */
+static int adsp_probe(struct platform_device *pdev)
+{
+	const char *step = "match";
+	int ret;
+
+	ret = __adsp_probe(pdev, &step);
+	if (ret)
+		dev_warn_ratelimited(&pdev->dev, "DEBUG: probe failed at %s: %d\n",
+				     step, ret);
+	else
+		dev_warn(&pdev->dev, "DEBUG: probed\n");
 
 	return ret;
 }
