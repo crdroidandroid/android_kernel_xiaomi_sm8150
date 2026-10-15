@@ -82,8 +82,14 @@ enum v4l2_mpeg_vidc_video_bitrate_mode {
 		V4L2_MPEG_VIDEO_BITRATE_MODE_CBR + 1,
 	V4L2_MPEG_VIDEO_BITRATE_MODE_MBR,
 	V4L2_MPEG_VIDEO_BITRATE_MODE_MBR_VFR,
-	V4L2_MPEG_VIDEO_BITRATE_MODE_CQ,
 };
+/*
+ * msm-5.4 ABI (what the vendor HAL sends): CQ follows MBR_VFR, i.e. 5.
+ * Upstream later added its own V4L2_MPEG_VIDEO_BITRATE_MODE_CQ = 2, which
+ * is CBR_VFR here; keep the msm-5.4 value for this driver.
+ */
+#define V4L2_MPEG_VIDEO_BITRATE_MODE_CQ \
+		(V4L2_MPEG_VIDEO_BITRATE_MODE_MBR_VFR + 1)
 
 enum v4l2_mpeg_video_hevc_level_kona {
 	V4L2_MPEG_VIDEO_HEVC_LEVEL_UNKNOWN =

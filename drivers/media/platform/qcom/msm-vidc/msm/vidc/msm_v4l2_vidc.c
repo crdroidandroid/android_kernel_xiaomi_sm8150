@@ -15,6 +15,7 @@
 #include <linux/types.h>
 #include <linux/version.h>
 #include <linux/io.h>
+#include <soc/qcom/subsystem_restart.h>
 #include "msm_vidc.h"
 #include "msm_vidc_common.h"
 #include "msm_vidc_debug.h"
@@ -460,7 +461,7 @@ static int msm_vidc_register_video_device(enum session_type sess_type,
 		V4L2_CAP_VIDEO_CAPTURE_MPLANE | V4L2_CAP_VIDEO_OUTPUT_MPLANE |
 		V4L2_CAP_STREAMING;
 	rc = video_register_device(&core->vdev[sess_type].vdev,
-					VFL_TYPE_GRABBER, nr);
+					VFL_TYPE_VIDEO, nr);
 	if (rc) {
 		d_vpr_e("Failed to register the video device\n");
 		return rc;
@@ -498,6 +499,7 @@ static int msm_vidc_probe_vidc_device(struct platform_device *pdev)
 		goto err_core_init;
 	}
 	dev_set_drvdata(&pdev->dev, core);
+	msm_vidc_pil_set_device(&pdev->dev);
 	rc = msm_vidc_initialize_core(pdev, core);
 	if (rc) {
 		d_vpr_e("Failed to init core\n");
@@ -672,7 +674,7 @@ static int msm_vidc_probe(struct platform_device *pdev)
 	return -EINVAL;
 }
 
-static int msm_vidc_remove(struct platform_device *pdev)
+static int __msm_vidc_remove(struct platform_device *pdev)
 {
 	int rc = 0;
 	struct msm_vidc_core *core;
@@ -749,6 +751,12 @@ static int msm_vidc_pm_resume(struct device *dev)
 {
 	d_vpr_h("%s\n", __func__);
 	return 0;
+}
+
+/* 6.11+: platform remove callbacks return void */
+static void msm_vidc_remove(struct platform_device *pdev)
+{
+	__msm_vidc_remove(pdev);
 }
 
 static const struct dev_pm_ops msm_vidc_pm_ops = {

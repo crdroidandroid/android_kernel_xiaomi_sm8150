@@ -1,6 +1,16 @@
 # SPDX-License-Identifier: GPL-2.0-only
-ccflags-y += -I$(srctree)/techpack/video_kona/msm/vidc/ \
+ccflags-y += -include $(src)/../config/msmnilevidconf.h \
+    -include $(src)/../compat/msm_vidc_compat.h \
+    -I$(src)/../compat \
+    -I$(src)/../include \
+    -I$(src)/../include/uapi \
+    -I$(src)/vidc/ \
     -I$(srctree)/drivers/devfreq/
+
+# Imported driver: its debug prints mix int/long formats and HFI packets
+# use one-element trailing arrays; keep those as warnings.
+ccflags-y += -Wno-error=format -Wno-format -Wno-format-extra-args \
+    -Wno-array-bounds -Wno-implicit-fallthrough
 
 msm-vidc-objs := vidc/msm_v4l2_vidc.o \
                 vidc/msm_v4l2_private.o \
@@ -25,7 +35,8 @@ msm-vidc-objs := vidc/msm_v4l2_vidc.o \
                 vidc/msm_vidc_bus_ar50lite.o\
                 vidc/msm_vidc_bus_iris1.o \
                 vidc/msm_vidc_bus_iris2.o \
-                vidc/msm_vidc_buffer_calculations.o
+                vidc/msm_vidc_buffer_calculations.o \
+                vidc_pil.o
 
-obj-$(CONFIG_MSM_VIDC_V4L2) := msm-vidc.o
+obj-$(CONFIG_MSM_VIDC_V4L2) += msm-vidc.o
 

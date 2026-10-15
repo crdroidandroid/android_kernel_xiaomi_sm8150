@@ -991,7 +991,7 @@ static int msm_vidc_setup_context_bank(struct msm_vidc_platform_resources *res,
 		struct context_bank_info *cb, struct device *dev)
 {
 	int rc = 0;
-	struct bus_type *bus;
+	const struct bus_type *bus;
 
 	if (!dev || !cb || !res) {
 		d_vpr_e("%s: Invalid Input params\n", __func__);
@@ -1007,6 +1007,18 @@ static int msm_vidc_setup_context_bank(struct msm_vidc_platform_resources *res,
 	}
 
 	 cb->domain = iommu_get_domain_for_dev(cb->dev);
+
+	/*
+	 * msm-5.4 limited each context bank's IOVAs to its
+	 * qcom,iommu-dma-addr-pool, the window the venus firmware accepts.
+	 * Upstream iommu-dma allocates top-down below dev->bus_dma_limit, so
+	 * cap that at the end of the pool.
+	 */
+	if (cb->addr_range.size) {
+		dma_set_mask_and_coherent(cb->dev, DMA_BIT_MASK(32));
+		cb->dev->bus_dma_limit = (u64)cb->addr_range.start +
+					 cb->addr_range.size - 1;
+	}
 
 	/*
 	 * When memory is fragmented, below configuration increases the
