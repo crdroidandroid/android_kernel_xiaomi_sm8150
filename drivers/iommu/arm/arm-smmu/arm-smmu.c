@@ -104,6 +104,22 @@ static struct arm_smmu_domain *to_smmu_domain(struct iommu_domain *dom)
 	return container_of(dom, struct arm_smmu_domain, domain);
 }
 
+/*
+ * Context bank index and ASID of a domain, for Qualcomm's downstream KGSL
+ * (qcom_iommu_get_context_bank_nr()/qcom_iommu_get_asid_nr()).
+ */
+int arm_smmu_domain_get_cbndx(struct iommu_domain *domain)
+{
+	return to_smmu_domain(domain)->cfg.cbndx;
+}
+EXPORT_SYMBOL_GPL(arm_smmu_domain_get_cbndx);
+
+int arm_smmu_domain_get_asid(struct iommu_domain *domain)
+{
+	return to_smmu_domain(domain)->cfg.asid;
+}
+EXPORT_SYMBOL_GPL(arm_smmu_domain_get_asid);
+
 static struct platform_driver arm_smmu_driver;
 static struct iommu_ops arm_smmu_ops;
 

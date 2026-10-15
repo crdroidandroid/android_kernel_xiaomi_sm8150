@@ -1,0 +1,38 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
+ * KGSL's view of the CLO <linux/qcom_scm.h> on top of the upstream SCM
+ * driver. Calls upstream has are mapped; the rest report -EOPNOTSUPP.
+ */
+#ifndef __KGSL_COMPAT_QCOM_SCM_H
+#define __KGSL_COMPAT_QCOM_SCM_H
+
+#include <linux/errno.h>
+#include <linux/types.h>
+#include <linux/firmware/qcom/qcom_scm.h>
+
+static inline int qcom_scm_kgsl_init_regs(u32 gpu_req)
+{
+	return qcom_scm_gpu_init_regs(gpu_req);
+}
+
+static inline int qcom_scm_pas_shutdown_retry(u32 peripheral)
+{
+	return qcom_scm_pas_shutdown(peripheral);
+}
+
+/* qcom_scm_kgsl_set_smmu_aperture() is real: drivers/firmware/qcom/qcom_scm.c */
+
+/* A640 has no LPAC */
+static inline int qcom_scm_kgsl_set_smmu_lpac_aperture(unsigned int num_context_bank)
+{
+	return -EOPNOTSUPP;
+}
+
+static inline int qcom_scm_kgsl_dcvs_tuning(u32 mingap, u32 penalty, u32 numbusy)
+{
+	return -EOPNOTSUPP;
+}
+
+/* io_reset and the TrustZone GPU DCVS calls are real: drivers/firmware/qcom/qcom_scm.c */
+
+#endif
