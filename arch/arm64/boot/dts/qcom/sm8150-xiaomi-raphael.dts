@@ -581,6 +581,22 @@
 	};
 };
 
+/ {
+	/*
+	 * msm-5.4 subsystem-restart interface for the vendor Android stack:
+	 * pm-service keeps the modem up by holding /dev/subsys_modem open,
+	 * libmdmdetect finds it at 4080000.qcom,mss/subsys0 (vendor SELinux
+	 * labels that path).
+	 */
+	subsys-compat {
+		compatible = "raphael,msm-subsys-compat";
+		rprocs = <&remoteproc_mpss>;
+		subsys-names = "modem";
+		subsys-ids = <0>;
+		ssr-names = "mpss";
+	};
+};
+
 /* WCN3998 Wi-Fi: its firmware runs on the modem; WLAN rails as on 5.4 */
 &wifi {
 	vdd-0.8-cx-mx-supply = <&vreg_l1a_0p752>;
@@ -1245,6 +1261,21 @@
  * node as in Piyush Raj Chouhan's sm8150 tree (Aospa-raphael-unofficial).
  */
 &soc {
+	/*
+	 * msm-5.4's rmtfs UIO window for Qualcomm's rmt_storage (Android):
+	 * a 4 KiB guard page, then 2 MiB of the rmtfs region that qcom_rmtfs_mem
+	 * already shares with the modem. Node name as on 5.4 so the vendor
+	 * SELinux labels (0.qcom,rmtfs_sharedmem/uio) apply.
+	 */
+	qcom,rmtfs_sharedmem@0 {
+		compatible = "qcom,sharedmem-uio";
+		reg = <0x0 0x0 0x0 0x200000>;
+		reg-names = "rmtfs";
+		memory-region = <&rmtfs_mem>;
+		qcom,client-id = <1>;
+		qcom,guard-memory;
+	};
+
 	refgen: regulator@88e7000 {
 		compatible = "qcom,sm8150-refgen-regulator",
 			     "qcom,sdm845-refgen-regulator";

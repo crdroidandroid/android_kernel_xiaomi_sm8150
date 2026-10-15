@@ -8,6 +8,7 @@
 #include <linux/etherdevice.h>
 #include <linux/if_arp.h>
 #include <linux/if_rmnet.h>
+#include <linux/msm_rmnet.h>
 #include <linux/netdevice.h>
 #include <linux/pm_runtime.h>
 #include <linux/skbuff.h>
@@ -212,10 +213,122 @@ void ipa_modem_skb_rx(struct net_device *netdev, struct sk_buff *skb)
 	}
 }
 
+/*
+ * msm-5.4 rmnet_ipa private ioctls, for Qualcomm's netmgrd on Android.
+ *
+ * netmgrd queries the IPA endpoints it binds the modem's data calls to and
+ * pushes data-format settings through RMNET_IOCTL_* on rmnet_ipa0. Upstream
+ * IPA configures the modem endpoints (QMAP, aggregation, checksum offload)
+ * itself at setup, so the SET calls are accepted as no-ops and the GET calls
+ * report the real AP<->modem endpoints. Answers and refusals follow msm-5.4
+ * techpack/dataipa rmnet_ipa.c (Copyright (c) The Linux Foundation).
+ */
+static int ipa_rmnet_ioctl_data(void __user *data, u32 mode)
+{
+	struct rmnet_ioctl_data_s d = { .u.operation_mode = mode };
+
+	return copy_to_user(data, &d, sizeof(d)) ? -EFAULT : 0;
+}
+
+static int ipa_rmnet_ioctl_extended(struct net_device *netdev,
+				    void __user *data)
+{
+	struct ipa_priv *priv = netdev_priv(netdev);
+	struct rmnet_ioctl_extended_s ext;
+	bool reply = true;
+
+	if (!ns_capable(dev_net(netdev)->user_ns, CAP_NET_ADMIN))
+		return -EPERM;
+	if (copy_from_user(&ext, data, sizeof(ext)))
+		return -EFAULT;
+
+	switch (ext.extended_ioctl) {
+	case RMNET_IOCTL_GET_SUPPORTED_FEATURES:
+		ext.u.data = RMNET_IOCTL_FEAT_NOTIFY_MUX_CHANNEL |
+			     RMNET_IOCTL_FEAT_SET_EGRESS_DATA_FORMAT |
+			     RMNET_IOCTL_FEAT_SET_INGRESS_DATA_FORMAT;
+		break;
+	case RMNET_IOCTL_GET_MRU:
+		ext.u.data = 1000;	/* msm-5.4's fixed answer */
+		break;
+	case RMNET_IOCTL_GET_SG_SUPPORT:
+		ext.u.data = 0;
+		break;
+	case RMNET_IOCTL_GET_EPID:
+		ext.u.data = 1;		/* msm-5.4's fixed answer */
+		break;
+	case RMNET_IOCTL_GET_EP_PAIR:
+		/* consumer: IPA consumes from the AP; producer: IPA to the AP */
+		ext.u.ipa_ep_pair.consumer_pipe_num = priv->tx->endpoint_id;
+		ext.u.ipa_ep_pair.producer_pipe_num = priv->rx->endpoint_id;
+		break;
+	case RMNET_IOCTL_GET_DRIVER_NAME:
+		strscpy((char *)ext.u.if_name, netdev->name,
+			sizeof(ext.u.if_name));
+		break;
+	case RMNET_IOCTL_GET_MTU:
+		ext.u.mtu_params.mtu_v4 = netdev->mtu;
+		ext.u.mtu_params.mtu_v6 = netdev->mtu;
+		break;
+	case RMNET_IOCTL_SET_MRU:
+	case RMNET_IOCTL_ADD_MUX_CHANNEL:
+	case RMNET_IOCTL_ADD_MUX_CHANNEL_v2:
+	case RMNET_IOCTL_SET_EGRESS_DATA_FORMAT:
+	case RMNET_IOCTL_SET_INGRESS_DATA_FORMAT:
+	case RMNET_IOCTL_SET_XLAT_DEV_INFO:
+	case RMNET_IOCTL_GET_AGGREGATION_COUNT:
+	case RMNET_IOCTL_SET_AGGREGATION_COUNT:
+	case RMNET_IOCTL_GET_AGGREGATION_SIZE:
+	case RMNET_IOCTL_SET_AGGREGATION_SIZE:
+	case RMNET_IOCTL_FLOW_CONTROL:
+	case RMNET_IOCTL_GET_DFLT_CONTROL_CHANNEL:
+	case RMNET_IOCTL_GET_HWSW_MAP:
+	case RMNET_IOCTL_SET_RX_HEADROOM:
+	case RMNET_IOCTL_SET_OFFLOAD:
+	case RMNET_IOCTL_SET_SLEEP_STATE:
+	case RMNET_IOCTL_SET_MTU:
+	case RMNET_IOCTL_DEREGISTER_DEV:
+		reply = false;
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	if (reply && copy_to_user(data, &ext, sizeof(ext)))
+		return -EFAULT;
+	return 0;
+}
+
+static int ipa_siocdevprivate(struct net_device *netdev, struct ifreq *ifr,
+			      void __user *data, int cmd)
+{
+	switch (cmd) {
+	case RMNET_IOCTL_SET_LLP_ETHERNET:
+	case RMNET_IOCTL_SET_LLP_IP:
+	case RMNET_IOCTL_SET_QOS_DISABLE:
+	case RMNET_IOCTL_OPEN:
+	case RMNET_IOCTL_CLOSE:
+		return 0;
+	case RMNET_IOCTL_GET_LLP:
+	case RMNET_IOCTL_GET_OPMODE:
+		return ipa_rmnet_ioctl_data(data, RMNET_MODE_LLP_IP);
+	case RMNET_IOCTL_GET_QOS:
+		return ipa_rmnet_ioctl_data(data, RMNET_MODE_NONE);
+	case RMNET_IOCTL_EXTENDED:
+		return ipa_rmnet_ioctl_extended(netdev, data);
+	case RMNET_IOCTL_FLOW_ENABLE:
+	case RMNET_IOCTL_FLOW_DISABLE:
+		return -EFAULT;		/* as msm-5.4 */
+	default:
+		return -EINVAL;	/* incl. SET_QOS_ENABLE, EXTENDED_V2 */
+	}
+}
+
 static const struct net_device_ops ipa_modem_ops = {
 	.ndo_open	= ipa_open,
 	.ndo_stop	= ipa_stop,
 	.ndo_start_xmit	= ipa_start_xmit,
+	.ndo_siocdevprivate = ipa_siocdevprivate,
 };
 
 /** ipa_modem_netdev_setup() - netdev setup function for the modem */

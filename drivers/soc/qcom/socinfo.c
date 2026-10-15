@@ -761,6 +761,104 @@ static void socinfo_debugfs_init(struct qcom_socinfo *qcom_socinfo,
 static void socinfo_debugfs_exit(struct qcom_socinfo *qcom_socinfo) {  }
 #endif /* CONFIG_DEBUG_FS */
 
+/*
+ * msm-5.4's soc0 sysfs attributes, read by Qualcomm's Android userspace
+ * (init.qcom.sh, the location stack's target detection): hw_platform,
+ * platform_version, platform_subtype(_id). Names as on msm-5.4
+ * drivers/soc/qcom/socinfo.c (Copyright (c) The Linux Foundation),
+ * including Xiaomi's SM8150 board ids.
+ */
+static const struct socinfo *socinfo_compat_info;
+static size_t socinfo_compat_size;
+
+static const char *const socinfo_hw_platform[] = {
+	[0] = "Unknown", [1] = "Surf", [2] = "FFA", [3] = "Fluid",
+	[4] = "SVLTE_FFA", [5] = "SLVTE_SURF", [7] = "MDM_MTP_NO_DISPLAY",
+	[8] = "MTP", [9] = "Liquid", [10] = "Dragon", [11] = "QRD",
+	[13] = "HRD", [14] = "DTV", [21] = "RCM", [23] = "STP", [24] = "SBC",
+	[25] = "ADP", [31] = "HDK", [33] = "ATP", [34] = "IDP",
+	[37] = "CEPHEUS", [39] = "ANDROMEDA", [40] = "RAPHAEL", [47] = "VAYU",
+};
+
+static const char *const socinfo_qrd_subtype[] = {
+	[0] = "QRD", [1] = "SKUAA", [2] = "SKUF", [3] = "SKUAB", [5] = "SKUG",
+};
+
+static const char *const socinfo_hw_subtype[] = {
+	[0] = "Unknown", [1] = "charm", [2] = "strange", [3] = "strange_2a",
+};
+
+#define SOCINFO_HAS(field) \
+	(socinfo_compat_info && \
+	 offsetofend(struct socinfo, field) <= socinfo_compat_size)
+
+static u32 socinfo_hw_plat(void)
+{
+	return SOCINFO_HAS(hw_plat) ? le32_to_cpu(socinfo_compat_info->hw_plat) : 0;
+}
+
+static u32 socinfo_hw_plat_subtype(void)
+{
+	return SOCINFO_HAS(hw_plat_subtype) ?
+	       le32_to_cpu(socinfo_compat_info->hw_plat_subtype) : 0;
+}
+
+static ssize_t hw_platform_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	u32 type = socinfo_hw_plat();
+	const char *name = type < ARRAY_SIZE(socinfo_hw_platform) ?
+			   socinfo_hw_platform[type] : NULL;
+
+	return sysfs_emit(buf, "%-.32s\n", name ?: "Unknown");
+}
+static DEVICE_ATTR_RO(hw_platform);
+
+static ssize_t platform_version_show(struct device *dev,
+				     struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%u\n", SOCINFO_HAS(plat_ver) ?
+			  le32_to_cpu(socinfo_compat_info->plat_ver) : 0);
+}
+static DEVICE_ATTR_RO(platform_version);
+
+static ssize_t platform_subtype_id_show(struct device *dev,
+					struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%u\n", socinfo_hw_plat_subtype());
+}
+static DEVICE_ATTR_RO(platform_subtype_id);
+
+static ssize_t platform_subtype_show(struct device *dev,
+				     struct device_attribute *attr, char *buf)
+{
+	u32 sub = socinfo_hw_plat_subtype();
+	const char *name;
+
+	if (socinfo_hw_plat() == 11)		/* QRD */
+		name = sub < ARRAY_SIZE(socinfo_qrd_subtype) ?
+		       socinfo_qrd_subtype[sub] : "INVALID";
+	else if (socinfo_hw_plat() == 25)	/* ADP */
+		name = "ADP";
+	else
+		name = sub < ARRAY_SIZE(socinfo_hw_subtype) ?
+		       socinfo_hw_subtype[sub] : "Invalid";
+	return sysfs_emit(buf, "%-.32s\n", name ?: "Invalid");
+}
+static DEVICE_ATTR_RO(platform_subtype);
+
+static struct attribute *socinfo_compat_attrs[] = {
+	&dev_attr_hw_platform.attr,
+	&dev_attr_platform_version.attr,
+	&dev_attr_platform_subtype_id.attr,
+	&dev_attr_platform_subtype.attr,
+	NULL
+};
+
+static const struct attribute_group socinfo_compat_group = {
+	.attrs = socinfo_compat_attrs,
+};
+
 static int qcom_socinfo_probe(struct platform_device *pdev)
 {
 	struct qcom_socinfo *qs;
@@ -796,6 +894,10 @@ static int qcom_socinfo_probe(struct platform_device *pdev)
 		if (!qs->attr.serial_number)
 			return -ENOMEM;
 	}
+
+	socinfo_compat_info = info;
+	socinfo_compat_size = item_size;
+	qs->attr.custom_attr_group = &socinfo_compat_group;
 
 	qs->soc_dev = soc_device_register(&qs->attr);
 	if (IS_ERR(qs->soc_dev))

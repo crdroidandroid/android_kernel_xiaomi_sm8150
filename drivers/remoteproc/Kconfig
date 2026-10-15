@@ -265,6 +265,16 @@ config QCOM_Q6V5_WCSS
 	  Hexagon V5 based WCSS remote processors on e.g. IPQ8074.  This is
 	  a non-TrustZone wireless subsystem.
 
+config QCOM_SUBSYS_COMPAT
+	tristate "msm-5.4 subsystem-restart interface on remoteproc"
+	depends on REMOTEPROC && OF
+	depends on QCOM_RPROC_COMMON
+	help
+	  Exposes the remoteprocs listed in DT the way msm-5.4's
+	  subsystem_restart did (/sys/bus/msm_subsys, /dev/subsys_<name>),
+	  for Qualcomm's Android userspace. Opening /dev/subsys_<name>
+	  boots the remoteproc; the last close shuts it down.
+
 config QCOM_SYSMON
 	tristate "Qualcomm sysmon driver"
 	depends on RPMSG

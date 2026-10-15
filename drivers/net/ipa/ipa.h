@@ -8,6 +8,7 @@
 
 #include <linux/notifier.h>
 #include <linux/types.h>
+#include <linux/workqueue.h>
 
 #include "gsi.h"
 #include "ipa_endpoint.h"
@@ -79,6 +80,8 @@ struct ipa {
 	void *notifier;
 	struct ipa_smp2p *smp2p;
 	struct ipa_power *power;
+	struct delayed_work fw_retry;	/* GSI firmware not there at probe */
+	unsigned int fw_tries;
 
 	dma_addr_t table_addr;
 	__le64 *table_virt;

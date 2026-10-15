@@ -2778,7 +2778,7 @@
 			};
 		};
 
-		remoteproc_mpss: remoteproc@4080000 {
+		remoteproc_mpss: qcom,mss@4080000 {
 			compatible = "qcom,sm8150-mpss-pas";
 			reg = <0x0 0x04080000 0x0 0x4040>;
 
