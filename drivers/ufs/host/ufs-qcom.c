@@ -17,6 +17,7 @@
 #include <linux/time.h>
 #include <linux/units.h>
 
+#include <linux/firmware/qcom/qcom_scm.h>
 #include <soc/qcom/ice.h>
 
 #include <ufs/ufshcd.h>
@@ -113,11 +114,145 @@ static inline void ufs_qcom_ice_enable(struct ufs_qcom_host *host)
 		qcom_ice_enable(host->ice);
 }
 
+/*
+ * Hardware-wrapped keys on SoCs whose TZ unwraps them itself (no HWKM, e.g.
+ * SM8150), enabled with "qcom,ice-tz-wrapped-keys". This follows Qualcomm's
+ * msm-5.4 ufshcd-crypto-qti / crypto-qti-tz: a wrapped key goes to the same
+ * set-key SCM call as a raw one, as is (no byte swap), and TZ derives the
+ * software secret. Standard keys are programmed exactly as without it.
+ */
+static int ufs_qcom_ice_keyslot_program(struct blk_crypto_profile *profile,
+					const struct blk_crypto_key *key,
+					unsigned int slot)
+{
+	struct ufs_hba *hba = container_of(profile, struct ufs_hba,
+					   crypto_profile);
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	u8 data_unit_mask = key->crypto_cfg.data_unit_size / 512;
+	int err;
+
+	if (key->crypto_cfg.crypto_mode != BLK_ENCRYPTION_MODE_AES_256_XTS)
+		return -EOPNOTSUPP;
+
+	ufshcd_hold(hba);
+
+	if (key->crypto_cfg.key_type == BLK_CRYPTO_KEY_TYPE_HW_WRAPPED)
+		err = qcom_scm_ice_set_key(slot, key->raw, key->size,
+					   QCOM_SCM_ICE_CIPHER_AES_256_XTS,
+					   data_unit_mask);
+	else
+		err = qcom_ice_program_key(host->ice,
+					   QCOM_ICE_CRYPTO_ALG_AES_XTS,
+					   QCOM_ICE_CRYPTO_KEY_SIZE_256,
+					   key->raw, data_unit_mask, slot);
+	if (err) {
+		dev_err_ratelimited(hba->dev, "programming keyslot %u failed: %d\n",
+				    slot, err);
+		qcom_ice_evict_key(host->ice, slot);
+	}
+
+	ufshcd_release(hba);
+
+	return err;
+}
+
+static int ufs_qcom_ice_keyslot_evict(struct blk_crypto_profile *profile,
+				      const struct blk_crypto_key *key,
+				      unsigned int slot)
+{
+	struct ufs_hba *hba = container_of(profile, struct ufs_hba,
+					   crypto_profile);
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	int err;
+
+	ufshcd_hold(hba);
+	err = qcom_ice_evict_key(host->ice, slot);
+	ufshcd_release(hba);
+
+	return err;
+}
+
+static int ufs_qcom_ice_derive_sw_secret(struct blk_crypto_profile *profile,
+					 const u8 *eph_key, size_t eph_key_size,
+					 u8 sw_secret[BLK_CRYPTO_SW_SECRET_SIZE])
+{
+	if (eph_key_size <= BLK_CRYPTO_SW_SECRET_SIZE)
+		return -EINVAL;
+
+	/*
+	 * As on raphael's 5.4 kernel: a "wrapped" key of up to 64 bytes is a
+	 * raw key TZ never wrapped, and its first 32 bytes are the secret.
+	 */
+	if (eph_key_size <= 64) {
+		memcpy(sw_secret, eph_key, BLK_CRYPTO_SW_SECRET_SIZE);
+		return 0;
+	}
+
+	return qcom_scm_derive_sw_secret(eph_key, eph_key_size, sw_secret,
+					 BLK_CRYPTO_SW_SECRET_SIZE);
+}
+
+static const struct blk_crypto_ll_ops ufs_qcom_ice_crypto_ops = {
+	.keyslot_program	= ufs_qcom_ice_keyslot_program,
+	.keyslot_evict		= ufs_qcom_ice_keyslot_evict,
+	.derive_sw_secret	= ufs_qcom_ice_derive_sw_secret,
+};
+
+/* ufshcd_hba_init_crypto_capabilities(), plus hardware-wrapped keys */
+static int ufs_qcom_ice_init_wrapped_profile(struct ufs_hba *hba)
+{
+	struct blk_crypto_profile *profile = &hba->crypto_profile;
+	union ufs_crypto_cap_entry cap;
+	int i, err;
+
+	if (!(ufshcd_readl(hba, REG_CONTROLLER_CAPABILITIES) &
+	      MASK_CRYPTO_SUPPORT))
+		return -EOPNOTSUPP;
+
+	hba->crypto_capabilities.reg_val =
+			cpu_to_le32(ufshcd_readl(hba, REG_UFS_CCAP));
+	hba->crypto_cfg_register =
+		(u32)hba->crypto_capabilities.config_array_ptr * 0x100;
+	hba->crypto_cap_array =
+		devm_kcalloc(hba->dev, hba->crypto_capabilities.num_crypto_cap,
+			     sizeof(hba->crypto_cap_array[0]), GFP_KERNEL);
+	if (!hba->crypto_cap_array)
+		return -ENOMEM;
+
+	/* The actual number of configurations supported is (CFGC+1) */
+	err = devm_blk_crypto_profile_init(hba->dev, profile,
+			hba->crypto_capabilities.config_count + 1);
+	if (err)
+		return err;
+
+	profile->ll_ops = ufs_qcom_ice_crypto_ops;
+	/* UFS only supports 8 bytes for any DUN */
+	profile->max_dun_bytes_supported = 8;
+	profile->key_types_supported = BLK_CRYPTO_KEY_TYPE_STANDARD |
+				       BLK_CRYPTO_KEY_TYPE_HW_WRAPPED;
+	profile->dev = hba->dev;
+
+	for (i = 0; i < hba->crypto_capabilities.num_crypto_cap; i++) {
+		cap.reg_val = cpu_to_le32(ufshcd_readl(hba, REG_UFS_CRYPTOCAP +
+						       i * sizeof(__le32)));
+		hba->crypto_cap_array[i] = cap;
+		if (cap.algorithm_id == UFS_CRYPTO_ALG_AES_XTS &&
+		    cap.key_size == UFS_CRYPTO_KEY_SIZE_256)
+			profile->modes_supported[BLK_ENCRYPTION_MODE_AES_256_XTS] |=
+				cap.sdus_mask * 512;
+	}
+
+	hba->quirks |= UFSHCD_QUIRK_CUSTOM_CRYPTO_PROFILE;
+
+	return 0;
+}
+
 static int ufs_qcom_ice_init(struct ufs_qcom_host *host)
 {
 	struct ufs_hba *hba = host->hba;
 	struct device *dev = hba->dev;
 	struct qcom_ice *ice;
+	int err;
 
 	ice = devm_of_qcom_ice_get(dev);
 	if (ice == ERR_PTR(-EOPNOTSUPP)) {
@@ -129,6 +264,16 @@ static int ufs_qcom_ice_init(struct ufs_qcom_host *host)
 		return PTR_ERR_OR_ZERO(ice);
 
 	host->ice = ice;
+
+	if (of_property_read_bool(dev->of_node, "qcom,ice-tz-wrapped-keys")) {
+		err = ufs_qcom_ice_init_wrapped_profile(hba);
+		if (err) {
+			dev_warn(dev, "no inline encryption: %d\n", err);
+			return 0;
+		}
+		dev_info(dev, "inline encryption with TZ-wrapped keys\n");
+	}
+
 	hba->caps |= UFSHCD_CAP_CRYPTO;
 
 	return 0;
