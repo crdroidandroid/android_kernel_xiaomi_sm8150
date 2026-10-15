@@ -8035,7 +8035,7 @@ static void __qseecom_clean_data_sglistinfo(struct qseecom_dev_handle *data)
 	}
 }
 
-long qseecom_ioctl(struct file *file,
+static long qseecom_ioctl_impl(struct file *file,
 			unsigned int cmd, unsigned long arg)
 {
 	int ret = 0;
@@ -8731,8 +8731,19 @@ long qseecom_ioctl(struct file *file,
 	return ret;
 }
 
+/* raphael bring-up: trace every qseecom ioctl (temporary) */
+long qseecom_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+{
+	long ret = qseecom_ioctl_impl(file, cmd, arg);
+
+	pr_info("qseecom: %s[%d] ioctl nr %u (0x%x) -> %ld\n", current->comm,
+		task_pid_nr(current), _IOC_NR(cmd), cmd, ret);
+	return ret;
+}
+
 static int qseecom_open(struct inode *inode, struct file *file)
 {
+	pr_info("qseecom: open by %s[%d]\n", current->comm, task_pid_nr(current));
 	int ret = 0;
 	struct qseecom_dev_handle *data;
 	data = kzalloc(sizeof(*data), GFP_KERNEL);

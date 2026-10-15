@@ -582,7 +582,7 @@ union ion_compat_ioctl_arg {
 	u32 abi_version;
 };
 
-static long ion_compat_ioctl(struct file *filp, unsigned int cmd,
+static long ion_compat_ioctl_impl(struct file *filp, unsigned int cmd,
 			     unsigned long arg)
 {
 	union ion_compat_ioctl_arg data;
@@ -637,6 +637,17 @@ static long ion_compat_ioctl(struct file *filp, unsigned int cmd,
 	}
 
 	return 0;
+}
+
+/* raphael bring-up: trace every /dev/ion ioctl (temporary) */
+static long ion_compat_ioctl(struct file *filp, unsigned int cmd,
+			     unsigned long arg)
+{
+	long ret = ion_compat_ioctl_impl(filp, cmd, arg);
+
+	pr_info("ion-compat: %s[%d] ioctl nr %u (0x%x) -> %ld\n", current->comm,
+		task_pid_nr(current), _IOC_NR(cmd), cmd, ret);
+	return ret;
 }
 
 static const struct file_operations ion_compat_fops = {
