@@ -269,6 +269,14 @@
 };
 
 &usb_1 {
+	/*
+	 * The controller runs HS-only on the HS PHY, without the QMP USB3 PHY,
+	 * so nothing provides a PIPE clock: use the UTMI clock instead. Without
+	 * this the core only worked when the bootloader's fastboot had left the
+	 * USB3 PHY running (fastboot boot), not after a cold boot.
+	 */
+	qcom,select-utmi-as-pipe-clk;
+
 	status = "okay";
 };
 
