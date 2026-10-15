@@ -421,6 +421,22 @@ source "drivers/gpu/drm/virtio/Kconfig"
 
 source "drivers/gpu/drm/msm/Kconfig"
 
+config DRM_QCOM_SDE
+	bool "Qualcomm downstream SDE display driver (SM8150)"
+	depends on DRM && ARCH_QCOM && COMMON_CLK && IOMMU_SUPPORT
+	depends on !DRM_MSM
+	select DRM_KMS_HELPER
+	select DRM_DISPLAY_HELPER
+	select DRM_MIPI_DSI
+	select DRM_PANEL
+	select SYNC_FILE
+	select SHMEM
+	help
+	  Qualcomm's SDE/DSI display driver from CLO display-drivers, for
+	  Android userspace that expects the downstream display uapi (SDM
+	  composer). Mutually exclusive with the upstream DRM_MSM driver,
+	  which registers the same symbol names.
+
 source "drivers/gpu/drm/fsl-dcu/Kconfig"
 
 source "drivers/gpu/drm/tegra/Kconfig"
