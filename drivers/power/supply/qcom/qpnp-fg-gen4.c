@@ -24,6 +24,7 @@
 #include "fg-reg.h"
 #include "fg-alg.h"
 #include "fg-gen4-iio.h"
+#include "pmic-revid-compat.h"
 #include <linux/power_supply.h>
 
 #define FG_GEN4_DEV_NAME	"qcom,fg-gen4"
@@ -5938,12 +5939,24 @@ static int fg_gen4_parse_revid_dt(struct fg_gen4_chip *chip)
 
 	revid_node = of_parse_phandle(node, "qcom,pmic-revid", 0);
 	if (!revid_node) {
-		pr_err("Missing qcom,pmic-revid property - driver failed\n");
-		return -EINVAL;
-	}
+		struct pmic_revid_data *rev;
+		int rc;
 
-	fg->pmic_rev_id = get_revid_data(revid_node);
-	of_node_put(revid_node);
+		/* No downstream revid device: use the parent PMIC's REVID */
+		rev = devm_kzalloc(fg->dev, sizeof(*rev), GFP_KERNEL);
+		if (!rev)
+			return -ENOMEM;
+
+		rc = qcom_pmic_get_revid(fg->dev, &rev->pmic_subtype,
+					 &rev->rev4);
+		if (rc < 0)
+			return rc;
+
+		fg->pmic_rev_id = rev;
+	} else {
+		fg->pmic_rev_id = get_revid_data(revid_node);
+		of_node_put(revid_node);
+	}
 	if (IS_ERR_OR_NULL(fg->pmic_rev_id)) {
 		pr_err("Unable to get pmic_revid rc=%ld\n",
 			PTR_ERR(fg->pmic_rev_id));
