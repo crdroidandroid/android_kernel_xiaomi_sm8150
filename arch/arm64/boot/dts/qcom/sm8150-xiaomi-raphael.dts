@@ -926,6 +926,62 @@
 		};
 	};
 
+	pm8150b_pdphy: usb-pdphy@1700 {
+		compatible = "qcom,qpnp-pdphy";
+		reg = <0x1700>;
+		vdd-pdphy-supply = <&vreg_l2a_3p072>;
+		vbus-supply = <&pm8150b_vbus_out>;
+		vconn-supply = <&pm8150b_vconn>;
+		interrupts = <0x02 0x17 0x00 0x01>,
+			     <0x02 0x17 0x01 0x01>,
+			     <0x02 0x17 0x02 0x01>,
+			     <0x02 0x17 0x03 0x01>,
+			     <0x02 0x17 0x04 0x01>,
+			     <0x02 0x17 0x05 0x01>,
+			     <0x02 0x17 0x06 0x01>,
+			     <0x02 0x17 0x07 0x01>;
+		interrupt-names = "sig-tx",
+				  "sig-rx",
+				  "msg-tx",
+				  "msg-rx",
+				  "msg-tx-failed",
+				  "msg-tx-discarded",
+				  "msg-rx-discarded",
+				  "fr-swap";
+
+		/* 5 V / 3 A, 9 V / 3 A, 12 V / 2.25 A, as on 5.4 */
+		qcom,default-sink-caps = <5000 3000 9000 3000 12000 2250>;
+
+		io-channels = <&pm8150b_charger PSY_IIO_PD_ACTIVE>,
+			      <&pm8150b_charger PSY_IIO_TYPEC_CC_ORIENTATION>,
+			      <&pm8150b_charger PSY_IIO_CONNECTOR_TYPE>,
+			      <&pm8150b_charger PSY_IIO_TYPEC_POWER_ROLE>,
+			      <&pm8150b_charger PSY_IIO_PD_USB_SUSPEND_SUPPORTED>,
+			      <&pm8150b_charger PSY_IIO_TYPEC_SRC_RP>,
+			      <&pm8150b_charger PSY_IIO_PD_IN_HARD_RESET>,
+			      <&pm8150b_charger PSY_IIO_PD_CURRENT_MAX>,
+			      <&pm8150b_charger PSY_IIO_PR_SWAP>,
+			      <&pm8150b_charger PSY_IIO_PD_VOLTAGE_MIN>,
+			      <&pm8150b_charger PSY_IIO_PD_VOLTAGE_MAX>,
+			      <&pm8150b_charger PSY_IIO_USB_REAL_TYPE>,
+			      <&pm8150b_charger PSY_IIO_TYPEC_MODE>,
+			      <&pm8150b_charger PSY_IIO_PE_START>;
+		io-channel-names = "pd_active",
+				   "typec_cc_orientation",
+				   "connector_type",
+				   "typec_power_role",
+				   "pd_usb_suspend_supported",
+				   "typec_src_rp",
+				   "pd_in_hard_reset",
+				   "pr_current_max",
+				   "pr_swap",
+				   "pd_voltage_min",
+				   "pd_voltage_max",
+				   "real_type",
+				   "typec_mode",
+				   "pe_start";
+	};
+
 	pm8150b_fg: fuel-gauge {
 		compatible = "qcom,fg-gen4";
 		#address-cells = <1>;
