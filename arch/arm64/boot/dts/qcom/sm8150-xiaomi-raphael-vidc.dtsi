@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * msm_vidc (msm-5.4 video_kona ABI) for the vendor Codec2 HAL.
+ *
+ * Node and values from msm-5.4 sm8150-vidc.dtsi + sm8150-v2.dtsi
+ * (Copyright (c) 2018-2019, The Linux Foundation), SM8150 v2: SMMU stream
+ * 0x2300, clock plan 240..533 MHz. Only the non-secure context bank: the
+ * secure ones need TZ VMID assignment that upstream arm-smmu does not do.
+ *
+ * GDSCs and the MMCX vote are upstream power domains, wrapped as the
+ * regulators msm_vidc expects (raphael,genpd-supply). MMCX is held at
+ * turbo while the codec is powered: msm-5.4's clock driver put
+ * 480/533 MHz at VDD_HIGH, and upstream clocks do not vote the rail.
+ */
+
+#include <dt-bindings/clock/qcom,videocc-sm8150.h>
+#include <dt-bindings/interconnect/qcom,sm8150.h>
+
+/ {
+	vidc_mmcx: vidc-mmcx-supply {
+		compatible = "raphael,genpd-supply";
+		regulator-name = "vidc_mmcx";
+		power-domains = <&rpmhpd SM8150_MMCX>;
+		required-opps = <&rpmhpd_opp_turbo>;
+	};
+
+	vidc_iris_ctl: vidc-iris-ctl-supply {
+		compatible = "raphael,genpd-supply";
+		regulator-name = "vidc_iris_ctl";
+		power-domains = <&videocc VENUS_GDSC>;
+	};
+
+	vidc_vcodec: vidc-vcodec-supply {
+		compatible = "raphael,genpd-supply";
+		regulator-name = "vidc_vcodec";
+		power-domains = <&videocc VCODEC0_GDSC>;
+		qcom,support-hw-trigger;
+	};
+
+	vidc_cvp: vidc-cvp-supply {
+		compatible = "raphael,genpd-supply";
+		regulator-name = "vidc_cvp";
+		power-domains = <&videocc VCODEC1_GDSC>;
+		qcom,support-hw-trigger;
+	};
+};
+
+/* raphael.dts keeps videocc off for early bring-up; video needs it */
+&{/soc/clock-controller@ab00000} {
+	status = "okay";
+};
+
+&soc {
+	msm_vidc: qcom,vidc@aa00000 {
+		compatible = "qcom,msm-vidc", "qcom,sm8150-vidc";
+		reg = <0x0 0xaa00000 0x0 0x200000>;
+		interrupts = <GIC_SPI 174 IRQ_TYPE_LEVEL_HIGH>;
+
+		memory-region = <&venus_mem>;
+
+		/* LLCC Info */
+		cache-slice-names = "vidsc0", "vidsc1";
+
+		/* Supply: rail first, then the GDSCs in msm-5.4 order */
+		mmcx-supply = <&vidc_mmcx>;
+		iris-ctl-supply = <&vidc_iris_ctl>;
+		vcodec-supply = <&vidc_vcodec>;
+		cvp-supply = <&vidc_cvp>;
+
+		/* Clocks */
+		clock-names = "gcc_video_axic", "gcc_video_axi0",
+			"gcc_video_axi1", "core_clk", "vcodec_clk",
+			"cvp_clk";
+		clocks = <&gcc GCC_VIDEO_AXIC_CLK>,
+			<&gcc GCC_VIDEO_AXI0_CLK>,
+			<&gcc GCC_VIDEO_AXI1_CLK>,
+			<&videocc VIDEO_CC_MVSC_CORE_CLK>,
+			<&videocc VIDEO_CC_MVS0_CORE_CLK>,
+			<&videocc VIDEO_CC_MVS1_CORE_CLK>;
+		qcom,proxy-clock-names = "gcc_video_axic",
+			"gcc_video_axi0", "gcc_video_axi1",
+			"core_clk", "vcodec_clk", "cvp_clk";
+
+		resets = <&gcc GCC_VIDEO_AXIC_CLK_BCR>,
+			<&videocc VIDEO_CC_MVSC_CORE_CLK_BCR>,
+			<&gcc GCC_VIDEO_AXI0_CLK_BCR>,
+			<&gcc GCC_VIDEO_AXI1_CLK_BCR>;
+		reset-names = "video_axi_reset", "video_core_reset",
+				"video_axi0_reset", "video_axi1_reset";
+
+		qcom,clock-configs = <0x0 0x0 0x0 0x1 0x1 0x1>;
+		/* sm8150-v2.dtsi */
+		qcom,allowed-clock-rates = <240000000 338000000
+			365000000 444000000 533000000>;
+
+		/* Bus Interconnects */
+		interconnect-names = "venus-cnoc", "venus-ddr",
+				"venus-arm9-ddr", "venus-llcc";
+		interconnects = <&gem_noc MASTER_AMPSS_M0 0 &config_noc SLAVE_VENUS_CFG 0>,
+				<&mc_virt MASTER_LLCC 0 &mc_virt SLAVE_EBI_CH0 0>,
+				<&mmss_noc MASTER_VIDEO_P0 0 &mc_virt SLAVE_EBI_CH0 0>,
+				<&mmss_noc MASTER_VIDEO_P0 0 &gem_noc SLAVE_LLCC 0>;
+
+		/* Bus BW range (low, high) for each bus */
+		qcom,bus-range-kbps = <1000 1000
+					1000 6533000
+					1000 1000
+					1000 6533000>;
+
+		/* MMUs */
+		non_secure_cb {
+			compatible = "qcom,msm-vidc,context-bank";
+			label = "venus_ns";
+			iommus = <&apps_smmu 0x2300 0x60>;
+			qcom,iommu-faults = "non-fatal";
+			buffer-types = <0xfff>;
+			virtual-addr-pool = <0x25800000 0xba800000>;
+		};
+	};
+};
