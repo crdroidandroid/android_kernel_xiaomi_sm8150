@@ -19,6 +19,7 @@
 #include <dt-bindings/iio/qcom,spmi-vadc.h>
 #include <dt-bindings/iio/qti_power_supply_iio.h>
 #include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
 #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
@@ -398,6 +399,14 @@
 		};
 
 		/* UFS PHY PLL */
+		/* AK09970 pop-up camera hall sensor (5.4: pm8150l_l8, vdd-supply) */
+		vreg_l8c_1p8: ldo8 {
+			regulator-name = "vreg_l8c_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
 		vreg_l3c_1p2: ldo3 {
 			regulator-name = "vreg_l3c_1p2";
 			regulator-min-microvolt = <1200000>;
@@ -1231,3 +1240,120 @@
 
 /* Adreno 640 through KGSL (Android blobs) instead of msm/freedreno */
 #include "sm8150-xiaomi-raphael-kgsl.dtsi"
+
+/*
+ * Pop-up front camera, as msm-5.4 (raphael-sm8150.dtsi): DRV8846 step motor
+ * driven by the pm8150l PWM on PMIC GPIO10 (5.4 pm8150l_pwm@bc00 index 1 =
+ * LPG channel 0xbd00 = upstream pm8150l LPG index 4), the AK09970 hall sensor
+ * that reports the camera position (the vendor motor daemon does the drop
+ * detection with it), and the SIM tray detect GPIO. Timings and pin
+ * settings are 5.4's.
+ */
+&pm8150l_gpios {
+	pwm_out_gpio10_default: pwm-out-gpio10-default-state {
+		pins = "gpio10";
+		function = "func1";
+		bias-disable;
+		power-source = <1>;
+		output-low;
+		qcom,drive-strength = <3>;
+		drive-push-pull;
+	};
+};
+
+&tlmm {
+	akm_irq_active: akm-irq-active-state {
+		pins = "gpio11";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	akm_irq_suspend: akm-irq-suspend-state {
+		pins = "gpio11";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	akm_reset_active: akm-reset-active-state {
+		pins = "gpio27";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+		output-low;
+	};
+
+	akm_reset_suspend: akm-reset-suspend-state {
+		pins = "gpio27";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	motor_gpio_default: motor-gpio-default-state {
+		pins = "gpio9", "gpio21", "gpio33", "gpio35", "gpio130";
+		function = "gpio";
+		bias-pull-up;
+		drive-strength = <2>;
+	};
+};
+
+&i2c4 {
+	akm09970@c {
+		compatible = "akm,akm09970";
+		reg = <0xc>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <120 0>;
+		akm,gpio-reset = <&tlmm 11 0x00>;
+		akm,gpio-irq = <&tlmm 27 0x00>;
+		akm,measure-freq-hz = <100>;
+		vdd-supply = <&vreg_l8c_1p8>;
+		pinctrl-names = "akm09970_gpio_active", "akm09970_gpio_suspend";
+		pinctrl-0 = <&akm_irq_active &akm_reset_active>;
+		pinctrl-1 = <&akm_irq_suspend &akm_reset_suspend>;
+	};
+};
+
+&pm8150l_lpg {
+	status = "okay";
+
+	/*
+	 * raphael's single-colour notification LED. 5.4 drove it from the
+	 * tri-LED green channel (LPG 0xb200) and named it "white" for the
+	 * lights HAL; red and blue stay unused.
+	 */
+	led@2 {
+		reg = <2>;
+		color = <LED_COLOR_ID_WHITE>;
+		label = "white";
+	};
+};
+
+&soc {
+	ti,drv8846@0 {
+		compatible = "ti,drv8846";
+		pwms = <&pm8150l_lpg 4 1000000>;
+		motor,gpio-mode0 = <&tlmm 21 0x00>;
+		motor,gpio-mode1 = <&tlmm 33 0x00>;
+		motor,gpio-sleep = <&tlmm 35 0x00>;
+		motor,gpio-dir = <&tlmm 9 0x00>;
+		motor,gpio-pwren = <&tlmm 130 0x00>;
+
+		motor,rampup-pwm-period-ns = <625000>;
+		motor,rampup-duration-ms = <50>;
+		motor,high-pwm-period-ns = <52083>;
+		motor,high-duration-ms = <720>;
+		motor,rampdown-pwm-period-ns = <625000>;
+		motor,rampdown-duration-ms = <50>;
+		motor,step-mode = <2>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&pwm_out_gpio10_default &motor_gpio_default>;
+	};
+
+	simtray {
+		compatible = "xiaomi,simtray-status";
+		status-gpio = <&tlmm 112 0x00>;
+	};
+};
