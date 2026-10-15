@@ -1052,6 +1052,13 @@ config REGULATOR_QCOM_PM8008
 	  Select this option to enable support for the voltage regulators in
 	  Qualcomm PM8008 PMICs.
 
+config REGULATOR_RAPHAEL_PD
+	tristate "Power-domain backed regulator (raphael camera GDSCs)"
+	depends on OF && PM
+	help
+	  Exposes a power domain as a regulator, for the msm-5.4 camera
+	  driver and device tree which treat the camera GDSCs as regulators.
+
 config REGULATOR_QCOM_REFGEN
 	tristate "Qualcomm REFGEN regulator driver"
 	depends on ARCH_QCOM || COMPILE_TEST

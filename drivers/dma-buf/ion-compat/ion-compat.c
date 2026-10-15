@@ -538,6 +538,20 @@ static struct dma_buf *ion_compat_alloc(size_t len, u32 heap_id_mask, u32 flags)
 	return dmabuf;
 }
 
+/*
+ * msm-5.4 kernel ion_alloc() for in-kernel users that still allocate by
+ * heap mask (the msm-5.4 camera driver's cam_mem_mgr): same heaps, ids and
+ * flags as /dev/ion.
+ */
+struct dma_buf *ion_alloc(size_t len, unsigned int heap_id_mask,
+			  unsigned int flags)
+{
+	if (!ion_compat_dev)
+		return ERR_PTR(-EPROBE_DEFER);
+	return ion_compat_alloc(len, heap_id_mask, flags);
+}
+EXPORT_SYMBOL_GPL(ion_alloc);
+
 static int ion_compat_query_heaps(struct ion_heap_query *query)
 {
 	struct ion_heap_data __user *buffer = u64_to_user_ptr(query->heaps);
