@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+config QSEECOM
+	tristate "Qualcomm legacy QSEECOM (/dev/qseecom)"
+	depends on QCOM_SCM && QCOM_TZMEM
+	help
+	  Qualcomm's downstream QSEECOM driver with the /dev/qseecom ioctl
+	  interface that the vendor keymaster, gatekeeper and qseecomd use
+	  to load and talk to trusted apps in QSEE. Not upstream's
+	  QCOM_QSEECOM (UEFI secure apps).
