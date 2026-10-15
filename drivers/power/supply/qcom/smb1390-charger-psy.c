@@ -1879,8 +1879,6 @@ static int smb1390_request_interrupts(struct smb1390 *chip)
 #ifdef CONFIG_DEBUG_FS
 static void smb1390_create_debugfs(struct smb1390 *chip)
 {
-	struct dentry *entry;
-
 	chip->dfs_root = debugfs_create_dir("smb1390_charger_psy", NULL);
 	if (IS_ERR_OR_NULL(chip->dfs_root)) {
 		pr_err("Failed to create debugfs directory, rc=%ld\n",
@@ -1888,12 +1886,8 @@ static void smb1390_create_debugfs(struct smb1390 *chip)
 		return;
 	}
 
-	entry = debugfs_create_u32("debug_mask", 0600, chip->dfs_root,
+	debugfs_create_u32("debug_mask", 0600, chip->dfs_root,
 			&chip->debug_mask);
-	if (IS_ERR_OR_NULL(entry)) {
-		pr_err("Failed to create debug_mask, rc=%ld\n", (long)entry);
-		debugfs_remove_recursive(chip->dfs_root);
-	}
 }
 #else
 static void smb1390_create_debugfs(struct smb1390 *chip)
@@ -2347,8 +2341,8 @@ static int cp_slave_read_raw(struct iio_dev *indio_dev,
 	return cp_slave_iio_get_prop(iio_chip, channel, val);
 }
 
-static int cp_of_xlate(struct iio_dev *indio_dev,
-				const struct of_phandle_args *iiospec)
+static int cp_fwnode_xlate(struct iio_dev *indio_dev,
+			   const struct fwnode_reference_args *iiospec)
 {
 	struct smb1390 *iio_chip = iio_priv(indio_dev);
 	int i;
@@ -2366,13 +2360,13 @@ static int cp_of_xlate(struct iio_dev *indio_dev,
 static const struct iio_info cp_master_iio_info = {
 	.read_raw = cp_master_read_raw,
 	.write_raw = cp_master_write_raw,
-	.of_xlate = cp_of_xlate,
+	.fwnode_xlate = cp_fwnode_xlate,
 };
 
 static const struct iio_info cp_slave_iio_info = {
 	.read_raw = cp_slave_read_raw,
 	.write_raw = cp_slave_write_raw,
-	.of_xlate = cp_of_xlate,
+	.fwnode_xlate = cp_fwnode_xlate,
 };
 
 static int smb1390_slave_probe(struct smb1390 *chip)
@@ -2560,13 +2554,13 @@ cleanup:
 	return rc;
 }
 
-static int smb1390_remove(struct platform_device *pdev)
+static void smb1390_remove(struct platform_device *pdev)
 {
 	struct smb1390 *chip = platform_get_drvdata(pdev);
 
 	if (chip->cp_role !=  CP_MASTER) {
 		platform_set_drvdata(pdev, NULL);
-		return 0;
+		return;
 	}
 
 	power_supply_unreg_notifier(&chip->nb);
@@ -2581,7 +2575,6 @@ static int smb1390_remove(struct platform_device *pdev)
 	smb1390_destroy_votables(chip);
 	smb1390_release_channels(chip);
 	platform_set_drvdata(pdev, NULL);
-	return 0;
 }
 
 static void smb1390_shutdown(struct platform_device *pdev)

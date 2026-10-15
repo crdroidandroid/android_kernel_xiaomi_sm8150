@@ -1018,4 +1018,6 @@ config FUEL_GAUGE_MM8013
 	  the state of charge, temperature, cycle count, actual and design
 	  capacity, etc.
 
+source "drivers/power/supply/qcom/Kconfig"
+
 endif # POWER_SUPPLY

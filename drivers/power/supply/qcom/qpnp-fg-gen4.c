@@ -719,9 +719,9 @@ static int fg_gen4_get_battery_temp(struct fg_dev *fg, int *val)
 	return 0;
 }
 
-static int fg_gen4_tz_get_temp(void *data, int *temperature)
+static int fg_gen4_tz_get_temp(struct thermal_zone_device *tz, int *temperature)
 {
-	struct fg_dev *fg = (struct fg_dev *)data;
+	struct fg_dev *fg = thermal_zone_device_priv(tz);
 	int rc, temp;
 
 	if (!temperature)
@@ -736,7 +736,7 @@ static int fg_gen4_tz_get_temp(void *data, int *temperature)
 	return rc;
 }
 
-static struct thermal_zone_of_device_ops fg_gen4_tz_ops = {
+static const struct thermal_zone_device_ops fg_gen4_tz_ops = {
 	.get_temp = fg_gen4_tz_get_temp,
 };
 
@@ -6701,8 +6701,8 @@ int fg_get_batt_isense(struct fg_dev *fg, int *val)
 }
 #endif
 
-static int fg_gen4_iio_of_xlate(struct iio_dev *indio_dev,
-					const struct of_phandle_args *iiospec)
+static int fg_gen4_iio_fwnode_xlate(struct iio_dev *indio_dev,
+					const struct fwnode_reference_args *iiospec)
 {
 	struct fg_gen4_chip *chip = iio_priv(indio_dev);
 	struct iio_chan_spec *iio_chan = chip->iio_chan;
@@ -7101,7 +7101,7 @@ static int fg_gen4_iio_write_raw(struct iio_dev *indio_dev,
 static const struct iio_info fg_gen4_iio_info = {
 	.read_raw	= fg_gen4_iio_read_raw,
 	.write_raw	= fg_gen4_iio_write_raw,
-	.of_xlate	= fg_gen4_iio_of_xlate,
+	.fwnode_xlate	= fg_gen4_iio_fwnode_xlate,
 };
 
 static int fg_gen4_init_iio_psy(struct fg_gen4_chip *chip,
@@ -7396,7 +7396,7 @@ static int fg_gen4_probe(struct platform_device *pdev)
 			msoc, volt_uv, batt_temp, fg->batt_id_ohms);
 	}
 
-	fg->tz_dev = thermal_zone_of_sensor_register(fg->dev, 0, fg,
+	fg->tz_dev = devm_thermal_of_zone_register(fg->dev, 0, fg,
 							&fg_gen4_tz_ops);
 	if (IS_ERR_OR_NULL(fg->tz_dev)) {
 		rc = PTR_ERR(fg->tz_dev);
@@ -7439,12 +7439,11 @@ exit:
 	return rc;
 }
 
-static int fg_gen4_remove(struct platform_device *pdev)
+static void fg_gen4_remove(struct platform_device *pdev)
 {
 	struct fg_gen4_chip *chip = dev_get_drvdata(&pdev->dev);
 
 	fg_gen4_cleanup(chip);
-	return 0;
 }
 
 static void fg_gen4_shutdown(struct platform_device *pdev)

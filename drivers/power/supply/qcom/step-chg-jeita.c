@@ -891,6 +891,7 @@ static int handle_step_chg_config(struct step_chg_info *chip)
 	} else {
 		rc = power_supply_get_property(chip->batt_psy,
 				chip->step_chg_config->param.psy_prop, &pval);
+	}
 #if defined(CONFIG_MACH_XIAOMI_VAYU)
 	}
 #endif
@@ -1060,7 +1061,7 @@ static int handle_dynamic_fv(struct step_chg_info *chip)
 	cycle_count = pval.intval;
 
 	rc = get_val(chip->dynamic_fv_config->fv_cfg,
-			0,
+			0, 0,
 			chip->dynamic_fv_index,
 			cycle_count,
 			&chip->dynamic_fv_index,
