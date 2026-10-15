@@ -74,13 +74,24 @@ int qcom_arm_lpae_map_sg(struct io_pgtable_ops *ops, unsigned long iova,
 		if (!IS_ALIGNED(phys | len | iova, PAGE_SIZE))
 			return -EINVAL;
 
-		ret = ops->map_pages(ops, iova, phys, PAGE_SIZE,
-				     len >> PAGE_SHIFT, prot, gfp, &done);
-		*mapped += done;
-		if (ret)
-			return ret;
-		if (done != len)
-			return -ENOMEM;
+		/*
+		 * map_pages() stops at the end of the current last-level
+		 * table (e.g. every 2M with 4K pages) and reports what it
+		 * mapped: carry on from there, as iommu_map() does.
+		 */
+		while (done < len) {
+			size_t now = 0;
+
+			ret = ops->map_pages(ops, iova + done, phys + done,
+					     PAGE_SIZE, (len - done) >> PAGE_SHIFT,
+					     prot, gfp, &now);
+			done += now;
+			*mapped += now;
+			if (ret)
+				return ret;
+			if (!now)
+				return -ENOMEM;
+		}
 
 		iova += len;
 	}

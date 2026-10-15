@@ -181,6 +181,8 @@ struct kgsl_iommu {
 	void __iomem *regbase;
 	struct kgsl_memdesc *setstate;
 	atomic_t clk_enable_count;
+	/** @smmu_rpm_held: A runtime PM reference on the GPU SMMU is held */
+	bool smmu_rpm_held;
 	struct clk_bulk_data *clks;
 	int num_clks;
 	struct kgsl_memdesc *smmu_info;

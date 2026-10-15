@@ -1437,12 +1437,12 @@ static void _enable_gpuhtw_llc(struct kgsl_mmu *mmu, struct iommu_domain *domain
 	if (!test_bit(KGSL_MMU_LLCC_ENABLE, &mmu->features))
 		return;
 
-	if (mmu->subtype == KGSL_IOMMU_SMMU_V500) {
-		if (!test_bit(KGSL_MMU_IO_COHERENT, &mmu->features))
-			iommu_set_pgtable_quirks(domain,
-					IO_PGTABLE_QUIRK_QCOM_USE_LLC_NWA);
-	} else
-		iommu_set_pgtable_quirks(domain, IO_PGTABLE_QUIRK_ARM_OUTER_WBWA);
+	/*
+	 * Upstream io-pgtable has no IO_PGTABLE_QUIRK_QCOM_USE_LLC_NWA (CLO's
+	 * MMU-500 choice) and rejects unknown quirks, which would fail the
+	 * domain: use the outer-WBWA walk attribute upstream msm uses instead.
+	 */
+	iommu_set_pgtable_quirks(domain, IO_PGTABLE_QUIRK_ARM_OUTER_WBWA);
 }
 
 int kgsl_set_smmu_aperture(struct kgsl_device *device,
@@ -1863,9 +1863,37 @@ static bool kgsl_iommu_ctx_terminated_on_fault(struct kgsl_mmu *mmu)
 	return false;
 }
 
+/*
+ * The upstream arm-smmu driver runtime-suspends the GPU SMMU 20 ms after its
+ * last user and, on resume, rewrites every context bank from its cached state.
+ * That puts back the default pagetable's TTBR0 under the CP, which switches
+ * TTBR0 itself (CP_SMMU_TABLE_UPDATE), and drops the SCTLR/ACTLR/TCR bits KGSL
+ * programs below. KGSL's context banks are not runtime PM consumers of the
+ * SMMU, so nothing else keeps it up while the GPU runs: hold it once the GPU
+ * has started.
+ */
+static void kgsl_iommu_hold_smmu(struct kgsl_iommu *iommu)
+{
+	struct platform_device *pdev = iommu->user_context.pdev;
+	struct device *smmu_dev;
+
+	if (iommu->smmu_rpm_held || !pdev || !pdev->dev.iommu ||
+	    !pdev->dev.iommu->iommu_dev)
+		return;
+
+	smmu_dev = pdev->dev.iommu->iommu_dev->dev;
+	if (!smmu_dev || !pm_runtime_enabled(smmu_dev))
+		return;
+
+	if (!WARN_ON(pm_runtime_resume_and_get(smmu_dev)))
+		iommu->smmu_rpm_held = true;
+}
+
 static int kgsl_iommu_start(struct kgsl_mmu *mmu)
 {
 	struct kgsl_iommu *iommu = &mmu->iommu;
+
+	kgsl_iommu_hold_smmu(iommu);
 
 	kgsl_iommu_enable_clk(mmu);
 
@@ -2807,7 +2835,13 @@ static void kgsl_iommu_check_config(struct kgsl_mmu *mmu,
 	phandle = of_parse_phandle(node, "iommus", 0);
 
 	if (phandle) {
-		if (of_device_is_compatible(phandle, "qcom,qsmmu-v500"))
+		/*
+		 * The upstream node for the same MMU-500 that CLO calls
+		 * qcom,qsmmu-v500 is "qcom,<soc>-smmu-500", "qcom,smmu-500".
+		 */
+		if (of_device_is_compatible(phandle, "qcom,qsmmu-v500") ||
+		    of_device_is_compatible(phandle, "qcom,smmu-500") ||
+		    of_device_is_compatible(phandle, "arm,mmu-500"))
 			mmu->subtype = KGSL_IOMMU_SMMU_V500;
 		if (of_device_is_compatible(phandle, "qcom,adreno-smmu"))
 			set_bit(KGSL_MMU_IOPGTABLE, &mmu->features);
