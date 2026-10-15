@@ -1508,7 +1508,8 @@ static int kgsl_iopgtbl_alloc(struct kgsl_iommu_context *ctx, struct kgsl_iommu_
 	if (!cfg)
 		return -ENODEV;
 
-	pt->info = adreno_smmu->pgtbl_info;
+	/* upstream adreno_smmu_priv has no pgtbl_info template */
+	memset(&pt->info, 0, sizeof(pt->info));
 	pt->info.cfg = *cfg;
 	pt->info.cfg.quirks &= ~IO_PGTABLE_QUIRK_ARM_TTBR1;
 	pt->info.cfg.tlb = &kgsl_iopgtbl_tlb_ops;
