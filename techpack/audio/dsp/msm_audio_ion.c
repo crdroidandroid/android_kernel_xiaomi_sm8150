@@ -17,6 +17,7 @@
 #include <linux/of_device.h>
 #include <linux/export.h>
 #include <linux/ion.h>
+#include <audio_compat_ion.h>
 #include <ipc/apr.h>
 #include <dsp/msm_audio_ion.h>
 

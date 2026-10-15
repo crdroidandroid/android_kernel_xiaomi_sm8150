@@ -1,27 +1,15 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * The msm-5.4 in-kernel ION API the audio-kernel uses, on top of
- * drivers/dma-buf/ion-compat (same heaps as /dev/ion).
+ * msm_audio_ion on 6.12: the msm-5.4 ION client API (ion_alloc(), heap
+ * ids as bit masks, ION_HEAP(x) == x) comes from the kernel's
+ * <linux/ion.h> / <linux/msm_ion.h>, backed by drivers/dma-buf/ion-compat.
  */
 #ifndef __AUDIO_COMPAT_ION_H
 #define __AUDIO_COMPAT_ION_H
 
 #include <linux/dma-buf.h>
+#include <linux/ion.h>
 #include <linux/ion_compat.h>
-
-#define ION_HEAP(bit)			BIT(bit)
-#define ION_FLAG_CACHED			BIT(0)
-
-/* msm-5.4 msm_ion.h heap ids */
-#define ION_SYSTEM_HEAP_ID		25
-#define ION_ADSP_HEAP_ID		4
-#define ION_AUDIO_HEAP_ID		28
-
-static inline struct dma_buf *ion_alloc(size_t len, unsigned int heap_id_mask,
-					unsigned int flags)
-{
-	return ion_compat_kernel_alloc(len, heap_id_mask, flags);
-}
 
 /*
  * msm-5.4's dma_buf_get_flags() reported ION_FLAG_CACHED. ACK's version
