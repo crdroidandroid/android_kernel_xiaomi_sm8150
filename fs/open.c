@@ -33,6 +33,7 @@
 #include <linux/compat.h>
 #include <linux/mnt_idmapping.h>
 #include <linux/filelock.h>
+#include <linux/raphael-trace.h>
 
 #include "internal.h"
 #include <trace/hooks/syscall_check.h>
@@ -1439,6 +1440,9 @@ static long do_sys_openat2(int dfd, const char __user *filename,
 			fd_install(fd, f);
 		}
 	}
+	if (raphael_trace_match())
+		pr_info("rtrace %s[%d] openat %s = %d\n", current->comm,
+			task_pid_nr(current), tmp->name, fd);
 	putname(tmp);
 	return fd;
 }

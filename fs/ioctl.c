@@ -11,6 +11,7 @@
 #include <linux/compat.h>
 #include <linux/file.h>
 #include <linux/fs.h>
+#include <linux/raphael-trace.h>
 #include <linux/security.h>
 #include <linux/export.h>
 #include <linux/uaccess.h>
@@ -904,6 +905,10 @@ SYSCALL_DEFINE3(ioctl, unsigned int, fd, unsigned int, cmd, unsigned long, arg)
 	error = do_vfs_ioctl(fd_file(f), fd, cmd, arg);
 	if (error == -ENOIOCTLCMD)
 		error = vfs_ioctl(fd_file(f), cmd, arg);
+	if (error < 0 && raphael_trace_match())
+		pr_info("rtrace %s[%d] ioctl fd %u (%pD) cmd %#x = %d\n",
+			current->comm, task_pid_nr(current), fd, fd_file(f),
+			cmd, error);
 
 	return error;
 }
