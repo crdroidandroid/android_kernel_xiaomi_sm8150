@@ -562,6 +562,12 @@ long qseecom_ioctl_32bit(struct file *file,
 	case QSEECOM_IOCTL_UNREGISTER_LISTENER_REQ_32BIT:
 	case QSEECOM_IOCTL_RECEIVE_REQ_32BIT:
 	case QSEECOM_IOCTL_SEND_RESP_REQ_32BIT:
+	/* no payload / a plain int: identical numbers in both ABIs */
+	case QSEECOM_IOCTL_PERF_ENABLE_REQ:
+	case QSEECOM_IOCTL_PERF_DISABLE_REQ:
+		return qseecom_ioctl(file, cmd, 0);
+	case QSEECOM_IOCTL_SET_BUS_SCALING_REQ:
+		return qseecom_ioctl(file, cmd, (unsigned long)compat_ptr(arg));
 	case QSEECOM_IOCTL_UNLOAD_APP_REQ_32BIT:
 	case QSEECOM_IOCTL_UNLOAD_EXTERNAL_ELF_REQ_32BIT: {
 		return qseecom_ioctl(file, convert_cmd(cmd), 0);
