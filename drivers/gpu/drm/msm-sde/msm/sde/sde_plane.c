@@ -38,6 +38,9 @@
 #include "sde_crtc.h"
 #include "sde_vbif.h"
 #include "sde_plane.h"
+
+/* zpos flag the Xiaomi display HAL sets on the pressed FOD icon layer */
+#define FOD_PRESSED_LAYER_ZORDER	0x20000000u
 #include "sde_color_processing.h"
 #include "hfi_kms.h"
 #include "hfi_crtc.h"
@@ -4229,6 +4232,18 @@ static void _sde_plane_atomic_disable(struct drm_plane *plane,
 static void _sde_plane_atomic_update(struct drm_plane *plane,
 				struct drm_plane_state *old_state)
 #else
+int sde_plane_is_fod_layer(const struct drm_plane_state *drm_state)
+{
+	struct sde_plane_state *pstate;
+
+	if (!drm_state)
+		return 0;
+
+	pstate = to_sde_plane_state(drm_state);
+
+	return sde_plane_get_property(pstate, PLANE_PROP_FOD);
+}
+
 static void sde_plane_atomic_update(struct drm_plane *plane,
 				struct drm_plane_state *old_state)
 #endif
@@ -4851,6 +4866,14 @@ static void _sde_plane_install_properties(struct drm_plane *plane,
 
 	msm_property_install_range(&psde->property_info, "zpos",
 		0x0, 0, zpos_max, zpos_def, PLANE_PROP_ZPOS);
+
+	/*
+	 * Xiaomi FOD: the display HAL marks the pressed fingerprint icon layer
+	 * by setting FOD_PRESSED_LAYER_ZORDER in its zpos; it is moved into
+	 * this property in atomic_set_property (msm-5.4 raphael behaviour).
+	 */
+	msm_property_install_range(&psde->property_info, "fod",
+		0x0, 0, INT_MAX, 0, PLANE_PROP_FOD);
 
 	if (test_bit(SDE_FEATURE_10_BITS_COMPONENTS, catalog->features)) {
 		msm_property_install_range(&psde->property_info, "alpha", 0x0, 0, 65535, 65535,
@@ -5482,11 +5505,23 @@ static int sde_plane_atomic_set_property(struct drm_plane *plane,
 		SDE_ERROR_PLANE(psde, "invalid state\n");
 	} else {
 		pstate = to_sde_plane_state(state);
+		idx = msm_property_index(&psde->property_info, property);
+		if (idx == PLANE_PROP_ZPOS) {
+			uint64_t fod_val = 0;
+
+			if (val & FOD_PRESSED_LAYER_ZORDER) {
+				val &= ~FOD_PRESSED_LAYER_ZORDER;
+				fod_val = 1;
+			}
+			if (msm_property_atomic_set(&psde->property_info,
+					&pstate->property_state,
+					psde->property_info.property_array[PLANE_PROP_FOD],
+					fod_val))
+				SDE_ERROR("failed to set fod prop\n");
+		}
 		ret = msm_property_atomic_set(&psde->property_info,
 				&pstate->property_state, property, val);
 		if (!ret) {
-			idx = msm_property_index(&psde->property_info,
-					property);
 			switch (idx) {
 			case PLANE_PROP_INPUT_FENCE:
 				_sde_plane_set_input_fence(psde, pstate, val);

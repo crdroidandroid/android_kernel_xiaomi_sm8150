@@ -1614,6 +1614,41 @@ static int sde_connector_check_update_vhm_cmd(struct drm_connector *connector)
 	return rc;
 }
 
+/*
+ * Xiaomi FOD: send the panel's HBM-FOD on/off command sets when the crtc's
+ * FOD dim layer appears or goes, and report it through fod_ui (msm-5.4).
+ */
+static void sde_connector_update_fod_hbm(struct drm_connector *connector)
+{
+	static atomic_t effective_status = ATOMIC_INIT(false);
+	struct sde_crtc_state *cstate;
+	struct sde_connector *c_conn;
+	struct dsi_display *display;
+	bool status;
+
+	c_conn = to_sde_connector(connector);
+	if (c_conn->connector_type != DRM_MODE_CONNECTOR_DSI)
+		return;
+
+	display = (struct dsi_display *) c_conn->display;
+	if (!display || !display->panel)
+		return;
+
+	if (!c_conn->encoder || !c_conn->encoder->crtc ||
+			!c_conn->encoder->crtc->state)
+		return;
+
+	cstate = to_sde_crtc_state(c_conn->encoder->crtc->state);
+	status = cstate->fod_dim_layer != NULL;
+	if (atomic_xchg(&effective_status, status) == status)
+		return;
+
+	dsi_panel_acquire_panel_lock(display->panel);
+	dsi_panel_set_fod_hbm(display->panel, status);
+	dsi_panel_release_panel_lock(display->panel);
+	dsi_display_set_fod_ui(display, status);
+}
+
 int sde_connector_pre_kickoff(struct drm_connector *connector)
 {
 	struct sde_connector *c_conn;
@@ -1708,6 +1743,8 @@ int sde_connector_pre_kickoff(struct drm_connector *connector)
 	params.hdr_meta = &c_state->hdr_meta;
 
 	SDE_EVT32_VERBOSE(connector->base.id);
+
+	sde_connector_update_fod_hbm(connector);
 
 	rc = c_conn->ops.pre_kickoff(connector, c_conn->display, &params);
 

@@ -618,4 +618,6 @@ static inline bool sde_plane_is_lsr_enabled(struct sde_plane *psde)
 	return (((psde->pipe >= SSPP_CSC0) && (psde->pipe <= SSPP_CSC_MAX)) ||
 			((psde->pipe >= SSPP_REPRO0) && (psde->pipe <= SSPP_REPRO_MAX)));
 }
+int sde_plane_is_fod_layer(const struct drm_plane_state *drm_state);
+
 #endif /* _SDE_PLANE_H_ */
