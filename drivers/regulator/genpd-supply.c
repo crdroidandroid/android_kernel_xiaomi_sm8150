@@ -8,13 +8,15 @@
  * votes exposed as regulators ("vcodec-supply", ...), including
  * regulator_set_mode(REGULATOR_MODE_FAST) to hand a GDSC to hardware
  * control. Upstream exposes those as power domains; this lets such a driver
- * run unchanged. The mode is only recorded: a GDSC that hardware controls
- * is described that way by its clock-controller driver (HW_CTRL).
+ * run unchanged. REGULATOR_MODE_FAST hands the domain to hardware control
+ * and REGULATOR_MODE_NORMAL takes it back (dev_pm_genpd_set_hwmode(), for
+ * GDSCs flagged HW_CTRL_TRIGGER); other domains only record the mode.
  */
 
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/pm_domain.h>
 #include <linux/pm_runtime.h>
 #include <linux/regulator/driver.h>
 #include <linux/regulator/machine.h>
@@ -35,6 +37,8 @@ static int genpd_supply_enable(struct regulator_dev *rdev)
 	ret = pm_runtime_resume_and_get(gs->dev);
 	if (ret)
 		return ret;
+	/* A domain powers up under software control */
+	gs->mode = REGULATOR_MODE_NORMAL;
 	gs->enabled = true;
 	return 0;
 }
@@ -57,6 +61,18 @@ static int genpd_supply_is_enabled(struct regulator_dev *rdev)
 static int genpd_supply_set_mode(struct regulator_dev *rdev, unsigned int mode)
 {
 	struct genpd_supply *gs = rdev_get_drvdata(rdev);
+	int ret;
+
+	if (mode != REGULATOR_MODE_FAST && mode != REGULATOR_MODE_NORMAL)
+		return -EINVAL;
+
+	/* A GDSC switches control mode only while it is on */
+	if (gs->enabled) {
+		ret = dev_pm_genpd_set_hwmode(gs->dev,
+					      mode == REGULATOR_MODE_FAST);
+		if (ret && ret != -EOPNOTSUPP)
+			return ret;
+	}
 
 	gs->mode = mode;
 	return 0;
