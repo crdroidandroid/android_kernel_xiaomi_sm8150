@@ -8586,7 +8586,7 @@ static const struct snd_soc_dapm_widget tavil_dapm_widgets[] = {
 	SND_SOC_DAPM_OUTPUT("WDMA3_OUT"),
 };
 
-static int tavil_get_channel_map(struct snd_soc_dai *dai,
+static int tavil_get_channel_map(const struct snd_soc_dai *dai,
 				 unsigned int *tx_num, unsigned int *tx_slot,
 				 unsigned int *rx_num, unsigned int *rx_slot)
 {
@@ -8659,8 +8659,8 @@ static int tavil_get_channel_map(struct snd_soc_dai *dai,
 }
 
 static int tavil_set_channel_map(struct snd_soc_dai *dai,
-				 unsigned int tx_num, unsigned int *tx_slot,
-				 unsigned int rx_num, unsigned int *rx_slot)
+				 unsigned int tx_num, const unsigned int *tx_slot,
+				 unsigned int rx_num, const unsigned int *rx_slot)
 {
 	struct tavil_priv *tavil;
 	struct wcd9xxx *core;
@@ -11107,6 +11107,7 @@ static int tavil_swrm_handle_irq(void *handle,
 static void tavil_codec_add_spi_device(struct tavil_priv *tavil,
 				       struct device_node *node)
 {
+#if IS_ENABLED(CONFIG_SND_SOC_WCD_SPI)
 	struct spi_master *master;
 	struct spi_device *spi;
 	u32 prop_value;
@@ -11185,6 +11186,11 @@ err_spi_alloc_dev:
 	put_device(&master->dev);
 done:
 	return;
+#else
+	/* raphael on 6.12: the WDSP (sound trigger) SPI link isn't ported */
+	dev_info(tavil->dev, "%s: WCD SPI not supported, skipping %s\n",
+		 __func__, node->full_name);
+#endif
 }
 
 static void tavil_add_child_devices(struct work_struct *work)

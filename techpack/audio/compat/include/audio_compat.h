@@ -110,6 +110,20 @@ struct snd_codec_metadata {
 /* PM_QOS_CPU_DMA_LATENCY became the CPU latency QoS API in 5.7 */
 #define pm_qos_request_active cpu_latency_qos_request_active
 #define pm_qos_remove_request cpu_latency_qos_remove_request
+#define PM_QOS_CPU_DMA_LATENCY 0
+#define pm_qos_update_request cpu_latency_qos_update_request
+#define PM_QOS_DEFAULT_VALUE PM_QOS_CPU_LATENCY_DEFAULT_VALUE
+#define pm_qos_add_request(req, cls, val) \
+	cpu_latency_qos_add_request(req, val)
+
+/*
+ * Android msm-5.4 jack type for headsets the codec can't drive (e.g. wrong
+ * pinout); no input switch on 6.12, so only the snd_jack report remains.
+ */
+#include <sound/jack.h>
+#ifndef SND_JACK_UNSUPPORTED
+#define SND_JACK_UNSUPPORTED	0x0100
+#endif
 
 /* removed/renamed in 6.x */
 #ifndef SLAB_MEM_SPREAD

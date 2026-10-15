@@ -1030,7 +1030,7 @@ static int wcd9xxx_i2c_get_client_index(struct i2c_client *client,
 	return ret;
 }
 
-static int wcd9xxx_i2c_probe(struct i2c_client *client,
+static int wcd9xxx_i2c_probe_id(struct i2c_client *client,
 			const struct i2c_device_id *id)
 {
 	struct wcd9xxx *wcd9xxx = NULL;
@@ -1221,6 +1221,12 @@ err_codec:
 	dev_set_drvdata(&client->dev, NULL);
 fail:
 	return ret;
+}
+
+/* 6.12: i2c probe without the device id argument */
+static int wcd9xxx_i2c_probe(struct i2c_client *client)
+{
+	return wcd9xxx_i2c_probe_id(client, i2c_client_get_device_id(client));
 }
 
 static int wcd9xxx_i2c_remove_int(struct i2c_client *client)

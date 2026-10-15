@@ -80,8 +80,8 @@
 
 int wcd9xxx_init_slimslave(struct wcd9xxx *wcd9xxx,
 			   u8 wcd9xxx_pgd_la,
-			   unsigned int tx_num, unsigned int *tx_slot,
-			   unsigned int rx_num, unsigned int *rx_slot);
+			   unsigned int tx_num, const unsigned int *tx_slot,
+			   unsigned int rx_num, const unsigned int *rx_slot);
 
 int wcd9xxx_deinit_slimslave(struct wcd9xxx *wcd9xxx);
 
