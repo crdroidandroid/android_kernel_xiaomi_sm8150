@@ -64,7 +64,15 @@ int spmi_device_add(struct spmi_device *sdev)
 	struct spmi_controller *ctrl = sdev->ctrl;
 	int err;
 
-	dev_set_name(&sdev->dev, "%d-%02x", ctrl->nr, sdev->usid);
+	/*
+	 * msm-5.4 named SPMI devices "spmi<bus>-<usid>"; Android vendor
+	 * SELinux policies built for it label PMIC sysfs (power_supply,
+	 * rtc, leds) by that path.
+	 */
+	if (IS_ENABLED(CONFIG_SPMI_MSM_LEGACY_NAMES))
+		dev_set_name(&sdev->dev, "spmi%d-%02x", ctrl->nr, sdev->usid);
+	else
+		dev_set_name(&sdev->dev, "%d-%02x", ctrl->nr, sdev->usid);
 
 	err = device_add(&sdev->dev);
 	if (err < 0) {
