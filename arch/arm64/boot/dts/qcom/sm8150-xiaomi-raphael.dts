@@ -289,6 +289,25 @@
 	status = "okay";
 };
 
+/*
+ * DSPs, loaded through TZ (PAS) from the modem partition's image/ directory
+ * with raphael's firmware names. The modem (MPSS) waits for rmtfs.
+ */
+&remoteproc_adsp {
+	firmware-name = "adsp.mdt";
+	status = "okay";
+};
+
+&remoteproc_cdsp {
+	firmware-name = "cdsp.mdt";
+	status = "okay";
+};
+
+&remoteproc_slpi {
+	firmware-name = "slpi_rp.mdt";
+	status = "okay";
+};
+
 &tlmm {
 	/* Owned by TrustZone: reading them from Linux resets the SoC */
 	gpio-reserved-ranges = <0 4>, <126 4>;
