@@ -5226,8 +5226,13 @@ int kgsl_request_irq(struct platform_device *pdev, const  char *name,
 	if (num < 0)
 		return num;
 
-	ret = devm_request_irq(&pdev->dev, num, handler, IRQF_TRIGGER_HIGH,
-		name, data);
+	/*
+	 * Request it disabled: with IRQF_TRIGGER_HIGH a line left asserted by
+	 * the bootloader would run the handler (GPU register reads) before
+	 * disable_irq(), while the GPU may still be unpowered.
+	 */
+	ret = devm_request_irq(&pdev->dev, num, handler,
+		IRQF_TRIGGER_HIGH | IRQF_NO_AUTOEN, name, data);
 
 	if (ret) {
 		dev_err(&pdev->dev, "Unable to get interrupt %s: %d\n",
@@ -5235,7 +5240,6 @@ int kgsl_request_irq(struct platform_device *pdev, const  char *name,
 		return ret;
 	}
 
-	disable_irq(num);
 	return num;
 }
 
@@ -5247,8 +5251,13 @@ int kgsl_request_irq_optional(struct platform_device *pdev, const  char *name,
 	if (num < 0)
 		return num;
 
-	ret = devm_request_irq(&pdev->dev, num, handler, IRQF_TRIGGER_HIGH,
-		name, data);
+	/*
+	 * Request it disabled: with IRQF_TRIGGER_HIGH a line left asserted by
+	 * the bootloader would run the handler (GPU register reads) before
+	 * disable_irq(), while the GPU may still be unpowered.
+	 */
+	ret = devm_request_irq(&pdev->dev, num, handler,
+		IRQF_TRIGGER_HIGH | IRQF_NO_AUTOEN, name, data);
 
 	if (ret) {
 		dev_err(&pdev->dev, "Unable to get interrupt %s: %d\n",
@@ -5256,7 +5265,6 @@ int kgsl_request_irq_optional(struct platform_device *pdev, const  char *name,
 		return ret;
 	}
 
-	disable_irq(num);
 	return num;
 }
 
