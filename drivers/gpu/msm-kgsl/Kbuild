@@ -3,14 +3,26 @@
 KDIR := $(TOP)/kernel_platform/common
 
 ifeq ($(KGSL_PATH),)
+ifeq ($(KBUILD_EXTMOD),)
+# Built in-tree (raphael 6.12): Kconfig decides =y/=m
 KGSL_PATH=$(src)
+KERNEL_SRC=$(srctree)
+else
+KGSL_PATH=$(src)
+endif
 endif
 
 # If we're not GVM and not in an Android tree, select KGSL config
+ifneq ($(KBUILD_EXTMOD),)
 ifeq ($(CONFIG_QTI_QUIN_GVM),)
 	ifeq ($(ANDROID_BUILD_TOP),)
 		CONFIG_QCOM_KGSL = m
 	endif
+endif
+endif
+
+ifeq ($(CONFIG_MACH_XIAOMI_SM8150), y)
+	include $(KGSL_PATH)/config/gki_raphael.conf
 endif
 
 ifeq ($(CONFIG_ARCH_WAIPIO), y)
@@ -81,6 +93,18 @@ ifeq ($(CONFIG_ARCH_SM6150), y)
 	subdir-ccflags-y += $(LE_EXTRA_CFLAGS)
 endif
 
+ccflags-y += -I$(KGSL_PATH)/compat/include -include $(KGSL_PATH)/compat/kgsl_raphael_compat.h
+# DMA_BIT_MASK(64): the main kernel builds with this off as well
+ccflags-y += -Wno-shift-count-overflow
+# Built in next to upstream drm/msm (adreno): rename the globals both define
+ccflags-y += -Da6xx_gmu_gx_is_on=kgsl_a6xx_gmu_gx_is_on \
+	-Da6xx_gmu_remove=kgsl_a6xx_gmu_remove \
+	-Da6xx_gmu_sptprac_is_on=kgsl_a6xx_gmu_sptprac_is_on \
+	-Da6xx_gmu_wait_for_idle=kgsl_a6xx_gmu_wait_for_idle \
+	-Da6xx_hfi_init=kgsl_a6xx_hfi_init \
+	-Da6xx_hfi_start=kgsl_a6xx_hfi_start \
+	-Da6xx_hfi_stop=kgsl_a6xx_hfi_stop \
+	-Dadreno_zap_shader_load=kgsl_adreno_zap_shader_load
 ccflags-y += -I$(KGSL_PATH) -I$(KGSL_PATH)/include/linux -I$(KGSL_PATH)/include -I$(KERNEL_SRC)/drivers/devfreq
 
 obj-$(CONFIG_QCOM_KGSL) += msm_kgsl.o
@@ -103,6 +127,8 @@ msm_kgsl-y = \
 	kgsl_trace.o \
 	kgsl_util.o \
 	kgsl_vbo.o
+
+msm_kgsl-y += compat/kgsl_compat_iommu.o
 
 msm_kgsl-$(CONFIG_COMPAT) += kgsl_compat.o
 msm_kgsl-$(CONFIG_DEBUG_FS) += kgsl_debugfs.o
