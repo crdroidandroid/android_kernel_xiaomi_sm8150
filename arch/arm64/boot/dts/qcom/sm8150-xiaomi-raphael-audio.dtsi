@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * raphael audio for the msm-5.4 audio-kernel (techpack/audio) on Linux 6.12.
+ *
+ * From the raphael 5.4 DT: qcom/sm8150-audio.dtsi, qcom/sm8150-audio-overlay.dtsi,
+ * xiaomi/common/sm8150-audio-overlay.dtsi, xiaomi/raphael/raphael-audio-overlay.dtsi
+ * and raphael-sm8150.dtsi (TFA9874), Copyright (c) 2018-2020 The Linux
+ * Foundation, (C) 2019 XiaoMi, Inc.
+ *
+ * The WCD934x (tavil) codec and its SLIMbus stack aren't ported yet: the
+ * card lists no "tavil_codec", so the machine driver uses the stub codec
+ * for those links. The speaker path is QUAT MI2S -> TFA9874 on i2c1.
+ */
+
+#include "sm8150-xiaomi-raphael-audio-lpass.dtsi"
+
+&msm_audio_ion {
+	iommus = <&apps_smmu 0x1b21 0x0>;
+	qcom,smmu-sid-mask = /bits/ 64 <0xf>;
+};
+
+&soc {
+	qcom,avtimer@170f7000 {
+		compatible = "qcom,avtimer";
+		reg = <0x170f700c 0x4>,
+		      <0x170f7010 0x4>;
+		reg-names = "avtimer_lsb_addr", "avtimer_msb_addr";
+		qcom,clk-div = <192>;
+		qcom,clk-mult = <10>;
+	};
+};
+
+&audio_apr {
+	q6core: qcom,q6core-audio {
+		compatible = "qcom,q6core-audio";
+
+		snd_934x: sound-tavil {
+			compatible = "qcom,sm8150-asoc-snd-tavil";
+			qcom,model = "sm8150-tavil-snd-card";
+
+			qcom,ext-disp-audio-rx = <0>;
+			qcom,wcn-btfm = <0>;
+			qcom,mi2s-audio-intf = <1>;
+			qcom,auxpcm-audio-intf = <1>;
+			qcom,msm-mi2s-master = <1>, <1>, <1>, <1>, <1>;
+			qcom,wsa-max-devs = <0>;
+			qcom,msm-mbhc-hphl-swh = <0>;
+			qcom,msm-mbhc-gnd-swh = <0>;
+			qcom,msm-mbhc-usbc-audio-supported = <0>;
+
+			pinctrl-names = "quat_mi2s_enable", "quat_mi2s_disable",
+					"quat_tdm_enable", "quat_tdm_disable";
+			pinctrl-0 = <&quat_mi2s_active &quat_mi2s_sd0_active
+				     &quat_mi2s_sd1_active>;
+			pinctrl-1 = <&quat_mi2s_sleep &quat_mi2s_sd0_sleep
+				     &quat_mi2s_sd1_sleep>;
+			pinctrl-2 = <&quat_mi2s_active &quat_mi2s_sd0_active>;
+			pinctrl-3 = <&quat_mi2s_sleep &quat_mi2s_sd0_sleep>;
+
+			asoc-platform = <&pcm0>, <&pcm1>, <&pcm2>, <&voip>,
+					<&voice>, <&loopback>, <&compress>,
+					<&hostless>, <&afe>, <&lsm>, <&routing>,
+					<&compr>, <&pcm_noirq>;
+			asoc-platform-names = "msm-pcm-dsp.0", "msm-pcm-dsp.1",
+					"msm-pcm-dsp.2", "msm-voip-dsp",
+					"msm-pcm-voice", "msm-pcm-loopback",
+					"msm-compress-dsp", "msm-pcm-hostless",
+					"msm-pcm-afe", "msm-lsm-client",
+					"msm-pcm-routing", "msm-compr-dsp",
+					"msm-pcm-dsp-noirq";
+			asoc-cpu = <&dai_hdmi>, <&dai_dp>,
+					<&dai_mi2s0_rx>, <&dai_mi2s0_tx>,
+					<&dai_mi2s1_rx>, <&dai_mi2s1_tx>,
+					<&dai_mi2s2_rx>, <&dai_mi2s2_tx>,
+					<&dai_mi2s3_rx>, <&dai_mi2s3_tx>,
+					<&dai_mi2s4_rx>, <&dai_mi2s4_tx>,
+					<&dai_pri_auxpcm>,
+					<&dai_sec_auxpcm>, <&dai_tert_auxpcm>,
+					<&dai_quat_auxpcm>, <&dai_quin_auxpcm>,
+					<&sb_0_rx>, <&sb_0_tx>, <&sb_1_rx>, <&sb_1_tx>,
+					<&sb_2_rx>, <&sb_2_tx>, <&sb_3_rx>, <&sb_3_tx>,
+					<&sb_4_rx>, <&sb_4_tx>, <&sb_5_tx>,
+					<&afe_pcm_rx>, <&afe_pcm_tx>, <&afe_proxy_rx>,
+					<&afe_proxy_tx>, <&incall_record_rx>,
+					<&incall_record_tx>, <&incall_music_rx>,
+					<&incall_music_2_rx>, <&sb_5_rx>, <&sb_6_rx>,
+					<&sb_7_rx>, <&sb_7_tx>, <&sb_8_tx>,
+					<&proxy_rx>, <&proxy_tx>,
+					<&usb_audio_rx>, <&usb_audio_tx>,
+					<&dai_pri_tdm_rx_0>, <&dai_pri_tdm_tx_0>,
+					<&dai_sec_tdm_rx_0>, <&dai_sec_tdm_tx_0>,
+					<&dai_tert_tdm_rx_0>, <&dai_tert_tdm_tx_0>,
+					<&dai_quat_tdm_rx_0>, <&dai_quat_tdm_tx_0>,
+					<&dai_quin_tdm_rx_0>, <&dai_quin_tdm_tx_0>;
+			asoc-cpu-names = "msm-dai-q6-hdmi.8", "msm-dai-q6-dp.0",
+					"msm-dai-q6-mi2s.0", "msm-dai-q6-mi2s.1",
+					"msm-dai-q6-mi2s.2", "msm-dai-q6-mi2s.3",
+					"msm-dai-q6-mi2s.4", "msm-dai-q6-mi2s.5",
+					"msm-dai-q6-mi2s.6", "msm-dai-q6-mi2s.7",
+					"msm-dai-q6-mi2s.8", "msm-dai-q6-mi2s.9",
+					"msm-dai-q6-auxpcm.1",
+					"msm-dai-q6-auxpcm.2", "msm-dai-q6-auxpcm.3",
+					"msm-dai-q6-auxpcm.4", "msm-dai-q6-auxpcm.5",
+					"msm-dai-q6-dev.16384", "msm-dai-q6-dev.16385",
+					"msm-dai-q6-dev.16386", "msm-dai-q6-dev.16387",
+					"msm-dai-q6-dev.16388", "msm-dai-q6-dev.16389",
+					"msm-dai-q6-dev.16390", "msm-dai-q6-dev.16391",
+					"msm-dai-q6-dev.16392", "msm-dai-q6-dev.16393",
+					"msm-dai-q6-dev.16395", "msm-dai-q6-dev.224",
+					"msm-dai-q6-dev.225", "msm-dai-q6-dev.241",
+					"msm-dai-q6-dev.240", "msm-dai-q6-dev.32771",
+					"msm-dai-q6-dev.32772", "msm-dai-q6-dev.32773",
+					"msm-dai-q6-dev.32770", "msm-dai-q6-dev.16394",
+					"msm-dai-q6-dev.16396", "msm-dai-q6-dev.16398",
+					"msm-dai-q6-dev.16399", "msm-dai-q6-dev.16401",
+					"msm-dai-q6-dev.8194", "msm-dai-q6-dev.8195",
+					"msm-dai-q6-dev.28672", "msm-dai-q6-dev.28673",
+					"msm-dai-q6-tdm.36864", "msm-dai-q6-tdm.36865",
+					"msm-dai-q6-tdm.36880", "msm-dai-q6-tdm.36881",
+					"msm-dai-q6-tdm.36896", "msm-dai-q6-tdm.36897",
+					"msm-dai-q6-tdm.36912", "msm-dai-q6-tdm.36913",
+					"msm-dai-q6-tdm.36928", "msm-dai-q6-tdm.36929";
+
+			/* no "tavil_codec": the WCD934x isn't ported yet */
+			asoc-codec = <&stub_codec>, <&tfa98xx>;
+			asoc-codec-names = "msm-stub-codec.1", "tfa98xx.1-0034";
+		};
+	};
+};
+
+&i2c1 {
+	status = "okay";
+
+	/* NXP TFA9874 speaker amp on QUAT MI2S, as on the 5.4 kernel */
+	tfa98xx: tfa98xx@34 {
+		compatible = "nxp,tfa98xx";
+		reg = <0x34>;
+		reset-gpio = <&tlmm 59 0>;
+		irq-gpio = <&tlmm 141 0>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <141 0>;
+		interrupt-names = "smartpa_irq";
+		pinctrl-names = "default", "sleep";
+		pinctrl-0 = <&smartpa_int_active &smartpa_enable_active>;
+		pinctrl-1 = <&smartpa_int_suspend &smartpa_enable_suspend>;
+	};
+};
+
+&tlmm {
+	quat_mi2s_active: quat-mi2s-active-state {
+		pins = "gpio137", "gpio138";
+		function = "qua_mi2s";
+		drive-strength = <8>;
+		bias-disable;
+		output-high;
+	};
+
+	quat_mi2s_sleep: quat-mi2s-sleep-state {
+		pins = "gpio137", "gpio138";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+		input-enable;
+	};
+
+	quat_mi2s_sd0_active: quat-mi2s-sd0-active-state {
+		pins = "gpio139";
+		function = "qua_mi2s";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	quat_mi2s_sd0_sleep: quat-mi2s-sd0-sleep-state {
+		pins = "gpio139";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+		input-enable;
+	};
+
+	quat_mi2s_sd1_active: quat-mi2s-sd1-active-state {
+		pins = "gpio140";
+		function = "qua_mi2s";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	quat_mi2s_sd1_sleep: quat-mi2s-sd1-sleep-state {
+		pins = "gpio140";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+		input-enable;
+	};
+
+	smartpa_int_active: smartpa-int-active-state {
+		pins = "gpio141";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+		input-enable;
+	};
+
+	smartpa_int_suspend: smartpa-int-suspend-state {
+		pins = "gpio141";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+		input-enable;
+	};
+
+	smartpa_enable_active: smartpa-enable-active-state {
+		pins = "gpio59";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+		output-low;
+	};
+
+	smartpa_enable_suspend: smartpa-enable-suspend-state {
+		pins = "gpio59";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+		output-low;
+	};
+};

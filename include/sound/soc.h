@@ -650,6 +650,7 @@ struct snd_soc_pcm_stream {
 	unsigned int channels_min;	/* min channels */
 	unsigned int channels_max;	/* max channels */
 	unsigned int sig_bits;		/* number of bits of content */
+	const char *aif_name;		/* DAPM AIF widget name (msm-5.4 audio-kernel) */
 };
 
 /* SoC audio ops */
@@ -720,6 +721,9 @@ struct snd_soc_dai_link_ch_map {
 	unsigned int codec;
 	unsigned int ch_mask;
 };
+
+/* msm-5.4 audio-kernel: snd_soc_dai_link.no_host_mode */
+#define SND_SOC_DAI_LINK_NO_HOST		0x1
 
 struct snd_soc_dai_link {
 	/* config - must be set by machine driver */
@@ -830,6 +834,16 @@ struct snd_soc_dai_link {
 
 	/* pmdown_time is ignored at stop */
 	unsigned int ignore_pmdown_time:1;
+
+	/*
+	 * msm-5.4 audio-kernel hostless links (no host buffer, DSP to DSP).
+	 * Only carried for now: the "ANDROID: ASoC: core - add hostless DAI
+	 * support" soc-pcm/pcm behaviour isn't ported to 6.12 yet.
+	 */
+	unsigned int no_host_mode:2;
+
+	/* msm-5.4 audio-kernel: BE link without a fixed CPU<->codec DAPM path */
+	unsigned int dynamic_be:1;
 
 	/* Do not create a PCM for this DAI link (Backend link) */
 	unsigned int ignore:1;
