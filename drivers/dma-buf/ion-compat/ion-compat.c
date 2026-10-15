@@ -25,6 +25,7 @@
 #include <linux/miscdevice.h>
 #include <linux/mm.h>
 #include <linux/module.h>
+#include <linux/msm_ion.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/of_reserved_mem.h>
@@ -71,9 +72,7 @@ struct ion_heap_query {
 /* msm-5.4 reports 2: heaps are modular and ids are fixed */
 #define ION_COMPAT_ABI_VERSION	2
 
-#define ION_FLAG_CACHED		BIT(0)
-/* msm-5.4 msm_ion.h: ION_FLAG_SECURE and the ION_FLAG_CP_* bits */
-#define ION_FLAG_SECURE		BIT(31)
+/* ION_FLAG_CACHED, ION_FLAG_SECURE: <linux/msm_ion.h>; all ION_FLAG_CP_* bits */
 #define ION_FLAGS_CP_MASK	0x6ffe8000
 
 /* msm-5.4 heap types, as ION_IOC_HEAP_QUERY reported them */
@@ -537,6 +536,41 @@ static struct dma_buf *ion_compat_alloc(size_t len, u32 heap_id_mask, u32 flags)
 
 	return dmabuf;
 }
+
+/*
+ * In-kernel ION for msm-5.4 clients (msm_vidc's internal buffers): same
+ * heaps, flags and secure-allocation refusal as ION_IOC_ALLOC.
+ */
+struct dma_buf *ion_alloc(size_t len, unsigned int heap_id_mask,
+			  unsigned int flags)
+{
+	return ion_compat_alloc(len, heap_id_mask, flags);
+}
+EXPORT_SYMBOL_GPL(ion_alloc);
+
+/*
+ * msm-5.4 dma_buf_get_flags(): our CMA heaps record whether a buffer is
+ * cached; the system heaps are the "system" (cached) and "system-uncached"
+ * DMA-BUF heaps. Anything else is reported uncached and non-secure.
+ */
+int dma_buf_get_flags(struct dma_buf *dmabuf, unsigned long *flags)
+{
+	*flags = 0;
+	if (!dmabuf)
+		return -EINVAL;
+
+	if (dmabuf->ops == &ion_compat_buf_ops) {
+		struct ion_compat_buffer *buffer = dmabuf->priv;
+
+		if (buffer->cached)
+			*flags |= ION_FLAG_CACHED;
+	} else if (dmabuf->exp_name && !strcmp(dmabuf->exp_name, "system")) {
+		*flags |= ION_FLAG_CACHED;
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(dma_buf_get_flags);
 
 static int ion_compat_query_heaps(struct ion_heap_query *query)
 {
