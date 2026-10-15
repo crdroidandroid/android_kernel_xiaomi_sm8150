@@ -1345,6 +1345,12 @@ static void ath10k_snoc_quirks_init(struct ath10k *ar)
 
 	if (of_property_read_bool(dev->of_node, "qcom,snoc-host-cap-8bit-quirk"))
 		set_bit(ATH10K_SNOC_FLAG_8BIT_HOST_CAP_QUIRK, &ar_snoc->flags);
+
+	if (of_property_read_bool(dev->of_node, "qcom,snoc-host-cap-skip-quirk"))
+		set_bit(ATH10K_SNOC_FLAG_SKIP_HOST_CAP_QUIRK, &ar_snoc->flags);
+
+	if (of_property_read_bool(dev->of_node, "qcom,snoc-skip-bdf-download"))
+		set_bit(ATH10K_SNOC_FLAG_SKIP_BDF_DOWNLOAD, &ar_snoc->flags);
 }
 
 int ath10k_snoc_fw_indication(struct ath10k *ar, u64 type)
@@ -1712,6 +1718,10 @@ static const struct of_device_id ath10k_snoc_dt_match[] = {
 };
 MODULE_DEVICE_TABLE(of, ath10k_snoc_dt_match);
 
+static bool ath10k_snoc_enable = !IS_ENABLED(CONFIG_ATH10K_SNOC_DEFAULT_OFF);
+module_param_named(enable, ath10k_snoc_enable, bool, 0444);
+MODULE_PARM_DESC(enable, "Probe the SNOC WLAN device");
+
 static int ath10k_snoc_probe(struct platform_device *pdev)
 {
 	const struct ath10k_snoc_drv_priv *drv_data;
@@ -1723,6 +1733,11 @@ static int ath10k_snoc_probe(struct platform_device *pdev)
 	u32 i;
 
 	dev = &pdev->dev;
+	if (!ath10k_snoc_enable) {
+		dev_info(dev, "disabled, boot with ath10k_snoc.enable=1 to use it\n");
+		return -ENODEV;
+	}
+
 	drv_data = device_get_match_data(dev);
 	if (!drv_data) {
 		dev_err(dev, "failed to find matching device tree id\n");

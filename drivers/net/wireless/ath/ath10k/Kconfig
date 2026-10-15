@@ -52,6 +52,14 @@ config ATH10K_SNOC
 	  This module adds support for integrated WCN3990 chip connected
 	  to system NOC(SNOC).
 
+config ATH10K_SNOC_DEFAULT_OFF
+	bool "Do not probe ath10k SNOC unless asked on the command line"
+	depends on ATH10K_SNOC
+	help
+	  Leave the WCN3990 WLAN unprobed unless the kernel command line has
+	  ath10k_snoc.enable=1. For boards whose WLAN firmware still crashes
+	  (and takes the modem down with it) during bring-up.
+
 config ATH10K_DEBUG
 	bool "Atheros ath10k debugging"
 	depends on ATH10K

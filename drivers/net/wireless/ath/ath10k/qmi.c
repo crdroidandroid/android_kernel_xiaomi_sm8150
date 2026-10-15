@@ -819,9 +819,16 @@ static void ath10k_qmi_event_server_arrive(struct ath10k_qmi *qmi)
 		return;
 	}
 
-	ret = ath10k_qmi_host_cap_send_sync(qmi);
-	if (ret)
-		return;
+	/*
+	 * Some WLAN firmware builds (as run by the downstream icnss driver,
+	 * which never sends it) do not support the host capability request.
+	 */
+	if (!test_bit(ATH10K_SNOC_FLAG_SKIP_HOST_CAP_QUIRK,
+		      &ath10k_snoc_priv(ar)->flags)) {
+		ret = ath10k_qmi_host_cap_send_sync(qmi);
+		if (ret)
+			return;
+	}
 
 	ret = ath10k_qmi_msa_mem_info_send_sync_msg(qmi);
 	if (ret)
@@ -911,6 +918,18 @@ static void ath10k_qmi_event_server_exit(struct ath10k_qmi *qmi)
 static void ath10k_qmi_event_msa_ready(struct ath10k_qmi *qmi)
 {
 	int ret;
+
+	/*
+	 * Firmware that loads its own board data from the modem file system
+	 * (the downstream icnss flow) must not be sent a BDF or a calibration
+	 * report request.
+	 */
+	if (test_bit(ATH10K_SNOC_FLAG_SKIP_BDF_DOWNLOAD,
+		     &ath10k_snoc_priv(qmi->ar)->flags)) {
+		ath10k_dbg(qmi->ar, ATH10K_DBG_QMI,
+			   "qmi skipping board data download\n");
+		return;
+	}
 
 	ret = ath10k_qmi_fetch_board_file(qmi);
 	if (ret)
