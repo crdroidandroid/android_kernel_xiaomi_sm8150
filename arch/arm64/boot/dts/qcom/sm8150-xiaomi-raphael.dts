@@ -942,7 +942,7 @@
 		};
 	};
 
-	pm8150b_pdphy: usb-pdphy@1700 {
+	pm8150b_pdphy: qcom,usb-pdphy@1700 {
 		compatible = "qcom,qpnp-pdphy";
 		reg = <0x1700>;
 		vdd-pdphy-supply = <&vreg_l2a_3p072>;
@@ -1104,7 +1104,7 @@
 &i2c4 {
 	status = "okay";
 
-	smb1390: pmic@10 {
+	smb1390: qcom,smb1390@10 {
 		compatible = "qcom,i2c-pmic";
 		reg = <0x10>;
 		#address-cells = <1>;
@@ -1116,7 +1116,7 @@
 		pinctrl-names = "default";
 		pinctrl-0 = <&smb_stat_default>;
 
-		smb1390_cp: charge-pump {
+		smb1390_cp: qcom,charge_pump {
 			compatible = "qcom,smb1390-charger-psy";
 			interrupt-parent = <&smb1390>;
 			#io-channel-cells = <1>;
