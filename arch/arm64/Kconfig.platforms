@@ -396,4 +396,29 @@ config ARCH_ZYNQMP
 	help
 	  This enables support for Xilinx ZynqMP Family
 
+config MACH_XIAOMI
+	bool "Xiaomi device"
+	depends on ARCH_QCOM
+	help
+	  Support for Xiaomi products
+
+config MACH_XIAOMI_SM8150
+	bool "Xiaomi SM8150"
+	depends on ARCH_QCOM
+	select MACH_XIAOMI
+	help
+	  Support for Xiaomi SM8150 devices
+
+config MACH_XIAOMI_VAYU
+	bool "Xiaomi vayu board"
+	select MACH_XIAOMI_SM8150
+	help
+	  Support for POCO X3 Pro
+
+config MACH_XIAOMI_RAPHAEL
+	bool "Xiaomi raphael board"
+	select MACH_XIAOMI_SM8150
+	help
+	  Support for Redmi K20 Pro/Mi 9T Pro
+
 endmenu # "Platform selection"
