@@ -42,6 +42,9 @@ struct sde_cp_node {
 	bool lm_flush_override;
 	u32 prop_blob_sz;
 	struct sde_irq_callback *irq;
+	/* padded copy of a legacy (msm-5.4 UAPI) LUT blob and its source id */
+	struct drm_property_blob *compat_blob;
+	uint64_t compat_src_id;
 };
 
 struct sde_kms *get_kms(struct drm_crtc *crtc);

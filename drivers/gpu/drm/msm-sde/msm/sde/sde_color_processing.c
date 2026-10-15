@@ -2993,6 +2993,60 @@ void sde_cp_crtc_refresh_status_properties(struct drm_crtc *crtc)
 	drm_object_property_set_value(&crtc->base, prop, val);
 }
 
+/*
+ * Display HALs built against the msm-5.4 UAPI pass IGC and PGC LUT blobs
+ * without the *_extended tables appended in later revisions. The legacy
+ * layout is a prefix of the current one, so such a blob is replaced by a
+ * zero-padded copy of the current size, with the high-precision flag (the
+ * only user of the extended tables, unused in 5.4) cleared. One copy per
+ * feature is kept and reused while userspace keeps passing the same blob.
+ */
+static uint64_t _sde_cp_crtc_legacy_lut_blob(struct drm_crtc *crtc,
+		struct sde_cp_node *prop_node, uint64_t val)
+{
+	struct drm_property_blob *blob, *nblob;
+	size_t exp_sz = prop_node->prop_blob_sz, legacy_sz;
+	u64 hp_flag;
+
+	if (exp_sz == sizeof(struct drm_msm_igc_lut)) {
+		legacy_sz = offsetof(struct drm_msm_igc_lut, c0_extended);
+		hp_flag = IGC_HIGH_PREC_ENABLE;
+	} else if (exp_sz == sizeof(struct drm_msm_pgc_lut)) {
+		legacy_sz = offsetof(struct drm_msm_pgc_lut, c0_extended);
+		hp_flag = PGC_HIGHPREC_EN;
+	} else {
+		return val;
+	}
+
+	if (prop_node->compat_blob && prop_node->compat_src_id == val)
+		return prop_node->compat_blob->base.id;
+
+	blob = drm_property_lookup_blob(crtc->dev, val);
+	if (!blob)
+		return val;
+	if (blob->length != legacy_sz) {
+		drm_property_blob_put(blob);
+		return val;
+	}
+
+	nblob = drm_property_create_blob(crtc->dev, exp_sz, NULL);
+	if (IS_ERR(nblob)) {
+		drm_property_blob_put(blob);
+		return val;
+	}
+	memcpy(nblob->data, blob->data, legacy_sz);
+	*(u64 *)nblob->data &= ~hp_flag;
+	drm_property_blob_put(blob);
+
+	if (prop_node->compat_blob)
+		drm_property_blob_put(prop_node->compat_blob);
+	prop_node->compat_blob = nblob;
+	prop_node->compat_src_id = val;
+	DRM_DEBUG_DRIVER("feature %d: legacy %zu byte LUT padded to %zu\n",
+			 prop_node->feature, legacy_sz, exp_sz);
+	return nblob->base.id;
+}
+
 int sde_cp_crtc_set_property(struct drm_crtc *crtc,
 				struct drm_crtc_state *state,
 				struct drm_property *property,
@@ -3044,6 +3098,8 @@ int sde_cp_crtc_set_property(struct drm_crtc *crtc,
 		cstate->cp_dirty_list[cstate->cp_prop_cnt++] =
 			prop_node->feature;
 	}
+	if ((property->flags & DRM_MODE_PROP_BLOB) && val)
+		val = _sde_cp_crtc_legacy_lut_blob(crtc, prop_node, val);
 	cstate->cp_prop_values[prop_node->feature].prop_val = val;
 	SDE_EVT32(prop_node->feature, val);
 	ret = _sde_cp_crtc_set_range_prop(cstate, prop_node,
@@ -3226,6 +3282,8 @@ void sde_cp_crtc_destroy_properties(struct drm_crtc *crtc)
 		list_del_init(&prop_node->cp_dirty_list);
 		list_del_init(&prop_node->cp_feature_list);
 		_sde_cp_destroy_local_blob(prop_node);
+		if (prop_node->compat_blob)
+			drm_property_blob_put(prop_node->compat_blob);
 		kfree(prop_node);
 	}
 
