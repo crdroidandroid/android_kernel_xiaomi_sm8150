@@ -380,10 +380,14 @@
 			regulator-always-on;
 		};
 
-		/* WLAN CH0 3.104-3.312 V (5.4: qcom,vdd-3.3-ch0-config) */
+		/*
+		 * WCN3998 3.3 V LDO / WLAN CH0: 3.312 V, where 5.4's Bluetooth
+		 * driver pins it (qcom,bt-vdd-ldo-config). A 3.104-3.312 V range
+		 * would let the core settle at 3.104 V.
+		 */
 		vreg_l11c_3p3: ldo11 {
 			regulator-name = "vreg_l11c_3p3";
-			regulator-min-microvolt = <3104000>;
+			regulator-min-microvolt = <3312000>;
 			regulator-max-microvolt = <3312000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 			regulator-always-on;
