@@ -16,7 +16,14 @@ int adreno_rpmh_arc_cmds(struct rpmh_arc_vals *arc, const char *res_id)
 	size_t len = 0;
 	bool dummy_res = true;
 
+	arc->num = 0;
 	arc->val = cmd_db_read_aux_data(res_id, &len);
+	if (IS_ERR_OR_NULL(arc->val)) {
+		int ret = arc->val ? PTR_ERR(arc->val) : -ENODATA;
+
+		arc->val = NULL;
+		return ret;
+	}
 
 	/*
 	 * cmd_db_read_aux_data() gives us a zero-padded table of
@@ -194,12 +201,25 @@ struct rpmh_bw_votes *adreno_rpmh_build_bw_votes(struct bcm *bcms, int bcm_count
 		const struct bcm_data *data;
 
 		data = cmd_db_read_aux_data(bcms[i].name, &l);
+		if (IS_ERR_OR_NULL(data) || l < sizeof(*data)) {
+			adreno_rpmh_free_bw_votes(votes);
+			return ERR_PTR(IS_ERR(data) ? PTR_ERR(data) : -ENODATA);
+		}
 
 		votes->addrs[i] = cmd_db_read_addr(bcms[i].name);
+		if (!votes->addrs[i]) {
+			adreno_rpmh_free_bw_votes(votes);
+			return ERR_PTR(-ENOENT);
+		}
 
 		bcms[i].unit = le32_to_cpu(data->unit);
 		bcms[i].width = le16_to_cpu(data->width);
 		bcms[i].vcd = data->vcd;
+
+		if (!bcms[i].fixed && (!bcms[i].unit || !bcms[i].buswidth)) {
+			adreno_rpmh_free_bw_votes(votes);
+			return ERR_PTR(-EINVAL);
+		}
 	}
 
 	for (i = 0; i < bcm_count; i++) {
