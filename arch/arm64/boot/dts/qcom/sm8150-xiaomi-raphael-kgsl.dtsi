@@ -50,8 +50,7 @@
 			      "gmu_clk", "ahb_clk";
 		qcom,isense-clk-on-level = <1>;
 
-		power-domains = <&gpucc GPU_CX_GDSC>, <&gpucc GPU_GX_GDSC>;
-		power-domain-names = "cx", "gx";
+		/* GDSCs: on the GMU node, where a6xx_gmu_probe() attaches them */
 
 		interconnects = <&gem_noc MASTER_GRAPHICS_3D 0 &mc_virt SLAVE_EBI_CH0 0>;
 		interconnect-names = "gpu_icc_path";
@@ -202,5 +201,8 @@
 			 <&gpucc GPU_CC_AHB_CLK>;
 		clock-names = "gmu_clk", "cxo_clk", "axi_clk", "memnoc_clk",
 			      "gpu_cc_ahb";
+
+		power-domains = <&gpucc GPU_CX_GDSC>, <&gpucc GPU_GX_GDSC>;
+		power-domain-names = "cx", "gx";
 	};
 };
