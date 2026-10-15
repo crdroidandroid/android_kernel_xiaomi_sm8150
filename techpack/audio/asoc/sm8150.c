@@ -7424,16 +7424,16 @@ static int msm_audio_ssr_register(struct device *dev)
 }
 
 /*
- * raphael on Linux 6.12: the WCD934x (tavil) codec and its SLIMbus stack
- * aren't ported yet. When the card's DT lists no "tavil_codec", the links
- * that would use it get the stub codec instead, so the card still
- * registers with all FE/BE PCMs and routing controls; the speaker path
- * (QUAT MI2S -> TFA9874) doesn't involve the WCD.
+ * raphael on Linux 6.12: a card DT with "qcom,wcd-codec-absent" (no WCD934x,
+ * e.g. while its SLIMbus path is disabled) gets the stub codec on the links
+ * that would use the tavil codec, so the card still registers with all
+ * FE/BE PCMs and routing controls; the speaker path (QUAT MI2S -> TFA9874)
+ * doesn't involve the WCD. With the WCD, "tavil_codec" is matched by name:
+ * its component has no of_node, so it isn't listed in asoc-codec-names.
  */
 static bool msm_wcd_absent(struct device *dev)
 {
-	return of_property_match_string(dev->of_node, "asoc-codec-names",
-					"tavil_codec") < 0;
+	return of_property_read_bool(dev->of_node, "qcom,wcd-codec-absent");
 }
 
 static void msm_replace_absent_wcd(struct snd_soc_card *card)
