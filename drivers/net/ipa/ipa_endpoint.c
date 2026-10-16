@@ -25,6 +25,7 @@
 #include "ipa_reg.h"
 #include "ipa_table.h"
 #include "ipa_version.h"
+#include "ipa_trace.h"
 
 /* Hardware is told about receive buffers once a "batch" has been queued */
 #define IPA_REPLENISH_BATCH	16		/* Must be non-zero */
@@ -391,6 +392,8 @@ static u32 ipa_endpoint_max(struct ipa *ipa, u32 count,
 			    const struct ipa_gsi_endpoint_data *data)
 {
 	const struct ipa_gsi_endpoint_data *dp = data;
+	DECLARE_BITMAP(ap_channel_ids, GSI_CHANNEL_COUNT_MAX) = { };
+	DECLARE_BITMAP(endpoint_ids, IPA_ENDPOINT_MAX) = { };
 	struct device *dev = ipa->dev;
 	enum ipa_endpoint_name name;
 	u32 max;
@@ -423,6 +426,30 @@ static u32 ipa_endpoint_max(struct ipa *ipa, u32 count,
 	for (name = 0; name < count; name++, dp++) {
 		if (!ipa_endpoint_data_valid_one(ipa, count, data, dp))
 			return 0;
+		if (ipa_gsi_endpoint_data_empty(dp))
+			continue;
+
+		/* Each name needs its own endpoint (and, for the AP, its own
+		 * GSI channel): ipa_endpoint_init_one() indexes by these
+		 * IDs, so a duplicate silently overwrites another endpoint.
+		 */
+		if (dp->endpoint_id >= IPA_ENDPOINT_MAX ||
+		    dp->channel_id >= GSI_CHANNEL_COUNT_MAX) {
+			dev_err(dev, "endpoint %u: bad endpoint %u / channel %u\n",
+				name, dp->endpoint_id, dp->channel_id);
+			return 0;
+		}
+		if (__test_and_set_bit(dp->endpoint_id, endpoint_ids)) {
+			dev_err(dev, "endpoint %u: endpoint ID %u used twice\n",
+				name, dp->endpoint_id);
+			return 0;
+		}
+		if (dp->ee_id == GSI_EE_AP &&
+		    __test_and_set_bit(dp->channel_id, ap_channel_ids)) {
+			dev_err(dev, "endpoint %u: AP channel %u used twice\n",
+				name, dp->channel_id);
+			return 0;
+		}
 		max = max_t(u32, max, dp->endpoint_id);
 	}
 
@@ -1818,6 +1845,10 @@ int ipa_endpoint_enable_one(struct ipa_endpoint *endpoint)
 	struct gsi *gsi = &ipa->gsi;
 	int ret;
 
+	ipa_trace_info(ipa->dev, "enable %cX ep %u ch %u ee %u set_up %d\n",
+		       endpoint->toward_ipa ? 'T' : 'R', endpoint_id,
+		       endpoint->channel_id, endpoint->ee_id,
+		       test_bit(endpoint_id, ipa->set_up));
 	ret = gsi_channel_start(gsi, endpoint->channel_id);
 	if (ret) {
 		dev_err(ipa->dev,
@@ -1828,11 +1859,14 @@ int ipa_endpoint_enable_one(struct ipa_endpoint *endpoint)
 	}
 
 	if (!endpoint->toward_ipa) {
+		ipa_trace_info(ipa->dev, "ep %u: suspend irq on\n", endpoint_id);
 		ipa_interrupt_suspend_enable(ipa->interrupt, endpoint_id);
+		ipa_trace_info(ipa->dev, "ep %u: replenish on\n", endpoint_id);
 		ipa_endpoint_replenish_enable(endpoint);
 	}
 
 	__set_bit(endpoint_id, ipa->enabled);
+	ipa_trace_info(ipa->dev, "ep %u: enabled\n", endpoint_id);
 
 	return 0;
 }
@@ -1948,6 +1982,9 @@ static void ipa_endpoint_setup_one(struct ipa_endpoint *endpoint)
 	ipa_endpoint_program(endpoint);
 
 	__set_bit(endpoint->endpoint_id, endpoint->ipa->set_up);
+	ipa_trace_info(endpoint->ipa->dev, "ep %u ch %u %cX set up\n",
+		       endpoint->endpoint_id, channel_id,
+		       endpoint->toward_ipa ? 'T' : 'R');
 }
 
 static void ipa_endpoint_teardown_one(struct ipa_endpoint *endpoint)
@@ -2107,6 +2144,9 @@ static void ipa_endpoint_init_one(struct ipa *ipa, enum ipa_endpoint_name name,
 	endpoint->config = data->endpoint.config;
 
 	__set_bit(endpoint->endpoint_id, ipa->defined);
+	ipa_trace_info(ipa->dev, "name %u -> ep %u ch %u ee %u %cX\n", name,
+		       data->endpoint_id, data->channel_id, data->ee_id,
+		       data->toward_ipa ? 'T' : 'R');
 }
 
 static void ipa_endpoint_exit_one(struct ipa_endpoint *endpoint)

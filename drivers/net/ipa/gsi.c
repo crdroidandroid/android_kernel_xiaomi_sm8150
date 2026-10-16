@@ -20,6 +20,7 @@
 #include "ipa_data.h"
 #include "ipa_gsi.h"
 #include "ipa_version.h"
+#include "ipa_trace.h"
 #include "reg.h"
 
 /**
@@ -591,10 +592,14 @@ static int gsi_channel_start_command(struct gsi_channel *channel)
 		return -EINVAL;
 	}
 
+	ipa_trace_info(dev, "ch %u: state %u, issuing START\n",
+		       gsi_channel_id(channel), state);
 	gsi_channel_command(channel, GSI_CH_START);
 
 	/* If successful the channel state will have changed */
 	state = gsi_channel_state(channel);
+	ipa_trace_info(dev, "ch %u: state %u after START\n",
+		       gsi_channel_id(channel), state);
 	if (state == GSI_CHANNEL_STATE_STARTED)
 		return 0;
 
@@ -945,11 +950,25 @@ int gsi_channel_start(struct gsi *gsi, u32 channel_id)
 	struct gsi_channel *channel = &gsi->channel[channel_id];
 	int ret;
 
+	/* A channel that was never set up has no NAPI context, and
+	 * napi_enable() would BUG() on it with the caller holding RTNL.
+	 */
+	if (!gsi_channel_initialized(channel)) {
+		dev_err(gsi->dev, "start of unset-up channel %u refused\n",
+			channel_id);
+		return -EINVAL;
+	}
+
 	/* Enable NAPI and the completion interrupt */
+	ipa_trace_info(gsi->dev, "ch %u: napi_enable (state %#lx)\n",
+		       channel_id, channel->napi.state);
 	napi_enable(&channel->napi);
+	ipa_trace_info(gsi->dev, "ch %u: ieob irq on, evt ring %u\n",
+		       channel_id, channel->evt_ring_id);
 	gsi_irq_ieob_enable_one(gsi, channel->evt_ring_id);
 
 	ret = __gsi_channel_start(channel, false);
+	ipa_trace_info(gsi->dev, "ch %u: start = %d\n", channel_id, ret);
 	if (ret) {
 		gsi_irq_ieob_disable_one(gsi, channel->evt_ring_id);
 		napi_disable(&channel->napi);
