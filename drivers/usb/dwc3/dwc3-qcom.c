@@ -22,6 +22,8 @@
 #include <linux/iopoll.h>
 #include <linux/usb/hcd.h>
 #include <linux/usb.h>
+#include <linux/pm_wakeup.h>
+#include <linux/workqueue.h>
 #include "core.h"
 
 /* USB QSCRATCH Hardware registers */
@@ -51,6 +53,10 @@
 #define USB_MEMORY_PEAK_SS_BW MBps_to_icc(2500)
 #define APPS_USB_AVG_BW 0
 #define APPS_USB_PEAK_BW MBps_to_icc(40)
+
+/* Wait up to 60 s for the dwc3 core to register its gadget */
+#define VBUS_SESSION_RETRY_MS			500
+#define VBUS_SESSION_MAX_RETRIES		120
 
 /* Qualcomm SoCs with multiport support has up to 4 ports */
 #define DWC3_QCOM_MAX_PORTS	4
@@ -84,6 +90,10 @@ struct dwc3_qcom {
 	struct extcon_dev	*host_edev;
 	struct notifier_block	vbus_nb;
 	struct notifier_block	host_nb;
+	struct delayed_work	vbus_session_work;
+	bool			vbus_present;
+	struct wakeup_source	*vbus_ws;
+	int			vbus_session_retries;
 
 	enum usb_dr_mode	mode;
 	bool			is_suspended;
@@ -131,6 +141,33 @@ static void dwc3_qcom_vbus_override_enable(struct dwc3_qcom *qcom, bool enable)
 	}
 }
 
+/*
+ * Pass the VBUS state on to the UDC core, so that the gadget pulls up only
+ * while a host supplies VBUS. Otherwise the pull-up stays enabled after the
+ * cable is removed and the soft disconnect in dwc3_gadget_suspend() times out
+ * on every system suspend attempt, which keeps the SoC out of suspend.
+ */
+static void dwc3_qcom_vbus_session_work(struct work_struct *work)
+{
+	struct dwc3_qcom *qcom = container_of(to_delayed_work(work),
+					      struct dwc3_qcom,
+					      vbus_session_work);
+	struct dwc3 *dwc = platform_get_drvdata(qcom->dwc3);
+
+	if (!dwc || !dwc->gadget || !dwc->gadget->udc) {
+		/* the dwc3 core has not registered its gadget yet */
+		if (qcom->vbus_session_retries++ < VBUS_SESSION_MAX_RETRIES)
+			schedule_delayed_work(&qcom->vbus_session_work,
+				msecs_to_jiffies(VBUS_SESSION_RETRY_MS));
+		return;
+	}
+
+	if (dwc->current_dr_role != DWC3_GCTL_PRTCAP_DEVICE)
+		return;
+
+	usb_udc_vbus_handler(dwc->gadget, qcom->vbus_present);
+}
+
 static int dwc3_qcom_vbus_notifier(struct notifier_block *nb,
 				   unsigned long event, void *ptr)
 {
@@ -139,6 +176,19 @@ static int dwc3_qcom_vbus_notifier(struct notifier_block *nb,
 	/* enable vbus override for device mode */
 	dwc3_qcom_vbus_override_enable(qcom, event);
 	qcom->mode = event ? USB_DR_MODE_PERIPHERAL : USB_DR_MODE_HOST;
+
+	qcom->vbus_present = event;
+	qcom->vbus_session_retries = 0;
+	mod_delayed_work(system_wq, &qcom->vbus_session_work, 0);
+
+	/*
+	 * Stay awake while a host or charger supplies VBUS, as dwc3-msm did:
+	 * otherwise the system suspends with the cable in and drops the gadget.
+	 */
+	if (event)
+		__pm_stay_awake(qcom->vbus_ws);
+	else
+		__pm_relax(qcom->vbus_ws);
 
 	return NOTIFY_DONE;
 }
@@ -170,6 +220,9 @@ static int dwc3_qcom_register_extcon(struct dwc3_qcom *qcom)
 				     "Failed to get extcon\n");
 
 	qcom->vbus_nb.notifier_call = dwc3_qcom_vbus_notifier;
+	INIT_DELAYED_WORK(&qcom->vbus_session_work,
+			  dwc3_qcom_vbus_session_work);
+	qcom->vbus_ws = wakeup_source_register(dev, "dwc3-qcom-vbus");
 
 	qcom->host_edev = extcon_get_edev_by_phandle(dev, 1);
 	if (IS_ERR(qcom->host_edev))
@@ -844,6 +897,11 @@ static void dwc3_qcom_remove(struct platform_device *pdev)
 	struct dwc3_qcom *qcom = platform_get_drvdata(pdev);
 	struct device *dev = &pdev->dev;
 	int i;
+
+	if (qcom->edev) {
+		cancel_delayed_work_sync(&qcom->vbus_session_work);
+		wakeup_source_unregister(qcom->vbus_ws);
+	}
 
 	of_platform_depopulate(&pdev->dev);
 	platform_device_put(qcom->dwc3);
