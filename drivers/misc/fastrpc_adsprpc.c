@@ -40,6 +40,10 @@
 #define ADSPRPC_INIT_ATTACH_SENSORS	3
 
 #define ADSPRPC_CONTROL_KALLOC		3
+#define ADSPRPC_CONTROL_WAKELOCK	4
+#define ADSPRPC_CONTROL_PM		5
+/* msm-5.4 MAX_PM_TIMEOUT_MS */
+#define ADSPRPC_MAX_PM_TIMEOUT_MS	50
 
 /* union remote_arg as seen by 64-bit userspace */
 struct adsprpc_remote_arg {
@@ -654,7 +658,22 @@ static int adsprpc_control(struct fastrpc_user *fl, void __user *argp)
 			return -EFAULT;
 	}
 
-	/* Latency votes, wakelocks and PM hints: nothing to do here */
+	/* As msm-5.4: wakelock control, then timed wakeups per DSP response */
+	if (ctrl.req == ADSPRPC_CONTROL_WAKELOCK) {
+		fl->wake_enable = !!ctrl.wakelock_enable;
+		if (!fl->ws_timeout)
+			fl->ws_timeout = ADSPRPC_MAX_PM_TIMEOUT_MS;
+	} else if (ctrl.req == ADSPRPC_CONTROL_PM) {
+		if (!fl->wake_enable)
+			return -EACCES;
+		fl->ws_timeout = min_t(u32, ctrl.pm_timeout,
+				       ADSPRPC_MAX_PM_TIMEOUT_MS);
+		if (fl->cctx->wake_source)
+			pm_wakeup_ws_event(fl->cctx->wake_source,
+					   fl->ws_timeout, true);
+	}
+
+	/* Latency votes: nothing to do here */
 	return 0;
 }
 

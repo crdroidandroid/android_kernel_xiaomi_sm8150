@@ -22,6 +22,7 @@
 #include <linux/firmware/qcom/qcom_scm.h>
 #include <uapi/misc/fastrpc.h>
 #include <linux/of_reserved_mem.h>
+#include <linux/pm_wakeup.h>
 
 #define ADSP_DOMAIN_ID (0)
 #define MDSP_DOMAIN_ID (1)
@@ -239,6 +240,8 @@ struct fastrpc_invoke_ctx {
 	u32 sc;
 	u32 *crc;
 	u64 ctxid;
+	/* Wait interrupted by a signal: resumed by the restarted syscall (msm-5.4) */
+	bool interrupted;
 	u64 msg_sz;
 	struct kref refcount;
 	struct list_head node; /* list of ctxs */
@@ -291,6 +294,8 @@ struct fastrpc_channel_ctx {
 	bool pool_assigned;
 	phys_addr_t pool_base;
 	phys_addr_t pool_size;
+	/* Keeps the system awake briefly after a DSP response (msm-5.4 PM control) */
+	struct wakeup_source *wake_source;
 };
 
 /*
@@ -361,6 +366,9 @@ struct fastrpc_user {
 	int tgid;
 	int pd;
 	bool is_secure_dev;
+	/* msm-5.4 FASTRPC_CONTROL_WAKELOCK / FASTRPC_CONTROL_PM state */
+	bool wake_enable;
+	u32 ws_timeout;
 	/* Lock for lists */
 	spinlock_t lock;
 	/* lock for allocations */
@@ -532,6 +540,7 @@ static void fastrpc_channel_ctx_free(struct kref *ref)
 
 	cctx = container_of(ref, struct fastrpc_channel_ctx, refcount);
 
+	wakeup_source_unregister(cctx->wake_source);
 	kfree(cctx);
 }
 
@@ -1271,6 +1280,38 @@ static int fastrpc_invoke_send(struct fastrpc_session_ctx *sctx,
 
 }
 
+/*
+ * As msm-5.4 context_restore_interrupted(): when a user invocation was
+ * interrupted by a signal (e.g. the freezer) the DSP still owns the request.
+ * The restarted syscall must wait for that same context instead of sending
+ * the request again, or the DSP gets a duplicate (for a listener, a second
+ * response) and crashes.
+ */
+static struct fastrpc_invoke_ctx *
+fastrpc_context_restore_interrupted(struct fastrpc_user *fl, u32 sc,
+				    struct fastrpc_invoke_args *args)
+{
+	struct fastrpc_invoke_ctx *ctx, *found = NULL;
+
+	spin_lock(&fl->lock);
+	list_for_each_entry(ctx, &fl->pending, node) {
+		if (!ctx->interrupted || ctx->pid != current->pid)
+			continue;
+		if (ctx->sc != sc) {
+			found = ERR_PTR(-EINVAL);
+			break;
+		}
+		ctx->interrupted = false;
+		/* the first call's args array is gone; the restart passes an identical one */
+		ctx->args = args;
+		found = ctx;
+		break;
+	}
+	spin_unlock(&fl->lock);
+
+	return found;
+}
+
 static int fastrpc_internal_invoke(struct fastrpc_user *fl,  u32 kernel,
 				   u32 handle, u32 sc,
 				   struct fastrpc_invoke_args *args)
@@ -1291,6 +1332,14 @@ static int fastrpc_internal_invoke(struct fastrpc_user *fl,  u32 kernel,
 		return -EPERM;
 	}
 
+	if (!kernel) {
+		ctx = fastrpc_context_restore_interrupted(fl, sc, args);
+		if (IS_ERR(ctx))
+			return PTR_ERR(ctx);
+		if (ctx)
+			goto wait;
+	}
+
 	ctx = fastrpc_context_alloc(fl, kernel, sc, args);
 	if (IS_ERR(ctx))
 		return PTR_ERR(ctx);
@@ -1306,6 +1355,7 @@ static int fastrpc_internal_invoke(struct fastrpc_user *fl,  u32 kernel,
 	if (err)
 		goto bail;
 
+wait:
 	if (kernel) {
 		if (!wait_for_completion_timeout(&ctx->work, 10 * HZ))
 			err = -ETIMEDOUT;
@@ -1338,6 +1388,7 @@ bail:
 	}
 
 	if (err == -ERESTARTSYS) {
+		ctx->interrupted = true;
 		list_for_each_entry_safe(buf, b, &fl->mmaps, node) {
 			list_del(&buf->node);
 			list_add_tail(&buf->node, &fl->cctx->invoke_interrupted_mmaps);
@@ -2569,6 +2620,7 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 	idr_init(&data->ctx_idr);
 	data->domain_id = domain_id;
 	data->rpdev = rpdev;
+	data->wake_source = wakeup_source_register(rdev, domains[domain_id]);
 
 	err = of_platform_populate(rdev->of_node, NULL, NULL, rdev);
 	if (err)
@@ -2658,6 +2710,15 @@ static int fastrpc_rpmsg_callback(struct rpmsg_device *rpdev, void *data,
 	}
 
 	ctx->retval = rsp->retval;
+
+	/*
+	 * As msm-5.4: give a user that asked for PM control time to handle the
+	 * response before the system can freeze it. A DSP waiting on a frozen
+	 * listener otherwise times out and crashes.
+	 */
+	if (ctx->fl && ctx->fl->wake_enable && cctx->wake_source)
+		pm_wakeup_ws_event(cctx->wake_source, ctx->fl->ws_timeout, true);
+
 	complete(&ctx->work);
 
 	/*
