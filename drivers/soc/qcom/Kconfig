@@ -295,4 +295,14 @@ config QCOM_PBS
 	  This module provides the APIs to the client drivers that wants to send the
 	  PBS trigger event to the PBS RAM.
 
+config RAPHAEL_MMCX_HOLD
+	bool "Xiaomi raphael: hold the MMCX rail from early boot"
+	depends on PM_GENERIC_DOMAINS && QCOM_RPMHPD
+	help
+	  Votes the SM8150 MMCX rail at TURBO from subsys_initcall until
+	  late_initcall_sync and keeps a floor afterwards, like msm-5.4's
+	  mmcx.lvl proxy vote. Without it the camera and video clock
+	  controllers' runtime suspend drops the only Linux vote on MMCX and
+	  the display / MMSS NoC lose their rail.
+
 endmenu

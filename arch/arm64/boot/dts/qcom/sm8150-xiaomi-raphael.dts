@@ -1663,3 +1663,17 @@
 		};
 	};
 };
+
+/*
+ * MMCX vote from early boot, as msm-5.4's mmcx.lvl proxy (TURBO until late
+ * boot) and the 4.14/5.4 LOW_SVS minimum: without it camcc/videocc runtime
+ * suspend drops the only Linux MMCX vote and the display/MMSS lose power.
+ */
+/ {
+	mmcx-hold {
+		compatible = "xiaomi,raphael-mmcx-hold";
+		power-domains = <&rpmhpd SM8150_MMCX>;
+		xiaomi,boot-level = <RPMH_REGULATOR_LEVEL_TURBO>;
+		xiaomi,floor-level = <RPMH_REGULATOR_LEVEL_NOM>;
+	};
+};
