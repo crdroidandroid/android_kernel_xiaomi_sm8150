@@ -23,6 +23,11 @@
 #include "ipa_smp2p.h"
 #include "ipa_table.h"
 #include "ipa_uc.h"
+#include "ipa_trace.h"
+
+bool ipa_trace = true;
+module_param_named(trace, ipa_trace, bool, 0644);
+MODULE_PARM_DESC(trace, "Log each step of modem netdev open/stop");
 
 #define IPA_NETDEV_NAME		"rmnet_ipa%d"
 #define IPA_NETDEV_TAILROOM	0	/* for padding by mux layer */
@@ -58,15 +63,23 @@ static int ipa_open(struct net_device *netdev)
 	int ret;
 
 	dev = ipa->dev;
+	ipa_trace_info(dev, "open %s: tx ep %u ch %u ee %u, rx ep %u ch %u ee %u\n",
+		       netdev->name,
+		       priv->tx->endpoint_id, priv->tx->channel_id,
+		       priv->tx->ee_id, priv->rx->endpoint_id,
+		       priv->rx->channel_id, priv->rx->ee_id);
 	ret = pm_runtime_get_sync(dev);
+	ipa_trace_info(dev, "open: pm_runtime_get_sync = %d\n", ret);
 	if (ret < 0)
 		goto err_power_put;
 
 	ret = ipa_endpoint_enable_one(priv->tx);
+	ipa_trace_info(dev, "open: tx enable = %d\n", ret);
 	if (ret)
 		goto err_power_put;
 
 	ret = ipa_endpoint_enable_one(priv->rx);
+	ipa_trace_info(dev, "open: rx enable = %d\n", ret);
 	if (ret)
 		goto err_disable_tx;
 
@@ -74,6 +87,8 @@ static int ipa_open(struct net_device *netdev)
 
 	pm_runtime_mark_last_busy(dev);
 	(void)pm_runtime_put_autosuspend(dev);
+
+	ipa_trace_info(dev, "open %s: done\n", netdev->name);
 
 	return 0;
 
