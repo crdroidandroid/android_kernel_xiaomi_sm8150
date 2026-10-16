@@ -220,6 +220,7 @@ struct fastrpc_map {
 	struct dma_buf *buf;
 	struct sg_table *table;
 	struct dma_buf_attachment *attach;
+	struct device *dev;	/* attached device, held until detach */
 	u64 phys;
 	u64 size;
 	void *va;
@@ -281,7 +282,65 @@ struct fastrpc_channel_ctx {
 	bool secure;
 	bool unsigned_support;
 	u64 dma_mask;
+	/*
+	 * The channel's memory-region was hyp-assigned to vmperms at probe:
+	 * buffers from it are already shared with the DSP, no per-buffer
+	 * assignment, and sessions without an SMMU (sid 0) must only hand the
+	 * DSP physical addresses inside it.
+	 */
+	bool pool_assigned;
+	phys_addr_t pool_base;
+	phys_addr_t pool_size;
 };
+
+/*
+ * Reserved-memory pools hyp-assigned to the DSP VMs. A pool stays assigned
+ * for good: the channel is re-probed after every subsystem restart, and TZ
+ * refuses a second HLOS -> VMs assignment of memory it no longer owns alone.
+ */
+#define FASTRPC_MAX_POOLS	4
+
+static struct {
+	phys_addr_t base;
+	phys_addr_t size;
+} fastrpc_pools[FASTRPC_MAX_POOLS];
+static DEFINE_MUTEX(fastrpc_pool_lock);
+
+static int fastrpc_pool_assign(struct device *dev, struct reserved_mem *rmem,
+			       struct qcom_scm_vmperm *perms, int count)
+{
+	u64 src_perms = BIT(QCOM_SCM_VMID_HLOS);
+	int i, free = -1, err;
+
+	mutex_lock(&fastrpc_pool_lock);
+	for (i = 0; i < FASTRPC_MAX_POOLS; i++) {
+		if (fastrpc_pools[i].size && fastrpc_pools[i].base == rmem->base) {
+			mutex_unlock(&fastrpc_pool_lock);
+			return 0;
+		}
+		if (!fastrpc_pools[i].size && free < 0)
+			free = i;
+	}
+	if (free < 0) {
+		mutex_unlock(&fastrpc_pool_lock);
+		return -ENOSPC;
+	}
+
+	err = qcom_scm_assign_mem(rmem->base, rmem->size, &src_perms,
+				  perms, count);
+	if (err) {
+		dev_err(dev, "failed to assign %pa+%pa to the DSP VMs: %d\n",
+			&rmem->base, &rmem->size, err);
+	} else {
+		fastrpc_pools[free].base = rmem->base;
+		fastrpc_pools[free].size = rmem->size;
+		dev_info(dev, "%pa+%pa shared with %d VMs\n", &rmem->base,
+			 &rmem->size, count);
+	}
+	mutex_unlock(&fastrpc_pool_lock);
+
+	return err;
+}
 
 struct fastrpc_device {
 	struct fastrpc_channel_ctx *cctx;
@@ -336,6 +395,7 @@ static void fastrpc_free_map(struct kref *ref)
 		dma_buf_detach(map->buf, map->attach);
 		dma_buf_put(map->buf);
 	}
+	put_device(map->dev);
 
 	if (map->fl) {
 		spin_lock(&map->fl->lock);
@@ -393,6 +453,8 @@ static void fastrpc_buf_free(struct fastrpc_buf *buf)
 {
 	dma_free_coherent(buf->dev, buf->size, buf->virt,
 			  FASTRPC_PHYS(buf->phys));
+	/* the device may have been removed by a DSP restart meanwhile */
+	put_device(buf->dev);
 	kfree(buf);
 }
 
@@ -423,6 +485,7 @@ static int __fastrpc_buf_alloc(struct fastrpc_user *fl, struct device *dev,
 		kfree(buf);
 		return -ENOMEM;
 	}
+	get_device(dev);
 
 	*obuf = buf;
 
@@ -434,6 +497,14 @@ static int fastrpc_buf_alloc(struct fastrpc_user *fl, struct device *dev,
 {
 	int ret;
 	struct fastrpc_buf *buf;
+
+	/*
+	 * Without an SMMU the DSP sees physical addresses, which must lie in
+	 * the pool shared with its VM (msm-5.4: the adsprpc-mem region).
+	 */
+	if (fl->sctx && !fl->sctx->sid && fl->cctx->pool_assigned &&
+	    fl->cctx->rpdev)
+		dev = &fl->cctx->rpdev->dev;
 
 	ret = __fastrpc_buf_alloc(fl, dev, size, obuf);
 	if (ret)
@@ -779,6 +850,7 @@ static int fastrpc_map_attach(struct fastrpc_user *fl, int fd,
 		err = PTR_ERR(map->attach);
 		goto attach_err;
 	}
+	map->dev = get_device(sess->dev);
 
 	table = dma_buf_map_attachment_unlocked(map->attach, DMA_BIDIRECTIONAL);
 	if (IS_ERR(table)) {
@@ -800,7 +872,35 @@ static int fastrpc_map_attach(struct fastrpc_user *fl, int fd,
 		dev_dbg(sess->dev, "Bad size passed len 0x%llx map size 0x%llx\n",
 				len, map->size);
 		err = -EINVAL;
-		goto map_err;
+		goto put_map;
+	}
+
+	/*
+	 * Without an SMMU the DSP gets one physical range: the buffer must be
+	 * contiguous and inside the pool shared with its VM. Anything else
+	 * would make the DSP touch memory its VM may not access, which TZ
+	 * answers with an access violation (msm-5.4 refused non-contiguous
+	 * buffers on such channels too).
+	 */
+	if (!sess->sid && fl->cctx->pool_assigned &&
+	    !(attr & FASTRPC_ATTR_SECUREMAP)) {
+		dma_addr_t next = sg_dma_address(map->table->sgl);
+
+		for_each_sg(map->table->sgl, sgl, map->table->nents, sgl_index) {
+			if (sg_dma_address(sgl) != next)
+				break;
+			next += sg_dma_len(sgl);
+		}
+		if (sgl_index != map->table->nents ||
+		    map->phys < fl->cctx->pool_base ||
+		    map->phys + len > fl->cctx->pool_base + fl->cctx->pool_size) {
+			dev_warn_ratelimited(sess->dev,
+				"%s: fd %d (0x%llx+0x%llx, %u segs) is not contiguous in the DSP pool\n",
+				current->comm, fd, map->phys, len,
+				map->table->nents);
+			err = -EINVAL;
+			goto put_map;
+		}
 	}
 	map->va = sg_virt(map->table->sgl);
 	map->len = len;
@@ -822,7 +922,8 @@ static int fastrpc_map_attach(struct fastrpc_user *fl, int fd,
 		if (err) {
 			dev_err(sess->dev, "Failed to assign memory with phys 0x%llx size 0x%llx err %d\n",
 					map->phys, map->len, err);
-			goto map_err;
+			map->attr = 0;
+			goto put_map;
 		}
 	}
 	spin_lock(&fl->lock);
@@ -832,6 +933,10 @@ static int fastrpc_map_attach(struct fastrpc_user *fl, int fd,
 
 	return 0;
 
+put_map:
+	/* map->table is set: fastrpc_free_map() unmaps, detaches and puts */
+	fastrpc_map_put(map);
+	return err;
 map_err:
 	dma_buf_detach(map->buf, map->attach);
 attach_err:
@@ -1300,8 +1405,11 @@ static int fastrpc_init_create_static_process_k(struct fastrpc_user *fl,
 		if (err)
 			goto err_name;
 
-		/* Map if we have any heap VMIDs associated with this ADSP Static Process. */
-		if (fl->cctx->vmcount) {
+		/*
+		 * Map if we have any heap VMIDs associated with this ADSP Static
+		 * Process, unless the heap came from the already shared pool.
+		 */
+		if (fl->cctx->vmcount && !fl->cctx->pool_assigned) {
 			u64 src_perms = BIT(QCOM_SCM_VMID_HLOS);
 
 			err = qcom_scm_assign_mem(fl->cctx->remote_heap->phys,
@@ -1970,7 +2078,8 @@ static int fastrpc_req_mmap_k(struct fastrpc_user *fl, struct fastrpc_req_mmap *
 	req.vaddrout = rsp_msg.vaddr;
 
 	/* Add memory to static PD pool, protection thru hypervisor */
-	if (req.flags == ADSP_MMAP_REMOTE_HEAP_ADDR && fl->cctx->vmcount) {
+	if (req.flags == ADSP_MMAP_REMOTE_HEAP_ADDR && fl->cctx->vmcount &&
+	    !fl->cctx->pool_assigned) {
 		u64 src_perms = BIT(QCOM_SCM_VMID_HLOS);
 
 		err = qcom_scm_assign_mem(buf->phys, (u64)buf->size,
@@ -2391,23 +2500,32 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 		}
 	}
 
+	/*
+	 * A memory-region with qcom,vmids is shared with the DSP's VMs once,
+	 * as msm-5.4 did with its adsprpc-mem region (HLOS, MSS_MSA, SSC_Q6,
+	 * ADSP_Q6): the SLPI channel has no SMMU and the ADSP audio PD's
+	 * remote heap comes from it. Upstream did this for the SDSP only and
+	 * on every probe, which fails from the first subsystem restart on.
+	 */
 	rmem_node = of_parse_phandle(rdev->of_node, "memory-region", 0);
-	if (domain_id == SDSP_DOMAIN_ID && rmem_node) {
-		u64 src_perms;
-
+	if (rmem_node && data->vmcount) {
 		rmem = of_reserved_mem_lookup(rmem_node);
+		of_node_put(rmem_node);
 		if (!rmem) {
 			err = -EINVAL;
 			goto fdev_error;
 		}
 
-		src_perms = BIT(QCOM_SCM_VMID_HLOS);
-
-		err = qcom_scm_assign_mem(rmem->base, rmem->size, &src_perms,
-				    data->vmperms, data->vmcount);
+		err = fastrpc_pool_assign(rdev, rmem, data->vmperms,
+					  data->vmcount);
 		if (err)
 			goto fdev_error;
 
+		data->pool_assigned = true;
+		data->pool_base = rmem->base;
+		data->pool_size = rmem->size;
+	} else {
+		of_node_put(rmem_node);
 	}
 
 	secure_dsp = !(of_property_read_bool(rdev->of_node, "qcom,non-secure-domain"));

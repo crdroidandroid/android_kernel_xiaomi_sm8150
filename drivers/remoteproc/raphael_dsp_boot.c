@@ -15,6 +15,14 @@
  * mounted it, which is also when init writes the boot files. The
  * remoteprocs are booted at most once and stay up; their ssr files are
  * accepted and ignored.
+ *
+ * Crash storms: remoteproc recovers a crashed DSP right away, every time.
+ * A DSP that crashes again as soon as it is back (a user PD faulting on
+ * every attach, say) keeps the SoC busy reloading it and its clients
+ * reconnecting. After max_crashes crashes within crash_window seconds the
+ * DSP's recovery is disabled and it stays down, with a log line saying so;
+ * writing "enabled" to /sys/class/remoteproc/remoteprocN/recovery brings
+ * it back. msm-5.4 had the same knob (subsystem_restart max_restarts).
  */
 
 #include <linux/device.h>
@@ -26,14 +34,29 @@
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <linux/remoteproc.h>
+#include <linux/remoteproc/qcom_rproc.h>
 #include <linux/sysfs.h>
 #include <linux/workqueue.h>
 
 #define RAPHAEL_DSP_RETRY_MS	2000
 #define RAPHAEL_DSP_RETRIES	60
 
+static unsigned int max_crashes = 5;
+module_param(max_crashes, uint, 0644);
+MODULE_PARM_DESC(max_crashes, "Crashes within crash_window that stop recovery (0: never)");
+
+static unsigned int crash_window = 120;
+module_param(crash_window, uint, 0644);
+MODULE_PARM_DESC(crash_window, "Crash storm window in seconds");
+
 struct raphael_dsp {
 	const char *name;		/* adsp, cdsp, slpi */
+	const char *ssr_name;		/* qcom_q6v5_pas ssr_name */
+	struct rproc *rproc;		/* once booted */
+	struct notifier_block ssr_nb;
+	void *ssr_cookie;
+	unsigned long crash_start;	/* jiffies of the window's first crash */
+	unsigned int crashes;
 	struct device_node *np;		/* the remoteproc's node */
 	struct kobject *kobj;		/* /sys/kernel/boot_<name> */
 	struct miscdevice subsys;	/* /dev/subsys_<name> */
@@ -45,10 +68,41 @@ struct raphael_dsp {
 };
 
 static struct raphael_dsp raphael_dsps[] = {
-	{ .name = "adsp" },
-	{ .name = "cdsp" },
-	{ .name = "slpi" },
+	{ .name = "adsp", .ssr_name = "lpass" },
+	{ .name = "cdsp", .ssr_name = "cdsp" },
+	{ .name = "slpi", .ssr_name = "dsps" },
 };
+
+static int raphael_dsp_ssr_notify(struct notifier_block *nb,
+				  unsigned long event, void *data)
+{
+	struct raphael_dsp *dsp = container_of(nb, struct raphael_dsp, ssr_nb);
+	struct qcom_ssr_notify_data *notify = data;
+	struct rproc *rproc = READ_ONCE(dsp->rproc);
+
+	if (event != QCOM_SSR_BEFORE_SHUTDOWN || !notify || !notify->crashed)
+		return NOTIFY_DONE;
+
+	if (!dsp->crashes ||
+	    time_after(jiffies, dsp->crash_start + crash_window * HZ)) {
+		dsp->crash_start = jiffies;
+		dsp->crashes = 0;
+	}
+	dsp->crashes++;
+
+	pr_warn("raphael-dsp-boot: %s crashed (%u in %u s)\n", dsp->name,
+		dsp->crashes, jiffies_to_msecs(jiffies - dsp->crash_start) / 1000);
+
+	/* Stops the next recovery: this one is already under way */
+	if (rproc && max_crashes && dsp->crashes >= max_crashes &&
+	    !rproc->recovery_disabled) {
+		rproc->recovery_disabled = true;
+		pr_err("raphael-dsp-boot: %s crashed %u times within %u s, recovery disabled\n",
+		       dsp->name, dsp->crashes, crash_window);
+	}
+
+	return NOTIFY_DONE;
+}
 
 /* Why is the remoteproc missing? Print its binding state and suppliers. */
 static void raphael_dsp_explain(struct raphael_dsp *dsp)
@@ -110,6 +164,7 @@ static void raphael_dsp_work(struct work_struct *work)
 	}
 
 	/* Keep the boot reference and the rproc reference: the DSP stays up */
+	WRITE_ONCE(dsp->rproc, rproc);
 	dsp->booted = true;
 	pr_info("raphael-dsp-boot: %s booted\n", dsp->name);
 out:
@@ -204,6 +259,9 @@ static void raphael_dsp_teardown(void)
 	for (i = 0; i < ARRAY_SIZE(raphael_dsps); i++) {
 		struct raphael_dsp *dsp = &raphael_dsps[i];
 
+		if (!IS_ERR_OR_NULL(dsp->ssr_cookie))
+			qcom_unregister_ssr_notifier(dsp->ssr_cookie, &dsp->ssr_nb);
+		dsp->ssr_cookie = NULL;
 		if (dsp->subsys.fops)
 			misc_deregister(&dsp->subsys);
 		if (dsp->kobj)
@@ -250,6 +308,13 @@ static int raphael_dsp_boot_probe(struct platform_device *pdev)
 			dsp->subsys.fops = NULL;
 			goto err;
 		}
+
+		dsp->ssr_nb.notifier_call = raphael_dsp_ssr_notify;
+		dsp->ssr_cookie = qcom_register_ssr_notifier(dsp->ssr_name,
+							     &dsp->ssr_nb);
+		if (IS_ERR(dsp->ssr_cookie))
+			dev_warn(&pdev->dev, "%s: no ssr notifier: %ld\n",
+				 dsp->name, PTR_ERR(dsp->ssr_cookie));
 	}
 
 	return 0;
