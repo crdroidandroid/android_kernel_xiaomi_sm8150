@@ -704,8 +704,13 @@ static long adsprpc_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 		err = adsprpc_bind(fl, info);
 		if (err)
 			return err;
-		/* bit 0: the domain sits behind an SMMU */
-		return put_user(1, (u32 __user *)argp);
+		/*
+		 * bit 0: the session sits behind an SMMU. msm-5.4 reports 0
+		 * for the SLPI, whose channel has no context bank; libadsprpc
+		 * then allocates its buffers from the contiguous ADSP ION
+		 * heap, the pool the SLPI may access.
+		 */
+		return put_user(fl->sctx->sid ? 1 : 0, (u32 __user *)argp);
 	case ADSPRPC_IOCTL_SETMODE:
 		/* Parallel/serial/profile/session modes: upstream has one model */
 		return 0;
