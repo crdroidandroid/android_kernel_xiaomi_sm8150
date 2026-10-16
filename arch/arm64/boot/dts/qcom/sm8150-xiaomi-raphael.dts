@@ -514,6 +514,50 @@
 &remoteproc_slpi {
 	firmware-name = "slpi_rp.mdt";
 	status = "okay";
+
+	/*
+	 * FastRPC to the SLPI as on msm-5.4 (and upstream sdm845): no SMMU
+	 * context bank. raphael's 5.4 DT has no sdsprpc-smd compute-cb; the
+	 * SLPI firmware takes physical addresses from the 16 MB adsprpc-mem
+	 * pool (the ADSP ION heap's CMA region), which 5.4 hyp-assigns to
+	 * HLOS, MSS_MSA, SSC_Q6 and ADSP_Q6. With sm8150.dtsi's SMMU banks
+	 * (SIDs 0x5a1-0x5a3, the sid in address bits 32+) the SLPI sends the
+	 * address with the sid bits still set (SMMU fault at iova 0x1ffffd000,
+	 * SID 0x5a1) and sensor_process dies with err_qdi.c:964 in frpck_0_0.
+	 */
+	glink-edge {
+		fastrpc {
+			memory-region = <&ion_adsp_mem>;
+			qcom,vmids = <QCOM_SCM_VMID_SSC_Q6 QCOM_SCM_VMID_ADSP_Q6
+				      QCOM_SCM_VMID_MSS_MSA QCOM_SCM_VMID_HLOS>;
+
+			/delete-node/ compute-cb@1;
+			/delete-node/ compute-cb@2;
+			/delete-node/ compute-cb@3;
+
+			/* sid 0: no SMMU; 5.4 shared one session among all users */
+			compute-cb@0 {
+				compatible = "qcom,fastrpc-compute-cb";
+				reg = <0>;
+				qcom,nsessions = <5>;
+			};
+		};
+	};
+};
+
+/*
+ * The ADSP audio PD's remote heap (FASTRPC_INIT_CREATE_STATIC "audiopd") is
+ * handed to the ADSP as a physical range. On 5.4 it came from the same
+ * shared adsprpc-mem pool; from plain HLOS memory the ADSP would fault on it.
+ */
+&remoteproc_adsp {
+	glink-edge {
+		fastrpc {
+			memory-region = <&ion_adsp_mem>;
+			qcom,vmids = <QCOM_SCM_VMID_ADSP_Q6 QCOM_SCM_VMID_SSC_Q6
+				      QCOM_SCM_VMID_MSS_MSA QCOM_SCM_VMID_HLOS>;
+		};
+	};
 };
 
 &remoteproc_mpss {
