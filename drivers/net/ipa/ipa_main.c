@@ -746,6 +746,17 @@ static void ipa_fw_retry_work(struct work_struct *work)
 	if (ipa->setup_complete)
 		return;
 
+	/*
+	 * The PAS reset of the GSI firmware touches IPA, so it must be clocked
+	 * as it is during probe: by now IPA has autosuspended, and TZ
+	 * resetting an unclocked IPA takes the whole SoC down.
+	 */
+	ret = pm_runtime_get_sync(dev);
+	if (ret < 0) {
+		dev_err(dev, "error %d getting power for the GSI firmware\n", ret);
+		goto out_power_put;
+	}
+
 	ret = ipa_firmware_load(dev);
 	if (ret == -ENOENT || ret == -EAGAIN) {
 		if (++ipa->fw_tries < IPA_FW_RETRY_MAX)
@@ -753,16 +764,11 @@ static void ipa_fw_retry_work(struct work_struct *work)
 					   IPA_FW_RETRY_DELAY);
 		else
 			dev_err(dev, "GSI firmware never appeared\n");
-		return;
-	}
-	if (ret)
-		return;
-
-	ret = pm_runtime_get_sync(dev);
-	if (ret < 0) {
-		dev_err(dev, "error %d getting power for setup\n", ret);
 		goto out_power_put;
 	}
+	if (ret)
+		goto out_power_put;
+
 	ret = ipa_setup(ipa);
 	WARN(ret != 0, "error %d from ipa_setup()\n", ret);
 	if (!ret)
