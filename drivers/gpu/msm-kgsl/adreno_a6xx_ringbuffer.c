@@ -411,10 +411,6 @@ static u64 a6xx_get_user_profiling_ib(struct adreno_ringbuffer *rb,
  * was rewritten behind the CP's back (e.g. by an SMMU reset to the default
  * TTBR0) is corrected at the next submission instead of faulting until the
  * next context switch.
- *
- * The switch idles the CP and invalidates the GPU TLB, so only do it when the
- * context bank's TTBR0 is not this context's pagetable (or cannot be read):
- * re-issuing it on every submission serialised the GPU and made the UI lag.
  */
 static int a6xx_rb_pagetable_reassert(struct adreno_device *adreno_dev,
 		struct adreno_ringbuffer *rb, struct adreno_context *drawctxt)
@@ -422,16 +418,10 @@ static int a6xx_rb_pagetable_reassert(struct adreno_device *adreno_dev,
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 	struct kgsl_pagetable *pagetable = adreno_drawctxt_get_pagetable(drawctxt);
 	u32 cmds[24];
-	u64 hw_ttbr0;
 	int count;
 
 	if (!kgsl_mmu_is_perprocess(&device->mmu) ||
 	    pagetable == device->mmu.defaultpagetable)
-		return 0;
-
-	hw_ttbr0 = kgsl_mmu_get_current_ttbr0(&device->mmu, &drawctxt->base);
-	if (hw_ttbr0 && MMU_SW_PT_BASE(hw_ttbr0) ==
-			MMU_SW_PT_BASE(kgsl_mmu_pagetable_get_ttbr0(pagetable)))
 		return 0;
 
 	count = a6xx_rb_pagetable_switch(adreno_dev, rb, drawctxt, pagetable,
