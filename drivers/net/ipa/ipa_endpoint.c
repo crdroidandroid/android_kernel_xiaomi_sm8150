@@ -391,6 +391,8 @@ static u32 ipa_endpoint_max(struct ipa *ipa, u32 count,
 			    const struct ipa_gsi_endpoint_data *data)
 {
 	const struct ipa_gsi_endpoint_data *dp = data;
+	DECLARE_BITMAP(ap_channel_ids, GSI_CHANNEL_COUNT_MAX) = { };
+	DECLARE_BITMAP(endpoint_ids, IPA_ENDPOINT_MAX) = { };
 	struct device *dev = ipa->dev;
 	enum ipa_endpoint_name name;
 	u32 max;
@@ -423,6 +425,30 @@ static u32 ipa_endpoint_max(struct ipa *ipa, u32 count,
 	for (name = 0; name < count; name++, dp++) {
 		if (!ipa_endpoint_data_valid_one(ipa, count, data, dp))
 			return 0;
+		if (ipa_gsi_endpoint_data_empty(dp))
+			continue;
+
+		/* Each name needs its own endpoint (and, for the AP, its own
+		 * GSI channel): ipa_endpoint_init_one() indexes by these
+		 * IDs, so a duplicate silently overwrites another endpoint.
+		 */
+		if (dp->endpoint_id >= IPA_ENDPOINT_MAX ||
+		    dp->channel_id >= GSI_CHANNEL_COUNT_MAX) {
+			dev_err(dev, "endpoint %u: bad endpoint %u / channel %u\n",
+				name, dp->endpoint_id, dp->channel_id);
+			return 0;
+		}
+		if (__test_and_set_bit(dp->endpoint_id, endpoint_ids)) {
+			dev_err(dev, "endpoint %u: endpoint ID %u used twice\n",
+				name, dp->endpoint_id);
+			return 0;
+		}
+		if (dp->ee_id == GSI_EE_AP &&
+		    __test_and_set_bit(dp->channel_id, ap_channel_ids)) {
+			dev_err(dev, "endpoint %u: AP channel %u used twice\n",
+				name, dp->channel_id);
+			return 0;
+		}
 		max = max_t(u32, max, dp->endpoint_id);
 	}
 

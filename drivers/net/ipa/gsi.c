@@ -945,6 +945,15 @@ int gsi_channel_start(struct gsi *gsi, u32 channel_id)
 	struct gsi_channel *channel = &gsi->channel[channel_id];
 	int ret;
 
+	/* A channel that was never set up has no NAPI context, and
+	 * napi_enable() would BUG() on it with the caller holding RTNL.
+	 */
+	if (!gsi_channel_initialized(channel)) {
+		dev_err(gsi->dev, "start of unset-up channel %u refused\n",
+			channel_id);
+		return -EINVAL;
+	}
+
 	/* Enable NAPI and the completion interrupt */
 	napi_enable(&channel->napi);
 	gsi_irq_ieob_enable_one(gsi, channel->evt_ring_id);
