@@ -13,6 +13,57 @@
 #include <dt-bindings/power/qcom,rpmhpd.h>
 
 /*
+ * Camera rails, msm-5.4 ranges (sm8150-regulator.dtsi; L17 as
+ * raphael-sm8150-camera-sensor.dtsi sets it). Not always-on: the camera
+ * driver votes them while a sensor is powered. Declared here, not in
+ * raphael.dts, so a kernel without the camera DT leaves them alone.
+ *
+ * The regulator core writes regulator-min-microvolt to an RPMh rail at
+ * registration (its voltage cannot be read back). BOB feeds the pm8150
+ * L2/L10/L13/L16/L17 and pm8150l L4..L11 LDOs, among them the USB PHY
+ * 3.072 V (L2A), UFS VCC 2.95 V (L10A), panel VCI 3.0 V (L13A) and WLAN
+ * 3.312 V (L11C). msm-5.4 votes BOB to 3.312 V (qcom,init-voltage,
+ * qcom,send-defaults) and AUTO; a 3.008 V floor leaves those LDOs with
+ * little or no headroom from early boot on (suspected cause of the
+ * camera-merge hang: no USB console, black screen). Keep 5.4's 3.312 V as
+ * the floor; the sensors ask for 3.008..4.0 V, which still fits.
+ */
+&apps_rsc {
+	regulators-0 {
+		vreg_s5a_1p9: smps5 {
+			regulator-name = "vreg_s5a_1p9";
+			regulator-min-microvolt = <1904000>;
+			regulator-max-microvolt = <2040000>;
+		};
+
+		vreg_l17a_3p1: ldo17 {
+			regulator-name = "vreg_l17a_3p1";
+			regulator-min-microvolt = <3100000>;
+			regulator-max-microvolt = <3100000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
+						   RPMH_REGULATOR_MODE_HPM>;
+			regulator-allow-set-load;
+		};
+	};
+
+	regulators-1 {
+		vreg_s8c_1p35: smps8 {
+			regulator-name = "vreg_s8c_1p35";
+			regulator-min-microvolt = <1352000>;
+			regulator-max-microvolt = <1352000>;
+		};
+
+		vreg_bob: bob {
+			regulator-name = "vreg_bob";
+			regulator-min-microvolt = <3312000>;
+			regulator-max-microvolt = <4000000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
+		};
+	};
+};
+
+/*
  * msm-5.4 modelled the camera GDSCs as regulators; upstream they are
  * camcc power domains. These regulators switch the domains, so the
  * camera nodes keep their msm-5.4 *-supply wiring.
