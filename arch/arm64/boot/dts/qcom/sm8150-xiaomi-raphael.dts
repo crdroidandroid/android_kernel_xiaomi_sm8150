@@ -1326,8 +1326,15 @@
 
 /* Adreno 640 through KGSL (Android blobs) instead of msm/freedreno */
 #include "sm8150-xiaomi-raphael-kgsl.dtsi"
+/*
+ * The camera (camcc, CPAS/ISP/ICP, sensors) hangs the SoC at boot on 6.12
+ * (bisect 2026-10-16: P3 boots, P3 + camera merge hangs before USB, also
+ * with camera.disable=1). Kept out until that is fixed.
+ */
+#ifdef RAPHAEL_CAMERA
 #include "sm8150-xiaomi-raphael-camera.dtsi"
 #include "sm8150-xiaomi-raphael-camera-sensor.dtsi"
+#endif
 #include "sm8150-xiaomi-raphael-vidc.dtsi"
 #include "sm8150-xiaomi-raphael-audio.dtsi"
 
