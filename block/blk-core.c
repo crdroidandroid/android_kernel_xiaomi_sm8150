@@ -16,6 +16,7 @@
 #include <linux/module.h>
 #include <linux/bio.h>
 #include <linux/blkdev.h>
+#include <linux/raphael-shadow.h>
 #include <linux/blk-pm.h>
 #include <linux/blk-integrity.h>
 #include <linux/highmem.h>
@@ -783,6 +784,9 @@ void submit_bio_noacct(struct bio *bio)
 	blk_status_t status = BLK_STS_IOERR;
 
 	might_sleep();
+
+	if (bdev_is_partition(bdev) && raphael_shadow_bio(bio))
+		return;
 
 	/*
 	 * For a REQ_NOWAIT based request, return -EOPNOTSUPP
