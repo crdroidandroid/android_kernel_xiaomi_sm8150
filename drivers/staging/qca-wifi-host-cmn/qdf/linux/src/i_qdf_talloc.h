@@ -38,9 +38,9 @@
 #define __zalloc_auto(size) \
 	kzalloc(size, __can_sleep() ? GFP_KERNEL : GFP_ATOMIC)
 
-#define __free(ptr) kfree(ptr)
+#define __qdf_talloc_kfree(ptr) kfree(ptr)
 
-#define __alloc_size(ptr) ksize(ptr)
+#define __qdf_talloc_size(ptr) ksize(ptr)
 
 #endif /* __I_QDF_TALLOC_H */
 

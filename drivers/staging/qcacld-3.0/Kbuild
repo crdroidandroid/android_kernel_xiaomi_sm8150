@@ -2609,6 +2609,13 @@ INCS +=		$(COEX_CORE_INC)
 
 ccflags-y += $(INCS)
 
+# Vendor code built for 5.4: newer clang/kbuild turn these into -Werror
+# errors. CONFIG_CFI_CLANG is off, so the callback casts are safe.
+ccflags-y += -Wno-cast-function-type-strict -Wno-implicit-fallthrough \
+	     -Wno-array-bounds -Wno-format-truncation \
+	     -Wno-unused-but-set-parameter -Wno-tautological-overlap-compare \
+	     -Wno-enum-conversion -Wno-incompatible-pointer-types-discards-qualifiers
+
 cppflags-y +=	-DANI_OS_TYPE_ANDROID=6 \
 		-Wall\
 		-Werror\
