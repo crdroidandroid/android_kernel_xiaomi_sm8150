@@ -16,6 +16,7 @@
 
 #include <dt-bindings/clock/qcom,rpmh.h>
 #include <dt-bindings/clock/qcom,audio-ext-clk.h>
+#include <dt-bindings/iio/qti_power_supply_iio.h>
 
 #include "sm8150-xiaomi-raphael-audio-lpass.dtsi"
 
@@ -119,7 +120,7 @@
 				qcom,wcd-rst-gpio-node = <&wcd_rst_gpio>;
 
 				clock-names = "wcd_clk";
-				clocks = <&clock_audio_lnbb AUDIO_PMIC_LNBB_CLK>;
+				clocks = <&clock_audio_lnbb 0>;	/* one clock in the provider, as 6.1/5.4 */
 
 				/* supplies and loads as 5.4 */
 				cdc-vdd-buck-supply = <&vreg_s4a_1p8>;
@@ -143,7 +144,8 @@
 				qcom,cdc-vddpx-1-current = <10000>;
 
 				cdc-vdd-3v3-supply = <&vreg_bob>;
-				qcom,cdc-vdd-3v3-voltage = <3300000 3300000>;
+				/* BOB has 32 mV steps from 3.0 V upstream: 3.300 V is not a step */
+				qcom,cdc-vdd-3v3-voltage = <3296000 3328000>;
 				qcom,cdc-vdd-3v3-current = <16800>;
 
 				qcom,cdc-static-supplies = "cdc-vdd-buck",
@@ -197,6 +199,10 @@
 			qcom,msm-mbhc-hphl-swh = <1>;
 			qcom,msm-mbhc-gnd-swh = <1>;
 			qcom,msm-mbhc-usbc-audio-supported = <0>;
+			/* the Xiaomi MBHC reads the Type-C state from the charger (as on 6.1/5.4) */
+			io-channels = <&pm8150b_charger PSY_IIO_TYPEC_POWER_ROLE>,
+				      <&pm8150b_charger PSY_IIO_TYPEC_MODE>;
+			io-channel-names = "typec_power_role", "typec_mode";
 			qcom,audio-routing =
 				"AIF4 VI", "MCLK",
 				"RX_BIAS", "MCLK",
@@ -257,6 +263,7 @@
 					<&dai_sec_tdm_rx_0>, <&dai_sec_tdm_tx_0>,
 					<&dai_tert_tdm_rx_0>, <&dai_tert_tdm_tx_0>,
 					<&dai_quat_tdm_rx_0>, <&dai_quat_tdm_tx_0>,
+					<&dai_quat_tdm_rx_1>,
 					<&dai_quin_tdm_rx_0>, <&dai_quin_tdm_tx_0>;
 			asoc-cpu-names = "msm-dai-q6-hdmi.8", "msm-dai-q6-dp.0",
 					"msm-dai-q6-mi2s.0", "msm-dai-q6-mi2s.1",
@@ -285,11 +292,13 @@
 					"msm-dai-q6-tdm.36880", "msm-dai-q6-tdm.36881",
 					"msm-dai-q6-tdm.36896", "msm-dai-q6-tdm.36897",
 					"msm-dai-q6-tdm.36912", "msm-dai-q6-tdm.36913",
+					"msm-dai-q6-tdm.36914",
 					"msm-dai-q6-tdm.36928", "msm-dai-q6-tdm.36929";
 
 			/* "tavil_codec" is matched by device name, see above */
-			asoc-codec = <&stub_codec>, <&tfa98xx>;
-			asoc-codec-names = "msm-stub-codec.1", "tfa98xx.1-0034";
+			asoc-codec = <&stub_codec>, <&tfa98xx>, <&wcd934x_cdc>;
+			asoc-codec-names = "msm-stub-codec.1", "tfa98xx.1-0034",
+					   "tavil_codec";
 		};
 	};
 };
@@ -414,5 +423,32 @@
 		drive-strength = <2>;
 		bias-pull-down;
 		output-low;
+	};
+};
+
+/*
+ * raphael's 5.4 dtbo: a second QUAT TDM RX port (36914) in the QUAT RX group;
+ * the sm8150 machine driver links "msm-dai-q6-tdm.36914" and will not register
+ * the card without it.
+ */
+&tdm_quat_rx {
+	qcom,msm-cpudai-tdm-group-num-ports = <2>;
+	qcom,msm-cpudai-tdm-group-port-id = <36912 36914>;
+
+	dai_quat_tdm_rx_1: qcom,msm-dai-q6-tdm-quat-rx-1 {
+		compatible = "qcom,msm-dai-q6-tdm";
+		qcom,msm-cpudai-tdm-dev-id = <36914>;
+		qcom,msm-cpudai-tdm-data-align = <0>;
+	};
+};
+
+/*
+ * The TFA9874 driver names its DAI after the I2C adapter number
+ * ("tfa98xx-aif-<bus>-34") and the sm8150 machine driver links
+ * tfa98xx-aif-1-34, as on raphael's 5.4 kernel where SE1 is i2c-1.
+ */
+/ {
+	aliases {
+		i2c1 = &i2c1;
 	};
 };
