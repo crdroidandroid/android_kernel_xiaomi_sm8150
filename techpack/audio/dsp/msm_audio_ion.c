@@ -686,7 +686,12 @@ int msm_audio_ion_mmap(struct audio_buffer *abuff,
 	page = sg_page(table->sgl);
 	if (page) {
 		pr_debug("%s: page is NOT null\n", __func__);
-		for_each_sg(table->sgl, sg, table->nents, i) {
+		/*
+		 * Walk the CPU view (orig_nents): after the IOMMU mapping nents
+		 * counts merged DMA segments, and the upstream system heap hands
+		 * out several chunks, so nents would map only part of the buffer.
+		 */
+		for_each_sg(table->sgl, sg, table->orig_nents, i) {
 			unsigned long remainder = vma->vm_end - addr;
 			unsigned long len = sg->length;
 
