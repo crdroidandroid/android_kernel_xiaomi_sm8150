@@ -31,6 +31,7 @@
 #include "ipa_power.h"
 #include "ipa_reg.h"
 #include "ipa_uc.h"
+#include "ipa_trace.h"
 
 /**
  * struct ipa_interrupt - IPA interrupt information
@@ -64,6 +65,9 @@ static void ipa_interrupt_suspend_clear_all(struct ipa_interrupt *interrupt)
 		/* SUSPEND interrupt status isn't cleared on IPA version 3.0 */
 		if (!val || ipa->version == IPA_VERSION_3_0)
 			continue;
+
+		ipa_trace_info(ipa->dev, "TX_SUSPEND wake, endpoints 0x%08x (unit %u)\n",
+			       val, unit);
 
 		reg = ipa_reg(ipa, IRQ_SUSPEND_CLR);
 		iowrite32(val, ipa->reg_virt + reg_n_offset(reg, unit));
