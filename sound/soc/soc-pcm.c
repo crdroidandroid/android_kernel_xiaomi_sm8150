@@ -3006,6 +3006,20 @@ static int soc_get_playback_capture(struct snd_soc_pcm_runtime *rtd,
 		has_playback = 0;
 
 	if (!has_playback && !has_capture) {
+		/*
+		 * msm-5.4 machine drivers describe back ends for ports a board
+		 * does not wire (e.g. a MI2S TX without data lines). msm-5.4 did
+		 * not check this; keep such a back end without streams instead
+		 * of failing the whole card.
+		 */
+		if (dai_link->no_pcm && IS_ENABLED(CONFIG_RAPHAEL_AUDIO_TECHPACK)) {
+			dev_dbg(rtd->dev, "substream %s has no playback, no capture\n",
+				dai_link->stream_name);
+			*playback = 0;
+			*capture = 0;
+			return 0;
+		}
+
 		dev_err(rtd->dev, "substream %s has no playback, no capture\n",
 			dai_link->stream_name);
 
