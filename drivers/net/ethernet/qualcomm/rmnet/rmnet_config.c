@@ -8,6 +8,7 @@
 #include <linux/module.h>
 #include <linux/netlink.h>
 #include <linux/netdevice.h>
+#include <linux/ipa_rmnet.h>
 #include "rmnet_config.h"
 #include "rmnet_handlers.h"
 #include "rmnet_vnd.h"
@@ -117,6 +118,27 @@ static void rmnet_unregister_bridge(struct rmnet_port *port)
 	rmnet_unregister_real_device(bridge_dev);
 }
 
+/* On top of the upstream IPA modem netdev, IPA dictates the MAP format: its
+ * endpoints were programmed for it (checksum offload, aggregation). Keep only
+ * the bit both flag ABIs agree on from userspace: Qualcomm's netmgrd uses the
+ * datarmnet numbering, where bits 4..6 (coalescing, MAPv5 checksum) and
+ * 27..31 (DL markers, aggregation, ...) mean something else or nothing here.
+ */
+static u32 rmnet_real_dev_data_format(struct net_device *real_dev, u32 req)
+{
+	u32 ipa_format;
+	u32 format;
+
+	if (!ipa_modem_rmnet_format(real_dev, &ipa_format))
+		return req;
+
+	format = ipa_format | (req & RMNET_FLAGS_INGRESS_MAP_COMMANDS);
+	if (format != req)
+		netdev_info(real_dev, "rmnet data format 0x%08x requested, 0x%08x used (IPA)\n",
+			    req, format);
+	return format;
+}
+
 static int rmnet_newlink(struct net *src_net, struct net_device *dev,
 			 struct nlattr *tb[], struct nlattr *data[],
 			 struct netlink_ext_ack *extack)
@@ -172,6 +194,7 @@ static int rmnet_newlink(struct net *src_net, struct net_device *dev,
 		data_format |= flags->flags & flags->mask;
 	}
 
+	data_format = rmnet_real_dev_data_format(real_dev, data_format);
 	netdev_dbg(dev, "data format [0x%08X]\n", data_format);
 	port->data_format = data_format;
 
@@ -344,6 +367,8 @@ static int rmnet_changelink(struct net_device *dev, struct nlattr *tb[],
 		flags = nla_data(data[IFLA_RMNET_FLAGS]);
 		port->data_format &= ~flags->mask;
 		port->data_format |= flags->flags & flags->mask;
+		port->data_format = rmnet_real_dev_data_format(real_dev,
+							       port->data_format);
 
 		if (rmnet_vnd_update_dev_mtu(port, real_dev)) {
 			port->data_format = old_data_format;

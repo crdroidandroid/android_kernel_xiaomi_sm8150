@@ -8,6 +8,7 @@
 #include <linux/etherdevice.h>
 #include <linux/if_arp.h>
 #include <linux/if_rmnet.h>
+#include <linux/ipa_rmnet.h>
 #include <linux/msm_rmnet.h>
 #include <linux/netdevice.h>
 #include <linux/pm_runtime.h>
@@ -346,6 +347,46 @@ static const struct net_device_ops ipa_modem_ops = {
 	.ndo_start_xmit	= ipa_start_xmit,
 	.ndo_siocdevprivate = ipa_siocdevprivate,
 };
+
+/**
+ * ipa_modem_rmnet_format() - rmnet data format the IPA modem netdev needs
+ * @netdev:	Network device rmnet is attaching to
+ * @format:	Filled with RMNET_FLAGS_* when @netdev is the IPA modem netdev
+ *
+ * Derived from the AP<->modem endpoint configuration IPA programmed:
+ * aggregation on the RX endpoint needs ingress deaggregation, checksum
+ * offload needs the MAP checksum trailer (RX) and header (TX), MAPv4 before
+ * IPA v4.5 and MAPv5 from it on, matching ipa_endpoint_init_cfg().
+ *
+ * Return: true if @netdev is the IPA modem netdev
+ */
+bool ipa_modem_rmnet_format(const struct net_device *netdev, u32 *format)
+{
+	const struct ipa_priv *priv;
+	bool v5;
+	u32 f = 0;
+
+	if (!netdev || netdev->netdev_ops != &ipa_modem_ops)
+		return false;
+
+	priv = netdev_priv(netdev);
+	if (!priv->rx || !priv->tx)
+		return false;
+
+	v5 = priv->ipa->version >= IPA_VERSION_4_5;
+	if (priv->rx->config.aggregation)
+		f |= RMNET_FLAGS_INGRESS_DEAGGREGATION;
+	if (priv->rx->config.checksum)
+		f |= v5 ? RMNET_FLAGS_INGRESS_MAP_CKSUMV5
+			: RMNET_FLAGS_INGRESS_MAP_CKSUMV4;
+	if (priv->tx->config.checksum)
+		f |= v5 ? RMNET_FLAGS_EGRESS_MAP_CKSUMV5
+			: RMNET_FLAGS_EGRESS_MAP_CKSUMV4;
+
+	*format = f;
+	return true;
+}
+EXPORT_SYMBOL_GPL(ipa_modem_rmnet_format);
 
 /** ipa_modem_netdev_setup() - netdev setup function for the modem */
 static void ipa_modem_netdev_setup(struct net_device *netdev)
