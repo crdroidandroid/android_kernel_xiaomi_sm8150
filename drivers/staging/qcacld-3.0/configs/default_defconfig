@@ -652,8 +652,8 @@ CONFIG_WLAN_LOG_EXIT := y
 #Enable OL debug and wmi unified functions
 CONFIG_ATH_PERF_PWR_OFFLOAD := y
 
-#Disable packet log
-CONFIG_REMOVE_PKT_LOG := n
+#Disable packet log (its sysctl/procfs code predates 6.12)
+CONFIG_REMOVE_PKT_LOG := y
 
 #Enable 11AC TX
 ifeq ($(CONFIG_ROME_IF),pci)

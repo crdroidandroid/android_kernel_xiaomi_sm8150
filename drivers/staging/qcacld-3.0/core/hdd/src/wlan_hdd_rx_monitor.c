@@ -75,7 +75,7 @@ void hdd_rx_monitor_callback(ol_osif_vdev_handle context,
 			 * This is the last packet on the chain
 			 * Scheduling rx sirq
 			 */
-			rxstat = netif_rx_ni(skb);
+			rxstat = netif_rx(skb);
 		}
 
 		if (NET_RX_SUCCESS == rxstat)

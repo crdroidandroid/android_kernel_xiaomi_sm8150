@@ -1887,7 +1887,7 @@ static int async_task(void *param)
 		}
 	}
 
-	complete_and_exit(&device->async_completion, 0);
+	kthread_complete_and_exit(&device->async_completion, 0);
 
 	return 0;
 }

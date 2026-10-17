@@ -1511,7 +1511,7 @@ QDF_STATUS hdd_mon_rx_packet_cbk(void *context, qdf_nbuf_t rxbuf)
 			 * This is the last packet on the chain
 			 * Scheduling rx sirq
 			 */
-			rxstat = netif_rx_ni(skb);
+			rxstat = netif_rx(skb);
 		}
 
 		if (NET_RX_SUCCESS == rxstat)
@@ -1583,10 +1583,10 @@ static void hdd_resolve_rx_ol_mode(struct hdd_context *hdd_ctx)
  */
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0))
 #define HDD_IS_EXTRA_GRO_FLUSH_NECESSARY(_gro_ret) \
-	((_gro_ret) != GRO_DROP)
+	(true)
 #else
 #define HDD_IS_EXTRA_GRO_FLUSH_NECESSARY(_gro_ret) \
-	((_gro_ret) != GRO_DROP && (_gro_ret) != GRO_NORMAL)
+	((_gro_ret) != GRO_NORMAL)
 #endif
 
 #ifdef WLAN_FEATURE_DYNAMIC_RX_AGGREGATION
@@ -1637,9 +1637,6 @@ static QDF_STATUS hdd_gro_rx_bh_disable(struct hdd_adapter *adapter,
 	}
 	local_bh_enable();
 
-	if (gro_ret == GRO_DROP)
-		status = QDF_STATUS_E_GRO_DROP;
-
 	return status;
 }
 
@@ -1679,9 +1676,6 @@ static QDF_STATUS hdd_gro_rx_bh_disable(struct hdd_adapter *adapter,
 		}
 	}
 	local_bh_enable();
-
-	if (gro_ret == GRO_DROP)
-		status = QDF_STATUS_E_GRO_DROP;
 
 	return status;
 }
@@ -2080,7 +2074,7 @@ QDF_STATUS hdd_rx_deliver_to_stack(struct hdd_adapter *adapter,
 
 	adapter->hdd_stats.tx_rx_stats.rx_non_aggregated++;
 	hdd_ctx->no_rx_offload_pkt_cnt++;
-	netif_status = netif_rx_ni(skb);
+	netif_status = netif_rx(skb);
 
 	if (netif_status == NET_RX_SUCCESS)
 		status = QDF_STATUS_SUCCESS;
@@ -2186,10 +2180,10 @@ QDF_STATUS hdd_rx_deliver_to_stack(struct hdd_adapter *adapter,
 		 * Frames before peer is registered to avoid contention with
 		 * NAPI softirq.
 		 * Refer fix:
-		 * qcacld-3.0: Do netif_rx_ni() for frames received before
+		 * qcacld-3.0: Do netif_rx() for frames received before
 		 * peer assoc
 		 */
-		netif_status = netif_rx_ni(skb);
+		netif_status = netif_rx(skb);
 	} else { /* NAPI Context */
 		netif_status = netif_receive_skb(skb);
 	}
@@ -2245,10 +2239,10 @@ QDF_STATUS hdd_rx_deliver_to_stack(struct hdd_adapter *adapter,
 		 * Frames before peer is registered to avoid contention with
 		 * NAPI softirq.
 		 * Refer fix:
-		 * qcacld-3.0: Do netif_rx_ni() for frames received before
+		 * qcacld-3.0: Do netif_rx() for frames received before
 		 * peer assoc
 		 */
-		netif_status = netif_rx_ni(skb);
+		netif_status = netif_rx(skb);
 	} else { /* NAPI Context */
 		netif_status = netif_receive_skb(skb);
 	}

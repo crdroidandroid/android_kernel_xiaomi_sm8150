@@ -874,7 +874,7 @@ __pktlog_read(struct file *file, char *buf, size_t nbytes, loff_t *ppos)
 	struct ath_pktlog_info *pl_info;
 	struct ath_pktlog_buf *log_buf;
 
-	pl_info = PDE_DATA(file->f_path.dentry->d_inode);
+	pl_info = pde_data(file->f_path.dentry->d_inode);
 	if (!pl_info)
 		return 0;
 
@@ -1017,7 +1017,7 @@ rd_done:
 static ssize_t
 pktlog_read(struct file *file, char *buf, size_t nbytes, loff_t *ppos)
 {
-	struct ath_pktlog_info *info = PDE_DATA(file->f_path.dentry->d_inode);
+	struct ath_pktlog_info *info = pde_data(file->f_path.dentry->d_inode);
 	struct qdf_op_sync *op_sync;
 	ssize_t err_size;
 

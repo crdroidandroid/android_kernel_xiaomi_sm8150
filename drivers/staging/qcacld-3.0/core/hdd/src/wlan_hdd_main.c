@@ -89,7 +89,6 @@
 #endif
 
 #ifdef MSM_PLATFORM
-#include <soc/qcom/subsystem_restart.h>
 #endif
 #include <wlan_hdd_hostapd.h>
 #include <wlan_hdd_softap_tx_rx.h>

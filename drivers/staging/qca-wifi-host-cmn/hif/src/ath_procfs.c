@@ -51,7 +51,7 @@ static void *get_hif_hdl_from_file(struct file *file)
 {
 	struct hif_opaque_softc *scn;
 
-	scn = (struct hif_opaque_softc *)PDE_DATA(file_inode(file));
+	scn = (struct hif_opaque_softc *)pde_data(file_inode(file));
 	return (void *)scn;
 }
 

@@ -325,7 +325,7 @@ static int pkt_capture_mon_thread(void *arg)
 		}
 	}
 	pkt_capture_debug("Exiting packet capture mon thread");
-	complete_and_exit(&mon_ctx->mon_shutdown, 0);
+	kthread_complete_and_exit(&mon_ctx->mon_shutdown, 0);
 
 	return 0;
 }

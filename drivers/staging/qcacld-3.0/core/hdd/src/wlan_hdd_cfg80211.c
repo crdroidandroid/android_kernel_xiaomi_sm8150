@@ -18431,11 +18431,14 @@ static int __wlan_hdd_cfg80211_change_iface(struct wiphy *wiphy,
 				 * a randomized MAC address of the
 				 * form 02:1A:11:Fx:xx:xx
 				 */
-				get_random_bytes(&ndev->dev_addr[3], 3);
-				ndev->dev_addr[0] = 0x02;
-				ndev->dev_addr[1] = 0x1A;
-				ndev->dev_addr[2] = 0x11;
-				ndev->dev_addr[3] |= 0xF0;
+				u8 rand_addr[ETH_ALEN];
+
+				get_random_bytes(&rand_addr[3], 3);
+				rand_addr[0] = 0x02;
+				rand_addr[1] = 0x1A;
+				rand_addr[2] = 0x11;
+				rand_addr[3] |= 0xF0;
+				eth_hw_addr_set(ndev, rand_addr);
 				memcpy(adapter->mac_addr.bytes, ndev->dev_addr,
 				       QDF_MAC_ADDR_SIZE);
 				pr_info("wlan: Generated HotSpot BSSID "
