@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * WCN3998 Wi-Fi through the msm-5.4 icnss + qcacld-3.0 stack, as on 5.4:
+ * the node is the msm-5.4 qcom,icnss one (raphael live DT, 5.4.302) on the
+ * upstream sm8150 labels. Like 5.4 it votes no RF clock (the firmware handles
+ * the XO itself) and has no CH1 rail; the four rails and their voltage
+ * windows are the 5.4 ones.
+ */
+
+&wifi {
+	status = "disabled";
+};
+
+&{/smp2p-mpss} {
+	smp2p_wlan_1_in: qcom,smp2p-wlan-1-in {
+		qcom,entry-name = "wlan";
+		interrupt-controller;
+		#interrupt-cells = <2>;
+	};
+};
+
+&soc {
+	icnss: qcom,icnss@18800000 {
+		compatible = "qcom,icnss";
+		reg = <0 0x18800000 0 0x800000>,
+		      <0 0xb0000000 0 0x10000>;
+		reg-names = "membase", "smmu_iova_ipa";
+		iommus = <&apps_smmu 0x640 0x1>;
+		interrupts = <GIC_SPI 414 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 415 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 416 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 417 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 418 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 419 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 420 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 421 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 422 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 423 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 424 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 425 IRQ_TYPE_LEVEL_HIGH>;
+		qcom,hyp_enabled;
+		qcom,wlan-msa-memory = <0x100000>;
+		qcom,wlan-msa-fixed-region = <&wlan_mem>;
+
+		vdd-cx-mx-supply = <&vreg_l1a_0p752>;
+		vdd-1.8-xo-supply = <&vreg_l7a_1p8>;
+		vdd-1.3-rfa-supply = <&vreg_l2c_1p304>;
+		vdd-3.3-ch0-supply = <&vreg_l11c_3p3>;
+		qcom,vdd-cx-mx-config = <752000 752000>;
+		qcom,vdd-3.3-ch0-config = <3104000 3312000>;
+
+		/* icnss looks this node up by name */
+		qcom,smp2p_map_wlan_1_in {
+			interrupts-extended = <&smp2p_wlan_1_in 0 IRQ_TYPE_LEVEL_HIGH>,
+					      <&smp2p_wlan_1_in 1 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "qcom,smp2p-force-fatal-error",
+					  "qcom,smp2p-early-crash-ind";
+		};
+	};
+};
