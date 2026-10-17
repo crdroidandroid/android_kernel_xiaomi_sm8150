@@ -5587,9 +5587,16 @@ unlock:
 	 * race condition between pm_suspend call and doze_suspend/power_off
 	 * commit. It removes the extra vote from suspend and adds it back
 	 * later to allow power collapse during pm_suspend call
+	 *
+	 * Not right after this suspend disabled an active CRTC: on raphael
+	 * (MDSS GDSC as a genpd) the synchronous runtime suspend that follows
+	 * the "disable all" commit hangs the SoC. The encoders' idle work
+	 * power-collapses MDSS once the disable completes.
 	 */
-	pm_runtime_put_sync(ddev->dev);
-	pm_runtime_get_noresume(ddev->dev);
+	if (!num_crtcs) {
+		pm_runtime_put_sync(ddev->dev);
+		pm_runtime_get_noresume(ddev->dev);
+	}
 
 	/* dump clock state before entering suspend */
 	if (IS_DISP_OP_HWIO(sde_kms_get_disp_op(sde_kms)) && sde_kms->pm_suspend_clk_dump)
