@@ -5757,6 +5757,7 @@ static struct snd_compr_ops msm_compr_ops = {
 AUDIO_COMPAT_COMPR_BRIDGE(msm_compr_ops);
 
 static struct snd_soc_component_driver msm_soc_component = {
+	.legacy_dai_naming = 1,	/* 5.4 default for single-DAI components */
 	.name		= DRV_NAME,
 	.probe		= msm_compr_probe,
 	.compress_ops = AUDIO_COMPAT_COMPRESS_OPS(msm_compr_ops),

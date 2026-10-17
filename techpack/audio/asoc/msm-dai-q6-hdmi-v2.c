@@ -632,6 +632,7 @@ static struct snd_soc_dai_driver msm_dai_q6_display_port_rx_dai[] = {
 };
 
 static const struct snd_soc_component_driver msm_dai_hdmi_q6_component = {
+	.legacy_dai_naming = 1,	/* 5.4 default for single-DAI components */
 	.name		= "msm-dai-q6-hdmi",
 };
 

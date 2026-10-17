@@ -941,6 +941,7 @@ static void csra66x0_soc_remove(struct snd_soc_component *component)
 }
 
 static const struct snd_soc_component_driver soc_codec_drv_csra66x0 = {
+	.legacy_dai_naming = 1,	/* 5.4 default for single-DAI components */
 	.name = DRV_NAME,
 	.probe  = csra66x0_soc_probe,
 	.remove = csra66x0_soc_remove,

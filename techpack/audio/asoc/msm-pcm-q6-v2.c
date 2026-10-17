@@ -3829,6 +3829,7 @@ static snd_pcm_sframes_t msm_pcm_delay_blk(struct snd_pcm_substream *substream,
 
 AUDIO_COMPAT_PCM_NEW(msm_asoc_pcm_new);
 static struct snd_soc_component_driver msm_soc_component = {
+	.legacy_dai_naming = 1,	/* 5.4 default for single-DAI components */
 	.name		= DRV_NAME,
 	AUDIO_COMPAT_PCM_COMPONENT(msm_pcm_ops),
 	.pcm_construct = AUDIO_COMPAT_PCM_CONSTRUCT(msm_asoc_pcm_new),

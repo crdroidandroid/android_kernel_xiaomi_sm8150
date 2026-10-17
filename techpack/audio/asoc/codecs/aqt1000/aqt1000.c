@@ -3586,6 +3586,7 @@ static void aqt_soc_codec_remove(struct snd_soc_component *component)
 }
 
 static const struct snd_soc_component_driver snd_cdc_dev_aqt = {
+	.legacy_dai_naming = 1,	/* 5.4 default for single-DAI components */
 	.name = DRV_NAME,
 	.probe = aqt_soc_codec_probe,
 	.remove = aqt_soc_codec_remove,

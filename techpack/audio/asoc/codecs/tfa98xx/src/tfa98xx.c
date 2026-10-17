@@ -3099,6 +3099,7 @@ static struct regmap *tfa98xx_get_regmap(struct device *dev)
 }
 #endif
 static struct snd_soc_component_driver soc_codec_dev_tfa98xx = {
+	.legacy_dai_naming = 1,	/* 5.4 default for single-DAI components */
 	.probe = tfa98xx_probe,
 	.remove = tfa98xx_remove,
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,16,0)) && (LINUX_VERSION_CODE < KERNEL_VERSION(4,18,0))

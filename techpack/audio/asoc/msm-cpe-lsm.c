@@ -3301,6 +3301,7 @@ static const struct audio_compat_pcm_ops msm_cpe_lsm_ops = {
 AUDIO_COMPAT_PCM_BRIDGE(msm_cpe_lsm_ops);
 
 static struct snd_soc_component_driver msm_soc_cpe_component = {
+	.legacy_dai_naming = 1,	/* 5.4 default for single-DAI components */
 	.name = DRV_NAME,
 	AUDIO_COMPAT_PCM_COMPONENT(msm_cpe_lsm_ops),
 	.probe = msm_asoc_cpe_lsm_probe,

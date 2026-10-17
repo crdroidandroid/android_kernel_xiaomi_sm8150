@@ -1671,6 +1671,7 @@ static void msm_transcode_loopback_remove(struct snd_soc_component *component)
 
 AUDIO_COMPAT_PCM_NEW(msm_transcode_loopback_new);
 static struct snd_soc_component_driver msm_soc_component = {
+	.legacy_dai_naming = 1,	/* 5.4 default for single-DAI components */
 	.name		= DRV_NAME,
 	.probe		= msm_transcode_loopback_probe,
 	.compress_ops = AUDIO_COMPAT_COMPRESS_OPS(msm_transcode_loopback_ops),

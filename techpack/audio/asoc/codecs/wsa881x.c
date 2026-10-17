@@ -1372,6 +1372,7 @@ static void wsa881x_remove(struct snd_soc_component *component)
 }
 
 static const struct snd_soc_component_driver soc_codec_dev_wsa881x = {
+	.legacy_dai_naming = 1,	/* 5.4 default for single-DAI components */
 	.name = "wsa-codec",
 	.probe = wsa881x_probe,
 	.remove = wsa881x_remove,

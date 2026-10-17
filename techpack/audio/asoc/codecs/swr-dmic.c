@@ -428,6 +428,7 @@ static void swr_dmic_codec_remove(struct snd_soc_component *component)
 }
 
 static const struct snd_soc_component_driver soc_codec_dev_swr_dmic = {
+	.legacy_dai_naming = 1,	/* 5.4 default for single-DAI components */
 	.name = NULL,
 	.probe = swr_dmic_codec_probe,
 	.remove = swr_dmic_codec_remove,

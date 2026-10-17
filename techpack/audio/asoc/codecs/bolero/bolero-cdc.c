@@ -1253,6 +1253,7 @@ static void bolero_soc_codec_remove(struct snd_soc_component *component)
 }
 
 static const struct snd_soc_component_driver bolero = {
+	.legacy_dai_naming = 1,	/* 5.4 default for single-DAI components */
 	.name = DRV_NAME,
 	.probe = bolero_soc_codec_probe,
 	.remove = bolero_soc_codec_remove,

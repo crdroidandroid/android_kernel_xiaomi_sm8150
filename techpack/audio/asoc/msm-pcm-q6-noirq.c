@@ -1421,6 +1421,7 @@ AUDIO_COMPAT_PCM_BRIDGE(msm_pcm_ops);
 
 AUDIO_COMPAT_PCM_NEW(msm_asoc_pcm_new);
 static struct snd_soc_component_driver msm_soc_component = {
+	.legacy_dai_naming = 1,	/* 5.4 default for single-DAI components */
 	.name		= DRV_NAME,
 	AUDIO_COMPAT_PCM_COMPONENT(msm_pcm_ops),
 	.pcm_construct = AUDIO_COMPAT_PCM_CONSTRUCT(msm_asoc_pcm_new),

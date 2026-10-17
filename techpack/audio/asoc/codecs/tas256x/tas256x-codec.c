@@ -1671,6 +1671,7 @@ static const struct snd_kcontrol_new tas256x_snd_controls[] = {
 
 #if KERNEL_VERSION(4, 19, 0) <= LINUX_VERSION_CODE
 static struct snd_soc_component_driver soc_codec_driver_tas256x = {
+	.legacy_dai_naming = 1,	/* 5.4 default for single-DAI components */
 	.probe = tas256x_codec_probe,
 	.remove = tas256x_codec_remove,
 	.read = tas256x_codec_read,
@@ -1688,6 +1689,7 @@ static struct snd_soc_component_driver soc_codec_driver_tas256x = {
 };
 #else
 static struct snd_soc_component_driver soc_codec_driver_tas256x = {
+	.legacy_dai_naming = 1,	/* 5.4 default for single-DAI components */
 	.probe			= tas256x_codec_probe,
 	.remove			= tas256x_codec_remove,
 	.read			= tas256x_codec_read,

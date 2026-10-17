@@ -34138,6 +34138,7 @@ void msm_routing_pcm_free(struct snd_pcm *pcm)
 AUDIO_COMPAT_PCM_NEW(msm_routing_pcm_new);
 AUDIO_COMPAT_PCM_FREE(msm_routing_pcm_free);
 static struct snd_soc_component_driver msm_soc_routing_component = {
+	.legacy_dai_naming = 1,	/* 5.4 default for single-DAI components */
 	.name		= DRV_NAME,
 	AUDIO_COMPAT_PCM_COMPONENT(msm_routing_pcm_ops),
 	.probe		= msm_routing_probe,

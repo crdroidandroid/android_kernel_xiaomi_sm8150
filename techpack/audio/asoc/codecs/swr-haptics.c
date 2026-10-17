@@ -419,6 +419,7 @@ static void haptics_comp_remove(struct snd_soc_component *component)
 }
 
 static const struct snd_soc_component_driver swr_haptics_component = {
+	.legacy_dai_naming = 1,	/* 5.4 default for single-DAI components */
 	.name = "swr-haptics",
 	.probe = haptics_comp_probe,
 	.remove = haptics_comp_remove,
