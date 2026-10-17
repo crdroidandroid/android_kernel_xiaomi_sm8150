@@ -239,9 +239,9 @@
 			no-map;
 		};
 
+		/* Mapped, as on msm-5.4: the DSI PLL frees it after reading the trim codes */
 		dfps_data_mem: memory@e3300000 {
 			reg = <0x0 0xe3300000 0x0 0x100000>;
-			no-map;
 		};
 	};
 };

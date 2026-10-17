@@ -20,6 +20,7 @@
 #include "ipa_data.h"
 #include "ipa_gsi.h"
 #include "ipa_version.h"
+#include "ipa_trace.h"
 #include "reg.h"
 
 /**
@@ -591,10 +592,14 @@ static int gsi_channel_start_command(struct gsi_channel *channel)
 		return -EINVAL;
 	}
 
+	ipa_trace_info(dev, "ch %u: state %u, issuing START\n",
+		       gsi_channel_id(channel), state);
 	gsi_channel_command(channel, GSI_CH_START);
 
 	/* If successful the channel state will have changed */
 	state = gsi_channel_state(channel);
+	ipa_trace_info(dev, "ch %u: state %u after START\n",
+		       gsi_channel_id(channel), state);
 	if (state == GSI_CHANNEL_STATE_STARTED)
 		return 0;
 
@@ -806,15 +811,27 @@ static struct gsi_trans *gsi_channel_trans_last(struct gsi_channel *channel)
 	return trans;
 }
 
+/* Longest wait for the last transaction before stopping a channel */
+#define GSI_QUIESCE_TIMEOUT		500	/* milliseconds */
+
 /* Wait for transaction activity on a channel to complete */
 static void gsi_channel_trans_quiesce(struct gsi_channel *channel)
 {
+	unsigned long timeout = msecs_to_jiffies(GSI_QUIESCE_TIMEOUT);
 	struct gsi_trans *trans;
 
-	/* Get the last transaction, and wait for it to complete */
+	/* Get the last transaction, and wait for it to complete.  A
+	 * transaction bound for a modem that just crashed never completes;
+	 * waiting forever here blocked runtime suspend, and with it the
+	 * modem crash handler (which needs IPA power), so the modem never
+	 * restarted.  Stop the channel anyway after a bounded wait.
+	 */
 	trans = gsi_channel_trans_last(channel);
 	if (trans) {
-		wait_for_completion(&trans->completion);
+		if (!wait_for_completion_timeout(&trans->completion, timeout))
+			dev_warn(channel->gsi->dev,
+				 "channel %u: transaction did not complete, stopping anyway\n",
+				 gsi_channel_id(channel));
 		gsi_trans_free(trans);
 	}
 }
@@ -945,11 +962,25 @@ int gsi_channel_start(struct gsi *gsi, u32 channel_id)
 	struct gsi_channel *channel = &gsi->channel[channel_id];
 	int ret;
 
+	/* A channel that was never set up has no NAPI context, and
+	 * napi_enable() would BUG() on it with the caller holding RTNL.
+	 */
+	if (!gsi_channel_initialized(channel)) {
+		dev_err(gsi->dev, "start of unset-up channel %u refused\n",
+			channel_id);
+		return -EINVAL;
+	}
+
 	/* Enable NAPI and the completion interrupt */
+	ipa_trace_info(gsi->dev, "ch %u: napi_enable (state %#lx)\n",
+		       channel_id, channel->napi.state);
 	napi_enable(&channel->napi);
+	ipa_trace_info(gsi->dev, "ch %u: ieob irq on, evt ring %u\n",
+		       channel_id, channel->evt_ring_id);
 	gsi_irq_ieob_enable_one(gsi, channel->evt_ring_id);
 
 	ret = __gsi_channel_start(channel, false);
+	ipa_trace_info(gsi->dev, "ch %u: start = %d\n", channel_id, ret);
 	if (ret) {
 		gsi_irq_ieob_disable_one(gsi, channel->evt_ring_id);
 		napi_disable(&channel->napi);
@@ -1835,6 +1866,29 @@ static void gsi_modem_channel_halt(struct gsi *gsi, u32 channel_id)
 	if (ret)
 		dev_err(gsi->dev, "error %d halting modem channel %u\n",
 			ret, channel_id);
+}
+
+/* Halt every modem GSI channel after the modem has crashed.  msm-5.4 does
+ * this before the modem shuts down for recovery (ipa3_halt_q6_gsi_channels()
+ * from ipa3_q6_pre_shutdown_cleanup(), producers included from IPA v4.0):
+ * a channel left running by the crashed modem cannot be initialised by the
+ * restarted one ("Failed to initialize GSI channel ... errval 5").
+ */
+void gsi_modem_channels_halt(struct gsi *gsi)
+{
+	u32 mask = gsi->modem_channel_bitmap;
+	u32 channel_id;
+
+	mutex_lock(&gsi->mutex);
+
+	while (mask) {
+		channel_id = __fls(mask);
+		mask ^= BIT(channel_id);
+
+		gsi_modem_channel_halt(gsi, channel_id);
+	}
+
+	mutex_unlock(&gsi->mutex);
 }
 
 /* Enable or disable flow control for a modem GSI TX channel (IPA v4.2+) */

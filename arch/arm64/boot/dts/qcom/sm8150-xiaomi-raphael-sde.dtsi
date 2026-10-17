@@ -32,7 +32,11 @@
 		splash_region: splash_region@9c000000 {
 			reg = <0x0 0x9c000000 0x0 0x2400000>;
 			iommu-addresses = <&sde_smmu_unsec 0x0 0x9c000000 0x0 0x2400000>;
-			no-map;
+			/*
+			 * Mapped, as on msm-5.4: SDE hands the splash buffer to
+			 * the page allocator once the handoff is done, and a
+			 * no-map page there faults on first use (clear_page).
+			 */
 		};
 	};
 };

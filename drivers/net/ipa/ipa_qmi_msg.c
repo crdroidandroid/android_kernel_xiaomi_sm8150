@@ -722,3 +722,91 @@ const struct qmi_elem_info ipa_init_modem_driver_rsp_ei[] = {
 		.data_type	= QMI_EOTI,
 	},
 };
+
+/* Requests with optional fields only: decode none of them */
+const struct qmi_elem_info ipa_qmi_opaque_req_ei[] = {
+	{
+		.data_type	= QMI_EOTI,
+	},
+};
+
+static const struct qmi_elem_info ipa_filter_handle_to_index_ei[] = {
+	{
+		.data_type	= QMI_UNSIGNED_4_BYTE,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_filter_handle_to_index,
+				     filter_handle),
+		.offset		= offsetof(struct ipa_filter_handle_to_index,
+					   filter_handle),
+	},
+	{
+		.data_type	= QMI_UNSIGNED_4_BYTE,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_filter_handle_to_index,
+				     filter_index),
+		.offset		= offsetof(struct ipa_filter_handle_to_index,
+					   filter_index),
+	},
+	{
+		.data_type	= QMI_EOTI,
+	},
+};
+
+/* Mandatory TLVs of msm-5.4's ipa_fltr_installed_notif_req_msg_v01 */
+const struct qmi_elem_info ipa_filter_installed_notif_req_ei[] = {
+	{
+		.data_type	= QMI_UNSIGNED_4_BYTE,
+		.elem_len	= 1,
+		.elem_size	=
+			sizeof_field(struct ipa_filter_installed_notif_req,
+				     source_pipe_index),
+		.tlv_type	= 0x01,
+		.offset		= offsetof(struct ipa_filter_installed_notif_req,
+					   source_pipe_index),
+	},
+	{
+		.data_type	= QMI_UNSIGNED_2_BYTE,
+		.elem_len	= 1,
+		.elem_size	= sizeof(u16),
+		.tlv_type	= 0x02,
+		.offset		= offsetof(struct ipa_filter_installed_notif_req,
+					   install_status),
+	},
+	{
+		.data_type	= QMI_DATA_LEN,
+		.elem_len	= 1,
+		.elem_size	= sizeof(u8),
+		.tlv_type	= 0x03,
+		.offset		= offsetof(struct ipa_filter_installed_notif_req,
+					   filter_index_list_len),
+	},
+	{
+		.data_type	= QMI_STRUCT,
+		.elem_len	= 64,
+		.elem_size	= sizeof(struct ipa_filter_handle_to_index),
+		.array_type	= VAR_LEN_ARRAY,
+		.tlv_type	= 0x03,
+		.offset		= offsetof(struct ipa_filter_installed_notif_req,
+					   filter_index_list),
+		.ei_array	= ipa_filter_handle_to_index_ei,
+	},
+	{
+		.data_type	= QMI_EOTI,
+	},
+};
+
+const struct qmi_elem_info ipa_qmi_simple_rsp_ei[] = {
+	{
+		.data_type	= QMI_STRUCT,
+		.elem_len	= 1,
+		.elem_size	= sizeof_field(struct ipa_qmi_simple_rsp, rsp),
+		.tlv_type	= 0x02,
+		.offset		= offsetof(struct ipa_qmi_simple_rsp, rsp),
+		.ei_array	= qmi_response_type_v01_ei,
+	},
+	{
+		.data_type	= QMI_EOTI,
+	},
+};

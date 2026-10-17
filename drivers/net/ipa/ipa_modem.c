@@ -8,6 +8,7 @@
 #include <linux/etherdevice.h>
 #include <linux/if_arp.h>
 #include <linux/if_rmnet.h>
+#include <linux/ipa_rmnet.h>
 #include <linux/msm_rmnet.h>
 #include <linux/netdevice.h>
 #include <linux/pm_runtime.h>
@@ -17,12 +18,18 @@
 #include <linux/remoteproc/qcom_rproc.h>
 
 #include "ipa.h"
+#include "gsi.h"
 #include "ipa_endpoint.h"
 #include "ipa_mem.h"
 #include "ipa_modem.h"
 #include "ipa_smp2p.h"
 #include "ipa_table.h"
 #include "ipa_uc.h"
+#include "ipa_trace.h"
+
+bool ipa_trace = true;
+module_param_named(trace, ipa_trace, bool, 0644);
+MODULE_PARM_DESC(trace, "Log each step of modem netdev open/stop");
 
 #define IPA_NETDEV_NAME		"rmnet_ipa%d"
 #define IPA_NETDEV_TAILROOM	0	/* for padding by mux layer */
@@ -58,15 +65,23 @@ static int ipa_open(struct net_device *netdev)
 	int ret;
 
 	dev = ipa->dev;
+	ipa_trace_info(dev, "open %s: tx ep %u ch %u ee %u, rx ep %u ch %u ee %u\n",
+		       netdev->name,
+		       priv->tx->endpoint_id, priv->tx->channel_id,
+		       priv->tx->ee_id, priv->rx->endpoint_id,
+		       priv->rx->channel_id, priv->rx->ee_id);
 	ret = pm_runtime_get_sync(dev);
+	ipa_trace_info(dev, "open: pm_runtime_get_sync = %d\n", ret);
 	if (ret < 0)
 		goto err_power_put;
 
 	ret = ipa_endpoint_enable_one(priv->tx);
+	ipa_trace_info(dev, "open: tx enable = %d\n", ret);
 	if (ret)
 		goto err_power_put;
 
 	ret = ipa_endpoint_enable_one(priv->rx);
+	ipa_trace_info(dev, "open: rx enable = %d\n", ret);
 	if (ret)
 		goto err_disable_tx;
 
@@ -74,6 +89,8 @@ static int ipa_open(struct net_device *netdev)
 
 	pm_runtime_mark_last_busy(dev);
 	(void)pm_runtime_put_autosuspend(dev);
+
+	ipa_trace_info(dev, "open %s: done\n", netdev->name);
 
 	return 0;
 
@@ -179,9 +196,15 @@ ipa_start_xmit(struct sk_buff *skb, struct net_device *netdev)
 	pm_runtime_mark_last_busy(dev);
 	(void)pm_runtime_put_autosuspend(dev);
 
+	/* Returning NETDEV_TX_BUSY with the queue awake makes the qdisc
+	 * requeue and reschedule NET_TX at once; if the endpoint keeps
+	 * failing (e.g. its channel is halted while the modem restarts)
+	 * that spins a CPU in ksoftirqd.  Drop the packet instead.
+	 */
 	if (ret) {
 		if (ret != -E2BIG)
-			return NETDEV_TX_BUSY;
+			dev_warn_ratelimited(dev, "TX failed (%d), dropping\n",
+					     ret);
 		goto err_drop_skb;
 	}
 
@@ -330,6 +353,46 @@ static const struct net_device_ops ipa_modem_ops = {
 	.ndo_start_xmit	= ipa_start_xmit,
 	.ndo_siocdevprivate = ipa_siocdevprivate,
 };
+
+/**
+ * ipa_modem_rmnet_format() - rmnet data format the IPA modem netdev needs
+ * @netdev:	Network device rmnet is attaching to
+ * @format:	Filled with RMNET_FLAGS_* when @netdev is the IPA modem netdev
+ *
+ * Derived from the AP<->modem endpoint configuration IPA programmed:
+ * aggregation on the RX endpoint needs ingress deaggregation, checksum
+ * offload needs the MAP checksum trailer (RX) and header (TX), MAPv4 before
+ * IPA v4.5 and MAPv5 from it on, matching ipa_endpoint_init_cfg().
+ *
+ * Return: true if @netdev is the IPA modem netdev
+ */
+bool ipa_modem_rmnet_format(const struct net_device *netdev, u32 *format)
+{
+	const struct ipa_priv *priv;
+	bool v5;
+	u32 f = 0;
+
+	if (!netdev || netdev->netdev_ops != &ipa_modem_ops)
+		return false;
+
+	priv = netdev_priv(netdev);
+	if (!priv->rx || !priv->tx)
+		return false;
+
+	v5 = priv->ipa->version >= IPA_VERSION_4_5;
+	if (priv->rx->config.aggregation)
+		f |= RMNET_FLAGS_INGRESS_DEAGGREGATION;
+	if (priv->rx->config.checksum)
+		f |= v5 ? RMNET_FLAGS_INGRESS_MAP_CKSUMV5
+			: RMNET_FLAGS_INGRESS_MAP_CKSUMV4;
+	if (priv->tx->config.checksum)
+		f |= v5 ? RMNET_FLAGS_EGRESS_MAP_CKSUMV5
+			: RMNET_FLAGS_EGRESS_MAP_CKSUMV4;
+
+	*format = f;
+	return true;
+}
+EXPORT_SYMBOL_GPL(ipa_modem_rmnet_format);
 
 /** ipa_modem_netdev_setup() - netdev setup function for the modem */
 static void ipa_modem_netdev_setup(struct net_device *netdev)
@@ -522,6 +585,9 @@ static void ipa_modem_crashed(struct ipa *ipa)
 	ipa_endpoint_modem_pause_all(ipa, true);
 
 	ipa_endpoint_modem_hol_block_clear_all(ipa);
+
+	/* As msm-5.4: halt the modem's own channels before cleaning up */
+	gsi_modem_channels_halt(&ipa->gsi);
 
 	ipa_table_reset(ipa, true);
 
