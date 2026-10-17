@@ -1,0 +1,13 @@
+Xiaomi Redmi K20 Pro (raphael, SM8150) kernel configs for Android (DerpFest).
+
+raphael_android_defconfig (one level up) is the complete config of the
+tested Android image (adb over USB, no serial console):
+    make ARCH=arm64 LLVM=1 raphael_android_defconfig
+
+The *.config files here are the fragments it was assembled from, for
+building variants with scripts/kconfig/merge_config.sh, e.g. the serial
+console instead of adb (drop adb.config, keep CONFIG_USB_G_SERIAL=y).
+Main ones: android/android2 (Android/GKI requirements), gpu/kgsl, sde,
+qsee, fp, dsp, audio, camera/nocamera, video, ksu (KernelSU-Next),
+batt/charging, modem/ipa, conn, misc, mmcx, adb. stage*.config are the
+early bring-up stages (busybox initramfs).
