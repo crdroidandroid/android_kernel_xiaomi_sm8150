@@ -463,8 +463,11 @@ int gsi_trans_skb_add(struct gsi_trans *trans, struct sk_buff *skb)
 	u32 used_count;
 	int ret;
 
-	if (WARN_ON(trans->rsvd_count != 1))
-		return -EINVAL;
+	/* ipa_endpoint_skb_tx() reserves one TRE for the linear part plus
+	 * one per fragment.  The old "rsvd_count != 1" check rejected every
+	 * fragmented skb, which reach us once scatter-gather is enabled on
+	 * the modem netdev (as Android's rmnet stack does).
+	 */
 	if (WARN_ON(trans->used_count))
 		return -EINVAL;
 
@@ -473,6 +476,8 @@ int gsi_trans_skb_add(struct gsi_trans *trans, struct sk_buff *skb)
 	if (ret < 0)
 		return ret;
 	used_count = ret;
+	if (WARN_ON_ONCE(used_count > trans->rsvd_count))
+		return -EINVAL;
 
 	ret = dma_map_sg(trans->gsi->dev, sg, used_count, trans->direction);
 	if (!ret)
