@@ -19,6 +19,11 @@
 #define IPA_QMI_INIT_DRIVER		0x21	/* AP -> modem request */
 #define IPA_QMI_INIT_COMPLETE		0x22	/* AP -> modem indication */
 #define IPA_QMI_DRIVER_INIT_COMPLETE	0x35	/* modem -> AP request */
+/* msm-5.4 server requests the upstream driver did not handle */
+#define IPA_QMI_INSTALL_FILTER_RULE	0x23	/* modem -> AP request */
+#define IPA_QMI_FILTER_INSTALLED_NOTIF	0x24	/* modem -> AP request */
+#define IPA_QMI_CONFIG			0x27	/* modem -> AP request */
+#define IPA_QMI_INSTALL_FILTER_RULE_EX	0x37	/* modem -> AP request */
 
 /* The maximum size required for message types.  These sizes include
  * the message data, along with type (1 byte) and length (2 byte)
@@ -33,8 +38,14 @@
 #define IPA_QMI_DRIVER_INIT_COMPLETE_REQ_SZ	4	/* -> server handle */
 #define IPA_QMI_DRIVER_INIT_COMPLETE_RSP_SZ	7	/* <- server handle */
 
+/* msm-5.4 QMI_IPA_*_MAX_MSG_LEN_V01 of the requests above */
+#define IPA_QMI_INSTALL_FILTER_RULE_REQ_SZ	33705	/* -> server handle */
+#define IPA_QMI_FILTER_INSTALLED_NOTIF_REQ_SZ	1899	/* -> server handle */
+#define IPA_QMI_CONFIG_REQ_SZ			102	/* -> server handle */
+#define IPA_QMI_SIMPLE_RSP_SZ			7	/* <- server handle */
+
 /* Maximum size of messages we expect the AP to receive (max of above) */
-#define IPA_QMI_SERVER_MAX_RCV_SZ		8
+#define IPA_QMI_SERVER_MAX_RCV_SZ		IPA_QMI_INSTALL_FILTER_RULE_REQ_SZ
 #define IPA_QMI_CLIENT_MAX_RCV_SZ		25
 
 /* Request message for the IPA_QMI_INDICATION_REGISTER request */
@@ -49,6 +60,31 @@ struct ipa_indication_register_req {
 	u8 endpoint_desc_ind;
 	u8 bw_change_ind_valid;
 	u8 bw_change_ind;
+};
+
+/* Requests whose fields are all optional (CONFIG, INSTALL_FILTER_RULE[_EX]):
+ * nothing in them is used, the modem only needs a successful response.
+ */
+struct ipa_qmi_opaque_req {
+	u8 unused;
+};
+
+/* Mandatory part of a FILTER_INSTALLED_NOTIF request (msm-5.4 layout) */
+struct ipa_filter_handle_to_index {
+	u32 filter_handle;
+	u32 filter_index;
+};
+
+struct ipa_filter_installed_notif_req {
+	u32 source_pipe_index;
+	u32 install_status;
+	u32 filter_index_list_len;
+	struct ipa_filter_handle_to_index filter_index_list[64];
+};
+
+/* A response consisting only of a standard QMI response */
+struct ipa_qmi_simple_rsp {
+	struct qmi_response_type_v01 rsp;
 };
 
 /* The response to a IPA_QMI_INDICATION_REGISTER request consists only of
@@ -258,5 +294,8 @@ extern const struct qmi_elem_info ipa_mem_array_ei[];
 extern const struct qmi_elem_info ipa_mem_range_ei[];
 extern const struct qmi_elem_info ipa_init_modem_driver_req_ei[];
 extern const struct qmi_elem_info ipa_init_modem_driver_rsp_ei[];
+extern const struct qmi_elem_info ipa_qmi_opaque_req_ei[];
+extern const struct qmi_elem_info ipa_filter_installed_notif_req_ei[];
+extern const struct qmi_elem_info ipa_qmi_simple_rsp_ei[];
 
 #endif /* !_IPA_QMI_MSG_H_ */

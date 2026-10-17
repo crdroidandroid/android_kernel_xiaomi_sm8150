@@ -229,7 +229,73 @@ static void ipa_server_driver_init_complete(struct qmi_handle *qmi,
 	}
 }
 
-/* The server handles two request message types sent by the modem. */
+/* Respond with plain success to a request msm-5.4's IPA QMI service answers
+ * that way and that the upstream driver had no handler for.  Without any
+ * response the modem's QMI client waits for a reply that never comes.
+ * Ported from msm-5.4 ipa_qmi_service.c (handle_ipa_config_req,
+ * ipa3_handle_install_filter_rule_req, ipa3_handle_filter_installed_notify_req;
+ * Qualcomm Technologies, Inc.).
+ */
+static void ipa_server_simple_response(struct qmi_handle *qmi,
+				       struct sockaddr_qrtr *sq,
+				       struct qmi_txn *txn, int msg_id,
+				       const char *what)
+{
+	struct ipa_qmi_simple_rsp rsp = { };
+	struct ipa_qmi *ipa_qmi;
+	struct ipa *ipa;
+	int ret;
+
+	ipa_qmi = container_of(qmi, struct ipa_qmi, server_handle);
+	ipa = container_of(ipa_qmi, struct ipa, qmi);
+
+	dev_info(ipa->dev, "qmi: modem sent %s (0x%02x)\n", what, msg_id);
+
+	rsp.rsp.result = QMI_RESULT_SUCCESS_V01;
+	rsp.rsp.error = QMI_ERR_NONE_V01;
+
+	ret = qmi_send_response(qmi, sq, txn, msg_id, IPA_QMI_SIMPLE_RSP_SZ,
+				ipa_qmi_simple_rsp_ei, &rsp);
+	if (ret)
+		dev_err(ipa->dev, "error %d responding to %s\n", ret, what);
+}
+
+static void ipa_server_config(struct qmi_handle *qmi, struct sockaddr_qrtr *sq,
+			      struct qmi_txn *txn, const void *decoded)
+{
+	ipa_server_simple_response(qmi, sq, txn, IPA_QMI_CONFIG, "CONFIG");
+}
+
+static void ipa_server_install_filter_rule(struct qmi_handle *qmi,
+					   struct sockaddr_qrtr *sq,
+					   struct qmi_txn *txn,
+					   const void *decoded)
+{
+	ipa_server_simple_response(qmi, sq, txn, IPA_QMI_INSTALL_FILTER_RULE,
+				   "INSTALL_FILTER_RULE");
+}
+
+static void ipa_server_install_filter_rule_ex(struct qmi_handle *qmi,
+					      struct sockaddr_qrtr *sq,
+					      struct qmi_txn *txn,
+					      const void *decoded)
+{
+	ipa_server_simple_response(qmi, sq, txn,
+				   IPA_QMI_INSTALL_FILTER_RULE_EX,
+				   "INSTALL_FILTER_RULE_EX");
+}
+
+static void ipa_server_filter_installed_notif(struct qmi_handle *qmi,
+					      struct sockaddr_qrtr *sq,
+					      struct qmi_txn *txn,
+					      const void *decoded)
+{
+	ipa_server_simple_response(qmi, sq, txn,
+				   IPA_QMI_FILTER_INSTALLED_NOTIF,
+				   "FILTER_INSTALLED_NOTIF");
+}
+
+/* The server handles the request message types sent by the modem. */
 static const struct qmi_msg_handler ipa_server_msg_handlers[] = {
 	{
 		.type		= QMI_REQUEST,
@@ -244,6 +310,34 @@ static const struct qmi_msg_handler ipa_server_msg_handlers[] = {
 		.ei		= ipa_driver_init_complete_req_ei,
 		.decoded_size	= IPA_QMI_DRIVER_INIT_COMPLETE_REQ_SZ,
 		.fn		= ipa_server_driver_init_complete,
+	},
+	{
+		.type		= QMI_REQUEST,
+		.msg_id		= IPA_QMI_CONFIG,
+		.ei		= ipa_qmi_opaque_req_ei,
+		.decoded_size	= sizeof(struct ipa_qmi_opaque_req),
+		.fn		= ipa_server_config,
+	},
+	{
+		.type		= QMI_REQUEST,
+		.msg_id		= IPA_QMI_INSTALL_FILTER_RULE,
+		.ei		= ipa_qmi_opaque_req_ei,
+		.decoded_size	= sizeof(struct ipa_qmi_opaque_req),
+		.fn		= ipa_server_install_filter_rule,
+	},
+	{
+		.type		= QMI_REQUEST,
+		.msg_id		= IPA_QMI_INSTALL_FILTER_RULE_EX,
+		.ei		= ipa_qmi_opaque_req_ei,
+		.decoded_size	= sizeof(struct ipa_qmi_opaque_req),
+		.fn		= ipa_server_install_filter_rule_ex,
+	},
+	{
+		.type		= QMI_REQUEST,
+		.msg_id		= IPA_QMI_FILTER_INSTALLED_NOTIF,
+		.ei		= ipa_filter_installed_notif_req_ei,
+		.decoded_size	= sizeof(struct ipa_filter_installed_notif_req),
+		.fn		= ipa_server_filter_installed_notif,
 	},
 	{ },
 };
