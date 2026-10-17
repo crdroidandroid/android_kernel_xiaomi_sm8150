@@ -196,9 +196,15 @@ ipa_start_xmit(struct sk_buff *skb, struct net_device *netdev)
 	pm_runtime_mark_last_busy(dev);
 	(void)pm_runtime_put_autosuspend(dev);
 
+	/* Returning NETDEV_TX_BUSY with the queue awake makes the qdisc
+	 * requeue and reschedule NET_TX at once; if the endpoint keeps
+	 * failing (e.g. its channel is halted while the modem restarts)
+	 * that spins a CPU in ksoftirqd.  Drop the packet instead.
+	 */
 	if (ret) {
 		if (ret != -E2BIG)
-			return NETDEV_TX_BUSY;
+			dev_warn_ratelimited(dev, "TX failed (%d), dropping\n",
+					     ret);
 		goto err_drop_skb;
 	}
 
