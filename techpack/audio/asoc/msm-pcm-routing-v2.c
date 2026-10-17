@@ -44095,7 +44095,27 @@ void msm_routing_pcm_free(struct snd_pcm *pcm)
 
 AUDIO_COMPAT_PCM_NEW(msm_routing_pcm_new);
 AUDIO_COMPAT_PCM_FREE(msm_routing_pcm_free);
+/*
+ * The routing widgets and mixers use register 0 as a dummy. On msm-5.4 the
+ * core returned -EIO silently for a component without register access;
+ * 6.x logs every access, so give it no-op register ops (as on raphael 6.1).
+ */
+static unsigned int msm_routing_reg_read(struct snd_soc_component *component,
+					 unsigned int reg)
+{
+	return 0;
+}
+
+static int msm_routing_reg_write(struct snd_soc_component *component,
+				 unsigned int reg, unsigned int val)
+{
+	return 0;
+}
+
 static struct snd_soc_component_driver msm_soc_routing_component = {
+	.read		= msm_routing_reg_read,
+	.write		= msm_routing_reg_write,
+	.legacy_dai_naming = 1,	/* 5.4 default for single-DAI components */
 	.name		= DRV_NAME,
 	AUDIO_COMPAT_PCM_COMPONENT(msm_routing_pcm_ops),
 	.probe		= msm_routing_probe,
