@@ -26104,19 +26104,130 @@ static int wlan_hdd_cfg80211_set_bitrate_mask(struct wiphy *wiphy,
  * @key_mgmt_set_pmk = Set pmk key management
  * @update_connect_params = Update connect params
  */
+/*
+ * 6.12 cfg80211 ops carry an MLO link_id and change_beacon gets a
+ * cfg80211_ap_update. This driver has no MLO (link 0 only), so these
+ * adapters drop the link and call the 5.4-shaped handlers.
+ */
+static int hdd_cfg80211_change_beacon(struct wiphy *wiphy,
+				      struct net_device *dev,
+				      struct cfg80211_ap_update *info)
+{
+	return wlan_hdd_cfg80211_change_beacon(wiphy, dev, &info->beacon);
+}
+
+static int hdd_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev,
+				unsigned int link_id)
+{
+	return wlan_hdd_cfg80211_stop_ap(wiphy, dev);
+}
+
+static int hdd_cfg80211_add_key(struct wiphy *wiphy, struct net_device *ndev,
+				int link_id, u8 key_index, bool pairwise,
+				const u8 *mac_addr, struct key_params *params)
+{
+	return wlan_hdd_cfg80211_add_key(wiphy, ndev, key_index, pairwise,
+					 mac_addr, params);
+}
+
+static int hdd_cfg80211_get_key(struct wiphy *wiphy, struct net_device *ndev,
+				int link_id, u8 key_index, bool pairwise,
+				const u8 *mac_addr, void *cookie,
+				void (*callback)(void *cookie,
+						 struct key_params *))
+{
+	return wlan_hdd_cfg80211_get_key(wiphy, ndev, key_index, pairwise,
+					 mac_addr, cookie, callback);
+}
+
+static int hdd_cfg80211_del_key(struct wiphy *wiphy, struct net_device *dev,
+				int link_id, u8 key_index, bool pairwise,
+				const u8 *mac_addr)
+{
+	return wlan_hdd_cfg80211_del_key(wiphy, dev, key_index, pairwise,
+					 mac_addr);
+}
+
+static int hdd_cfg80211_set_default_key(struct wiphy *wiphy,
+					struct net_device *ndev, int link_id,
+					u8 key_index, bool unicast,
+					bool multicast)
+{
+	return wlan_hdd_cfg80211_set_default_key(wiphy, ndev, key_index,
+						 unicast, multicast);
+}
+
+static int hdd_cfg80211_set_default_mgmt_key(struct wiphy *wiphy,
+					     struct net_device *netdev,
+					     int link_id, u8 key_index)
+{
+	return wlan_hdd_set_default_mgmt_key(wiphy, netdev, key_index);
+}
+
+#if defined (CFG80211_BIGTK_CONFIGURATION_SUPPORT) || \
+	    (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0))
+static int hdd_cfg80211_set_default_beacon_key(struct wiphy *wiphy,
+					       struct net_device *ndev,
+					       int link_id, u8 key_index)
+{
+	return wlan_hdd_cfg80211_set_default_beacon_key(wiphy, ndev,
+							key_index);
+}
+#endif
+
+#ifdef FEATURE_WLAN_TDLS
+static int hdd_cfg80211_tdls_mgmt(struct wiphy *wiphy, struct net_device *dev,
+				  const u8 *peer, int link_id, u8 action_code,
+				  u8 dialog_token, u16 status_code,
+				  u32 peer_capability, bool initiator,
+				  const u8 *buf, size_t len)
+{
+	return wlan_hdd_cfg80211_tdls_mgmt(wiphy, dev, peer, action_code,
+					   dialog_token, status_code,
+					   peer_capability, initiator, buf,
+					   len);
+}
+#endif
+
+#ifdef QCA_HT_2040_COEX
+static int hdd_cfg80211_set_ap_chanwidth(struct wiphy *wiphy,
+					 struct net_device *dev,
+					 unsigned int link_id,
+					 struct cfg80211_chan_def *chandef)
+{
+	return wlan_hdd_cfg80211_set_ap_channel_width(wiphy, dev, chandef);
+}
+#endif
+
+static int hdd_cfg80211_get_channel(struct wiphy *wiphy,
+				    struct wireless_dev *wdev,
+				    unsigned int link_id,
+				    struct cfg80211_chan_def *chandef)
+{
+	return wlan_hdd_cfg80211_get_channel(wiphy, wdev, chandef);
+}
+
+static int hdd_cfg80211_set_bitrate_mask(struct wiphy *wiphy,
+					 struct net_device *netdev,
+					 unsigned int link_id, const u8 *peer,
+					 const struct cfg80211_bitrate_mask *mask)
+{
+	return wlan_hdd_cfg80211_set_bitrate_mask(wiphy, netdev, peer, mask);
+}
+
 static struct cfg80211_ops wlan_hdd_cfg80211_ops = {
 	.add_virtual_intf = wlan_hdd_add_virtual_intf,
 	.del_virtual_intf = wlan_hdd_del_virtual_intf,
 	.change_virtual_intf = wlan_hdd_cfg80211_change_iface,
 	.change_station = wlan_hdd_change_station,
 	.start_ap = wlan_hdd_cfg80211_start_ap,
-	.change_beacon = wlan_hdd_cfg80211_change_beacon,
-	.stop_ap = wlan_hdd_cfg80211_stop_ap,
+	.change_beacon = hdd_cfg80211_change_beacon,
+	.stop_ap = hdd_cfg80211_stop_ap,
 	.change_bss = wlan_hdd_cfg80211_change_bss,
-	.add_key = wlan_hdd_cfg80211_add_key,
-	.get_key = wlan_hdd_cfg80211_get_key,
-	.del_key = wlan_hdd_cfg80211_del_key,
-	.set_default_key = wlan_hdd_cfg80211_set_default_key,
+	.add_key = hdd_cfg80211_add_key,
+	.get_key = hdd_cfg80211_get_key,
+	.del_key = hdd_cfg80211_del_key,
+	.set_default_key = hdd_cfg80211_set_default_key,
 	.scan = wlan_hdd_cfg80211_scan,
 	.connect = wlan_hdd_cfg80211_connect,
 	.disconnect = wlan_hdd_cfg80211_disconnect,
@@ -26127,10 +26238,10 @@ static struct cfg80211_ops wlan_hdd_cfg80211_ops = {
 	.cancel_remain_on_channel = wlan_hdd_cfg80211_cancel_remain_on_channel,
 	.mgmt_tx = wlan_hdd_mgmt_tx,
 	.mgmt_tx_cancel_wait = wlan_hdd_cfg80211_mgmt_tx_cancel_wait,
-	.set_default_mgmt_key = wlan_hdd_set_default_mgmt_key,
+	.set_default_mgmt_key = hdd_cfg80211_set_default_mgmt_key,
 #if defined (CFG80211_BIGTK_CONFIGURATION_SUPPORT) || \
 	    (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0))
-	.set_default_beacon_key = wlan_hdd_cfg80211_set_default_beacon_key,
+	.set_default_beacon_key = hdd_cfg80211_set_default_beacon_key,
 #endif
 	.set_txq_params = wlan_hdd_set_txq_params,
 	.dump_station = wlan_hdd_cfg80211_dump_station,
@@ -26149,7 +26260,7 @@ static struct cfg80211_ops wlan_hdd_cfg80211_ops = {
 	.update_owe_info = wlan_hdd_cfg80211_update_owe_info,
 #endif
 #ifdef FEATURE_WLAN_TDLS
-	.tdls_mgmt = wlan_hdd_cfg80211_tdls_mgmt,
+	.tdls_mgmt = hdd_cfg80211_tdls_mgmt,
 	.tdls_oper = wlan_hdd_cfg80211_tdls_oper,
 #endif
 #ifdef WLAN_FEATURE_GTK_OFFLOAD
@@ -26166,7 +26277,7 @@ static struct cfg80211_ops wlan_hdd_cfg80211_ops = {
 	.testmode_cmd = wlan_hdd_cfg80211_testmode,
 #endif
 #ifdef QCA_HT_2040_COEX
-	.set_ap_chanwidth = wlan_hdd_cfg80211_set_ap_channel_width,
+	.set_ap_chanwidth = hdd_cfg80211_set_ap_chanwidth,
 #endif
 	.dump_survey = wlan_hdd_cfg80211_dump_survey,
 #ifdef CHANNEL_SWITCH_SUPPORTED
@@ -26198,6 +26309,6 @@ static struct cfg80211_ops wlan_hdd_cfg80211_ops = {
 #endif
 	.set_antenna = wlan_hdd_cfg80211_set_chainmask,
 	.get_antenna = wlan_hdd_cfg80211_get_chainmask,
-	.get_channel = wlan_hdd_cfg80211_get_channel,
-	.set_bitrate_mask = wlan_hdd_cfg80211_set_bitrate_mask,
+	.get_channel = hdd_cfg80211_get_channel,
+	.set_bitrate_mask = hdd_cfg80211_set_bitrate_mask,
 };
