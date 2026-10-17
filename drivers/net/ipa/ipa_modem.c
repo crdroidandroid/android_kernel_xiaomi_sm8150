@@ -17,6 +17,7 @@
 #include <linux/remoteproc/qcom_rproc.h>
 
 #include "ipa.h"
+#include "gsi.h"
 #include "ipa_endpoint.h"
 #include "ipa_mem.h"
 #include "ipa_modem.h"
@@ -537,6 +538,9 @@ static void ipa_modem_crashed(struct ipa *ipa)
 	ipa_endpoint_modem_pause_all(ipa, true);
 
 	ipa_endpoint_modem_hol_block_clear_all(ipa);
+
+	/* As msm-5.4: halt the modem's own channels before cleaning up */
+	gsi_modem_channels_halt(&ipa->gsi);
 
 	ipa_table_reset(ipa, true);
 

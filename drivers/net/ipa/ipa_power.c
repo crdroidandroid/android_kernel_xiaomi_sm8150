@@ -18,6 +18,7 @@
 #include "ipa_interrupt.h"
 #include "ipa_modem.h"
 #include "ipa_power.h"
+#include "ipa_trace.h"
 
 /**
  * DOC: IPA Power Management
@@ -121,9 +122,23 @@ static void ipa_power_disable(struct ipa *ipa)
 	icc_bulk_disable(power->interconnect_count, power->interconnect);
 }
 
+/* DEBUG (raphael bring-up): ipa.no_idle=1 keeps IPA powered while the
+ * system runs (runtime suspend refused; system suspend unchanged), to tell
+ * whether IPA power collapse with the modem's data path set up upsets the
+ * modem.  Off by default.
+ */
+static bool ipa_no_idle;
+module_param_named(no_idle, ipa_no_idle, bool, 0644);
+static bool ipa_system_suspending;
+
 static int ipa_runtime_suspend(struct device *dev)
 {
 	struct ipa *ipa = dev_get_drvdata(dev);
+
+	if (ipa_no_idle && !ipa_system_suspending)
+		return -EBUSY;
+
+	ipa_trace_info(dev, "runtime suspend\n");
 
 	/* Endpoints aren't usable until setup is complete */
 	if (ipa->setup_complete) {
@@ -145,6 +160,8 @@ static int ipa_runtime_resume(struct device *dev)
 	if (WARN_ON(ret < 0))
 		return ret;
 
+	ipa_trace_info(dev, "runtime resume\n");
+
 	/* Endpoints aren't usable until setup is complete */
 	if (ipa->setup_complete) {
 		gsi_resume(&ipa->gsi);
@@ -157,6 +174,7 @@ static int ipa_runtime_resume(struct device *dev)
 static int ipa_suspend(struct device *dev)
 {
 	struct ipa *ipa = dev_get_drvdata(dev);
+	int ret;
 
 	/* Increment the disable depth to ensure that the IRQ won't
 	 * be re-enabled until the matching _enable call in
@@ -169,7 +187,11 @@ static int ipa_suspend(struct device *dev)
 	 */
 	ipa_interrupt_irq_disable(ipa);
 
-	return pm_runtime_force_suspend(dev);
+	ipa_system_suspending = true;
+	ret = pm_runtime_force_suspend(dev);
+	ipa_system_suspending = false;
+
+	return ret;
 }
 
 static int ipa_resume(struct device *dev)
