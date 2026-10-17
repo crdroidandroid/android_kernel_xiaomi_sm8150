@@ -220,6 +220,7 @@ struct fastrpc_map {
 	struct dma_buf *buf;
 	struct sg_table *table;
 	struct dma_buf_attachment *attach;
+	struct device *dev;	/* attached device, held until detach */
 	u64 phys;
 	u64 size;
 	void *va;
@@ -281,7 +282,65 @@ struct fastrpc_channel_ctx {
 	bool secure;
 	bool unsigned_support;
 	u64 dma_mask;
+	/*
+	 * The channel's memory-region was hyp-assigned to vmperms at probe:
+	 * buffers from it are already shared with the DSP, no per-buffer
+	 * assignment, and sessions without an SMMU (sid 0) must only hand the
+	 * DSP physical addresses inside it.
+	 */
+	bool pool_assigned;
+	phys_addr_t pool_base;
+	phys_addr_t pool_size;
 };
+
+/*
+ * Reserved-memory pools hyp-assigned to the DSP VMs. A pool stays assigned
+ * for good: the channel is re-probed after every subsystem restart, and TZ
+ * refuses a second HLOS -> VMs assignment of memory it no longer owns alone.
+ */
+#define FASTRPC_MAX_POOLS	4
+
+static struct {
+	phys_addr_t base;
+	phys_addr_t size;
+} fastrpc_pools[FASTRPC_MAX_POOLS];
+static DEFINE_MUTEX(fastrpc_pool_lock);
+
+static int fastrpc_pool_assign(struct device *dev, struct reserved_mem *rmem,
+			       struct qcom_scm_vmperm *perms, int count)
+{
+	u64 src_perms = BIT(QCOM_SCM_VMID_HLOS);
+	int i, free = -1, err;
+
+	mutex_lock(&fastrpc_pool_lock);
+	for (i = 0; i < FASTRPC_MAX_POOLS; i++) {
+		if (fastrpc_pools[i].size && fastrpc_pools[i].base == rmem->base) {
+			mutex_unlock(&fastrpc_pool_lock);
+			return 0;
+		}
+		if (!fastrpc_pools[i].size && free < 0)
+			free = i;
+	}
+	if (free < 0) {
+		mutex_unlock(&fastrpc_pool_lock);
+		return -ENOSPC;
+	}
+
+	err = qcom_scm_assign_mem(rmem->base, rmem->size, &src_perms,
+				  perms, count);
+	if (err) {
+		dev_err(dev, "failed to assign %pa+%pa to the DSP VMs: %d\n",
+			&rmem->base, &rmem->size, err);
+	} else {
+		fastrpc_pools[free].base = rmem->base;
+		fastrpc_pools[free].size = rmem->size;
+		dev_info(dev, "%pa+%pa shared with %d VMs\n", &rmem->base,
+			 &rmem->size, count);
+	}
+	mutex_unlock(&fastrpc_pool_lock);
+
+	return err;
+}
 
 struct fastrpc_device {
 	struct fastrpc_channel_ctx *cctx;
@@ -336,6 +395,7 @@ static void fastrpc_free_map(struct kref *ref)
 		dma_buf_detach(map->buf, map->attach);
 		dma_buf_put(map->buf);
 	}
+	put_device(map->dev);
 
 	if (map->fl) {
 		spin_lock(&map->fl->lock);
@@ -393,6 +453,8 @@ static void fastrpc_buf_free(struct fastrpc_buf *buf)
 {
 	dma_free_coherent(buf->dev, buf->size, buf->virt,
 			  FASTRPC_PHYS(buf->phys));
+	/* the device may have been removed by a DSP restart meanwhile */
+	put_device(buf->dev);
 	kfree(buf);
 }
 
@@ -423,6 +485,7 @@ static int __fastrpc_buf_alloc(struct fastrpc_user *fl, struct device *dev,
 		kfree(buf);
 		return -ENOMEM;
 	}
+	get_device(dev);
 
 	*obuf = buf;
 
@@ -434,6 +497,14 @@ static int fastrpc_buf_alloc(struct fastrpc_user *fl, struct device *dev,
 {
 	int ret;
 	struct fastrpc_buf *buf;
+
+	/*
+	 * Without an SMMU the DSP sees physical addresses, which must lie in
+	 * the pool shared with its VM (msm-5.4: the adsprpc-mem region).
+	 */
+	if (fl->sctx && !fl->sctx->sid && fl->cctx->pool_assigned &&
+	    fl->cctx->rpdev)
+		dev = &fl->cctx->rpdev->dev;
 
 	ret = __fastrpc_buf_alloc(fl, dev, size, obuf);
 	if (ret)
@@ -779,6 +850,7 @@ static int fastrpc_map_attach(struct fastrpc_user *fl, int fd,
 		err = PTR_ERR(map->attach);
 		goto attach_err;
 	}
+	map->dev = get_device(sess->dev);
 
 	table = dma_buf_map_attachment_unlocked(map->attach, DMA_BIDIRECTIONAL);
 	if (IS_ERR(table)) {
@@ -800,7 +872,35 @@ static int fastrpc_map_attach(struct fastrpc_user *fl, int fd,
 		dev_dbg(sess->dev, "Bad size passed len 0x%llx map size 0x%llx\n",
 				len, map->size);
 		err = -EINVAL;
-		goto map_err;
+		goto put_map;
+	}
+
+	/*
+	 * Without an SMMU the DSP gets one physical range: the buffer must be
+	 * contiguous and inside the pool shared with its VM. Anything else
+	 * would make the DSP touch memory its VM may not access, which TZ
+	 * answers with an access violation (msm-5.4 refused non-contiguous
+	 * buffers on such channels too).
+	 */
+	if (!sess->sid && fl->cctx->pool_assigned &&
+	    !(attr & FASTRPC_ATTR_SECUREMAP)) {
+		dma_addr_t next = sg_dma_address(map->table->sgl);
+
+		for_each_sg(map->table->sgl, sgl, map->table->nents, sgl_index) {
+			if (sg_dma_address(sgl) != next)
+				break;
+			next += sg_dma_len(sgl);
+		}
+		if (sgl_index != map->table->nents ||
+		    map->phys < fl->cctx->pool_base ||
+		    map->phys + len > fl->cctx->pool_base + fl->cctx->pool_size) {
+			dev_warn_ratelimited(sess->dev,
+				"%s: fd %d (0x%llx+0x%llx, %u segs) is not contiguous in the DSP pool\n",
+				current->comm, fd, map->phys, len,
+				map->table->nents);
+			err = -EINVAL;
+			goto put_map;
+		}
 	}
 	map->va = sg_virt(map->table->sgl);
 	map->len = len;
@@ -822,7 +922,8 @@ static int fastrpc_map_attach(struct fastrpc_user *fl, int fd,
 		if (err) {
 			dev_err(sess->dev, "Failed to assign memory with phys 0x%llx size 0x%llx err %d\n",
 					map->phys, map->len, err);
-			goto map_err;
+			map->attr = 0;
+			goto put_map;
 		}
 	}
 	spin_lock(&fl->lock);
@@ -832,6 +933,10 @@ static int fastrpc_map_attach(struct fastrpc_user *fl, int fd,
 
 	return 0;
 
+put_map:
+	/* map->table is set: fastrpc_free_map() unmaps, detaches and puts */
+	fastrpc_map_put(map);
+	return err;
 map_err:
 	dma_buf_detach(map->buf, map->attach);
 attach_err:
@@ -1263,10 +1368,10 @@ static bool is_session_rejected(struct fastrpc_user *fl, bool unsigned_pd_reques
 	return false;
 }
 
-static int fastrpc_init_create_static_process(struct fastrpc_user *fl,
-					      char __user *argp)
+static int fastrpc_init_create_static_process_k(struct fastrpc_user *fl,
+						struct fastrpc_init_create_static *initp)
 {
-	struct fastrpc_init_create_static init;
+	struct fastrpc_init_create_static init = *initp;
 	struct fastrpc_invoke_args *args;
 	struct fastrpc_phy_page pages[1];
 	char *name;
@@ -1282,11 +1387,6 @@ static int fastrpc_init_create_static_process(struct fastrpc_user *fl,
 	args = kcalloc(FASTRPC_CREATE_STATIC_PROCESS_NARGS, sizeof(*args), GFP_KERNEL);
 	if (!args)
 		return -ENOMEM;
-
-	if (copy_from_user(&init, argp, sizeof(init))) {
-		err = -EFAULT;
-		goto err;
-	}
 
 	if (init.namelen > INIT_FILE_NAMELEN_MAX) {
 		err = -EINVAL;
@@ -1305,8 +1405,11 @@ static int fastrpc_init_create_static_process(struct fastrpc_user *fl,
 		if (err)
 			goto err_name;
 
-		/* Map if we have any heap VMIDs associated with this ADSP Static Process. */
-		if (fl->cctx->vmcount) {
+		/*
+		 * Map if we have any heap VMIDs associated with this ADSP Static
+		 * Process, unless the heap came from the already shared pool.
+		 */
+		if (fl->cctx->vmcount && !fl->cctx->pool_assigned) {
 			u64 src_perms = BIT(QCOM_SCM_VMID_HLOS);
 
 			err = qcom_scm_assign_mem(fl->cctx->remote_heap->phys,
@@ -1382,10 +1485,21 @@ err:
 	return err;
 }
 
-static int fastrpc_init_create_process(struct fastrpc_user *fl,
-					char __user *argp)
+static int fastrpc_init_create_static_process(struct fastrpc_user *fl,
+					      char __user *argp)
 {
-	struct fastrpc_init_create init;
+	struct fastrpc_init_create_static init;
+
+	if (copy_from_user(&init, argp, sizeof(init)))
+		return -EFAULT;
+
+	return fastrpc_init_create_static_process_k(fl, &init);
+}
+
+static int fastrpc_init_create_process_k(struct fastrpc_user *fl,
+					 struct fastrpc_init_create *initp)
+{
+	struct fastrpc_init_create init = *initp;
 	struct fastrpc_invoke_args *args;
 	struct fastrpc_phy_page pages[1];
 	struct fastrpc_map *map = NULL;
@@ -1406,11 +1520,6 @@ static int fastrpc_init_create_process(struct fastrpc_user *fl,
 	args = kcalloc(FASTRPC_CREATE_PROCESS_NARGS, sizeof(*args), GFP_KERNEL);
 	if (!args)
 		return -ENOMEM;
-
-	if (copy_from_user(&init, argp, sizeof(init))) {
-		err = -EFAULT;
-		goto err;
-	}
 
 	if (init.attrs & FASTRPC_MODE_UNSIGNED_MODULE)
 		unsigned_module = true;
@@ -1496,6 +1605,17 @@ err:
 	kfree(args);
 
 	return err;
+}
+
+static int fastrpc_init_create_process(struct fastrpc_user *fl,
+					char __user *argp)
+{
+	struct fastrpc_init_create init;
+
+	if (copy_from_user(&init, argp, sizeof(init)))
+		return -EFAULT;
+
+	return fastrpc_init_create_process_k(fl, &init);
 }
 
 static struct fastrpc_session_ctx *fastrpc_session_alloc(
@@ -1856,14 +1976,11 @@ static int fastrpc_req_munmap_impl(struct fastrpc_user *fl, struct fastrpc_buf *
 	return err;
 }
 
-static int fastrpc_req_munmap(struct fastrpc_user *fl, char __user *argp)
+static int fastrpc_req_munmap_k(struct fastrpc_user *fl, struct fastrpc_req_munmap *reqp)
 {
 	struct fastrpc_buf *buf = NULL, *iter, *b;
-	struct fastrpc_req_munmap req;
+	struct fastrpc_req_munmap req = *reqp;
 	struct device *dev = fl->sctx->dev;
-
-	if (copy_from_user(&req, argp, sizeof(req)))
-		return -EFAULT;
 
 	spin_lock(&fl->lock);
 	list_for_each_entry_safe(iter, b, &fl->mmaps, node) {
@@ -1883,20 +2000,29 @@ static int fastrpc_req_munmap(struct fastrpc_user *fl, char __user *argp)
 	return fastrpc_req_munmap_impl(fl, buf);
 }
 
-static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
+static int fastrpc_req_munmap(struct fastrpc_user *fl, char __user *argp)
+{
+	struct fastrpc_req_munmap req;
+
+	if (copy_from_user(&req, argp, sizeof(req)))
+		return -EFAULT;
+
+	return fastrpc_req_munmap_k(fl, &req);
+}
+
+/* On success the caller owns undoing the mapping if it cannot report it. */
+static int fastrpc_req_mmap_k(struct fastrpc_user *fl, struct fastrpc_req_mmap *reqp,
+			      struct fastrpc_buf **bufp)
 {
 	struct fastrpc_invoke_args args[3] = { [0 ... 2] = { 0 } };
 	struct fastrpc_buf *buf = NULL;
 	struct fastrpc_mmap_req_msg req_msg;
 	struct fastrpc_mmap_rsp_msg rsp_msg;
 	struct fastrpc_phy_page pages;
-	struct fastrpc_req_mmap req;
+	struct fastrpc_req_mmap req = *reqp;
 	struct device *dev = fl->sctx->dev;
 	int err;
 	u32 sc;
-
-	if (copy_from_user(&req, argp, sizeof(req)))
-		return -EFAULT;
 
 	if (req.flags != ADSP_MMAP_ADD_PAGES && req.flags != ADSP_MMAP_REMOTE_HEAP_ADDR) {
 		dev_err(dev, "flag not supported 0x%x\n", req.flags);
@@ -1952,7 +2078,8 @@ static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
 	req.vaddrout = rsp_msg.vaddr;
 
 	/* Add memory to static PD pool, protection thru hypervisor */
-	if (req.flags == ADSP_MMAP_REMOTE_HEAP_ADDR && fl->cctx->vmcount) {
+	if (req.flags == ADSP_MMAP_REMOTE_HEAP_ADDR && fl->cctx->vmcount &&
+	    !fl->cctx->pool_assigned) {
 		u64 src_perms = BIT(QCOM_SCM_VMID_HLOS);
 
 		err = qcom_scm_assign_mem(buf->phys, (u64)buf->size,
@@ -1968,20 +2095,38 @@ static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
 	list_add_tail(&buf->node, &fl->mmaps);
 	spin_unlock(&fl->lock);
 
-	if (copy_to_user((void __user *)argp, &req, sizeof(req))) {
-		err = -EFAULT;
-		goto err_assign;
-	}
-
 	dev_dbg(dev, "mmap\t\tpt 0x%09lx OK [len 0x%08llx]\n",
 		buf->raddr, buf->size);
 
+	*reqp = req;
+	*bufp = buf;
 	return 0;
 
 err_assign:
 	fastrpc_req_munmap_impl(fl, buf);
 
 	return err;
+}
+
+static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
+{
+	struct fastrpc_req_mmap req;
+	struct fastrpc_buf *buf;
+	int err;
+
+	if (copy_from_user(&req, argp, sizeof(req)))
+		return -EFAULT;
+
+	err = fastrpc_req_mmap_k(fl, &req, &buf);
+	if (err)
+		return err;
+
+	if (copy_to_user((void __user *)argp, &req, sizeof(req))) {
+		fastrpc_req_munmap_impl(fl, buf);
+		return -EFAULT;
+	}
+
+	return 0;
 }
 
 static int fastrpc_req_mem_unmap_impl(struct fastrpc_user *fl, struct fastrpc_mem_unmap *req)
@@ -2038,21 +2183,17 @@ static int fastrpc_req_mem_unmap(struct fastrpc_user *fl, char __user *argp)
 	return fastrpc_req_mem_unmap_impl(fl, &req);
 }
 
-static int fastrpc_req_mem_map(struct fastrpc_user *fl, char __user *argp)
+static int fastrpc_req_mem_map_k(struct fastrpc_user *fl, struct fastrpc_mem_map *reqp)
 {
 	struct fastrpc_invoke_args args[4] = { [0 ... 3] = { 0 } };
 	struct fastrpc_mem_map_req_msg req_msg = { 0 };
 	struct fastrpc_mmap_rsp_msg rsp_msg = { 0 };
-	struct fastrpc_mem_unmap req_unmap = { 0 };
 	struct fastrpc_phy_page pages = { 0 };
-	struct fastrpc_mem_map req;
+	struct fastrpc_mem_map req = *reqp;
 	struct device *dev = fl->sctx->dev;
 	struct fastrpc_map *map = NULL;
 	int err;
 	u32 sc;
-
-	if (copy_from_user(&req, argp, sizeof(req)))
-		return -EFAULT;
 
 	/* create SMMU mapping */
 	err = fastrpc_map_create(fl, req.fd, req.length, 0, &map);
@@ -2097,15 +2238,7 @@ static int fastrpc_req_mem_map(struct fastrpc_user *fl, char __user *argp)
 	map->raddr = rsp_msg.vaddr;
 
 	/* let the client know the address to use */
-	req.vaddrout = rsp_msg.vaddr;
-
-	if (copy_to_user((void __user *)argp, &req, sizeof(req))) {
-		/* unmap the memory and release the buffer */
-		req_unmap.vaddr = (uintptr_t) rsp_msg.vaddr;
-		req_unmap.length = map->len;
-		fastrpc_req_mem_unmap_impl(fl, &req_unmap);
-		return -EFAULT;
-	}
+	reqp->vaddrout = rsp_msg.vaddr;
 
 	return 0;
 
@@ -2113,6 +2246,31 @@ err_invoke:
 	fastrpc_map_put(map);
 
 	return err;
+}
+
+static int fastrpc_req_mem_map(struct fastrpc_user *fl, char __user *argp)
+{
+	struct fastrpc_mem_unmap req_unmap = { 0 };
+	struct fastrpc_mem_map req;
+	int err;
+
+	if (copy_from_user(&req, argp, sizeof(req)))
+		return -EFAULT;
+
+	err = fastrpc_req_mem_map_k(fl, &req);
+	if (err)
+		return err;
+
+	if (copy_to_user((void __user *)argp, &req, sizeof(req))) {
+		/* unmap the memory and release the buffer */
+		req_unmap.fd = req.fd;
+		req_unmap.vaddr = req.vaddrout;
+		req_unmap.length = req.length;
+		fastrpc_req_mem_unmap_impl(fl, &req_unmap);
+		return -EFAULT;
+	}
+
+	return 0;
 }
 
 static long fastrpc_device_ioctl(struct file *file, unsigned int cmd,
@@ -2283,6 +2441,14 @@ static int fastrpc_device_register(struct device *dev, struct fastrpc_channel_ct
 	return err;
 }
 
+#if IS_ENABLED(CONFIG_QCOM_FASTRPC_ADSPRPC)
+#include "fastrpc_adsprpc.c"
+#else
+static inline void adsprpc_channel_set(int domain_id, struct fastrpc_channel_ctx *cctx) { }
+static inline int adsprpc_register(void) { return 0; }
+static inline void adsprpc_unregister(void) { }
+#endif
+
 static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 {
 	struct device *rdev = &rpdev->dev;
@@ -2334,23 +2500,32 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 		}
 	}
 
+	/*
+	 * A memory-region with qcom,vmids is shared with the DSP's VMs once,
+	 * as msm-5.4 did with its adsprpc-mem region (HLOS, MSS_MSA, SSC_Q6,
+	 * ADSP_Q6): the SLPI channel has no SMMU and the ADSP audio PD's
+	 * remote heap comes from it. Upstream did this for the SDSP only and
+	 * on every probe, which fails from the first subsystem restart on.
+	 */
 	rmem_node = of_parse_phandle(rdev->of_node, "memory-region", 0);
-	if (domain_id == SDSP_DOMAIN_ID && rmem_node) {
-		u64 src_perms;
-
+	if (rmem_node && data->vmcount) {
 		rmem = of_reserved_mem_lookup(rmem_node);
+		of_node_put(rmem_node);
 		if (!rmem) {
 			err = -EINVAL;
 			goto fdev_error;
 		}
 
-		src_perms = BIT(QCOM_SCM_VMID_HLOS);
-
-		err = qcom_scm_assign_mem(rmem->base, rmem->size, &src_perms,
-				    data->vmperms, data->vmcount);
+		err = fastrpc_pool_assign(rdev, rmem, data->vmperms,
+					  data->vmcount);
 		if (err)
 			goto fdev_error;
 
+		data->pool_assigned = true;
+		data->pool_base = rmem->base;
+		data->pool_size = rmem->size;
+	} else {
+		of_node_put(rmem_node);
 	}
 
 	secure_dsp = !(of_property_read_bool(rdev->of_node, "qcom,non-secure-domain"));
@@ -2399,6 +2574,8 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 	if (err)
 		goto populate_error;
 
+	adsprpc_channel_set(domain_id, data);
+
 	return 0;
 
 populate_error:
@@ -2430,6 +2607,8 @@ static void fastrpc_rpmsg_remove(struct rpmsg_device *rpdev)
 	struct fastrpc_buf *buf, *b;
 	struct fastrpc_user *user;
 	unsigned long flags;
+
+	adsprpc_channel_set(cctx->domain_id, NULL);
 
 	/* No invocations past this point */
 	spin_lock_irqsave(&cctx->lock, flags);
@@ -2524,12 +2703,21 @@ static int fastrpc_init(void)
 		return ret;
 	}
 
+	ret = adsprpc_register();
+	if (ret < 0) {
+		pr_err("fastrpc: failed to register the adsprpc nodes\n");
+		unregister_rpmsg_driver(&fastrpc_driver);
+		platform_driver_unregister(&fastrpc_cb_driver);
+		return ret;
+	}
+
 	return 0;
 }
 module_init(fastrpc_init);
 
 static void fastrpc_exit(void)
 {
+	adsprpc_unregister();
 	platform_driver_unregister(&fastrpc_cb_driver);
 	unregister_rpmsg_driver(&fastrpc_driver);
 }

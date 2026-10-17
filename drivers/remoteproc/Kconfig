@@ -235,6 +235,16 @@ config QCOM_Q6V5_PAS
 	  CDSP (Compute DSP), MPSS (Modem Peripheral SubSystem), and
 	  SLPI (Sensor Low Power Island).
 
+
+config RAPHAEL_DSP_BOOT
+	bool "msm-5.4 style DSP boot triggers (Xiaomi raphael)"
+	depends on QCOM_Q6V5_PAS && OF
+	help
+	  Provide /sys/kernel/boot_{adsp,cdsp,slpi}/boot and
+	  /dev/subsys_{adsp,cdsp,slpi}, which Qualcomm's Android userspace
+	  for msm-5.4 kernels uses to boot the DSPs, on top of the upstream
+	  PAS remoteprocs.
+
 config QCOM_Q6V5_WCSS
 	tristate "Qualcomm Hexagon based WCSS Peripheral Image Loader"
 	depends on OF && ARCH_QCOM
