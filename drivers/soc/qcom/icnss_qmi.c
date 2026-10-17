@@ -21,8 +21,6 @@
 #include <linux/soc/qcom/qmi.h>
 #include <linux/platform_device.h>
 #include <soc/qcom/icnss.h>
-#include <soc/qcom/service-locator.h>
-#include <soc/qcom/service-notifier.h>
 #include "wlan_firmware_service_v01.h"
 #include "icnss_private.h"
 #include "icnss_qmi.h"
@@ -401,12 +399,12 @@ int wlfw_cap_send_sync_msg(struct icnss_priv *priv)
 	if (resp->fw_version_info_valid) {
 		priv->fw_version_info.fw_version =
 			resp->fw_version_info.fw_version;
-		strlcpy(priv->fw_version_info.fw_build_timestamp,
+		strscpy(priv->fw_version_info.fw_build_timestamp,
 				resp->fw_version_info.fw_build_timestamp,
 				WLFW_MAX_TIMESTAMP_LEN + 1);
 	}
 	if (resp->fw_build_id_valid)
-		strlcpy(priv->fw_build_id, resp->fw_build_id,
+		strscpy(priv->fw_build_id, resp->fw_build_id,
 			QMI_WLFW_MAX_BUILD_ID_LEN_V01 + 1);
 	if (resp->rd_card_chain_cap_valid &&
 	    resp->rd_card_chain_cap == WLFW_RD_CARD_CHAIN_CAP_1x1_V01)
@@ -1380,7 +1378,7 @@ int icnss_send_wlan_enable_to_fw(struct icnss_priv *priv,
 	}
 
 	req.host_version_valid = 1;
-	strlcpy(req.host_version, host_version,
+	strscpy(req.host_version, host_version,
 		WLFW_MAX_STR_LEN + 1);
 
 	req.tgt_cfg_valid = 1;

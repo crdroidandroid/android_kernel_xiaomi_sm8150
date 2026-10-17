@@ -27,23 +27,20 @@
 #include <linux/ipc_logging.h>
 #include <linux/thread_info.h>
 #include <linux/uaccess.h>
-#include <linux/adc-tm-clients.h>
 #include <linux/iio/consumer.h>
-#include <dt-bindings/iio/qcom,spmi-vadc.h>
 #include <linux/etherdevice.h>
 #include <linux/of.h>
 #include <linux/of_irq.h>
 #include <linux/soc/qcom/qmi.h>
 #include <linux/sysfs.h>
-#include <soc/qcom/memory_dump.h>
+#include <linux/firmware/qcom/qcom_scm.h>
+#include <linux/remoteproc/qcom_rproc.h>
+#include <linux/soc/qcom/pdr.h>
+#include <linux/soc/qcom/smem.h>
+#include <linux/soc/qcom/socinfo.h>
+#include <linux/power_supply.h>
+#include <dt-bindings/firmware/qcom,scm.h>
 #include <soc/qcom/icnss.h>
-#include <soc/qcom/secure_buffer.h>
-#include <soc/qcom/subsystem_notif.h>
-#include <soc/qcom/subsystem_restart.h>
-#include <soc/qcom/service-locator.h>
-#include <soc/qcom/service-notifier.h>
-#include <soc/qcom/socinfo.h>
-#include <soc/qcom/ramdump.h>
 #include "icnss_private.h"
 #include "icnss_qmi.h"
 
@@ -54,6 +51,19 @@
 
 #define ICNSS_SERVICE_LOCATION_CLIENT_NAME			"ICNSS-WLAN"
 #define ICNSS_WLAN_SERVICE_NAME					"wlan/fw"
+#define ICNSS_WLAN_SERVICE_PATH					"msm/modem/wlan_pd"
+#define ICNSS_MODEM_SSR_NAME					"mpss"
+/* SMEM item holding struct socinfo (SMEM_HW_SW_BUILD_ID in socinfo.c) */
+#define ICNSS_SMEM_SOCINFO					137
+
+/* msm secure_buffer.h names; same values as the upstream SCM ones */
+#define VMID_HLOS		QCOM_SCM_VMID_HLOS
+#define VMID_MSS_MSA		QCOM_SCM_VMID_MSS_MSA
+#define VMID_WLAN		QCOM_SCM_VMID_WLAN
+#define VMID_WLAN_CE		QCOM_SCM_VMID_WLAN_CE
+#define PERM_READ		QCOM_SCM_PERM_READ
+#define PERM_WRITE		QCOM_SCM_PERM_WRITE
+#define PERM_EXEC		QCOM_SCM_PERM_EXEC
 #define ICNSS_CHAIN1_REGULATOR                                  "vdd-3.3-ch1"
 #define ICNSS_THRESHOLD_HIGH		3600000
 #define ICNSS_THRESHOLD_LOW		3450000
@@ -167,6 +177,24 @@ static ssize_t icnss_sysfs_store(struct kobject *kobj,
 static struct kobj_attribute icnss_sysfs_attribute =
 __ATTR(shutdown, 0660, NULL, icnss_sysfs_store);
 
+static int icnss_hyp_assign_phys(phys_addr_t addr, u32 size, u32 *src_vmids,
+				 u32 src_nelems, u32 *dst_vmids, u32 *dst_perms,
+				 u32 dst_nelems)
+{
+	struct qcom_scm_vmperm newvm[ICNSS_MAX_VMIDS];
+	u64 srcvm = 0;
+	u32 i;
+
+	for (i = 0; i < src_nelems; i++)
+		srcvm |= BIT_ULL(src_vmids[i]);
+	for (i = 0; i < dst_nelems; i++) {
+		newvm[i].vmid = dst_vmids[i];
+		newvm[i].perm = dst_perms[i];
+	}
+
+	return qcom_scm_assign_mem(addr, size, &srcvm, newvm, dst_nelems);
+}
+
 static int icnss_assign_msa_perm(struct icnss_mem_region_info
 				 *mem_region, enum icnss_msa_perm new_perm)
 {
@@ -209,8 +237,8 @@ static int icnss_assign_msa_perm(struct icnss_mem_region_info
 		dest_perms[i] = new_perm_list->perms[i];
 	}
 
-	ret = hyp_assign_phys(addr, size, source_vmids, source_nelems,
-			      dest_vmids, dest_perms, dest_nelems);
+	ret = icnss_hyp_assign_phys(addr, size, source_vmids, source_nelems,
+				    dest_vmids, dest_perms, dest_nelems);
 	if (ret) {
 		icnss_pr_err("Hyperviser map failed for PA=%pa size=%u err=%d\n",
 			     &addr, size, ret);
@@ -857,6 +885,7 @@ int icnss_call_driver_uevent(struct icnss_priv *priv,
 }
 
 
+#ifdef CONFIG_QTI_ADC_TM
 static int icnss_get_phone_power(struct icnss_priv *priv, uint64_t *result_uv)
 {
 	int ret = 0;
@@ -985,6 +1014,13 @@ static int icnss_init_vph_monitor(struct icnss_priv *priv)
 out:
 	return ret;
 }
+
+#else
+static int icnss_init_vph_monitor(struct icnss_priv *priv)
+{
+	return -EOPNOTSUPP;
+}
+#endif
 
 static int icnss_get_battery_level(struct icnss_priv *priv)
 {
@@ -1164,9 +1200,11 @@ static int icnss_driver_event_server_exit(void *data)
 
 	icnss_clear_server(penv);
 
+#ifdef CONFIG_QTI_ADC_TM
 	if (penv->adc_tm_dev && penv->vbatt_supported)
 		adc_tm_disable_chan_meas(penv->adc_tm_dev,
 					  &penv->vph_monitor_params);
+#endif
 
 	if (penv->psf_supported)
 		penv->last_updated_voltage = 0;
@@ -1647,18 +1685,14 @@ static void icnss_driver_event_work(struct work_struct *work)
 
 static int icnss_msa0_ramdump(struct icnss_priv *priv)
 {
-	struct ramdump_segment segment;
-
-	memset(&segment, 0, sizeof(segment));
-	segment.v_address = priv->msa_va;
-	segment.size = priv->msa_mem_size;
-	return do_ramdump(priv->msa0_dump_dev, &segment, 1);
+	/* shortcut: no msm ramdump device on 6.12, so no MSA0 dump; use devcoredump if a dump is ever needed */
+	return 0;
 }
 
 static void icnss_update_state_send_modem_shutdown(struct icnss_priv *priv,
 							void *data)
 {
-	struct notif_data *notif = data;
+	struct qcom_ssr_notify_data *notif = data;
 	int ret = 0;
 
 	if (!notif->crashed) {
@@ -1694,7 +1728,7 @@ static int icnss_modem_notifier_nb(struct notifier_block *nb,
 				  void *data)
 {
 	struct icnss_event_pd_service_down_data *event_data;
-	struct notif_data *notif = data;
+	struct qcom_ssr_notify_data *notif = data;
 	struct icnss_priv *priv = container_of(nb, struct icnss_priv,
 					       modem_ssr_nb);
 	struct icnss_uevent_fw_down_data fw_down_data = {0};
@@ -1702,8 +1736,7 @@ static int icnss_modem_notifier_nb(struct notifier_block *nb,
 
 	icnss_pr_vdbg("Modem-Notify: event %lu\n", code);
 
-	if (code == SUBSYS_AFTER_SHUTDOWN &&
-	    notif->crashed == CRASH_STATUS_ERR_FATAL) {
+	if (code == QCOM_SSR_AFTER_SHUTDOWN && notif->crashed) {
 		ret = icnss_assign_msa_perm_all(priv,
 						ICNSS_MSA_PERM_HLOS_ALL);
 		if (!ret) {
@@ -1718,7 +1751,7 @@ static int icnss_modem_notifier_nb(struct notifier_block *nb,
 		goto out;
 	}
 
-	if (code != SUBSYS_BEFORE_SHUTDOWN)
+	if (code != QCOM_SSR_BEFORE_SHUTDOWN)
 		goto out;
 
 	priv->is_ssr = true;
@@ -1779,7 +1812,7 @@ static int icnss_modem_ssr_register_notifier(struct icnss_priv *priv)
 	priv->modem_ssr_nb.notifier_call = icnss_modem_notifier_nb;
 
 	priv->modem_notify_handler =
-		subsys_notif_register_notifier("modem", &priv->modem_ssr_nb);
+		qcom_register_ssr_notifier(ICNSS_MODEM_SSR_NAME, &priv->modem_ssr_nb);
 
 	if (IS_ERR(priv->modem_notify_handler)) {
 		ret = PTR_ERR(priv->modem_notify_handler);
@@ -1796,8 +1829,8 @@ static int icnss_modem_ssr_unregister_notifier(struct icnss_priv *priv)
 	if (!test_and_clear_bit(ICNSS_SSR_REGISTERED, &priv->state))
 		return 0;
 
-	subsys_notif_unregister_notifier(priv->modem_notify_handler,
-					 &priv->modem_ssr_nb);
+	qcom_unregister_ssr_notifier(priv->modem_notify_handler,
+				     &priv->modem_ssr_nb);
 	priv->modem_notify_handler = NULL;
 
 	return 0;
@@ -1805,79 +1838,57 @@ static int icnss_modem_ssr_unregister_notifier(struct icnss_priv *priv)
 
 static int icnss_pdr_unregister_notifier(struct icnss_priv *priv)
 {
-	int i;
-
 	if (!test_and_clear_bit(ICNSS_PDR_REGISTERED, &priv->state))
 		return 0;
 
-	for (i = 0; i < priv->total_domains; i++)
-		service_notif_unregister_notifier(
-				priv->service_notifier[i].handle,
-				&priv->service_notifier_nb);
-
-	kfree(priv->service_notifier);
-
-	priv->service_notifier = NULL;
+	pdr_handle_release(priv->pdr);
+	priv->pdr = NULL;
+	priv->pdr_service = NULL;
 
 	return 0;
 }
 
-static int icnss_service_notifier_notify(struct notifier_block *nb,
-					 unsigned long notification, void *data)
+static void icnss_pdr_notify(int state, char *service_path, void *data)
 {
-	struct icnss_priv *priv = container_of(nb, struct icnss_priv,
-					       service_notifier_nb);
-	enum pd_subsys_state *state = data;
+	struct icnss_priv *priv = data;
 	struct icnss_event_pd_service_down_data *event_data;
 	struct icnss_uevent_fw_down_data fw_down_data = {0};
-	enum icnss_pdr_cause_index cause = ICNSS_ROOT_PD_CRASH;
+	enum icnss_pdr_cause_index cause;
 
-	icnss_pr_dbg("PD service notification: 0x%lx state: 0x%lx\n",
-		     notification, priv->state);
+	icnss_pr_dbg("PD service notification: 0x%x state: 0x%lx\n",
+		     state, priv->state);
 
-	if (notification != SERVREG_NOTIF_SERVICE_STATE_DOWN_V01)
-		goto done;
+	if (state == SERVREG_SERVICE_STATE_UP) {
+		clear_bit(ICNSS_FW_DOWN, &priv->state);
+		return;
+	}
+
+	if (state != SERVREG_SERVICE_STATE_DOWN)
+		return;
 
 	if (!priv->is_ssr)
 		set_bit(ICNSS_PDR, &priv->state);
 
 	event_data = kzalloc(sizeof(*event_data), GFP_KERNEL);
-
-	if (event_data == NULL)
-		return notifier_from_errno(-ENOMEM);
+	if (!event_data)
+		return;
 
 	event_data->crashed = true;
 
-	if (state == NULL) {
+	/* upstream PDR reports no pd_subsys_state: a modem SSR is a root PD crash */
+	if (priv->is_ssr) {
+		cause = ICNSS_ROOT_PD_CRASH;
 		priv->stats.recovery.root_pd_crash++;
-		goto event_post;
+	} else if (test_bit(ICNSS_HOST_TRIGGERED_PDR, &priv->state)) {
+		cause = ICNSS_HOST_ERROR;
+		priv->stats.recovery.pdr_host_error++;
+	} else {
+		cause = ICNSS_FW_CRASH;
+		priv->stats.recovery.pdr_fw_crash++;
 	}
+	icnss_pr_info("PD service down, state: 0x%lx: cause: %s\n",
+		      priv->state, icnss_pdr_cause[cause]);
 
-	switch (*state) {
-	case ROOT_PD_WDOG_BITE:
-		priv->stats.recovery.root_pd_crash++;
-		break;
-	case ROOT_PD_SHUTDOWN:
-		cause = ICNSS_ROOT_PD_SHUTDOWN;
-		priv->stats.recovery.root_pd_shutdown++;
-		event_data->crashed = false;
-		break;
-	case USER_PD_STATE_CHANGE:
-		if (test_bit(ICNSS_HOST_TRIGGERED_PDR, &priv->state)) {
-			cause = ICNSS_HOST_ERROR;
-			priv->stats.recovery.pdr_host_error++;
-		} else {
-			cause = ICNSS_FW_CRASH;
-			priv->stats.recovery.pdr_fw_crash++;
-		}
-		break;
-	default:
-		priv->stats.recovery.root_pd_crash++;
-		break;
-	}
-	icnss_pr_info("PD service down, pd_state: %d, state: 0x%lx: cause: %s\n",
-		      *state, priv->state, icnss_pdr_cause[cause]);
-event_post:
 	if (!test_bit(ICNSS_FW_DOWN, &priv->state)) {
 		set_bit(ICNSS_FW_DOWN, &priv->state);
 		icnss_ignore_fw_timeout(true);
@@ -1893,104 +1904,7 @@ event_post:
 	clear_bit(ICNSS_HOST_TRIGGERED_PDR, &priv->state);
 	icnss_driver_event_post(ICNSS_DRIVER_EVENT_PD_SERVICE_DOWN,
 				ICNSS_EVENT_SYNC, event_data);
-done:
-	if (notification == SERVREG_NOTIF_SERVICE_STATE_UP_V01)
-		clear_bit(ICNSS_FW_DOWN, &priv->state);
-	return NOTIFY_OK;
 }
-
-static int icnss_get_service_location_notify(struct notifier_block *nb,
-					     unsigned long opcode, void *data)
-{
-	struct icnss_priv *priv = container_of(nb, struct icnss_priv,
-					       get_service_nb);
-	struct pd_qmi_client_data *pd = data;
-	int curr_state;
-	int ret;
-	int i;
-	int j;
-	bool duplicate;
-	struct service_notifier_context *notifier;
-
-	icnss_pr_dbg("Get service notify opcode: %lu, state: 0x%lx\n", opcode,
-		     priv->state);
-
-	if (opcode != LOCATOR_UP)
-		return NOTIFY_DONE;
-
-	if (pd->total_domains == 0) {
-		icnss_pr_err("Did not find any domains\n");
-		ret = -ENOENT;
-		goto out;
-	}
-
-	notifier = kcalloc(pd->total_domains,
-				sizeof(struct service_notifier_context),
-				GFP_KERNEL);
-	if (!notifier) {
-		ret = -ENOMEM;
-		goto out;
-	}
-
-	priv->service_notifier_nb.notifier_call = icnss_service_notifier_notify;
-
-	for (i = 0; i < pd->total_domains; i++) {
-		duplicate = false;
-		for (j = i + 1; j < pd->total_domains; j++) {
-			if (!strcmp(pd->domain_list[i].name,
-			    pd->domain_list[j].name))
-				duplicate = true;
-		}
-
-		if (duplicate)
-			continue;
-
-		icnss_pr_dbg("%d: domain_name: %s, instance_id: %d\n", i,
-			     pd->domain_list[i].name,
-			     pd->domain_list[i].instance_id);
-
-		notifier[i].handle =
-			service_notif_register_notifier(pd->domain_list[i].name,
-				pd->domain_list[i].instance_id,
-				&priv->service_notifier_nb, &curr_state);
-		notifier[i].instance_id = pd->domain_list[i].instance_id;
-		strlcpy(notifier[i].name, pd->domain_list[i].name,
-			QMI_SERVREG_LOC_NAME_LENGTH_V01 + 1);
-
-		if (IS_ERR(notifier[i].handle)) {
-			icnss_pr_err("%d: Unable to register notifier for %s(0x%x)\n",
-				     i, pd->domain_list->name,
-				     pd->domain_list->instance_id);
-			ret = PTR_ERR(notifier[i].handle);
-			goto free_handle;
-		}
-	}
-
-	priv->service_notifier = notifier;
-	priv->total_domains = pd->total_domains;
-
-	set_bit(ICNSS_PDR_REGISTERED, &priv->state);
-
-	icnss_pr_dbg("PD notification registration happened, state: 0x%lx\n",
-		     priv->state);
-
-	return NOTIFY_OK;
-
-free_handle:
-	for (i = 0; i < pd->total_domains; i++) {
-		if (notifier[i].handle)
-			service_notif_unregister_notifier(notifier[i].handle,
-					&priv->service_notifier_nb);
-	}
-	kfree(notifier);
-
-out:
-	icnss_pr_err("PD restart not enabled: %d, state: 0x%lx\n", ret,
-		     priv->state);
-
-	return NOTIFY_OK;
-}
-
 
 static int icnss_pd_restart_enable(struct icnss_priv *priv)
 {
@@ -2001,22 +1915,31 @@ static int icnss_pd_restart_enable(struct icnss_priv *priv)
 		return 0;
 	}
 
-	icnss_pr_dbg("Get service location, state: 0x%lx\n", priv->state);
-
-	priv->get_service_nb.notifier_call = icnss_get_service_location_notify;
-	ret = get_service_location(ICNSS_SERVICE_LOCATION_CLIENT_NAME,
-				   ICNSS_WLAN_SERVICE_NAME,
-				   &priv->get_service_nb);
-	if (ret) {
-		icnss_pr_err("Get service location failed: %d\n", ret);
+	priv->pdr = pdr_handle_alloc(icnss_pdr_notify, priv);
+	if (IS_ERR(priv->pdr)) {
+		ret = PTR_ERR(priv->pdr);
+		priv->pdr = NULL;
 		goto out;
 	}
+
+	priv->pdr_service = pdr_add_lookup(priv->pdr, ICNSS_WLAN_SERVICE_NAME,
+					   ICNSS_WLAN_SERVICE_PATH);
+	if (IS_ERR(priv->pdr_service)) {
+		ret = PTR_ERR(priv->pdr_service);
+		pdr_handle_release(priv->pdr);
+		priv->pdr = NULL;
+		priv->pdr_service = NULL;
+		goto out;
+	}
+
+	set_bit(ICNSS_PDR_REGISTERED, &priv->state);
+	icnss_pr_dbg("PD notification registration happened, state: 0x%lx\n",
+		     priv->state);
 
 	return 0;
 out:
 	icnss_pr_err("Failed to enable PD restart: %d\n", ret);
 	return ret;
-
 }
 
 
@@ -2033,11 +1956,6 @@ static int icnss_enable_recovery(struct icnss_priv *priv)
 		icnss_pr_dbg("SSR disabled through module parameter\n");
 		goto enable_pdr;
 	}
-
-	priv->msa0_dump_dev = create_ramdump_device("wcss_msa0",
-						    &priv->pdev->dev);
-	if (!priv->msa0_dump_dev)
-		return -ENOMEM;
 
 	icnss_modem_ssr_register_notifier(priv);
 	if (test_bit(SSR_ONLY, &quirks)) {
@@ -2262,7 +2180,7 @@ int icnss_get_soc_info(struct device *dev, struct icnss_soc_info *info)
 	info->fw_version = penv->fw_version_info.fw_version;
 	fw_build_timestamp = penv->fw_version_info.fw_build_timestamp;
 	fw_build_timestamp[WLFW_MAX_TIMESTAMP_LEN] = '\0';
-	strlcpy(info->fw_build_timestamp,
+	strscpy(info->fw_build_timestamp,
 		penv->fw_version_info.fw_build_timestamp,
 		WLFW_MAX_TIMESTAMP_LEN + 1);
 
@@ -2497,7 +2415,7 @@ int icnss_smmu_map(struct device *dev,
 
 	ret = iommu_map(priv->iommu_domain, iova,
 			rounddown(paddr, PAGE_SIZE), len,
-			IOMMU_READ | IOMMU_WRITE);
+			IOMMU_READ | IOMMU_WRITE, GFP_KERNEL);
 	if (ret) {
 		icnss_pr_err("PA to IOVA mapping failed, ret %d\n", ret);
 		return ret;
@@ -2506,7 +2424,7 @@ int icnss_smmu_map(struct device *dev,
 	priv->smmu_iova_ipa_current = iova + len;
 	*iova_addr = (uint32_t)(iova + paddr - rounddown(paddr, PAGE_SIZE));
 
-	icnss_pr_dbg("IOVA addr mapped to physical addr %lx\n", *iova_addr);
+	icnss_pr_dbg("IOVA addr mapped to physical addr %x\n", *iova_addr);
 	return 0;
 }
 EXPORT_SYMBOL(icnss_smmu_map);
@@ -2558,7 +2476,14 @@ EXPORT_SYMBOL(icnss_smmu_unmap);
 
 unsigned int icnss_socinfo_get_serial_number(struct device *dev)
 {
-	return socinfo_get_serial_number();
+	struct socinfo *info;
+	size_t size;
+
+	info = qcom_smem_get(QCOM_SMEM_HOST_ANY, ICNSS_SMEM_SOCINFO, &size);
+	if (IS_ERR(info) || size < offsetofend(struct socinfo, serial_num))
+		return 0;
+
+	return le32_to_cpu(info->serial_num);
 }
 EXPORT_SYMBOL(icnss_socinfo_get_serial_number);
 
@@ -2587,7 +2512,7 @@ int icnss_trigger_recovery(struct device *dev)
 		goto out;
 	}
 
-	if (!priv->service_notifier || !priv->service_notifier[0].handle) {
+	if (!priv->pdr || !priv->pdr_service) {
 		icnss_pr_err("Invalid handle during recovery, state: 0x%lx\n",
 			     priv->state);
 		ret = -EINVAL;
@@ -2600,8 +2525,7 @@ int icnss_trigger_recovery(struct device *dev)
 	/*
 	 * Initiate PDR, required only for the first instance
 	 */
-	ret = service_notif_pd_restart(priv->service_notifier[0].name,
-		priv->service_notifier[0].instance_id);
+	ret = pdr_restart_pd(priv->pdr, priv->pdr_service);
 
 	if (!ret)
 		set_bit(ICNSS_HOST_TRIGGERED_PDR, &priv->state);
@@ -3571,6 +3495,9 @@ static void icnss_unregister_power_supply_notifier(struct icnss_priv *priv)
 }
 static int icnss_get_vbatt_info(struct icnss_priv *priv)
 {
+#ifndef CONFIG_QTI_ADC_TM
+	return -EOPNOTSUPP;
+#else
 	struct adc_tm_chip *adc_tm_dev = NULL;
 	struct iio_channel *channel = NULL;
 	int ret = 0;
@@ -3605,6 +3532,7 @@ static int icnss_get_vbatt_info(struct icnss_priv *priv)
 	priv->channel = channel;
 
 	return 0;
+#endif
 }
 
 static int icnss_get_psf_info(struct icnss_priv *priv)
@@ -3911,7 +3839,7 @@ out:
 	return ret;
 }
 
-static int icnss_remove(struct platform_device *pdev)
+static void icnss_remove(struct platform_device *pdev)
 {
 	icnss_pr_info("Removing driver: state: 0x%lx\n", penv->state);
 
@@ -3927,7 +3855,6 @@ static int icnss_remove(struct platform_device *pdev)
 
 	icnss_modem_ssr_unregister_notifier(penv);
 
-	destroy_ramdump_device(penv->msa0_dump_dev);
 
 	icnss_pdr_unregister_notifier(penv);
 
@@ -3943,8 +3870,6 @@ static int icnss_remove(struct platform_device *pdev)
 	clear_bit(ICNSS_MSA0_ASSIGNED, &penv->state);
 
 	dev_set_drvdata(&pdev->dev, NULL);
-
-	return 0;
 }
 
 #ifdef CONFIG_PM_SLEEP

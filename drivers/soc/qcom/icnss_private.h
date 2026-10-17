@@ -6,10 +6,10 @@
 #ifndef __ICNSS_PRIVATE_H__
 #define __ICNSS_PRIVATE_H__
 
-#include <linux/adc-tm-clients.h>
 #include <linux/iio/consumer.h>
 #include <linux/kobject.h>
 #include <linux/power_supply.h>
+#include <linux/soc/qcom/pdr.h>
 
 #define icnss_ipc_log_string(_x...) do {				\
 	if (icnss_ipc_log_context)					\
@@ -266,7 +266,7 @@ struct icnss_stats {
 struct service_notifier_context {
 	void *handle;
 	uint32_t instance_id;
-	char name[QMI_SERVREG_LOC_NAME_LENGTH_V01 + 1];
+	char name[SERVREG_NAME_LENGTH + 1];
 };
 
 struct wlfw_rf_chip_info {
@@ -348,6 +348,8 @@ struct icnss_priv {
 	int total_domains;
 	struct notifier_block get_service_nb;
 	void *modem_notify_handler;
+	struct pdr_handle *pdr;
+	struct pdr_service *pdr_service;
 	struct notifier_block modem_ssr_nb;
 	uint32_t diag_reg_read_addr;
 	uint32_t diag_reg_read_mem_type;
@@ -365,8 +367,10 @@ struct icnss_priv {
 	uint32_t fw_error_fatal_irq;
 	uint32_t fw_early_crash_irq;
 	struct completion unblock_shutdown;
+#ifdef CONFIG_QTI_ADC_TM
 	struct adc_tm_param vph_monitor_params;
 	struct adc_tm_chip *adc_tm_dev;
+#endif
 	struct iio_channel *channel;
 	uint64_t vph_pwr;
 	bool vbatt_supported;

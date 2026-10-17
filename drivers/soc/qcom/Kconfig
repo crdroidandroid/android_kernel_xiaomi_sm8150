@@ -307,7 +307,11 @@ config RAPHAEL_MMCX_HOLD
 
 config ICNSS
 	tristate "Platform driver for Q6 integrated connectivity"
+	depends on QCOM_SMEM && QCOM_RPROC_COMMON
 	select CNSS_UTILS
+	select QCOM_PDR_HELPERS
+	select QCOM_QMI_HELPERS
+	select QCOM_SCM
 	help
 	  This module adds support for Q6 integrated WLAN connectivity
 	  subsystem. This module is responsible for communicating WLAN on/off
