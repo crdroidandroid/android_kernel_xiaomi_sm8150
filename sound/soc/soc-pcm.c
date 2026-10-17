@@ -1408,7 +1408,13 @@ static int dpcm_be_connect(struct snd_soc_pcm_runtime *fe,
 			__func__);
 		return -EINVAL;
 	}
-	if (fe_substream->pcm->nonatomic && !be_substream->pcm->nonatomic) {
+	/*
+	 * msm-5.4 back ends are shared by atomic front ends and the nonatomic
+	 * noirq (ULL) front end. Keep such a back end atomic: once forced
+	 * nonatomic, every atomic front end would be refused above.
+	 */
+	if (fe_substream->pcm->nonatomic && !be_substream->pcm->nonatomic &&
+	    !IS_ENABLED(CONFIG_RAPHAEL_AUDIO_TECHPACK)) {
 		dev_dbg(be->dev, "FE is nonatomic but BE is not, forcing BE as nonatomic\n");
 		be_substream->pcm->nonatomic = 1;
 	}
