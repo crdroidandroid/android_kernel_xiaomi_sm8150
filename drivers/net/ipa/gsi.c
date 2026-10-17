@@ -811,15 +811,27 @@ static struct gsi_trans *gsi_channel_trans_last(struct gsi_channel *channel)
 	return trans;
 }
 
+/* Longest wait for the last transaction before stopping a channel */
+#define GSI_QUIESCE_TIMEOUT		500	/* milliseconds */
+
 /* Wait for transaction activity on a channel to complete */
 static void gsi_channel_trans_quiesce(struct gsi_channel *channel)
 {
+	unsigned long timeout = msecs_to_jiffies(GSI_QUIESCE_TIMEOUT);
 	struct gsi_trans *trans;
 
-	/* Get the last transaction, and wait for it to complete */
+	/* Get the last transaction, and wait for it to complete.  A
+	 * transaction bound for a modem that just crashed never completes;
+	 * waiting forever here blocked runtime suspend, and with it the
+	 * modem crash handler (which needs IPA power), so the modem never
+	 * restarted.  Stop the channel anyway after a bounded wait.
+	 */
 	trans = gsi_channel_trans_last(channel);
 	if (trans) {
-		wait_for_completion(&trans->completion);
+		if (!wait_for_completion_timeout(&trans->completion, timeout))
+			dev_warn(channel->gsi->dev,
+				 "channel %u: transaction did not complete, stopping anyway\n",
+				 gsi_channel_id(channel));
 		gsi_trans_free(trans);
 	}
 }
