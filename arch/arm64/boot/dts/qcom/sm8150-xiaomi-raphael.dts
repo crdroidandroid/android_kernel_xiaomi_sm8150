@@ -390,6 +390,18 @@
 		compatible = "qcom,pm8150l-rpmh-regulators";
 		qcom,pmic-id = "c";
 
+		/*
+		 * BOB at msm-5.4's live value (3.312 V floor): the regulator core
+		 * votes regulator-min-microvolt at registration and RPMh cannot be
+		 * read back. Audio (WCD934x cdc-vdd-3v3) and the camera use it.
+		 */
+		vreg_bob: bob {
+			regulator-name = "vreg_bob";
+			regulator-min-microvolt = <3312000>;
+			regulator-max-microvolt = <4000000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
+		};
+
 		/* WLAN RFA 1.304 V (5.4: vdd-1.3-rfa) */
 		vreg_l2c_1p304: ldo2 {
 			regulator-name = "vreg_l2c_1p304";
