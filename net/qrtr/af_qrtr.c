@@ -875,17 +875,38 @@ static int qrtr_bcast_enqueue(struct qrtr_node *node, struct sk_buff *skb,
 			      int type, struct sockaddr_qrtr *from,
 			      struct sockaddr_qrtr *to)
 {
+	struct qrtr_node **nodes;
 	struct sk_buff *skbn;
+	int count = 0;
+	int i;
 
+	/*
+	 * Send outside qrtr_node_lock: an endpoint can block for a long time
+	 * in its xmit (glink waits 10 s per packet for an intent from a
+	 * remote that has crashed but whose edge is not torn down yet), and
+	 * holding the lock meanwhile stalled every other QRTR user, including
+	 * the remoteproc recovery itself (sysmon's SSCTL notifications).
+	 */
 	mutex_lock(&qrtr_node_lock);
-	list_for_each_entry(node, &qrtr_all_nodes, item) {
-		skbn = pskb_copy(skb, GFP_KERNEL);
-		if (!skbn)
-			break;
-		skb_set_owner_w(skbn, skb->sk);
-		qrtr_node_enqueue(node, skbn, type, from, to);
+	list_for_each_entry(node, &qrtr_all_nodes, item)
+		count++;
+	nodes = kcalloc(count, sizeof(*nodes), GFP_KERNEL);
+	if (nodes) {
+		count = 0;
+		list_for_each_entry(node, &qrtr_all_nodes, item)
+			nodes[count++] = qrtr_node_acquire(node);
 	}
 	mutex_unlock(&qrtr_node_lock);
+
+	for (i = 0; nodes && i < count; i++) {
+		skbn = pskb_copy(skb, GFP_KERNEL);
+		if (skbn) {
+			skb_set_owner_w(skbn, skb->sk);
+			qrtr_node_enqueue(nodes[i], skbn, type, from, to);
+		}
+		qrtr_node_release(nodes[i]);
+	}
+	kfree(nodes);
 
 	qrtr_local_enqueue(NULL, skb, type, from, to);
 
