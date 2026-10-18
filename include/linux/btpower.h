@@ -20,4 +20,10 @@
 #define BT_CMD_GETVAL_POWER_SRCS	0xbfb1
 #define BT_CMD_SET_IPA_TCS_INFO		0xbfc0
 
+struct device;
+
+int btpower_register_slimdev(struct device *dev);
+void btpower_register_slim_hw_init(int (*hw_init)(void *priv));
+int btpower_get_chipset_version(void);
+
 #endif /* __LINUX_BLUETOOTH_POWER_H */

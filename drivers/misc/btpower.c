@@ -110,6 +110,36 @@ static struct bt_power *btp;
 static int bt_major;
 static struct class *bt_class;
 
+/*
+ * The SLIMbus slave driver (btfm_slim, a module in the audio techpack)
+ * registers its device and hardware-init hook here, as msm-5.4's btfm
+ * did through btpower_register_slimdev(). BT_CMD_SLIM_TEST runs the hook.
+ */
+static struct device *bt_slim_dev;
+static int (*bt_slim_hw_init)(void *priv);
+static int bt_soc_id;
+
+int btpower_register_slimdev(struct device *dev)
+{
+	if (!dev)
+		return -EINVAL;
+	bt_slim_dev = dev;
+	return 0;
+}
+EXPORT_SYMBOL_GPL(btpower_register_slimdev);
+
+void btpower_register_slim_hw_init(int (*hw_init)(void *priv))
+{
+	bt_slim_hw_init = hw_init;
+}
+EXPORT_SYMBOL_GPL(btpower_register_slim_hw_init);
+
+int btpower_get_chipset_version(void)
+{
+	return bt_soc_id;
+}
+EXPORT_SYMBOL_GPL(btpower_get_chipset_version);
+
 static void bt_src_set(int idx, int val)
 {
 	if (idx >= 0 && idx < BT_POWER_SRC_SIZE)
@@ -235,13 +265,15 @@ static long bt_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 
 	switch (cmd) {
 	case BT_CMD_SLIM_TEST:
-		/* No slimbus FM/BT audio path on raphael */
-		return 0;
+		if (!bt_slim_dev || !bt_slim_hw_init)
+			return -EINVAL;
+		return bt_slim_hw_init(bt_slim_dev->platform_data);
 	case BT_CMD_PWR_CTRL:
 		dev_info(btp->dev, "BT_CMD_PWR_CTRL %d\n", (int)arg);
 		return bt_set_power((int)arg ? 1 : 0);
 	case BT_CMD_CHIPSET_VERS:
 		btp->soc_id = (int)arg;
+		bt_soc_id = btp->soc_id;
 		dev_info(btp->dev, "SoC version %#x\n", btp->soc_id);
 		return 0;
 	case BT_CMD_GET_CHIPSET_ID:
