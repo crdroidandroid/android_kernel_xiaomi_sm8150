@@ -637,6 +637,11 @@ static const struct file_operations bt_dev_fops = {
 	.compat_ioctl = btfm_slim_ioctl,
 };
 
+static int btfm_slim_hw_init_hook(void *priv)
+{
+	return btfm_slim_hw_init(priv);
+}
+
 static int btfm_slim_probe(struct slim_device *slim)
 {
 	int ret = 0;
@@ -693,6 +698,8 @@ static int btfm_slim_probe(struct slim_device *slim)
 		btfm_slim_unregister_codec(&slim->dev);
 		goto free;
 	}
+	/* 6.12: btpower is built in, so it reaches btfm_slim_hw_init() through a hook */
+	btpower_register_slim_hw_init(btfm_slim_hw_init_hook);
 
 	btfm_slim_drv_data = btfm_slim;
 	btfm_slim_major = register_chrdev(0, "btfm_slim", &bt_dev_fops);
@@ -702,7 +709,7 @@ static int btfm_slim_probe(struct slim_device *slim)
 		goto register_err;
 	}
 
-	btfm_slim_class = class_create(THIS_MODULE, "btfmslim-dev");
+	btfm_slim_class = class_create("btfmslim-dev");
 	if (IS_ERR(btfm_slim_class)) {
 		BTFMSLIM_ERR("%s: coudn't create class\n", __func__);
 		ret = -1;
@@ -779,6 +786,7 @@ static int __init btfm_slim_init(void)
 static void __exit btfm_slim_exit(void)
 {
 	BTFMSLIM_DBG("");
+	btpower_register_slim_hw_init(NULL);
 	slim_driver_unregister(&btfm_slim_driver);
 }
 

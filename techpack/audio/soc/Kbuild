@@ -143,6 +143,11 @@ ifdef CONFIG_RAPHAEL_SLIM_COMPAT
 	SLIM_COMPAT_OBJS += slim_compat_up.o
 endif
 
+# WCN399x Bluetooth SLIMbus slave (msm-5.4 btfm_slim, codec "btfmslim_slave")
+ifdef CONFIG_RAPHAEL_BTFM_SLIM
+	BTFM_SLIM_OBJS += btfm_slim.o btfm_slim_codec.o btfm_slim_slave.o
+endif
+
 # for pinctrl WCD driver
 ifdef CONFIG_PINCTRL_WCD
 	PINCTRL_WCD_OBJS += pinctrl-wcd.o
@@ -221,6 +226,9 @@ endif
 # Module information used by KBuild framework
 obj-$(CONFIG_RAPHAEL_SLIM_COMPAT) += slim_compat_dlkm.o
 slim_compat_dlkm-y := $(SLIM_COMPAT_OBJS)
+
+obj-$(CONFIG_RAPHAEL_BTFM_SLIM) += btfm_slim_dlkm.o
+btfm_slim_dlkm-y := $(BTFM_SLIM_OBJS)
 
 obj-$(CONFIG_PINCTRL_WCD) += pinctrl_wcd_dlkm.o
 pinctrl_wcd_dlkm-y := $(PINCTRL_WCD_OBJS)
