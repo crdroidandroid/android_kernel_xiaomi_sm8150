@@ -425,6 +425,14 @@
 			regulator-always-on;
 		};
 
+		/* WCN3998 WLAN CH1, as mainline raphael (unused on msm-5.4) */
+		vreg_l10c_3p3: ldo10 {
+			regulator-name = "vreg_l10c_3p3";
+			regulator-min-microvolt = <3000000>;
+			regulator-max-microvolt = <3312000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
 		/*
 		 * WCN3998 3.3 V LDO / WLAN CH0, as msm-5.4: 3.0-3.312 V, so icnss's
 		 * 3.104-3.312 V request settles at 3.104 V as on 5.4.
