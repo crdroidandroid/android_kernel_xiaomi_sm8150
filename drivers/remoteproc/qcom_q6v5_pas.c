@@ -375,15 +375,69 @@ static void qcom_pas_handover(struct qcom_q6v5 *q6v5)
 	adsp_pds_disable(adsp, adsp->proxy_pds, adsp->proxy_pd_count);
 }
 
+/*
+ * As msm-5.4 pil_shutdown_trusted(): hold the proxy votes the start path
+ * takes while TZ shuts the remote down. After a watchdog bite the remote's
+ * own votes are gone, and TZ touching its unpowered registers stalls the
+ * CPU in the secure world.
+ */
+static int adsp_shutdown_votes_enable(struct qcom_adsp *adsp)
+{
+	int ret;
+
+	ret = adsp_pds_enable(adsp, adsp->proxy_pds, adsp->proxy_pd_count);
+	if (ret < 0)
+		return ret;
+
+	ret = clk_prepare_enable(adsp->xo);
+	if (ret)
+		goto disable_proxy_pds;
+
+	ret = clk_prepare_enable(adsp->aggre2_clk);
+	if (ret)
+		goto disable_xo_clk;
+
+	if (adsp->cx_supply) {
+		ret = regulator_enable(adsp->cx_supply);
+		if (ret)
+			goto disable_aggre2_clk;
+	}
+
+	if (adsp->px_supply) {
+		ret = regulator_enable(adsp->px_supply);
+		if (ret)
+			goto disable_cx_supply;
+	}
+
+	return 0;
+
+disable_cx_supply:
+	if (adsp->cx_supply)
+		regulator_disable(adsp->cx_supply);
+disable_aggre2_clk:
+	clk_disable_unprepare(adsp->aggre2_clk);
+disable_xo_clk:
+	clk_disable_unprepare(adsp->xo);
+disable_proxy_pds:
+	adsp_pds_disable(adsp, adsp->proxy_pds, adsp->proxy_pd_count);
+
+	return ret;
+}
+
 static int adsp_stop(struct rproc *rproc)
 {
 	struct qcom_adsp *adsp = rproc->priv;
 	int handover;
+	int votes;
 	int ret;
 
 	ret = qcom_q6v5_request_stop(&adsp->q6v5, adsp->sysmon);
 	if (ret == -ETIMEDOUT)
 		dev_err(adsp->dev, "timed out on wait\n");
+
+	votes = adsp_shutdown_votes_enable(adsp);
+	if (votes)
+		dev_err(adsp->dev, "failed to vote for shutdown: %d\n", votes);
 
 	ret = qcom_scm_pas_shutdown(adsp->pas_id);
 	if (ret && adsp->decrypt_shutdown)
@@ -397,6 +451,10 @@ static int adsp_stop(struct rproc *rproc)
 		if (ret)
 			dev_err(adsp->dev, "failed to shutdown dtb: %d\n", ret);
 	}
+
+	/* drops the shutdown votes taken above, same set as the handover */
+	if (!votes)
+		qcom_pas_handover(&adsp->q6v5);
 
 	handover = qcom_q6v5_unprepare(&adsp->q6v5);
 	if (handover)
