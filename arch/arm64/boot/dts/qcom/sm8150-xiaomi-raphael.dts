@@ -318,7 +318,6 @@
 			regulator-min-microvolt = <752000>;
 			regulator-max-microvolt = <752000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-			regulator-always-on;
 		};
 
 		/* USB HS PHY 3.1 V */
@@ -354,7 +353,6 @@
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1800000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-			regulator-always-on;
 		};
 
 		/* Panel VCI 3.0 V (5.4: vci-supply) */
@@ -408,7 +406,6 @@
 			regulator-min-microvolt = <1304000>;
 			regulator-max-microvolt = <1304000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-			regulator-always-on;
 		};
 
 		/* UFS PHY PLL */
@@ -429,16 +426,14 @@
 		};
 
 		/*
-		 * WCN3998 3.3 V LDO / WLAN CH0: 3.312 V, where 5.4's Bluetooth
-		 * driver pins it (qcom,bt-vdd-ldo-config). A 3.104-3.312 V range
-		 * would let the core settle at 3.104 V.
+		 * WCN3998 3.3 V LDO / WLAN CH0, as msm-5.4: 3.0-3.312 V, so icnss's
+		 * 3.104-3.312 V request settles at 3.104 V as on 5.4.
 		 */
 		vreg_l11c_3p3: ldo11 {
 			regulator-name = "vreg_l11c_3p3";
-			regulator-min-microvolt = <3312000>;
+			regulator-min-microvolt = <3000000>;
 			regulator-max-microvolt = <3312000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-			regulator-always-on;
 		};
 	};
 };
