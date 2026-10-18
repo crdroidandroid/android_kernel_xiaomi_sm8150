@@ -143,6 +143,7 @@ struct qcom_slim_ngd {
 	struct platform_device *pdev;
 	void __iomem *base;
 	int id;
+	u32 instance;
 };
 
 struct qcom_slim_ngd_ctrl {
@@ -471,7 +472,7 @@ static int qcom_slim_qmi_init(struct qcom_slim_ngd_ctrl *ctrl,
 	}
 
 	/* Instance is 0 based */
-	req.instance = (ctrl->ngd->id >> 1);
+	req.instance = ctrl->ngd->instance;
 	req.mode_valid = 1;
 
 	/* Mode indicates the role of the ADSP */
@@ -1543,6 +1544,14 @@ static int of_qcom_slim_ngd_register(struct device *parent,
 			return -ENOMEM;
 		}
 		ngd->id = id;
+		/*
+		 * The QMI hardware instance is normally id / 2. A second
+		 * SLIMbus controller with its own register space (SM8150's
+		 * BT/FM SLIMbus at 0x17240000, msm-5.4 cell-index 3) uses
+		 * NGD 1's registers but instance 1: let the DT say so.
+		 */
+		ngd->instance = ngd->id >> 1;
+		of_property_read_u32(node, "qcom,ngd-instance", &ngd->instance);
 		ngd->pdev->dev.parent = parent;
 
 		ret = driver_set_override(&ngd->pdev->dev,
