@@ -338,6 +338,19 @@
 			regulator-always-on;
 		};
 
+		/*
+		 * UFS reference clock supply (qcom,vddp-ref-clk on 5.4, which keeps
+		 * it on at 1.2 V in LPM). The upstream UFS driver has no such
+		 * supply, so keep it on here.
+		 */
+		vreg_l9a_1p2: ldo9 {
+			regulator-name = "vreg_l9a_1p2";
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+			regulator-always-on;
+		};
+
 		/* UFS VCC: 2.95-2.96 V (vcc-voltage-level on 5.4) */
 		vreg_l10a_2p95: ldo10 {
 			regulator-name = "vreg_l10a_2p95";
