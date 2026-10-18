@@ -628,6 +628,16 @@
 	};
 };
 
+/*
+ * Bandwidth for TZ's PAS calls (crypto engine -> DDR), as msm-5.4's
+ * pil_scm_pas node votes: without it qcom_scm_bw_enable() is a no-op, and
+ * TZ shutting the modem down after a watchdog bite stalls the CPU in the
+ * secure world on an idle system.
+ */
+&scm {
+	interconnects = <&aggre2_noc MASTER_CRYPTO_CORE_0 0 &mc_virt SLAVE_EBI_CH0 0>;
+};
+
 /* WCN3998 Wi-Fi: its firmware runs on the modem; WLAN rails as on 5.4 */
 &wifi {
 	vdd-0.8-cx-mx-supply = <&vreg_l1a_0p752>;
