@@ -1465,6 +1465,19 @@ static int kgsl_drawobj_add_memobject(struct list_head *head,
 	 KGSL_CMDLIST_IB_PREAMBLE)
 
 /* This can only accept MARKEROBJ_TYPE and CMDOBJ_TYPE */
+/*
+ * Copy one list entry like msm-5.4 did: older userspace (Adreno blobs of the
+ * 5.4 era) may pass a larger element size than ours, e.g. the whole cmdlist
+ * size, so copy what we know and ignore the rest instead of failing with
+ * copy_struct_from_user()'s non-zero tail check.
+ */
+static int kgsl_copy_list_entry(void *dst, size_t ksize, void __user *src,
+		u64 usize)
+{
+	memset(dst, 0, ksize);
+	return copy_from_user(dst, src, min_t(u64, ksize, usize)) ? -EFAULT : 0;
+}
+
 int kgsl_drawobj_cmd_add_cmdlist(struct kgsl_device *device,
 		struct kgsl_drawobj_cmd *cmdobj, void __user *ptr,
 		unsigned int size, unsigned int count)
@@ -1482,7 +1495,7 @@ int kgsl_drawobj_cmd_add_cmdlist(struct kgsl_device *device,
 		return ret;
 
 	for (i = 0; i < count; i++) {
-		if (copy_struct_from_user(&obj, sizeof(obj), ptr, size))
+		if (kgsl_copy_list_entry(&obj, sizeof(obj), ptr, size))
 			return -EFAULT;
 
 		/* Sanity check the flags */
@@ -1521,7 +1534,7 @@ int kgsl_drawobj_cmd_add_memlist(struct kgsl_device *device,
 		return ret;
 
 	for (i = 0; i < count; i++) {
-		if (copy_struct_from_user(&obj, sizeof(obj), ptr, size))
+		if (kgsl_copy_list_entry(&obj, sizeof(obj), ptr, size))
 			return -EFAULT;
 
 		if (!(obj.flags & KGSL_OBJLIST_MEMOBJ)) {
@@ -1599,7 +1612,7 @@ int kgsl_drawobj_sync_add_synclist(struct kgsl_device *device,
 		return -ENOMEM;
 
 	for (i = 0; i < count; i++) {
-		if (copy_struct_from_user(&syncpoint, sizeof(syncpoint), ptr, size))
+		if (kgsl_copy_list_entry(&syncpoint, sizeof(syncpoint), ptr, size))
 			return -EFAULT;
 
 		sync.type = syncpoint.type;
