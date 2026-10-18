@@ -546,7 +546,8 @@ sde_dsi_phy1: qcom,mdss_dsi_phy1@ae96400 {
 		qcom,bl-update-flag = "delay_until_first_frame";
 		qcom,mdss-dsi-dma-trigger = "trigger_sw";
 		qcom,mdss-dsi-mdp-trigger = "none";
-		qcom,mdss-dsi-bl-dcs-type-ss;
+		/* Samsung DCS 0x51 is MSB first (msm-5.4 mipi_dsi_dcs_set_display_brightness_ss) */
+		qcom,mdss-dsi-bl-inverted-dbv;
 		qcom,mdss-dsi-reset-sequence = <0x00 0x01 0x01 0x0a>;
 		qcom,mdss-pan-physical-width-dimension = <0x44>;
 		qcom,mdss-pan-physical-height-dimension = <0x93>;
