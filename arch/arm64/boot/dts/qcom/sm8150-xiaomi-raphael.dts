@@ -1574,11 +1574,11 @@
 			qcom,lra-allow-variable-play-rate;
 
 			wf_0 {
-				/* CLICK */
+				/* CLICK: 3 x 10 ms at the 3596 mV maximum, felt on the ERM */
 				qcom,effect-id = <0>;
-				qcom,wf-vmax-mv = <3000>;
+				qcom,wf-vmax-mv = <3596>;
 				qcom,wf-pattern = [3e 3e 3e];
-				qcom,wf-play-rate-us = <6667>;
+				qcom,wf-play-rate-us = <10000>;
 				qcom,wf-brake-pattern = [01 00 00 00];
 				qcom,lra-auto-resonance-disable;
 			};
