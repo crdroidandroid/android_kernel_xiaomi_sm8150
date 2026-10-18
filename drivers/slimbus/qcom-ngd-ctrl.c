@@ -994,6 +994,15 @@ static int qcom_slim_calc_coef(struct slim_stream_runtime *rt, int *exp)
 	return coef;
 }
 
+/*
+ * The ADSP manager takes the transport protocol in msm's encoding, which has
+ * an "auto isochronous" value at 1: hard iso 0, push 2, pull 3 and so on.
+ */
+static u8 qcom_slim_ngd_proto(enum slim_transport_protocol prot)
+{
+	return prot == SLIM_PROTO_ISO ? 0 : prot + 1;
+}
+
 static int qcom_slim_ngd_enable_stream(struct slim_stream_runtime *rt)
 {
 	struct slim_device *sdev = rt->dev;
@@ -1036,7 +1045,8 @@ static int qcom_slim_ngd_enable_stream(struct slim_stream_runtime *rt)
 				wbuf[txn.msg->num_bytes] |= BIT(5);
 
 			txn.msg->num_bytes++;
-			wbuf[txn.msg->num_bytes++] = exp << 4 | rt->prot;
+			wbuf[txn.msg->num_bytes++] = exp << 4 |
+						qcom_slim_ngd_proto(rt->prot);
 
 			if (rt->prot == SLIM_PROTO_ISO)
 				wbuf[txn.msg->num_bytes++] =
