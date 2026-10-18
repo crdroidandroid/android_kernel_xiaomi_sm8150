@@ -81,6 +81,16 @@ unsigned long quirks = ICNSS_QUIRKS_DEFAULT;
 
 uint64_t dynamic_feature_mask = ICNSS_DEFAULT_FEATURE_MASK;
 
+/*
+ * A WLAN firmware that dies before FW ready takes the whole modem with it,
+ * and the restarted modem brings the WLAN service straight back: an endless
+ * modem crash loop that also stalls every QRTR user (sensors, shutdown).
+ * Stop starting WLAN after this many early crashes in a row (0: never stop).
+ */
+static unsigned int max_early_crashes = 3;
+module_param(max_early_crashes, uint, 0644);
+static unsigned int early_crashes;
+
 void *icnss_ipc_log_context;
 void *icnss_ipc_log_long_context;
 
@@ -1102,6 +1112,12 @@ static int icnss_driver_event_server_arrive(void *data)
 	if (!penv)
 		return -ENODEV;
 
+	if (max_early_crashes && early_crashes >= max_early_crashes) {
+		icnss_pr_err("WLAN FW crashed %u times before FW ready, not starting it\n",
+			     early_crashes);
+		return 0;
+	}
+
 	set_bit(ICNSS_WLFW_EXISTS, &penv->state);
 	clear_bit(ICNSS_FW_DOWN, &penv->state);
 	clear_bit(ICNSS_FW_READY, &penv->state);
@@ -1337,6 +1353,7 @@ static int icnss_driver_event_fw_ready_ind(void *data)
 
 	set_bit(ICNSS_FW_READY, &penv->state);
 	clear_bit(ICNSS_MODE_ON, &penv->state);
+	early_crashes = 0;
 
 	icnss_pr_info("WLAN FW is ready: 0x%lx\n", penv->state);
 
@@ -1544,6 +1561,7 @@ static int icnss_driver_event_early_crash_ind(struct icnss_priv *priv,
 	}
 
 	priv->early_crash_ind = true;
+	early_crashes++;
 	icnss_fw_crashed(priv, NULL);
 
 out:
