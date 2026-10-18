@@ -32,6 +32,8 @@ struct ipa_qmi {
 	/* Information used for the client handle */
 	struct sockaddr_qrtr modem_sq;
 	struct work_struct init_driver_work;
+	spinlock_t init_txn_lock;	/* protects init_txn */
+	struct qmi_txn *init_txn;	/* in-flight INIT_DRIVER, if any */
 
 	/* Flags used in negotiating readiness */
 	bool initial_boot;

@@ -157,6 +157,19 @@ static void ipa_server_bye(struct qmi_handle *qmi, unsigned int node)
 	/* The modem client and server go away at the same time */
 	memset(&ipa_qmi->modem_sq, 0, sizeof(ipa_qmi->modem_sq));
 
+	/*
+	 * An INIT_DRIVER sent to the modem that just went away will never be
+	 * answered. End its wait now, so the work is idle when the restarted
+	 * modem's server arrives; otherwise that modem gets no INIT_DRIVER in
+	 * time and asserts ("Init message from A7 not yet received").
+	 */
+	spin_lock(&ipa_qmi->init_txn_lock);
+	if (ipa_qmi->init_txn) {
+		ipa_qmi->init_txn->result = -ENETRESET;
+		complete(&ipa_qmi->init_txn->completion);
+	}
+	spin_unlock(&ipa_qmi->init_txn_lock);
+
 	/* initial_boot doesn't change when modem reboots */
 	/* uc_ready doesn't change when modem reboots */
 	ipa_qmi->modem_ready = false;
@@ -517,6 +530,17 @@ static void ipa_client_init_driver_work(struct work_struct *work)
 
 	/* Send the request, and if successful wait for its response */
 	req = init_modem_driver_req(ipa_qmi);
+	/* The bye handler clears modem_sq before it looks for init_txn */
+	spin_lock(&ipa_qmi->init_txn_lock);
+	ipa_qmi->init_txn = &txn;
+	if (!ipa_qmi->modem_sq.sq_port) {
+		ipa_qmi->init_txn = NULL;
+		spin_unlock(&ipa_qmi->init_txn_lock);
+		qmi_txn_cancel(&txn);
+		return;
+	}
+	spin_unlock(&ipa_qmi->init_txn_lock);
+
 	ret = qmi_send_request(qmi, &ipa_qmi->modem_sq, &txn,
 			       IPA_QMI_INIT_DRIVER, IPA_QMI_INIT_DRIVER_REQ_SZ,
 			       ipa_init_modem_driver_req_ei, req);
@@ -524,6 +548,10 @@ static void ipa_client_init_driver_work(struct work_struct *work)
 		dev_err(dev, "error %d sending init driver request\n", ret);
 	else if ((ret = qmi_txn_wait(&txn, timeout)))
 		dev_err(dev, "error %d awaiting init driver response\n", ret);
+
+	spin_lock(&ipa_qmi->init_txn_lock);
+	ipa_qmi->init_txn = NULL;
+	spin_unlock(&ipa_qmi->init_txn_lock);
 
 	if (!ret) {
 		ipa_qmi->modem_ready = true;
@@ -565,6 +593,7 @@ int ipa_qmi_setup(struct ipa *ipa)
 	int ret;
 
 	ipa_qmi->initial_boot = true;
+	spin_lock_init(&ipa_qmi->init_txn_lock);	/* used by the server bye */
 
 	/* The server handle is used to handle the DRIVER_INIT_COMPLETE
 	 * request on the first modem boot.  It also receives the
