@@ -1670,4 +1670,31 @@
 		xiaomi,boot-level = <RPMH_REGULATOR_LEVEL_TURBO>;
 		xiaomi,floor-level = <RPMH_REGULATOR_LEVEL_NOM>;
 	};
+
+	/*
+	 * msm-5.4 keeps CX_AO/MX_AO (gcc) and LCX/LMX (ssc) voted while the AP
+	 * runs; 6.12 leaves them at 0 and the modem then dies on a QLink
+	 * watchdog about a minute after boot. Hold LOW_SVS floors like 5.4.
+	 * CX_AO pulls MX_AO along as its parent.
+	 */
+	cx-ao-hold {
+		compatible = "xiaomi,raphael-mmcx-hold";
+		power-domains = <&rpmhpd SM8150_CX_AO>;
+		xiaomi,boot-level = <RPMH_REGULATOR_LEVEL_LOW_SVS>;
+		xiaomi,floor-level = <RPMH_REGULATOR_LEVEL_LOW_SVS>;
+	};
+
+	lcx-hold {
+		compatible = "xiaomi,raphael-mmcx-hold";
+		power-domains = <&rpmhpd SM8150_LCX>;
+		xiaomi,boot-level = <RPMH_REGULATOR_LEVEL_LOW_SVS>;
+		xiaomi,floor-level = <RPMH_REGULATOR_LEVEL_LOW_SVS>;
+	};
+
+	lmx-hold {
+		compatible = "xiaomi,raphael-mmcx-hold";
+		power-domains = <&rpmhpd SM8150_LMX>;
+		xiaomi,boot-level = <RPMH_REGULATOR_LEVEL_LOW_SVS>;
+		xiaomi,floor-level = <RPMH_REGULATOR_LEVEL_LOW_SVS>;
+	};
 };
