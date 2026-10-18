@@ -199,12 +199,13 @@ int gsi_channel_start(struct gsi *gsi, u32 channel_id);
 int gsi_channel_stop(struct gsi *gsi, u32 channel_id);
 
 /**
- * gsi_modem_channels_halt() - Halt all modem GSI channels
+ * gsi_modem_channels_halt() - Halt modem GSI channels
  * @gsi:	GSI pointer
+ * @mask:	Bitmap of the modem channel IDs to halt
  *
  * Used when the modem has crashed, before it is restarted.
  */
-void gsi_modem_channels_halt(struct gsi *gsi);
+void gsi_modem_channels_halt(struct gsi *gsi, u32 mask);
 
 /**
  * gsi_channel_started() - Whether a GSI channel is in the STARTED state

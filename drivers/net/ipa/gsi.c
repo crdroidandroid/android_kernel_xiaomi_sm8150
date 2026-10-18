@@ -1868,12 +1868,6 @@ static void gsi_modem_channel_halt(struct gsi *gsi, u32 channel_id)
 			ret, channel_id);
 }
 
-/* Halt every modem GSI channel after the modem has crashed.  msm-5.4 does
- * this before the modem shuts down for recovery (ipa3_halt_q6_gsi_channels()
- * from ipa3_q6_pre_shutdown_cleanup(), producers included from IPA v4.0):
- * a channel left running by the crashed modem cannot be initialised by the
- * restarted one ("Failed to initialize GSI channel ... errval 5").
- */
 /* Whether the hardware has the channel STARTED (it can complete transactions) */
 bool gsi_channel_started(struct gsi *gsi, u32 channel_id)
 {
@@ -1881,9 +1875,14 @@ bool gsi_channel_started(struct gsi *gsi, u32 channel_id)
 		GSI_CHANNEL_STATE_STARTED;
 }
 
-void gsi_modem_channels_halt(struct gsi *gsi)
+/* Halt the given modem GSI channels after the modem has crashed.  msm-5.4
+ * does this before the modem shuts down for recovery (ipa3_halt_q6_gsi_channels()
+ * from ipa3_q6_pre_shutdown_cleanup(), producers included from IPA v4.0):
+ * a channel left running by the crashed modem cannot be initialised by the
+ * restarted one ("Failed to initialize GSI channel ... errval 5").
+ */
+void gsi_modem_channels_halt(struct gsi *gsi, u32 mask)
 {
-	u32 mask = gsi->modem_channel_bitmap;
 	u32 channel_id;
 
 	mutex_lock(&gsi->mutex);

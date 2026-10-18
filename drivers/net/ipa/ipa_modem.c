@@ -571,6 +571,8 @@ int ipa_modem_stop(struct ipa *ipa)
 static void ipa_modem_crashed(struct ipa *ipa)
 {
 	struct device *dev = ipa->dev;
+	u32 modem_channels;
+	u32 endpoint_id;
 	bool cmd_ok;
 	int ret;
 
@@ -587,8 +589,17 @@ static void ipa_modem_crashed(struct ipa *ipa)
 
 	ipa_endpoint_modem_hol_block_clear_all(ipa);
 
-	/* As msm-5.4: halt the modem's own channels before cleaning up */
-	gsi_modem_channels_halt(&ipa->gsi);
+	/*
+	 * As msm-5.4: halt the modem's own channels, both directions, before
+	 * cleaning up. Take them from the endpoint map; gsi->modem_channel_bitmap
+	 * only lists the channels the AP allocates for the modem (IPA v4.2).
+	 */
+	modem_channels = 0;
+	for (endpoint_id = 0; endpoint_id < ipa->endpoint_count; endpoint_id++)
+		if (ipa->endpoint[endpoint_id].ee_id == GSI_EE_MODEM)
+			modem_channels |= BIT(ipa->endpoint[endpoint_id].channel_id);
+	dev_info(dev, "halting modem GSI channels %#x\n", modem_channels);
+	gsi_modem_channels_halt(&ipa->gsi, modem_channels);
 
 	/*
 	 * The table, exception and memory resets are immediate commands on
