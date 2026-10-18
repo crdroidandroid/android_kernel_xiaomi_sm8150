@@ -26,22 +26,28 @@
 #include <linux/pm_runtime.h>
 #include <dt-bindings/power/qcom,rpmhpd.h>
 
-static struct device *mmcx_hold_dev;
-static u32 mmcx_hold_floor;
+/* One entry per hold node: MMCX, and the floors on other rails */
+#define RAPHAEL_HOLD_MAX 4
+static struct device *mmcx_hold_dev[RAPHAEL_HOLD_MAX];
+static u32 mmcx_hold_floor[RAPHAEL_HOLD_MAX];
+static int mmcx_hold_count;
 
 static int raphael_mmcx_hold_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
-	u32 boot_level;
+	u32 boot_level, floor;
 	int ret;
+
+	if (mmcx_hold_count == RAPHAEL_HOLD_MAX)
+		return dev_err_probe(dev, -ENOSPC, "too many hold nodes\n");
 
 	if (!dev->pm_domain)
 		return dev_err_probe(dev, -EPROBE_DEFER, "no MMCX power domain yet\n");
 
 	if (of_property_read_u32(dev->of_node, "xiaomi,boot-level", &boot_level))
 		boot_level = RPMH_REGULATOR_LEVEL_TURBO;
-	if (of_property_read_u32(dev->of_node, "xiaomi,floor-level", &mmcx_hold_floor))
-		mmcx_hold_floor = RPMH_REGULATOR_LEVEL_NOM;
+	if (of_property_read_u32(dev->of_node, "xiaomi,floor-level", &floor))
+		floor = RPMH_REGULATOR_LEVEL_NOM;
 
 	ret = devm_pm_runtime_enable(dev);
 	if (ret)
@@ -58,9 +64,10 @@ static int raphael_mmcx_hold_probe(struct platform_device *pdev)
 				     boot_level);
 	}
 
-	mmcx_hold_dev = dev;
-	dev_info(dev, "holding MMCX at level %u until late boot, then %u\n",
-		 boot_level, mmcx_hold_floor);
+	mmcx_hold_dev[mmcx_hold_count] = dev;
+	mmcx_hold_floor[mmcx_hold_count++] = floor;
+	dev_info(dev, "holding the rail at level %u until late boot, then %u\n",
+		 boot_level, floor);
 	return 0;
 }
 
@@ -87,16 +94,17 @@ subsys_initcall(raphael_mmcx_hold_init);
 /* Built-in drivers have probed: lower the boot hold to the floor */
 static int __init raphael_mmcx_hold_late(void)
 {
-	int ret;
+	int i, ret;
 
-	if (!mmcx_hold_dev)
-		return 0;
-
-	ret = dev_pm_genpd_set_performance_state(mmcx_hold_dev, mmcx_hold_floor);
-	if (ret)
-		dev_warn(mmcx_hold_dev, "keeping the boot level: %d\n", ret);
-	else
-		dev_info(mmcx_hold_dev, "MMCX floor now level %u\n", mmcx_hold_floor);
+	for (i = 0; i < mmcx_hold_count; i++) {
+		ret = dev_pm_genpd_set_performance_state(mmcx_hold_dev[i],
+							 mmcx_hold_floor[i]);
+		if (ret)
+			dev_warn(mmcx_hold_dev[i], "keeping the boot level: %d\n", ret);
+		else
+			dev_info(mmcx_hold_dev[i], "rail floor now level %u\n",
+				 mmcx_hold_floor[i]);
+	}
 	return 0;
 }
 late_initcall_sync(raphael_mmcx_hold_late);
