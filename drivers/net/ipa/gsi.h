@@ -207,6 +207,15 @@ int gsi_channel_stop(struct gsi *gsi, u32 channel_id);
 void gsi_modem_channels_halt(struct gsi *gsi);
 
 /**
+ * gsi_channel_started() - Whether a GSI channel is in the STARTED state
+ * @gsi:	GSI pointer
+ * @channel_id:	Channel to check
+ *
+ * Return:	true if the hardware reports the channel STARTED
+ */
+bool gsi_channel_started(struct gsi *gsi, u32 channel_id);
+
+/**
  * gsi_modem_channel_flow_control() - Set channel flow control state (IPA v4.2+)
  * @gsi:	GSI pointer returned by gsi_setup()
  * @channel_id:	Modem TX channel to control

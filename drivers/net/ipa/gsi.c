@@ -1874,6 +1874,13 @@ static void gsi_modem_channel_halt(struct gsi *gsi, u32 channel_id)
  * a channel left running by the crashed modem cannot be initialised by the
  * restarted one ("Failed to initialize GSI channel ... errval 5").
  */
+/* Whether the hardware has the channel STARTED (it can complete transactions) */
+bool gsi_channel_started(struct gsi *gsi, u32 channel_id)
+{
+	return gsi_channel_state(&gsi->channel[channel_id]) ==
+		GSI_CHANNEL_STATE_STARTED;
+}
+
 void gsi_modem_channels_halt(struct gsi *gsi)
 {
 	u32 mask = gsi->modem_channel_bitmap;

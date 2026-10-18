@@ -571,6 +571,7 @@ int ipa_modem_stop(struct ipa *ipa)
 static void ipa_modem_crashed(struct ipa *ipa)
 {
 	struct device *dev = ipa->dev;
+	bool cmd_ok;
 	int ret;
 
 	/* Prevent the modem from triggering a call to ipa_setup() */
@@ -589,15 +590,29 @@ static void ipa_modem_crashed(struct ipa *ipa)
 	/* As msm-5.4: halt the modem's own channels before cleaning up */
 	gsi_modem_channels_halt(&ipa->gsi);
 
-	ipa_table_reset(ipa, true);
+	/*
+	 * The table, exception and memory resets are immediate commands on
+	 * the AP command channel. If the modem died while that channel was
+	 * not running (seen on raphael: a crash right after a restart leaves
+	 * it NOT_ALLOCATED), the commands never complete and the recovery
+	 * worker would wait forever, blocking SSR and reboot.
+	 */
+	cmd_ok = gsi_channel_started(&ipa->gsi,
+			ipa->name_map[IPA_ENDPOINT_AP_COMMAND_TX]->channel_id);
+	if (!cmd_ok)
+		dev_err(dev, "command channel not running, skipping table and memory resets\n");
 
-	ret = ipa_table_hash_flush(ipa);
-	if (ret)
-		dev_err(dev, "error %d flushing hash caches\n", ret);
+	if (cmd_ok) {
+		ipa_table_reset(ipa, true);
 
-	ret = ipa_endpoint_modem_exception_reset_all(ipa);
-	if (ret)
-		dev_err(dev, "error %d resetting exception endpoint\n", ret);
+		ret = ipa_table_hash_flush(ipa);
+		if (ret)
+			dev_err(dev, "error %d flushing hash caches\n", ret);
+
+		ret = ipa_endpoint_modem_exception_reset_all(ipa);
+		if (ret)
+			dev_err(dev, "error %d resetting exception endpoint\n", ret);
+	}
 
 	ipa_endpoint_modem_pause_all(ipa, false);
 
@@ -606,9 +621,11 @@ static void ipa_modem_crashed(struct ipa *ipa)
 		dev_err(dev, "error %d stopping modem\n", ret);
 
 	/* Now prepare for the next modem boot */
-	ret = ipa_mem_zero_modem(ipa);
-	if (ret)
-		dev_err(dev, "error %d zeroing modem memory regions\n", ret);
+	if (cmd_ok) {
+		ret = ipa_mem_zero_modem(ipa);
+		if (ret)
+			dev_err(dev, "error %d zeroing modem memory regions\n", ret);
+	}
 
 out_power_put:
 	pm_runtime_mark_last_busy(dev);
