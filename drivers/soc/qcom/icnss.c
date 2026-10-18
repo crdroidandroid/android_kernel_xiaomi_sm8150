@@ -3625,14 +3625,13 @@ static int icnss_resource_parse(struct icnss_priv *priv)
 		     priv->mem_base_va);
 
 	for (i = 0; i < ICNSS_MAX_IRQ_REGISTRATIONS; i++) {
-		res = platform_get_resource(priv->pdev, IORESOURCE_IRQ, i);
-		if (!res) {
-			icnss_pr_err("Fail to get IRQ-%d\n", i);
-			ret = -ENODEV;
+		/* 6.x creates no IRQ resources from DT: map them here */
+		ret = platform_get_irq(priv->pdev, i);
+		if (ret < 0) {
+			icnss_pr_err("Fail to get IRQ-%d: %d\n", i, ret);
 			goto out;
-		} else {
-			priv->ce_irqs[i] = res->start;
 		}
+		priv->ce_irqs[i] = ret;
 	}
 
 	return 0;
