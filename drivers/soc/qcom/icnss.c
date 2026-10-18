@@ -146,6 +146,8 @@ static struct icnss_vreg_info icnss_vreg_info[] = {
 
 static struct icnss_clk_info icnss_clk_info[] = {
 	{NULL, "cxo_ref_clk_pin", 0, false},
+	/* the WLAN firmware unlocks QDSS CoreSight blocks during bring-up */
+	{NULL, "qdss", 0, false},
 };
 
 #define ICNSS_CLK_INFO_SIZE		ARRAY_SIZE(icnss_clk_info)
