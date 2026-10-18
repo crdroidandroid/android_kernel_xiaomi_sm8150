@@ -1530,7 +1530,13 @@ static int of_qcom_slim_ngd_register(struct device *parent,
 			return -ENOMEM;
 		}
 
-		ngd->pdev = platform_device_alloc(QCOM_SLIM_NGD_DRV_NAME, id);
+		/*
+		 * Not the NGD index as the device id: two controllers with an
+		 * ngd@1 each would both be "qcom,slim-ngd.1" and the second
+		 * platform_device_add() would fail.
+		 */
+		ngd->pdev = platform_device_alloc(QCOM_SLIM_NGD_DRV_NAME,
+						  PLATFORM_DEVID_AUTO);
 		if (!ngd->pdev) {
 			kfree(ngd);
 			of_node_put(node);
@@ -1554,6 +1560,7 @@ static int of_qcom_slim_ngd_register(struct device *parent,
 
 		ret = platform_device_add(ngd->pdev);
 		if (ret) {
+			ctrl->ngd = NULL;
 			platform_device_put(ngd->pdev);
 			kfree(ngd);
 			of_node_put(node);
@@ -1671,7 +1678,21 @@ static int qcom_slim_ngd_ctrl_probe(struct platform_device *pdev)
 	}
 
 	platform_driver_register(&qcom_slim_ngd_driver);
-	return of_qcom_slim_ngd_register(dev, ctrl);
+	ret = of_qcom_slim_ngd_register(dev, ctrl);
+	if (ret)
+		goto err_ngd_register;
+
+	return 0;
+
+err_ngd_register:
+	/*
+	 * ctrl is devm-allocated and goes away with this failed probe: the
+	 * SSR notifier and the PDR handle must not outlive it, or the next
+	 * remoteproc event calls into freed memory.
+	 */
+	pdr_handle_release(ctrl->pdr);
+	qcom_unregister_ssr_notifier(ctrl->notifier, &ctrl->nb);
+	return ret;
 
 err_pdr_alloc:
 	qcom_unregister_ssr_notifier(ctrl->notifier, &ctrl->nb);
