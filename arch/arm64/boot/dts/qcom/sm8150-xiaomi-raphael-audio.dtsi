@@ -83,6 +83,58 @@
 			 <&apps_smmu 0x1b50 0x1>;
 	};
 
+	/*
+	 * BT/FM SLIMbus (5.4 slim@17240000, cell-index 3) with the WCN3998
+	 * as btfmslim_slave. It has its own register space and BAM, uses NGD
+	 * 1's registers and QMI hardware instance 1 (msm-5.4: cell-index >> 1).
+	 * Addresses, interrupts and SMMU stream from the 5.4 live DT. The BAM
+	 * message queue pipes are assumed equal to the audio NGD's.
+	 */
+	slimbam_qca: dma-controller@17204000 {
+		compatible = "qcom,bam-v1.7.4", "qcom,bam-v1.7.0";
+		qcom,controlled-remotely;
+		reg = <0 0x17204000 0 0x20000>;
+		num-channels = <23>;
+		interrupts = <GIC_SPI 292 IRQ_TYPE_LEVEL_HIGH>;
+		#dma-cells = <1>;
+		qcom,ee = <1>;
+		qcom,num-ees = <4>;
+		iommus = <&apps_smmu 0x1b53 0x0>;
+	};
+
+	slim_qca: slim-ngd@17240000 {
+		compatible = "qcom,slim-ngd-v2.1.0";
+		reg = <0 0x17240000 0 0x2c000>;
+		interrupts = <GIC_SPI 291 IRQ_TYPE_LEVEL_HIGH>;
+		dmas = <&slimbam_qca 3>, <&slimbam_qca 4>;
+		dma-names = "rx", "tx";
+		iommus = <&apps_smmu 0x1b53 0x0>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		ngd@1 {
+			reg = <1>;
+			qcom,ngd-instance = <1>;
+			#address-cells = <2>;
+			#size-cells = <0>;
+
+			/* WCN3998 interface device (5.4: btfmslim_slave_ifd) */
+			bt_slim_ifd: ifd@0,0 {
+				compatible = "slim217,220";
+				reg = <0 0>;
+			};
+
+			/* WCN3998 (5.4: wcn3990, qcom,btfmslim_slave) */
+			btfmslim_codec: bt@1,0 {
+				compatible = "slim217,220";
+				reg = <1 0>;
+				qcom,slim-compat-name = "btfmslim_slave";
+				qcom,btfm-slim-ifd = "btfmslim_slave_ifd";
+				qcom,btfm-slim-ifd-elemental-addr = [00 00 20 02 17 02];
+			};
+		};
+	};
+
 	slim: slim-ngd@171c0000 {
 		compatible = "qcom,slim-ngd-v2.1.0";
 		reg = <0 0x171c0000 0 0x2c000>;
@@ -190,7 +242,7 @@
 			qcom,model = "sm8150-tavil-snd-card";
 
 			qcom,ext-disp-audio-rx = <0>;
-			qcom,wcn-btfm = <0>;
+			qcom,wcn-btfm = <1>;	/* SLIMBUS_7/8 back ends: A2DP offload, SCO, FM (btfmslim) */
 			qcom,mi2s-audio-intf = <1>;
 			qcom,auxpcm-audio-intf = <1>;
 			qcom,msm-mi2s-master = <1>, <1>, <1>, <1>, <1>;
