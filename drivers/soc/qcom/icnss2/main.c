@@ -95,6 +95,17 @@ static struct work_struct wpss_loader;
 static struct work_struct wpss_ssr_work;
 uint64_t dynamic_feature_mask = ICNSS_DEFAULT_FEATURE_MASK;
 
+/*
+ * A WLAN firmware that dies before FW ready takes the whole modem with it,
+ * and the restarted modem brings the WLAN service straight back: an endless
+ * modem crash loop that also stalls every QRTR user (sensors, shutdown).
+ * Stop starting WLAN after this many early crashes in a row (0: never stop).
+ */
+static unsigned int max_early_crashes = 3;
+module_param(max_early_crashes, uint, 0644);
+static unsigned int early_crashes;
+static bool early_crash_pm_relaxed;
+
 #define ICNSS_EVENT_PENDING			2989
 
 #define ICNSS_EVENT_SYNC			BIT(0)
@@ -1151,6 +1162,29 @@ static int icnss_driver_event_server_arrive(struct icnss_priv *priv,
 	if (!priv)
 		return -ENODEV;
 
+	if (max_early_crashes && early_crashes >= max_early_crashes) {
+		icnss_pr_err("WLAN FW crashed %u times before FW ready, not starting it\n",
+			     early_crashes);
+		/*
+		 * icnss_fw_crashed() holds a wakeup source until FW ready,
+		 * which will not come now: drop it so the phone can suspend,
+		 * and take it back if WLAN is started again later.
+		 */
+		del_timer(&priv->recovery_timer);
+		if (test_bit(ICNSS_PD_RESTART, &priv->state) &&
+		    !early_crash_pm_relaxed) {
+			early_crash_pm_relaxed = true;
+			icnss_pm_relax(priv);
+		}
+		kfree(data);
+		return 0;
+	}
+
+	if (early_crash_pm_relaxed) {
+		early_crash_pm_relaxed = false;
+		icnss_pm_stay_awake(priv);
+	}
+
 	set_bit(ICNSS_WLFW_EXISTS, &priv->state);
 	clear_bit(ICNSS_FW_DOWN, &priv->state);
 	clear_bit(ICNSS_FW_READY, &priv->state);
@@ -1902,6 +1936,7 @@ static int icnss_driver_event_fw_ready_ind(struct icnss_priv *priv, void *data)
 	set_bit(ICNSS_FW_READY, &priv->state);
 	clear_bit(ICNSS_MODE_ON, &priv->state);
 	atomic_set(&priv->soc_wake_ref_count, 0);
+	early_crashes = 0;
 
 	if (priv->device_id == WCN6750_DEVICE_ID)
 		icnss_free_qdss_mem(priv);
@@ -2416,6 +2451,7 @@ static int icnss_driver_event_early_crash_ind(struct icnss_priv *priv,
 	}
 
 	priv->early_crash_ind = true;
+	early_crashes++;
 	if (!test_bit(ICNSS_PD_RESTART, &priv->state))
 		icnss_fw_crashed(priv, NULL);
 
