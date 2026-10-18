@@ -205,6 +205,7 @@ static int rslim_device_status(struct slim_device *sdev,
 static const struct of_device_id rslim_of_match[] = {
 	/* WCD9340/WCD9341 (tavil): PGD and interface device */
 	{ .compatible = "slim217,250" },
+	{ .compatible = "slim217,220" },	/* WCN399x Bluetooth (btfmslim) */
 	{ }
 };
 MODULE_DEVICE_TABLE(of, rslim_of_match);

@@ -109,12 +109,19 @@ static void dslim_probe_work(struct work_struct *work)
 	struct slim_driver *drv = sb->driver;
 	int ret;
 
+	/*
+	 * msm-5.4's SLIMbus core bound the device through the driver core,
+	 * so drivers could rely on dev->driver (ASoC names a component from
+	 * dev->driver->name, as btfm_slim does when it registers its codec).
+	 */
+	sb->dev.driver = &drv->driver;
 	ret = drv->probe(sb);
 
 	mutex_lock(&dslim_lock);
 	d->probing = false;
 	d->bound = !ret;
 	if (ret) {
+		sb->dev.driver = NULL;
 		sb->driver = NULL;
 		sb->compat_id = NULL;
 	}
@@ -263,6 +270,7 @@ void dslim_up_remove(void *up)
 	cancel_work_sync(&d->recover_work);
 	if (d->bound && d->sb->driver && d->sb->driver->remove)
 		d->sb->driver->remove(d->sb);
+	d->sb->dev.driver = NULL;	/* never bound through the driver core */
 	device_del(&d->sb->dev);
 	put_device(&d->sb->dev);
 	kfree_const(d->sb->name);
@@ -340,6 +348,7 @@ void slim_driver_unregister(struct slim_driver *drv)
 		if (d->bound && drv->remove)
 			drv->remove(d->sb);
 		d->bound = false;
+		d->sb->dev.driver = NULL;
 		d->sb->driver = NULL;
 		d->sb->compat_id = NULL;
 	}
@@ -712,11 +721,16 @@ static int dslim_activate(struct slim_device *sb, struct dslim_grp *g)
 	for (i = 0; i < g->nchans; i++)
 		chs[i] = pc[i].ch;
 
-	/* the ports belong to the device with the handle's logical address */
+	/*
+	 * The ports belong to the device with the handle's logical address
+	 * on this bus. Logical addresses are per controller: with a second
+	 * SLIMbus (SM8150's BT/FM bus next to the audio bus) the same value
+	 * exists on both, so match the controller as well.
+	 */
 	la = DSLIM_PH_LA(first->port_h);
 	mutex_lock(&dslim_lock);
 	list_for_each_entry(d, &dslim_devs, node)
-		if (d->sb->laddr == la)
+		if (d->sb->laddr == la && d->sb->ctrl == sb->ctrl)
 			port_dev = d->sb;
 	mutex_unlock(&dslim_lock);
 
