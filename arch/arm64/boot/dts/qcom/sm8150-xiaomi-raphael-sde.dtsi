@@ -648,4 +648,138 @@ sde_dsi_phy1: qcom,mdss_dsi_phy1@ae96400 {
 		};
 	};
 
+	/*
+	 * Global (F11 export) EA8076 variant: same panel, own timings, as
+	 * msm-5.4 dsi-panel-ss-fhd-ea8076-global-cmd.dtsi + xiaomi_sm8150-sde-display.dtsi.
+	 * The bootloader names the panel to use; there is no fallback to the default.
+	 */
+	dsi_ss_fhd_ea8076_global_cmd_display: dsi_ss_fhd_ea8076_global_cmd_display {
+		qcom,mdss-dsi-panel-name = "samsung ea8076 fhd cmd dsi panel";
+		qcom,mdss-dsi-panel-id = <0x00>;
+		qcom,mdss-dsi-panel-model = "SAMSUNG FHD EA8076 CMD PANEL";
+		qcom,mdss-dsi-panel-sleepwrmod = <0x00>;
+		qcom,mdss-dsi-panel-type = "dsi_cmd_mode";
+		qcom,dsi-ctrl-num = <0x00>;
+		qcom,dsi-phy-num = <0x00>;
+		qcom,dsi-select-clocks = "pll_byte_clk0", "pll_dsi_clk0";
+		qcom,mdss-dsi-virtual-channel-id = <0x00>;
+		qcom,mdss-dsi-stream = <0x00>;
+		qcom,mdss-dsi-bpp = <0x18>;
+		qcom,mdss-dsi-underflow-color = <0xff>;
+		qcom,mdss-dsi-border-color = <0x00>;
+		qcom,mdss-dsi-traffic-mode = "burst_mode";
+		qcom,mdss-dsi-bllp-eof-power-mode;
+		qcom,mdss-dsi-bllp-power-mode;
+		qcom,ulps-enabled;
+		qcom,mdss-dsi-lp11-init;
+		qcom,mdss-dsi-lane-0-state;
+		qcom,mdss-dsi-lane-1-state;
+		qcom,mdss-dsi-lane-2-state;
+		qcom,mdss-dsi-lane-3-state;
+		qcom,mdss-brightness-max-level = <0x7ff>;
+		qcom,bl-update-flag = "delay_until_first_frame";
+		qcom,mdss-dsi-dma-trigger = "trigger_sw";
+		qcom,mdss-dsi-mdp-trigger = "none";
+		/* Samsung DCS 0x51 is MSB first (msm-5.4 mipi_dsi_dcs_set_display_brightness_ss) */
+		qcom,mdss-dsi-bl-inverted-dbv;
+		qcom,mdss-dsi-reset-sequence = <0x00 0x01 0x01 0x0a>;
+		qcom,mdss-pan-physical-width-dimension = <0x44>;
+		qcom,mdss-pan-physical-height-dimension = <0x93>;
+		qcom,mdss-dsi-te-pin-select = <0x01>;
+		qcom,mdss-dsi-wr-mem-start = <0x2c>;
+		qcom,mdss-dsi-wr-mem-continue = <0x3c>;
+		qcom,mdss-dsi-te-dcs-command = <0x01>;
+		qcom,mdss-dsi-te-check-enable;
+		qcom,mdss-dsi-te-using-te-pin;
+		qcom,mdss-dsi-tx-eot-append;
+		qcom,mdss-dsi-panel-hdr-enabled;
+		qcom,mdss-dsi-panel-hdr-color-primaries = <0x38a4 0x3c8c 0x7d00 0x4268 0x3c8c 0x7530 0x1f40 0xbb8>;
+		qcom,mdss-dsi-panel-peak-brightness = <0x419ce0>;
+		qcom,mdss-dsi-panel-blackness-level = <0xc9e>;
+		qcom,dispparam-enabled;
+		qcom,mdss-panel-on-dimming-delay = <0x78>;
+		qcom,disp-doze-backlight-threshold = <0x08>;
+		qcom,disp-fod-off-dimming-delay = <0x55>;
+		qcom,disp-fod-dim-lut = <0x00 0xff 0x04 0xeb 0x08 0xea 0x0c 0xe9 0x0d 0xe8 0x14 0xe5 0x18 0xe3 0x1e 0xe0 0x44 0xd0 0x85 0xc0 0xda 0xb0 0x148 0xa0 0x1e6 0x90 0x282 0x80 0x340 0x70 0x413 0x60 0x4f3 0x50 0x5dc 0x40 0x6ea 0x30 0x7d0 0x24 0x7ff 0x21>;
+		qcom,elvss_dimming_check_enable;
+		qcom,mdss-dsi-panel-elvss-dimming-read-length = <0x01>;
+		qcom,mdss-dsi-dispparam-elvss-dimming-offset-command = [39 01 00 00 00 00 02 b0 07];
+		qcom,mdss-dsi-dispparam-elvss-dimming-offset-command-state = "dsi_hs_mode";
+		qcom,mdss-dsi-dispparam-elvss-dimming-read-command = <0x6010001 0x1b7>;
+		qcom,mdss-dsi-dispparam-elvss-dimming-read-command-state = "dsi_hs_mode";
+		qcom,mdss-dsi-t-clk-post = <0x1a>;
+		qcom,mdss-dsi-t-clk-pre = <0x1e>;
+		qcom,panel-supply-entries = <&dsi_amoled_panel_pwr_supply>;
+		qcom,mdss-dsi-bl-pmic-control-type = "bl_ctrl_dcs";
+		qcom,mdss-dsi-bl-min-level = <0x02>;
+		qcom,mdss-dsi-bl-max-level = <0x7ff>;
+		qcom,mdss-dsi-mode-sel-gpio-state = "single_port";
+		qcom,platform-te-gpio = <&tlmm 8 0>;
+		qcom,platform-reset-gpio = <&tlmm 6 0>;
+
+		qcom,mdss-dsi-display-timings {
+
+			timing@0 {
+				qcom,mdss-dsi-panel-width = <0x438>;
+				qcom,mdss-dsi-panel-height = <0x924>;
+				qcom,mdss-dsi-h-front-porch = <0x40>;
+				qcom,mdss-dsi-h-back-porch = <0x40>;
+				qcom,mdss-dsi-h-pulse-width = <0x14>;
+				qcom,mdss-dsi-h-sync-skew = <0x00>;
+				qcom,mdss-dsi-v-back-porch = <0x40>;
+				qcom,mdss-dsi-v-front-porch = <0x40>;
+				qcom,mdss-dsi-v-pulse-width = <0x1b>;
+				qcom,mdss-dsi-h-left-border = <0x00>;
+				qcom,mdss-dsi-h-right-border = <0x00>;
+				qcom,mdss-dsi-v-top-border = <0x00>;
+				qcom,mdss-dsi-v-bottom-border = <0x00>;
+				qcom,mdss-dsi-panel-framerate = <0x3c>;
+				qcom,mdss-dsi-panel-clockrate = <0x41be71c0>;
+				qcom,mdss-dsi-panel-jitter = <0x05 0x01>;
+				qcom,mdss-dsi-on-command = <0x5010000 0xa000211 0x390000 0x03 0xf05a5a39 0x00 0x23500 0x39000000 0x3b7 0x14b3901 0x00 0x3f0a5a5 0x39010000 0x52b 0x923 0x39000000 0x3f0 0x5a5a3900 0x00 0x3fc5a5a 0x39000000 0x2b0 0x23390000 0x02 0xd1113900 0x00 0xce91155 0xa675a3b9 0xa14a001a 0xb8390000 0x07 0xe1000002 0x2420239 0x00 0x7e200 0x00 0x390000 0x02 0xb00c3900 0x00 0x2e11939 0x00 0x3f0a5 0xa5390100 0x03 0xfca5a539 0x00 0x25320 0x39000000 0x351 0x3901 0x4300 0x2550005 0x1000000 0x22900>;
+				qcom,mdss-dsi-off-command = [05 01 00 00 00 00 02 28 00 05 01 00 00 78 00 02 10 00];
+				qcom,mdss-dsi-on-command-state = "dsi_lp_mode";
+				qcom,mdss-dsi-off-command-state = "dsi_lp_mode";
+				qcom,mdss-dsi-doze-hbm-command = [39 00 00 00 00 00 03 f0 5a 5a 39 00 00 00 00 00 02 d4 8b 39 00 00 00 00 00 02 b0 a5 39 00 00 00 00 00 02 c7 00 39 00 00 00 00 00 02 b0 69 39 00 00 00 00 00 03 b9 08 8f 39 01 00 00 01 00 02 53 22 39 01 00 00 00 00 03 f0 a5 a5];
+				qcom,mdss-dsi-doze-lbm-command = [39 00 00 00 00 00 03 f0 5a 5a 39 00 00 00 00 00 02 d4 8b 39 00 00 00 00 00 02 b0 a5 39 00 00 00 00 00 02 c7 00 39 00 00 00 00 00 02 b0 69 39 00 00 00 00 00 03 b9 08 8f 39 01 00 00 00 00 02 53 23 39 01 00 00 00 00 03 f0 a5 a5];
+				qcom,mdss-dsi-nolp-command = [05 01 00 00 10 00 02 28 00 39 01 00 00 00 00 02 53 20 05 01 00 00 00 00 02 29 00];
+				qcom,mdss-dsi-doze-hbm-command-state = "dsi_lp_mode";
+				qcom,mdss-dsi-doze-lbm-command-state = "dsi_lp_mode";
+				qcom,mdss-dsi-nolp-command-state = "dsi_lp_mode";
+				qcom,mdss-dsi-dispparam-acl-off-command = [39 01 00 00 00 00 02 55 00];
+				qcom,mdss-dsi-dispparam-acl-off-command-state = "dsi_lp_mode";
+				qcom,mdss-dsi-dispparam-acl-l1-command = [39 01 00 00 00 00 02 55 01];
+				qcom,mdss-dsi-dispparam-acl-l1-command-state = "dsi_lp_mode";
+				qcom,mdss-dsi-dispparam-acl-l2-command = [39 01 00 00 00 00 02 55 02];
+				qcom,mdss-dsi-dispparam-acl-l2-command-state = "dsi_lp_mode";
+				qcom,mdss-dsi-dispparam-acl-l3-command = [39 01 00 00 00 00 02 55 03];
+				qcom,mdss-dsi-dispparam-acl-l3-command-state = "dsi_lp_mode";
+				qcom,mdss-dsi-dispparam-hbm-off-command = [39 01 00 00 00 00 02 53 28];
+				qcom,mdss-dsi-dispparam-hbm-off-command-state = "dsi_lp_mode";
+				qcom,mdss-dsi-dispparam-hbm-on-command = [39 01 00 00 00 00 02 53 e8];
+				qcom,mdss-dsi-dispparam-hbm-on-command-state = "dsi_lp_mode";
+				qcom,mdss-dsi-dispparam-dimmingon-command = [39 01 00 00 01 00 02 53 28];
+				qcom,mdss-dsi-dispparam-dimmingon-command-state = "dsi_lp_mode";
+				qcom,mdss-dsi-dispparam-dimmingoff-command = [39 01 00 00 01 00 02 53 20];
+				qcom,mdss-dsi-dispparam-dimmingoff-command-state = "dsi_lp_mode";
+				qcom,mdss-dsi-dispparam-crc-srgb-on-command = [39 01 00 00 00 00 02 81 90 39 01 00 00 00 00 03 f0 5a 5a 39 01 00 00 00 00 02 b1 00 39 01 00 00 00 00 02 b0 01 39 01 00 00 00 00 16 b1 ae 0c 05 3f c6 14 05 07 aa 4a dd c8 c3 14 c0 e8 dc 19 ff f4 d9 39 01 00 00 00 00 02 b0 16 39 01 00 00 00 00 16 b1 bd 02 00 14 d1 00 04 07 aa 0c ec cb c8 0f dd d9 e4 05 ff ff ff 39 01 00 00 00 00 03 f0 a5 a5];
+				qcom,mdss-dsi-dispparam-crc-srgb-on-command-state = "dsi_lp_mode";
+				qcom,mdss-dsi-dispparam-crc-dcip3-on-command = [39 01 00 00 00 00 02 81 91 39 01 00 00 00 00 03 f0 5a 5a 39 01 00 00 00 00 02 b1 00 39 01 00 00 00 00 02 b0 01 39 01 00 00 00 00 16 b1 ae 0c 05 3f c6 14 05 07 aa 4a dd c8 c3 14 c0 e8 dc 19 ff f4 d9 39 01 00 00 00 00 02 b0 16 39 01 00 00 00 00 16 b1 d2 0a 05 1a e6 00 04 07 f5 0c dc db e8 0f dd ee e9 05 ff ff ff 39 01 00 00 00 00 03 f0 a5 a5];
+				qcom,mdss-dsi-dispparam-crc-dcip3-on-command-state = "dsi_lp_mode";
+				qcom,mdss-dsi-dispparam-crc-off-command = [39 01 00 00 00 00 02 81 00 39 01 00 00 00 00 03 f0 5a 5a 39 01 00 00 00 00 02 b1 01 39 01 00 00 00 00 03 f0 a5 a5];
+				qcom,mdss-dsi-dispparam-crc-off-command-state = "dsi_lp_mode";
+				qcom,mdss-dsi-dispparam-elvss-dimming-off-command = [39 00 00 00 00 00 03 f0 5a 5a 39 00 00 00 00 00 02 b0 07 39 00 00 00 00 00 02 b7 91 39 01 00 00 01 00 03 f0 a5 a5];
+				qcom,mdss-dsi-dispparam-elvss-dimming-off-command-state = "dsi_lp_mode";
+				qcom,mdss-dsi-h-sync-pulse = <0x00>;
+				qcom,mdss-dsi-dispparam-hbm-fod-off-command = [15 01 00 00 10 00 02 53 20];
+				qcom,mdss-dsi-dispparam-hbm-fod-off-command-state = "dsi_hs_mode";
+				qcom,mdss-dsi-dispparam-hbm-fod-on-command = [39 00 00 00 00 00 03 f0 5a 5a 15 00 00 00 00 00 02 b0 03 15 00 00 00 00 00 02 b7 c9 39 00 00 00 00 00 03 f0 a5 a5 15 01 00 00 10 00 02 53 e0];
+				qcom,mdss-dsi-dispparam-hbm-fod-on-command-state = "dsi_hs_mode";
+				qcom,mdss-dsi-panel-phy-timings = [00 24 0a 0a 26 24 0a 0a 06 03 04 00 1e 1a];
+				qcom,display-topology = <0x01 0x00 0x01>;
+				qcom,default-topology-index = <0x00>;
+			};
+		};
+	};
+
 };
