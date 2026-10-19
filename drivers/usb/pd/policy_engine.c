@@ -3941,8 +3941,14 @@ static void request_9v_after_verify_work(struct work_struct *w)
 		goto out;
 	}
 
-	if (pd->selected_pdo == 2 && pd->requested_pdo == 2) {
-		usbpd_err(&pd->dev, "9V work: already on PDO2\n");
+	/*
+	 * Only move off the 5V default contract. Anything else was chosen by
+	 * someone else, usually hvdcp_opti picking a PPS APDO for the charge
+	 * pump, which charges faster than a fixed 9V PDO.
+	 */
+	if (pd->selected_pdo != 1 || pd->requested_pdo != 1) {
+		usbpd_info(&pd->dev, "9V work: PDO%d already selected, leaving it\n",
+			   pd->selected_pdo);
 		goto out;
 	}
 
