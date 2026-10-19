@@ -37,10 +37,6 @@ static int vidc_pil_load(struct device *dev, const char *fw_name)
 
 	if (!qcom_scm_is_available())
 		return -EPROBE_DEFER;
-	if (!qcom_scm_pas_supported(VENUS_PAS_ID)) {
-		dev_err(dev, "venus PAS not supported by TZ\n");
-		return -ENODEV;
-	}
 
 	node = of_parse_phandle(dev->of_node, "memory-region", 0);
 	if (!node) {
