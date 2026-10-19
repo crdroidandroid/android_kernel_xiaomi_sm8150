@@ -408,9 +408,6 @@ static int qcom_smmu_init_context(struct arm_smmu_domain *smmu_domain,
 
 	smmu_domain->cfg.flush_walk_prefer_tlbiasid = true;
 
-	if (!of_property_present(dev->of_node, "qcom,iommu-vmid"))
-		return 0;
-
 	if (of_property_present(dev->of_node, "qcom,iommu-dma-addr-pool")) {
 		if (of_property_read_u32_array(dev->of_node,
 				"qcom,iommu-dma-addr-pool", range, 2))

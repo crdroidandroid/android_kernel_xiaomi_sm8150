@@ -123,6 +123,7 @@
 			compatible = "qcom,msm-vidc,context-bank";
 			label = "venus_ns";
 			iommus = <&apps_smmu 0x2300 0x60>;
+			qcom,iommu-dma-addr-pool = <0x25800000 0xba800000>;
 			qcom,iommu-faults = "non-fatal";
 			buffer-types = <0xfff>;
 			virtual-addr-pool = <0x25800000 0xba800000>;
