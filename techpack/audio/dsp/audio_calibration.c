@@ -14,6 +14,16 @@
 #include <dsp/audio_calibration.h>
 #include <dsp/audio_cal_utils.h>
 
+enum audio_cal_abi {
+	AUDIO_CAL_ABI_UNKNOWN,
+	AUDIO_CAL_ABI_LEGACY,
+	AUDIO_CAL_ABI_CMA,
+};
+
+struct audio_cal_file {
+	unsigned int abi;
+};
+
 struct audio_cal_client_info {
 	struct list_head		list;
 	struct audio_cal_callbacks	*callbacks;
@@ -347,7 +357,13 @@ static int call_get_cals(int32_t cal_type,
 
 static int audio_cal_open(struct inode *inode, struct file *f)
 {
+	struct audio_cal_file *ctx;
 	int ret = 0;
+
+	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
+	if (!ctx)
+		return -ENOMEM;
+	f->private_data = ctx;
 
 	pr_debug("%s\n", __func__);
 
@@ -387,6 +403,7 @@ static int audio_cal_release(struct inode *inode, struct file *f)
 	}
 	mutex_unlock(&audio_cal.common_lock);
 
+	kfree(f->private_data);
 	return ret;
 }
 
@@ -396,6 +413,13 @@ static long audio_cal_shared_ioctl(struct file *file, unsigned int cmd,
 	int ret = 0;
 	int32_t size;
 	struct audio_cal_basic *data = NULL;
+	struct audio_cal_file *ctx = file->private_data;
+	size_t cma_offset = offsetof(struct audio_cal_basic,
+				     cal_type.cal_data.cma_mem);
+	size_t cma_size = sizeof(data->cal_type.cal_data.cma_mem);
+	size_t expected_size;
+	unsigned int abi, previous_abi;
+	bool legacy;
 
 	pr_debug("%s\n", __func__);
 
@@ -417,16 +441,16 @@ static long audio_cal_shared_ioctl(struct file *file, unsigned int cmd,
 		pr_err("%s: Could not copy size value from user\n", __func__);
 		ret = -EFAULT;
 		goto done;
-	} else if ((size < 0) || (size < sizeof(struct audio_cal_basic))
+	} else if ((size < 0) || (size < cma_offset)
 		|| (size > MAX_IOCTL_CMD_SIZE)) {
 		pr_err("%s: Invalid size sent to driver: %d, max size is %d, min size is %zd\n",
 			__func__, size, MAX_IOCTL_CMD_SIZE,
-			sizeof(struct audio_cal_basic));
+			cma_offset);
 		ret = -EINVAL;
 		goto done;
 	}
 
-	data = kmalloc(size, GFP_KERNEL);
+	data = kmalloc(size + cma_size, GFP_KERNEL);
 	if (data == NULL) {
 		ret = -ENOMEM;
 		goto done;
@@ -441,10 +465,38 @@ static long audio_cal_shared_ioctl(struct file *file, unsigned int cmd,
 			__func__, data->hdr.cal_type);
 		ret = -EINVAL;
 		goto done;
-	} else if ((data->hdr.cal_type_size <
-		sizeof(struct audio_cal_type_basic)) ||
-		(data->hdr.cal_type_size >
-		get_user_cal_type_size(data->hdr.cal_type))) {
+	}
+
+	if (data->hdr.data_size != size ||
+	    data->hdr.cal_type_size < sizeof(struct audio_cal_type_basic) - cma_size ||
+	    data->hdr.cal_type_size > size - sizeof(data->hdr)) {
+		ret = -EINVAL;
+		goto done;
+	}
+
+	/* The first valid request selects the layout for this open file. */
+	abi = READ_ONCE(ctx->abi);
+	if (abi == AUDIO_CAL_ABI_UNKNOWN) {
+		expected_size = (cmd == AUDIO_SET_CALIBRATION ||
+				 cmd == AUDIO_GET_CALIBRATION) ?
+			get_user_cal_type_size(data->hdr.cal_type) :
+			sizeof(struct audio_cal_type_basic);
+		abi = data->hdr.cal_type_size + cma_size == expected_size ?
+			AUDIO_CAL_ABI_LEGACY : AUDIO_CAL_ABI_CMA;
+	}
+	legacy = abi == AUDIO_CAL_ABI_LEGACY;
+	if (legacy) {
+		/* Legacy userspace has no cma_mem between mem_handle and cal_info. */
+		memmove((u8 *)data + cma_offset + cma_size,
+			(u8 *)data + cma_offset, size - cma_offset);
+		data->cal_type.cal_data.cma_mem = 0;
+		data->hdr.data_size += cma_size;
+		data->hdr.cal_type_size += cma_size;
+		size += cma_size;
+	}
+
+	if (data->hdr.cal_type_size < sizeof(struct audio_cal_type_basic) ||
+	    data->hdr.cal_type_size > get_user_cal_type_size(data->hdr.cal_type)) {
 		pr_err("%s: cal type size %d is Invalid! Max is %zd!\n",
 			__func__, data->hdr.cal_type_size,
 			get_user_cal_type_size(data->hdr.cal_type));
@@ -464,6 +516,11 @@ static long audio_cal_shared_ioctl(struct file *file, unsigned int cmd,
 		goto done;
 	}
 
+	previous_abi = cmpxchg(&ctx->abi, AUDIO_CAL_ABI_UNKNOWN, abi);
+	if (previous_abi != AUDIO_CAL_ABI_UNKNOWN && previous_abi != abi) {
+		ret = -EINVAL;
+		goto done;
+	}
 
 	mutex_lock(&audio_cal.cal_mutex[data->hdr.cal_type]);
 
@@ -499,6 +556,17 @@ static long audio_cal_shared_ioctl(struct file *file, unsigned int cmd,
 			goto unlock;
 		if (data == NULL)
 			goto unlock;
+		if (legacy) {
+			if (data->hdr.cal_type_size < sizeof(data->cal_type)) {
+				ret = -EINVAL;
+				goto unlock;
+			}
+			data->hdr.data_size -= cma_size;
+			data->hdr.cal_type_size -= cma_size;
+			memmove((u8 *)data + cma_offset,
+				(u8 *)data + cma_offset + cma_size,
+				sizeof(data->hdr) + data->hdr.cal_type_size - cma_offset);
+		}
 		if (copy_to_user(arg, data,
 			sizeof(data->hdr) + data->hdr.cal_type_size)) {
 			pr_err("%s: Could not copy cal type to user\n",
