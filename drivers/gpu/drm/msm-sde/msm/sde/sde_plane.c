@@ -4864,8 +4864,15 @@ static void _sde_plane_install_properties(struct drm_plane *plane,
 		zpos_def = drm_plane_index(plane) + 1;
 	}
 
+	/*
+	 * The raphael composer marks the pressed FOD layer by setting
+	 * FOD_PRESSED_LAYER_ZORDER in zpos (stripped again in
+	 * atomic_set_property); the range must allow it or the DRM core
+	 * rejects the value before the driver sees it (msm-5.4 used INT_MAX).
+	 */
 	msm_property_install_range(&psde->property_info, "zpos",
-		0x0, 0, zpos_max, zpos_def, PLANE_PROP_ZPOS);
+		0x0, 0, zpos_max | FOD_PRESSED_LAYER_ZORDER, zpos_def,
+		PLANE_PROP_ZPOS);
 
 	/*
 	 * Xiaomi FOD: the display HAL marks the pressed fingerprint icon layer
