@@ -44,6 +44,8 @@
 			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
 						   RPMH_REGULATOR_MODE_HPM>;
 			regulator-allow-set-load;
+			/* stock 3.100 V is off the 8 mV grid; vote it as msm-4.14 */
+			qcom,msm-millivolt-steps;
 		};
 	};
 

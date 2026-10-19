@@ -398,6 +398,8 @@ static const struct regulator_ops rpmh_regulator_xob_ops = {
 	.is_enabled		= rpmh_regulator_is_enabled,
 };
 
+static const struct rpmh_vreg_hw_data pmic5_pldo, pmic5_pldo_1mv;
+
 /**
  * rpmh_regulator_init_vreg() - initialize all attributes of an rpmh-regulator
  * @vreg:		Pointer to the individual rpmh-regulator resource
@@ -446,15 +448,23 @@ static int rpmh_regulator_init_vreg(struct rpmh_vreg *vreg, struct device *dev,
 	vreg->rdesc.name = rpmh_data->name;
 	vreg->rdesc.supply_name = rpmh_data->supply_name;
 	vreg->hw_data = rpmh_data->hw_data;
+	if (of_property_read_bool(node, "qcom,msm-millivolt-steps")) {
+		if (vreg->hw_data != &pmic5_pldo) {
+			dev_err(dev, "%pOFn: qcom,msm-millivolt-steps needs a PMIC5 PLDO\n",
+				node);
+			return -EINVAL;
+		}
+		vreg->hw_data = &pmic5_pldo_1mv;
+	}
 
 	vreg->enabled = -EINVAL;
 	vreg->voltage_selector = -ENOTRECOVERABLE;
 	vreg->mode = REGULATOR_MODE_INVALID;
 
-	if (rpmh_data->hw_data->n_voltages) {
-		vreg->rdesc.linear_ranges = rpmh_data->hw_data->voltage_ranges;
-		vreg->rdesc.n_linear_ranges = rpmh_data->hw_data->n_linear_ranges;
-		vreg->rdesc.n_voltages = rpmh_data->hw_data->n_voltages;
+	if (vreg->hw_data->n_voltages) {
+		vreg->rdesc.linear_ranges = vreg->hw_data->voltage_ranges;
+		vreg->rdesc.n_linear_ranges = vreg->hw_data->n_linear_ranges;
+		vreg->rdesc.n_voltages = vreg->hw_data->n_voltages;
 	}
 
 	vreg->always_wait_for_ack = of_property_read_bool(node,
@@ -469,7 +479,7 @@ static int rpmh_regulator_init_vreg(struct rpmh_vreg *vreg, struct device *dev,
 	if (!init_data)
 		return -ENOMEM;
 
-	if (rpmh_data->hw_data->regulator_type == XOB &&
+	if (vreg->hw_data->regulator_type == XOB &&
 	    init_data->constraints.min_uV &&
 	    init_data->constraints.min_uV == init_data->constraints.max_uV) {
 		vreg->rdesc.fixed_uV = init_data->constraints.min_uV;
@@ -765,6 +775,24 @@ static const struct rpmh_vreg_hw_data pmic5_pldo502ln = {
 	.n_linear_ranges = 4,
 	.n_voltages = 32,
 	.pmic_mode_map = pmic_mode_map_pmic5_ldo_hpm,
+	.of_map_mode = rpmh_regulator_pmic4_ldo_of_map_mode,
+};
+
+/*
+ * pmic5_pldo in 1 mV steps over the same 1.504 V .. 3.544 V, as the msm RPMh
+ * driver votes (RPMh takes millivolts), and HPM from 1 uA. Only for nodes
+ * with qcom,msm-millivolt-steps: the Xiaomi raphael camera L17 at 3.100 V.
+ */
+static const struct rpmh_vreg_hw_data pmic5_pldo_1mv = {
+	.regulator_type = VRM,
+	.ops = &rpmh_regulator_vrm_drms_ops,
+	.voltage_ranges = (struct linear_range[]) {
+		REGULATOR_LINEAR_RANGE(1504000, 0, 2040, 1000),
+	},
+	.n_linear_ranges = 1,
+	.n_voltages = 2041,
+	.hpm_min_load_uA = 1,
+	.pmic_mode_map = pmic_mode_map_pmic5_ldo,
 	.of_map_mode = rpmh_regulator_pmic4_ldo_of_map_mode,
 };
 
