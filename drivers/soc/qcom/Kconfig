@@ -312,6 +312,18 @@ config RAPHAEL_MMCX_HOLD
 	  controllers' runtime suspend drops the only Linux vote on MMCX and
 	  the display / MMSS NoC lose their rail.
 
+config RAPHAEL_DEVFREQ_FLOOR
+	bool "Xiaomi raphael: msm-5.4 bus devfreq nodes as interconnect floors"
+	depends on PM_DEVFREQ && PM_OPP && INTERCONNECT
+	select DEVFREQ_GOV_POWERSAVE
+	help
+	  Registers the msm-5.4 devfreq devices the power HAL writes
+	  (soc:qcom,cpu-cpu-llcc-bw, the memlat and L3 devices, ...) with
+	  their 5.4 frequency tables. Each one sits at its min_freq and turns
+	  it into a peak bandwidth vote on its interconnect path, so the
+	  HAL's boosts become bus floors. The bw_hwmon tunables are accepted
+	  and ignored.
+
 config ICNSS
 	tristate "Platform driver for Q6 integrated connectivity"
 	depends on QCOM_SMEM && QCOM_RPROC_COMMON

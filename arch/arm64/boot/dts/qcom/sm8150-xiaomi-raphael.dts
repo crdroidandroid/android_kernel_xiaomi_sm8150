@@ -1770,3 +1770,98 @@
 		xiaomi,floor-level = <RPMH_REGULATOR_LEVEL_TURBO>;
 	};
 };
+
+/*
+ * msm-5.4's bus devfreq devices, as floors for the power HAL (powerhint.json
+ * writes their min_freq and bw_hwmon tunables). Same names, paths and
+ * frequency tables as 5.4 (the 5.4 sysfs tables of this phone); each votes
+ * its min_freq as peak bandwidth: MB/s on gem_noc / mc_virt, Hz * 16 (the
+ * osm-l3 bus width) on L3. The lowest entry votes nothing.
+ */
+#define LLCC_BW_MBPS	2288 4577 7110 9155 12298 14236 15258
+#define DDR_BW_MBPS	762 1144 1720 2086 2597 2929 3879 5161 5931 6881 7980
+#define L3_HZ		300000000 403200000 499200000 614400000 710400000 \
+			806400000 902400000 998400000 1075200000 1171200000 \
+			1267200000 1344000000 1440000000 1536000000 1612800000
+
+&soc {
+	qcom,cpu-cpu-llcc-bw {
+		compatible = "xiaomi,raphael-devfreq-floor";
+		interconnects = <&gem_noc MASTER_AMPSS_M0 QCOM_ICC_TAG_ACTIVE_ONLY
+				 &gem_noc SLAVE_LLCC QCOM_ICC_TAG_ACTIVE_ONLY>;
+		xiaomi,freq-table = <LLCC_BW_MBPS>;
+		xiaomi,bw-hwmon-tunables;
+	};
+
+	qcom,cpu-llcc-ddr-bw {
+		compatible = "xiaomi,raphael-devfreq-floor";
+		interconnects = <&mc_virt MASTER_LLCC QCOM_ICC_TAG_ACTIVE_ONLY
+				 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ACTIVE_ONLY>;
+		xiaomi,freq-table = <DDR_BW_MBPS>;
+		xiaomi,bw-hwmon-tunables;
+	};
+
+	qcom,cpu0-cpu-llcc-lat {
+		compatible = "xiaomi,raphael-devfreq-floor";
+		interconnects = <&gem_noc MASTER_AMPSS_M0 QCOM_ICC_TAG_ACTIVE_ONLY
+				 &gem_noc SLAVE_LLCC QCOM_ICC_TAG_ACTIVE_ONLY>;
+		xiaomi,freq-table = <LLCC_BW_MBPS>;
+	};
+
+	qcom,cpu4-cpu-llcc-lat {
+		compatible = "xiaomi,raphael-devfreq-floor";
+		interconnects = <&gem_noc MASTER_AMPSS_M0 QCOM_ICC_TAG_ACTIVE_ONLY
+				 &gem_noc SLAVE_LLCC QCOM_ICC_TAG_ACTIVE_ONLY>;
+		xiaomi,freq-table = <LLCC_BW_MBPS>;
+	};
+
+	qcom,cpu0-llcc-ddr-lat {
+		compatible = "xiaomi,raphael-devfreq-floor";
+		interconnects = <&mc_virt MASTER_LLCC QCOM_ICC_TAG_ACTIVE_ONLY
+				 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ACTIVE_ONLY>;
+		xiaomi,freq-table = <DDR_BW_MBPS>;
+	};
+
+	qcom,cpu4-llcc-ddr-lat {
+		compatible = "xiaomi,raphael-devfreq-floor";
+		interconnects = <&mc_virt MASTER_LLCC QCOM_ICC_TAG_ACTIVE_ONLY
+				 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ACTIVE_ONLY>;
+		xiaomi,freq-table = <DDR_BW_MBPS>;
+	};
+
+	qcom,cpu4-cpu-ddr-latfloor {
+		compatible = "xiaomi,raphael-devfreq-floor";
+		interconnects = <&mc_virt MASTER_LLCC QCOM_ICC_TAG_ACTIVE_ONLY
+				 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ACTIVE_ONLY>;
+		xiaomi,freq-table = <DDR_BW_MBPS>;
+	};
+
+	/*
+	 * 5.4 named these after their reg (the L3 frequency table at
+	 * 0x18321110); a reg here would sit inside osm_l3's region and make
+	 * osm-l3's ioremap fail, so the name is given instead.
+	 */
+	qcom,cpu0-cpu-l3-lat {
+		compatible = "xiaomi,raphael-devfreq-floor";
+		interconnects = <&osm_l3 MASTER_OSM_L3_APPS &osm_l3 SLAVE_OSM_L3>;
+		xiaomi,devfreq-name = "18321110.qcom,cpu0-cpu-l3-lat";
+		xiaomi,freq-table = <L3_HZ>;
+		xiaomi,bus-width = <16>;
+	};
+
+	qcom,cpu4-cpu-l3-lat {
+		compatible = "xiaomi,raphael-devfreq-floor";
+		interconnects = <&osm_l3 MASTER_OSM_L3_APPS &osm_l3 SLAVE_OSM_L3>;
+		xiaomi,devfreq-name = "18321110.qcom,cpu4-cpu-l3-lat";
+		xiaomi,freq-table = <L3_HZ>;
+		xiaomi,bus-width = <16>;
+	};
+
+	qcom,cpu7-cpu-l3-lat {
+		compatible = "xiaomi,raphael-devfreq-floor";
+		interconnects = <&osm_l3 MASTER_OSM_L3_APPS &osm_l3 SLAVE_OSM_L3>;
+		xiaomi,devfreq-name = "18321110.qcom,cpu7-cpu-l3-lat";
+		xiaomi,freq-table = <L3_HZ>;
+		xiaomi,bus-width = <16>;
+	};
+};
