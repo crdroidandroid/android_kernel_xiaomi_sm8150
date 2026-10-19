@@ -50,6 +50,28 @@
  */
 /delete-node/ &rmtfs_mem;
 
+/*
+ * The ROM's sepolicy labels the LEDs by their msm-5.4 sysfs path,
+ * .../qcom,pm8150l@5:qcom,leds@<addr>/leds (sysfs_leds); upstream's LPG node
+ * is just "pwm", so /sys/class/leds/white stays plain sysfs and the lights
+ * HAL is denied. Give the same LPG block 5.4's node name.
+ */
+/delete-node/ &pm8150l_lpg;
+
+&spmi_bus {
+	qcom,pm8150l@5 {
+		pm8150l_lpg: qcom,leds@d000 {
+			compatible = "qcom,pm8150l-lpg";
+
+			#address-cells = <1>;
+			#size-cells = <0>;
+			#pwm-cells = <2>;
+
+			status = "disabled";
+		};
+	};
+};
+
 / {
 	model = "Xiaomi Redmi K20 Pro (raphael)";
 	compatible = "xiaomi,raphael", "qcom,sm8150";
