@@ -6,6 +6,7 @@
 #include <linux/acpi.h>
 #include <linux/adreno-smmu-priv.h>
 #include <linux/delay.h>
+#include <linux/genalloc.h>
 #include <linux/of_device.h>
 #include <linux/firmware/qcom/qcom_scm.h>
 #include <linux/platform_device.h>
@@ -277,12 +278,154 @@ static const struct of_device_id qcom_smmu_client_of_match[] __maybe_unused = {
 	{ }
 };
 
+struct qcom_smmu_secure_pool {
+	struct gen_pool *pool;
+	void *pages;
+	size_t size;
+	u32 vmid;
+};
+
+static void *qcom_smmu_alloc_secure_table(void *cookie, size_t size, gfp_t gfp)
+{
+	struct arm_smmu_domain *domain = cookie;
+	struct qcom_smmu_secure_pool *secure = domain->impl_priv;
+	void *pages;
+
+	pages = (void *)gen_pool_alloc(secure->pool, PAGE_ALIGN(size));
+	if (pages)
+		memset(pages, 0, size);
+	return pages;
+}
+
+static void qcom_smmu_free_secure_table(void *cookie, void *pages, size_t size)
+{
+	struct arm_smmu_domain *domain = cookie;
+	struct qcom_smmu_secure_pool *secure = domain->impl_priv;
+
+	gen_pool_free(secure->pool, (unsigned long)pages, PAGE_ALIGN(size));
+}
+
+static void qcom_smmu_destroy_context(struct arm_smmu_domain *domain)
+{
+	struct qcom_smmu_secure_pool *secure = domain->impl_priv;
+	struct qcom_scm_vmperm dest = {
+		.vmid = QCOM_SCM_VMID_HLOS,
+		.perm = QCOM_SCM_PERM_RWX,
+	};
+	u64 owner;
+	int ret;
+
+	if (!secure)
+		return;
+	owner = BIT_ULL(QCOM_SCM_VMID_HLOS) | BIT_ULL(secure->vmid);
+	ret = qcom_scm_assign_mem(virt_to_phys(secure->pages), secure->size,
+				  &owner, &dest, 1);
+	if (ret) {
+		/* Never return pages to the allocator while TZ still owns them. */
+		dev_err(domain->smmu->dev, "secure page table reclaim failed: %d\n", ret);
+		return;
+	}
+	gen_pool_destroy(secure->pool);
+	free_pages_exact(secure->pages, secure->size);
+	kfree(secure);
+	domain->impl_priv = NULL;
+}
+
+static int qcom_smmu_init_secure_tables(struct arm_smmu_domain *domain,
+					struct io_pgtable_cfg *cfg, struct device *dev,
+					u64 end)
+{
+	struct qcom_smmu_secure_pool *secure;
+	struct qcom_scm_vmperm dest[2] = {
+		{ .vmid = QCOM_SCM_VMID_HLOS, .perm = QCOM_SCM_PERM_RW },
+		{ .perm = QCOM_SCM_PERM_READ },
+	};
+	u64 owner = BIT_ULL(QCOM_SCM_VMID_HLOS);
+	u32 vmid;
+	int ret;
+
+	if (of_property_read_u32(dev->of_node, "qcom,iommu-vmid", &vmid))
+		return 0;
+	if (vmid != QCOM_SCM_VMID_CP_NON_PIXEL ||
+	    domain->stage != ARM_SMMU_DOMAIN_S1 || !end || PAGE_SIZE != SZ_4K)
+		return -EINVAL;
+	if (!qcom_scm_is_available())
+		return -EPROBE_DEFER;
+
+	secure = kzalloc(sizeof(*secure), GFP_KERNEL);
+	if (!secure)
+		return -ENOMEM;
+	secure->vmid = vmid;
+	/* Cover the 32-bit window plus concurrent speculative LPAE allocations. */
+	secure->size = (DIV_ROUND_UP_ULL(end, SZ_2M) +
+		DIV_ROUND_UP_ULL(end, SZ_1G) + 1 + 3 * num_possible_cpus()) * PAGE_SIZE;
+	secure->pool = gen_pool_create(PAGE_SHIFT, NUMA_NO_NODE);
+	if (!secure->pool) {
+		ret = -ENOMEM;
+		goto free_secure;
+	}
+	secure->pages = alloc_pages_exact(secure->size, GFP_KERNEL | __GFP_ZERO);
+	if (!secure->pages) {
+		ret = -ENOMEM;
+		goto destroy_pool;
+	}
+	ret = gen_pool_add(secure->pool, (unsigned long)secure->pages,
+			   secure->size, NUMA_NO_NODE);
+	if (ret)
+		goto free_pages;
+
+	/* dma_map_sg allocates tables atomically; share their backing pool here. */
+	dest[1].vmid = vmid;
+	ret = qcom_scm_assign_mem(virt_to_phys(secure->pages), secure->size,
+				  &owner, dest, ARRAY_SIZE(dest));
+	if (ret) {
+		/* As downstream, quarantine pages whose ownership is unknown. */
+		dev_err(dev, "secure table assignment failed: %d; retaining pages\n", ret);
+		goto destroy_pool;
+	}
+	domain->impl_priv = secure;
+	cfg->ias = min(cfg->ias, 32U);
+	cfg->pgsize_bitmap &= SZ_4K | SZ_2M | SZ_1G;
+	cfg->alloc = qcom_smmu_alloc_secure_table;
+	cfg->free = qcom_smmu_free_secure_table;
+	return 0;
+
+free_pages:
+	/* No table has been allocated from the pool yet. */
+	free_pages_exact(secure->pages, secure->size);
+destroy_pool:
+	gen_pool_destroy(secure->pool);
+free_secure:
+	kfree(secure);
+	return ret;
+}
+
 static int qcom_smmu_init_context(struct arm_smmu_domain *smmu_domain,
 		struct io_pgtable_cfg *pgtbl_cfg, struct device *dev)
 {
+	u32 range[2];
+	u64 end = 0;
+
 	smmu_domain->cfg.flush_walk_prefer_tlbiasid = true;
 
-	return 0;
+	if (!of_property_present(dev->of_node, "qcom,iommu-vmid"))
+		return 0;
+
+	if (of_property_present(dev->of_node, "qcom,iommu-dma-addr-pool")) {
+		if (of_property_read_u32_array(dev->of_node,
+				"qcom,iommu-dma-addr-pool", range, 2))
+			return -EINVAL;
+		end = (u64)range[0] + range[1];
+		if (!range[1] || !PAGE_ALIGNED(range[0]) ||
+		    !PAGE_ALIGNED(range[1]) || end > BIT_ULL(32))
+			return -EINVAL;
+
+		/* Firmware protection checks both ends of the IOVA window. */
+		smmu_domain->domain.geometry.aperture_start = range[0];
+		smmu_domain->domain.geometry.aperture_end = end - 1;
+	}
+
+	return qcom_smmu_init_secure_tables(smmu_domain, pgtbl_cfg, dev, end);
 }
 
 static int qcom_smmu_cfg_probe(struct arm_smmu_device *smmu)
@@ -447,6 +590,7 @@ static int qcom_sdm845_smmu500_reset(struct arm_smmu_device *smmu)
 
 static const struct arm_smmu_impl qcom_smmu_v2_impl = {
 	.init_context = qcom_smmu_init_context,
+	.destroy_context = qcom_smmu_destroy_context,
 	.cfg_probe = qcom_smmu_cfg_probe,
 	.def_domain_type = qcom_smmu_def_domain_type,
 	.write_s2cr = qcom_smmu_write_s2cr,
@@ -455,6 +599,7 @@ static const struct arm_smmu_impl qcom_smmu_v2_impl = {
 
 static const struct arm_smmu_impl qcom_smmu_500_impl = {
 	.init_context = qcom_smmu_init_context,
+	.destroy_context = qcom_smmu_destroy_context,
 	.cfg_probe = qcom_smmu_cfg_probe,
 	.def_domain_type = qcom_smmu_def_domain_type,
 	.reset = arm_mmu500_reset,
@@ -468,6 +613,7 @@ static const struct arm_smmu_impl qcom_smmu_500_impl = {
 
 static const struct arm_smmu_impl sdm845_smmu_500_impl = {
 	.init_context = qcom_smmu_init_context,
+	.destroy_context = qcom_smmu_destroy_context,
 	.cfg_probe = qcom_smmu_cfg_probe,
 	.def_domain_type = qcom_smmu_def_domain_type,
 	.reset = qcom_sdm845_smmu500_reset,

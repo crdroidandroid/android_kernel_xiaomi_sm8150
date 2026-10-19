@@ -841,7 +841,9 @@ static int arm_smmu_init_domain_context(struct arm_smmu_domain *smmu_domain,
 		domain->geometry.aperture_start = ~0UL << ias;
 		domain->geometry.aperture_end = ~0UL;
 	} else {
-		domain->geometry.aperture_end = (1UL << ias) - 1;
+		/* Preserve a narrower window selected by the implementation. */
+		domain->geometry.aperture_end =
+			min_not_zero(domain->geometry.aperture_end, (1ULL << ias) - 1);
 	}
 
 	domain->geometry.force_aperture = true;
@@ -884,6 +886,8 @@ static int arm_smmu_init_domain_context(struct arm_smmu_domain *smmu_domain,
 	return 0;
 
 out_clear_smmu:
+	if (smmu->impl && smmu->impl->destroy_context)
+		smmu->impl->destroy_context(smmu_domain);
 	__arm_smmu_free_bitmap(smmu->context_map, cfg->cbndx);
 	smmu_domain->smmu = NULL;
 out_unlock:
@@ -917,6 +921,8 @@ static void arm_smmu_destroy_domain_context(struct arm_smmu_domain *smmu_domain)
 	}
 
 	free_io_pgtable_ops(smmu_domain->pgtbl_ops);
+	if (smmu->impl && smmu->impl->destroy_context)
+		smmu->impl->destroy_context(smmu_domain);
 	__arm_smmu_free_bitmap(smmu->context_map, cfg->cbndx);
 
 	arm_smmu_rpm_put(smmu);
