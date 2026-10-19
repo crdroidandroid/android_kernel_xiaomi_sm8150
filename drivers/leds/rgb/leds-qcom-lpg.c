@@ -202,6 +202,7 @@ struct lpg_channel {
  * @lpg:		lpg context reference
  * @cdev:		LED class device
  * @mcdev:		Multicolor LED class device
+ * @xm:		Xiaomi breath interface, if the LED node asks for it
  * @num_channels:	number of @channels
  * @channels:		list of channels associated with the LED
  */
@@ -210,6 +211,8 @@ struct lpg_led {
 
 	struct led_classdev cdev;
 	struct led_classdev_mc mcdev;
+
+	struct lpg_xm_breath *xm;
 
 	unsigned int num_channels;
 	struct lpg_channel *channels[] __counted_by(num_channels);
@@ -1205,6 +1208,345 @@ static int lpg_pattern_mc_clear(struct led_classdev *cdev)
 	return lpg_pattern_clear(led);
 }
 
+/*
+ * Xiaomi breath interface, as msm-5.4's leds-qti-tri-led and pwm-qti-lpg
+ * gave the raphael notification LED: "breath", "lut_pattern", "lo_idx",
+ * "step_ms" and "pause_lo_count" next to "brightness". The lights HAL
+ * breathes notifications through it and the pop-up camera service plays
+ * its light effect with the second ("camera") pattern. An LED opts in with
+ * xiaomi,lut-patterns (duty in percent, as msm-5.4's qcom,lut-patterns),
+ * optionally xiaomi,lut-patterns-camera and the 5.4 ramp settings.
+ *
+ * As on msm-5.4 the ramp runs low to high and repeats, with the pause
+ * counts in steps, and lo_idx picks the pattern entry the ramp starts at
+ * (switching patterns resets it). Only the entries from lo_idx on are
+ * written to the LUT, which is what 5.4's ramp played.
+ */
+#define LPG_XM_PATTERNS		2
+#define LPG_XM_LUT_MAX		64
+
+struct lpg_xm_breath {
+	struct mutex lock;
+	u16 pattern[LPG_XM_PATTERNS][LPG_XM_LUT_MAX];
+	unsigned int len[LPG_XM_PATTERNS];
+	unsigned int sel;
+	unsigned int lo_idx;
+	u16 step_ms;
+	u8 pause_hi;
+	u8 pause_lo;
+	bool breath;
+};
+
+static struct lpg_led *lpg_xm_led(struct device *dev)
+{
+	struct led_classdev *cdev = dev_get_drvdata(dev);
+
+	return container_of(cdev, struct lpg_led, cdev);
+}
+
+static int lpg_xm_breath_start(struct lpg_led *led)
+{
+	struct lpg_xm_breath *xm = led->xm;
+	struct lpg_channel *chan = led->channels[0];
+	struct lpg *lpg = led->lpg;
+	struct led_pattern *pattern;
+	unsigned int lo_idx, hi_idx;
+	unsigned int len, i;
+	int ret;
+
+	len = xm->len[xm->sel] - xm->lo_idx;
+	if (len < 2)
+		return -EINVAL;
+
+	pattern = kcalloc(len, sizeof(*pattern), GFP_KERNEL);
+	if (!pattern)
+		return -ENOMEM;
+
+	for (i = 0; i < len; i++)
+		pattern[i].brightness = xm->pattern[xm->sel][xm->lo_idx + i];
+
+	lpg_pattern_clear(led);
+
+	mutex_lock(&lpg->lock);
+	ret = lpg_lut_store(lpg, pattern, len, &lo_idx, &hi_idx);
+	if (!ret) {
+		chan->ramp_tick_ms = xm->step_ms;
+		chan->ramp_ping_pong = false;
+		chan->ramp_oneshot = false;
+		chan->ramp_reverse = false;
+		chan->ramp_lo_pause_ms = xm->pause_lo * xm->step_ms;
+		chan->ramp_hi_pause_ms = xm->pause_hi * xm->step_ms;
+		chan->pattern_lo_idx = lo_idx;
+		chan->pattern_hi_idx = hi_idx;
+	}
+	mutex_unlock(&lpg->lock);
+	kfree(pattern);
+	if (ret)
+		return ret;
+
+	led->cdev.brightness = led->cdev.max_brightness;
+	return lpg_brightness_single_set(&led->cdev, led->cdev.brightness);
+}
+
+static void lpg_xm_breath_stop(struct lpg_led *led)
+{
+	lpg_pattern_clear(led);
+	led->cdev.brightness = LED_OFF;
+	lpg_brightness_single_set(&led->cdev, LED_OFF);
+}
+
+/* A plain brightness write ends the breath, as on msm-5.4 */
+static int lpg_xm_brightness_set(struct led_classdev *cdev,
+				 enum led_brightness value)
+{
+	struct lpg_led *led = container_of(cdev, struct lpg_led, cdev);
+	struct lpg_xm_breath *xm = led->xm;
+
+	mutex_lock(&xm->lock);
+	if (xm->breath) {
+		xm->breath = false;
+		lpg_pattern_clear(led);
+	}
+	mutex_unlock(&xm->lock);
+
+	return lpg_brightness_single_set(cdev, value);
+}
+
+static ssize_t breath_show(struct device *dev, struct device_attribute *attr,
+			   char *buf)
+{
+	return sysfs_emit(buf, "%d\n", lpg_xm_led(dev)->xm->breath);
+}
+
+static ssize_t breath_store(struct device *dev, struct device_attribute *attr,
+			    const char *buf, size_t count)
+{
+	struct lpg_led *led = lpg_xm_led(dev);
+	struct lpg_xm_breath *xm = led->xm;
+	bool breath;
+	int ret;
+
+	ret = kstrtobool(buf, &breath);
+	if (ret)
+		return ret;
+
+	mutex_lock(&xm->lock);
+	if (breath == xm->breath)
+		goto unlock;
+
+	if (breath) {
+		ret = lpg_xm_breath_start(led);
+		if (!ret)
+			xm->breath = true;
+	} else {
+		xm->breath = false;
+		lpg_xm_breath_stop(led);
+	}
+unlock:
+	mutex_unlock(&xm->lock);
+
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_RW(breath);
+
+static ssize_t lut_pattern_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%u\n", lpg_xm_led(dev)->xm->sel);
+}
+
+static ssize_t lut_pattern_store(struct device *dev,
+				 struct device_attribute *attr,
+				 const char *buf, size_t count)
+{
+	struct lpg_xm_breath *xm = lpg_xm_led(dev)->xm;
+	unsigned int sel;
+	int ret;
+
+	ret = kstrtouint(buf, 0, &sel);
+	if (ret)
+		return ret;
+	/* msm-5.4: 0 is the normal pattern, anything else the camera one */
+	sel = sel ? 1 : 0;
+	if (!xm->len[sel])
+		return -EINVAL;
+
+	mutex_lock(&xm->lock);
+	xm->sel = sel;
+	xm->lo_idx = 0;
+	mutex_unlock(&xm->lock);
+
+	return count;
+}
+static DEVICE_ATTR_RW(lut_pattern);
+
+static ssize_t lo_idx_show(struct device *dev, struct device_attribute *attr,
+			   char *buf)
+{
+	return sysfs_emit(buf, "%u\n", lpg_xm_led(dev)->xm->lo_idx);
+}
+
+static ssize_t lo_idx_store(struct device *dev, struct device_attribute *attr,
+			    const char *buf, size_t count)
+{
+	struct lpg_xm_breath *xm = lpg_xm_led(dev)->xm;
+	u8 lo_idx;
+	int ret;
+
+	ret = kstrtou8(buf, 0, &lo_idx);
+	if (ret)
+		return ret;
+
+	mutex_lock(&xm->lock);
+	if (lo_idx + 2 > xm->len[xm->sel])
+		ret = -EINVAL;
+	else
+		xm->lo_idx = lo_idx;
+	mutex_unlock(&xm->lock);
+
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_RW(lo_idx);
+
+static ssize_t step_ms_show(struct device *dev, struct device_attribute *attr,
+			    char *buf)
+{
+	return sysfs_emit(buf, "%u\n", lpg_xm_led(dev)->xm->step_ms);
+}
+
+static ssize_t step_ms_store(struct device *dev, struct device_attribute *attr,
+			     const char *buf, size_t count)
+{
+	struct lpg_xm_breath *xm = lpg_xm_led(dev)->xm;
+	u16 step_ms;
+	int ret;
+
+	ret = kstrtou16(buf, 0, &step_ms);
+	if (ret)
+		return ret;
+	/* LPG_RAMP_DURATION_REG is 9 bits */
+	if (!step_ms || step_ms >= BIT(9))
+		return -EINVAL;
+
+	mutex_lock(&xm->lock);
+	xm->step_ms = step_ms;
+	mutex_unlock(&xm->lock);
+
+	return count;
+}
+static DEVICE_ATTR_RW(step_ms);
+
+static ssize_t pause_lo_count_show(struct device *dev,
+				   struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%u\n", lpg_xm_led(dev)->xm->pause_lo);
+}
+
+static ssize_t pause_lo_count_store(struct device *dev,
+				    struct device_attribute *attr,
+				    const char *buf, size_t count)
+{
+	struct lpg_xm_breath *xm = lpg_xm_led(dev)->xm;
+	u8 pause_lo;
+	int ret;
+
+	ret = kstrtou8(buf, 0, &pause_lo);
+	if (ret)
+		return ret;
+
+	mutex_lock(&xm->lock);
+	xm->pause_lo = pause_lo;
+	mutex_unlock(&xm->lock);
+
+	return count;
+}
+static DEVICE_ATTR_RW(pause_lo_count);
+
+static struct attribute *lpg_xm_attrs[] = {
+	&dev_attr_breath.attr,
+	&dev_attr_lut_pattern.attr,
+	&dev_attr_lo_idx.attr,
+	&dev_attr_step_ms.attr,
+	&dev_attr_pause_lo_count.attr,
+	NULL
+};
+ATTRIBUTE_GROUPS(lpg_xm);
+
+static int lpg_xm_read_pattern(struct lpg *lpg, struct device_node *np,
+			       const char *prop, u16 *pattern)
+{
+	u32 pct[LPG_XM_LUT_MAX];
+	int len, i, ret;
+
+	len = of_property_count_u32_elems(np, prop);
+	if (len == -EINVAL)
+		return 0;
+	if (len < 2 || len > LPG_XM_LUT_MAX || len > lpg->lut_size)
+		return dev_err_probe(lpg->dev, -EINVAL, "invalid %s in %pOF\n",
+				     prop, np);
+
+	ret = of_property_read_u32_array(np, prop, pct, len);
+	if (ret)
+		return ret;
+
+	/* msm-5.4 pwm-qti-lpg: percent of the 9-bit full scale, capped */
+	for (i = 0; i < len; i++) {
+		if (pct[i] > 100)
+			return dev_err_probe(lpg->dev, -EINVAL,
+					     "%s value %u above 100 in %pOF\n",
+					     prop, pct[i], np);
+		pattern[i] = min_t(u32, pct[i] * LPG_RESOLUTION_9BIT / 100,
+				   LPG_RESOLUTION_9BIT - 1);
+	}
+
+	return len;
+}
+
+static int lpg_xm_init(struct lpg_led *led, struct device_node *np)
+{
+	struct lpg *lpg = led->lpg;
+	struct lpg_xm_breath *xm;
+	u32 val;
+	int ret;
+
+	if (!of_property_present(np, "xiaomi,lut-patterns"))
+		return 0;
+
+	if (!lpg->lut_base)
+		return dev_err_probe(lpg->dev, -EINVAL,
+				     "%pOF: xiaomi,lut-patterns needs a LUT\n", np);
+
+	xm = devm_kzalloc(lpg->dev, sizeof(*xm), GFP_KERNEL);
+	if (!xm)
+		return -ENOMEM;
+	mutex_init(&xm->lock);
+
+	ret = lpg_xm_read_pattern(lpg, np, "xiaomi,lut-patterns", xm->pattern[0]);
+	if (ret < 0)
+		return ret;
+	xm->len[0] = ret;
+
+	ret = lpg_xm_read_pattern(lpg, np, "xiaomi,lut-patterns-camera",
+				  xm->pattern[1]);
+	if (ret < 0)
+		return ret;
+	xm->len[1] = ret;
+
+	xm->step_ms = 70;
+	if (!of_property_read_u32(np, "xiaomi,ramp-step-ms", &val))
+		xm->step_ms = clamp_t(u32, val, 1, BIT(9) - 1);
+	if (!of_property_read_u32(np, "xiaomi,ramp-pause-hi-count", &val))
+		xm->pause_hi = min_t(u32, val, U8_MAX);
+	if (!of_property_read_u32(np, "xiaomi,ramp-pause-lo-count", &val))
+		xm->pause_lo = min_t(u32, val, U8_MAX);
+
+	led->xm = xm;
+	led->cdev.groups = lpg_xm_groups;
+	led->cdev.brightness_set_blocking = lpg_xm_brightness_set;
+
+	return 0;
+}
+
 static inline struct lpg *lpg_pwm_from_chip(struct pwm_chip *chip)
 {
 	return pwmchip_get_drvdata(chip);
@@ -1439,6 +1781,10 @@ static int lpg_add_led(struct lpg *lpg, struct device_node *np)
 			cdev->pattern_set = lpg_pattern_single_set;
 			cdev->pattern_clear = lpg_pattern_single_clear;
 		}
+
+		ret = lpg_xm_init(led, np);
+		if (ret)
+			return ret;
 	}
 
 	cdev->default_trigger = of_get_property(np, "linux,default-trigger", NULL);
