@@ -1034,16 +1034,49 @@ static ssize_t retire_frame_event_show(struct device *device,
 			ktime_to_ns(sde_crtc->retire_frame_event_time));
 }
 
+/*
+ * early_wakeup - msm-5.4's power HAL hook (DISPLAY_UPDATE_IMMINENT writes 1
+ * here). Newer composers send the same hint through the display hint ioctl,
+ * so route it to the kms display_early_wakeup callback the ioctl uses.
+ */
+static ssize_t early_wakeup_store(struct device *device,
+		struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct drm_crtc *crtc = dev_get_drvdata(device);
+	struct msm_drm_private *priv;
+	struct msm_kms *kms;
+	bool trigger;
+
+	if (kstrtobool(buf, &trigger) < 0)
+		return -EINVAL;
+
+	if (!trigger)
+		return count;
+
+	if (!crtc || !crtc->dev || !crtc->dev->dev_private)
+		return -EINVAL;
+
+	priv = crtc->dev->dev_private;
+	kms = priv->kms;
+	if (kms && kms->funcs && kms->funcs->display_early_wakeup)
+		kms->funcs->display_early_wakeup(crtc->dev,
+				DRM_MSM_WAKE_UP_ALL_DISPLAYS);
+
+	return count;
+}
+
 static DEVICE_ATTR_RO(vsync_event);
 static DEVICE_ATTR_RO(measured_fps);
 static DEVICE_ATTR_RW(fps_periodicity_ms);
 static DEVICE_ATTR_RO(retire_frame_event);
+static DEVICE_ATTR_WO(early_wakeup);
 
 static struct attribute *sde_crtc_dev_attrs[] = {
 	&dev_attr_vsync_event.attr,
 	&dev_attr_measured_fps.attr,
 	&dev_attr_fps_periodicity_ms.attr,
 	&dev_attr_retire_frame_event.attr,
+	&dev_attr_early_wakeup.attr,
 	NULL
 };
 
@@ -10390,7 +10423,7 @@ int sde_crtc_post_init(struct drm_device *dev, struct drm_crtc *crtc)
 	sde_crtc = to_sde_crtc(crtc);
 	sde_crtc->sysfs_dev = device_create_with_groups(
 		dev->primary->kdev->class, dev->primary->kdev, 0, crtc,
-		sde_crtc_attr_groups, "card%d-sde-crtc-%d", DPUID(dev), crtc->index);
+		sde_crtc_attr_groups, "sde-crtc-%d", crtc->index);
 	if (IS_ERR_OR_NULL(sde_crtc->sysfs_dev)) {
 		SDE_ERROR("crtc:%d sysfs create failed rc:%ld\n", crtc->index,
 			PTR_ERR(sde_crtc->sysfs_dev));
