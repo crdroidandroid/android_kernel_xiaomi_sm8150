@@ -295,6 +295,13 @@ config QCOM_PBS
 	  This module provides the APIs to the client drivers that wants to send the
 	  PBS trigger event to the PBS RAM.
 
+config QCOM_PANEL_EVENT_NOTIFIER
+	bool "Qualcomm panel event notifier"
+	help
+	  Lets clients such as touchscreen drivers register for power state
+	  (blank, unblank, low power) and refresh rate events of a display
+	  panel. The events are sent by the msm-sde display driver.
+
 config RAPHAEL_MMCX_HOLD
 	bool "Xiaomi raphael: hold the MMCX rail from early boot"
 	depends on PM_GENERIC_DOMAINS && QCOM_RPMHPD
