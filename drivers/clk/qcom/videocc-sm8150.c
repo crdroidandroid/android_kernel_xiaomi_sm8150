@@ -68,7 +68,7 @@ static const struct clk_parent_data video_cc_parent_data_0[] = {
 };
 
 static const struct freq_tbl ftbl_video_cc_iris_clk_src[] = {
-	F(19200000, P_BI_TCXO, 1, 0, 0),
+	/* XO is a parking rate; firmware startup requires at least 200 MHz. */
 	F(200000000, P_VIDEO_PLL0_OUT_MAIN, 2, 0, 0),
 	F(240000000, P_VIDEO_PLL0_OUT_MAIN, 2, 0, 0),
 	F(338000000, P_VIDEO_PLL0_OUT_MAIN, 2, 0, 0),
