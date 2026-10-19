@@ -1767,8 +1767,9 @@ static struct msm_vidc_common_data sm8150_common_data[] = {
 		.value = 0,
 	},
 	{
+		/* FastCVP transport and its DMA device are not ported. */
 		.key = "qcom,cvp-internal",
-		.value = 1,
+		.value = 0,
 	},
 	{
 		.key = "qcom,decode-batching",
