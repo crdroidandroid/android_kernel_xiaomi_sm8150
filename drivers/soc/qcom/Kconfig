@@ -312,6 +312,15 @@ config RAPHAEL_MMCX_HOLD
 	  controllers' runtime suspend drops the only Linux vote on MMCX and
 	  the display / MMSS NoC lose their rail.
 
+config RAPHAEL_RQ_STATS
+	bool "msm-5.4 rq-stats def_timer_ms node for msm_irqbalance"
+	depends on ARCH_QCOM || COMPILE_TEST
+	help
+	  Provide /sys/devices/system/cpu/cpu0/rq-stats/def_timer_ms, which
+	  the vendor msm_irqbalance of the Xiaomi raphael ROM polls as a
+	  deferred sleep, as msm-5.4's rq_stats did. Without it the daemon
+	  exits and is restarted every 5 seconds.
+
 config RAPHAEL_DEVFREQ_FLOOR
 	bool "Xiaomi raphael: msm-5.4 bus devfreq nodes as interconnect floors"
 	depends on PM_DEVFREQ && PM_OPP && INTERCONNECT
