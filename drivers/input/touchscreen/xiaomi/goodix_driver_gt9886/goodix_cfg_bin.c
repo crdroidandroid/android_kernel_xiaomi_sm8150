@@ -1,5 +1,4 @@
 #include "goodix_cfg_bin.h"
-#include <drm/drm_notifier.h>
 
 extern int goodix_i2c_write(struct goodix_ts_device *dev, unsigned int reg,
 			    unsigned char *data, unsigned int len);
@@ -289,11 +288,15 @@ int goodix_cfg_bin_proc(void *data)
 	goodix_modules.core_exit = false;
 	/*complete_all(&goodix_modules.core_comp);*/
 
-#ifdef CONFIG_DRM
-	core_data->fb_notifier.notifier_call = goodix_ts_fb_notifier_callback;
-	if (drm_register_client(&core_data->fb_notifier))
-		ts_err("Failed to register fb notifier client:%d", r);
-#endif
+	core_data->panel_notifier = panel_event_notifier_register(
+		PANEL_EVENT_NOTIFICATION_PRIMARY,
+		PANEL_EVENT_NOTIFIER_CLIENT_PRIMARY_TOUCH, NULL,
+		goodix_ts_panel_notifier_callback, core_data);
+	if (IS_ERR(core_data->panel_notifier)) {
+		ts_err("Failed to register panel notifier: %ld",
+		       PTR_ERR(core_data->panel_notifier));
+		core_data->panel_notifier = NULL;
+	}
 	goodix_get_lockdowninfo(core_data);
 
 	/* esd protector */

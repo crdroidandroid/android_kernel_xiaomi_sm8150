@@ -28,7 +28,6 @@
 #include <linux/debugfs.h>
 #include <linux/of_irq.h>
 #ifdef CONFIG_DRM
-#include <drm/drm_notifier.h>
 #include <linux/notifier.h>
 #include <linux/fb.h>
 #endif
@@ -41,7 +40,6 @@
 #include <linux/input/mt.h>
 #define INPUT_TYPE_B_PROTOCOL
 #endif
-#include <linux/backlight.h>
 
 #ifdef CONFIG_TOUCHSCREEN_COMMON
 #include <linux/input/tp_common.h>
@@ -1846,71 +1844,54 @@ out:
 	return 0;
 }
 
-static int goodix_bl_state_chg_callback(struct notifier_block *nb,
-					unsigned long val, void *data)
-{
-	struct goodix_ts_core *core_data =
-		container_of(nb, struct goodix_ts_core, bl_notifier);
-	unsigned int blank;
-	if (val != BACKLIGHT_UPDATED)
-		return NOTIFY_OK;
-	if (data && core_data) {
-		blank = *(int *)(data);
-		ts_info("%s val:%lu, blank:%u\n", __func__, val, blank);
-		if (blank == BACKLIGHT_OFF &&
-		    (atomic_read(&core_data->suspend_stat) &&
-		     core_data->fod_status)) {
-			ts_info("%s BACKLIGHT OFF, disable irq\n", __func__);
-			goodix_ts_irq_enable(core_data, false);
-		} else
-			goodix_ts_irq_enable(core_data, true);
-	}
-	return NOTIFY_OK;
-}
-
-#ifdef CONFIG_DRM
 /**
- * goodix_ts_fb_notifier_callback - Framebuffer notifier callback
- * Called by kernel during framebuffer blanck/unblank phrase
+ * goodix_ts_panel_notifier_callback - panel event notifier callback
+ * Called synchronously by msm-sde around every commit that changes the
+ * primary panel's power mode: once before the commit (early_trigger) and
+ * once after it. Suspend after the panel has gone off or into doze
+ * (BLANK_LP, which 5.4 handled as DRM_BLANK_LP1/LP2) so the gesture/FOD
+ * mode is armed for AOD, and resume as soon as an unblank is about to be
+ * committed. FPS changes are ignored.
  */
-int goodix_ts_fb_notifier_callback(struct notifier_block *self,
-				   unsigned long event, void *data)
+void goodix_ts_panel_notifier_callback(enum panel_event_notifier_tag tag,
+		struct panel_event_notification *notification, void *data)
 {
-	struct goodix_ts_core *core_data =
-		container_of(self, struct goodix_ts_core, fb_notifier);
-	struct drm_notify_data *fb_event = data;
-	int blank;
+	struct goodix_ts_core *core_data = data;
+	bool early;
 
-	if (fb_event && fb_event->data && core_data) {
-		blank = *(int *)(fb_event->data);
+	if (!notification || !core_data)
+		return;
+
+	early = notification->notif_data.early_trigger;
+
+	switch (notification->notif_type) {
+	case DRM_PANEL_EVENT_BLANK:
+	case DRM_PANEL_EVENT_BLANK_LP:
+		if (early)
+			break;
 		flush_workqueue(core_data->event_wq);
-		if (event == DRM_EVENT_BLANK &&
-		    (blank == DRM_BLANK_POWERDOWN || blank == DRM_BLANK_LP1 ||
-		     blank == DRM_BLANK_LP2)) {
-			ts_info("touchpanel suspend .....blank=%d\n", blank);
-			ts_info("touchpanel suspend .....suspend_stat=%d\n",
-				atomic_read(&core_data->suspend_stat));
-			if (atomic_read(&core_data->suspend_stat))
-				return 0;
-			ts_info("touchpanel suspend by %s",
-				blank == DRM_BLANK_POWERDOWN ? "blank" :
-							       "doze");
-			queue_work(core_data->event_wq,
-				   &core_data->suspend_work);
-		} else if (event == DRM_EVENT_BLANK &&
-			   blank == DRM_BLANK_UNBLANK) {
-			//if (!atomic_read(&core_data->suspend_stat))
-			ts_info("core_data->suspend_stat = %d\n",
-				atomic_read(&core_data->suspend_stat));
-			ts_info("touchpanel resume");
-			queue_work(core_data->event_wq,
-				   &core_data->resume_work);
-		}
+		ts_info("touchpanel suspend .....suspend_stat=%d\n",
+			atomic_read(&core_data->suspend_stat));
+		if (atomic_read(&core_data->suspend_stat))
+			break;
+		ts_info("touchpanel suspend by %s",
+			notification->notif_type == DRM_PANEL_EVENT_BLANK ?
+				"blank" : "doze");
+		queue_work(core_data->event_wq, &core_data->suspend_work);
+		break;
+	case DRM_PANEL_EVENT_UNBLANK:
+		if (!early)
+			break;
+		flush_workqueue(core_data->event_wq);
+		ts_info("core_data->suspend_stat = %d\n",
+			atomic_read(&core_data->suspend_stat));
+		ts_info("touchpanel resume");
+		queue_work(core_data->event_wq, &core_data->resume_work);
+		break;
+	default:
+		break;
 	}
-
-	return 0;
 }
-#endif
 
 #ifdef CONFIG_PM
 #ifdef CONFIG_DRM
@@ -2371,11 +2352,6 @@ static int goodix_ts_probe(struct platform_device *pdev)
 	power_supply_reg_notifier(&core_data->power_supply_notifier);
 	INIT_WORK(&core_data->power_supply_work, gtp_power_supply_work);
 
-	core_data->bl_notifier.notifier_call = goodix_bl_state_chg_callback;
-	if (backlight_register_notifier(&core_data->bl_notifier) < 0) {
-		ts_err("ERROR:register bl_notifier failed\n");
-		goto out;
-	}
 	core_data->attrs.attrs = goodix_attr_group;
 	r = sysfs_create_group(&client->dev.kobj, &core_data->attrs);
 	if (r) {
@@ -2422,7 +2398,6 @@ static int goodix_ts_probe(struct platform_device *pdev)
 #endif
 
 out:
-	backlight_unregister_notifier(&core_data->bl_notifier);
 	ts_info("goodix_ts_probe OUT, r:%d", r);
 	return r;
 }
@@ -2430,9 +2405,7 @@ out:
 static int goodix_ts_remove(struct platform_device *pdev)
 {
 	struct goodix_ts_core *core_data = platform_get_drvdata(pdev);
-#ifdef CONFIG_DRM
-	drm_unregister_client(&core_data->fb_notifier);
-#endif
+	panel_event_notifier_unregister(core_data->panel_notifier);
 	//wake_lock_destroy(&core_data->tp_wakelock);
 	power_supply_unreg_notifier(&core_data->power_supply_notifier);
 	goodix_ts_power_off(core_data);

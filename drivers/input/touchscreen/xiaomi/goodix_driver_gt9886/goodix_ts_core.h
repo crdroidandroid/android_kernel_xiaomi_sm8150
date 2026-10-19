@@ -44,11 +44,8 @@
 #include <linux/regulator/consumer.h>
 #endif
 #include <linux/power_supply.h>
-#ifdef CONFIG_DRM
-#include <drm/drm_notifier.h>
 #include <linux/notifier.h>
-#include <linux/fb.h>
-#endif
+#include <linux/soc/qcom/panel_event_notifier.h>
 
 /* macros definition */
 #define GOODIX_CORE_DRIVER_NAME "goodix_ts"
@@ -418,7 +415,7 @@ struct goodix_ts_esd {
  * @hw_err: indicate that hw_ops->init() failed
  * @ts_notifier: generic notifier
  * @ts_esd: esd protector structure
- * @fb_notifier: framebuffer notifier
+ * @panel_notifier: panel event notifier cookie
  * @early_suspend: early suspend
  */
 struct goodix_ts_core {
@@ -457,11 +454,8 @@ struct goodix_ts_core {
 	struct proc_dir_entry *tp_data_dump_proc;
 	struct proc_dir_entry *tp_fw_version_proc;
 	struct proc_dir_entry *tp_lockdown_info_proc;
-#ifdef CONFIG_DRM
-	struct notifier_block fb_notifier;
-#endif
+	void *panel_notifier;
 	struct notifier_block power_supply_notifier;
-	struct notifier_block bl_notifier;
 	struct workqueue_struct *event_wq;
 	struct work_struct suspend_work;
 	struct work_struct resume_work;
@@ -771,8 +765,8 @@ int goodix_ts_esd_init(struct goodix_ts_core *core);
 int goodix_ts_register_notifier(struct notifier_block *nb);
 int goodix_generic_noti_callback(struct notifier_block *self,
 				 unsigned long action, void *data);
-int goodix_ts_fb_notifier_callback(struct notifier_block *self,
-				   unsigned long event, void *data);
+void goodix_ts_panel_notifier_callback(enum panel_event_notifier_tag tag,
+		struct panel_event_notification *notification, void *data);
 extern void goodix_msg_printf(const char *fmt, ...);
 int goodix_gesture_enable(bool enable);
 
