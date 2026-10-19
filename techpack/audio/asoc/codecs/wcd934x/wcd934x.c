@@ -10812,6 +10812,8 @@ static void tavil_soc_codec_remove(struct snd_soc_component *component)
 	/* Deinitialize MBHC module */
 	tavil_mbhc_deinit(component);
 	tavil->mbhc = NULL;
+	devm_kfree(component->dev, tavil->fw_data);
+	tavil->fw_data = NULL;
 
 	return;
 }

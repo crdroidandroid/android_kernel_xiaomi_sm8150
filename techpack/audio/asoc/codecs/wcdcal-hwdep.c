@@ -53,11 +53,36 @@ struct firmware_cal *wcdcal_get_fw_cal(struct fw_info *fw_data,
 }
 EXPORT_SYMBOL(wcdcal_get_fw_cal);
 
-#if IS_ENABLED(CONFIG_AUDIO_QGKI)
+#if IS_ENABLED(CONFIG_AUDIO_QGKI) || IS_ENABLED(CONFIG_RAPHAEL_AUDIO_TECHPACK)
+/* Preserve msm-5.4's codec interface number without changing ALSA's UAPI. */
+#ifndef SNDRV_HWDEP_IFACE_AUDIO_CODEC
+#define SNDRV_HWDEP_IFACE_AUDIO_CODEC 28
+#endif
+
+struct wcdcal_hwdep {
+	struct fw_info *fw_data;
+	struct firmware_cal fw[WCD9XXX_MAX_CAL];
+};
+
+static void wcdcal_free_cal(struct wcdcal_hwdep *cal)
+{
+	int i;
+
+	for (i = 0; i < WCD9XXX_MAX_CAL; i++)
+		kfree(cal->fw[i].data);
+	kfree(cal);
+}
+
+static void wcdcal_hwdep_free(struct snd_hwdep *hw)
+{
+	wcdcal_free_cal(hw->private_data);
+}
+
 static int wcdcal_hwdep_ioctl_shared(struct snd_hwdep *hw,
 			struct wcdcal_ioctl_buffer fw_user)
 {
-	struct fw_info *fw_data = hw->private_data;
+	struct wcdcal_hwdep *cal = hw->private_data;
+	struct fw_info *fw_data = cal->fw_data;
 	struct firmware_cal **fw = fw_data->fw;
 	void *data;
 
@@ -88,7 +113,7 @@ static int wcdcal_hwdep_ioctl_shared(struct snd_hwdep *hw,
 	mutex_unlock(&fw_data->lock);
 	return 0;
 }
-#endif /* CONFIG_AUDIO_QGKI */
+#endif /* CONFIG_AUDIO_QGKI || CONFIG_RAPHAEL_AUDIO_TECHPACK */
 
 #ifdef CONFIG_COMPAT
 struct wcdcal_ioctl_buffer32 {
@@ -102,7 +127,7 @@ enum {
 		_IOW('U', 0x1, struct wcdcal_ioctl_buffer32),
 };
 
-#if IS_ENABLED(CONFIG_AUDIO_QGKI)
+#if IS_ENABLED(CONFIG_AUDIO_QGKI) || IS_ENABLED(CONFIG_RAPHAEL_AUDIO_TECHPACK)
 static int wcdcal_hwdep_ioctl_compat(struct snd_hwdep *hw, struct file *file,
 		unsigned int cmd, unsigned long arg)
 {
@@ -123,12 +148,12 @@ static int wcdcal_hwdep_ioctl_compat(struct snd_hwdep *hw, struct file *file,
 	fw_user_compat.cal_type = fw_user32.cal_type;
 	return wcdcal_hwdep_ioctl_shared(hw, fw_user_compat);
 }
-#endif /* CONFIG_AUDIO_QGKI */
+#endif /* CONFIG_AUDIO_QGKI || CONFIG_RAPHAEL_AUDIO_TECHPACK */
 #else
 #define wcdcal_hwdep_ioctl_compat NULL
 #endif
 
-#if IS_ENABLED(CONFIG_AUDIO_QGKI)
+#if IS_ENABLED(CONFIG_AUDIO_QGKI) || IS_ENABLED(CONFIG_RAPHAEL_AUDIO_TECHPACK)
 static int wcdcal_hwdep_ioctl(struct snd_hwdep *hw, struct file *file,
 		unsigned int cmd, unsigned long arg)
 {
@@ -148,7 +173,8 @@ static int wcdcal_hwdep_ioctl(struct snd_hwdep *hw, struct file *file,
 
 static int wcdcal_hwdep_release(struct snd_hwdep *hw, struct file *file)
 {
-	struct fw_info *fw_data = hw->private_data;
+	struct wcdcal_hwdep *cal = hw->private_data;
+	struct fw_info *fw_data = cal->fw_data;
 
 	mutex_lock(&fw_data->lock);
 	/* clear all the calibrations */
@@ -161,10 +187,10 @@ static int wcdcal_hwdep_release(struct snd_hwdep *hw, struct file *file)
 int wcd_cal_create_hwdep(void *data, int node,
 			 struct snd_soc_component *component)
 {
-	char hwname[40];
-	struct snd_hwdep *hwdep;
-	struct firmware_cal **fw;
 	struct fw_info *fw_data = data;
+	struct wcdcal_hwdep *cal;
+	struct snd_hwdep *hwdep;
+	char hwname[40];
 	int err, cal_bit;
 
 	if (!fw_data || !component) {
@@ -172,52 +198,45 @@ int wcd_cal_create_hwdep(void *data, int node,
 		return -EINVAL;
 	}
 
-	fw = fw_data->fw;
-	snprintf(hwname, strlen("Codec %s"), "Codec %s",
-		 component->name);
-	err = snd_hwdep_new(component->card->snd_card,
-			    hwname, node, &hwdep);
-	if (err < 0) {
-		dev_err(component->dev, "%s: new hwdep failed %d\n",
-				__func__, err);
-		return err;
-	}
-	snprintf(hwdep->name, strlen("Codec %s"), "Codec %s",
-		 component->name);
-	hwdep->iface = SNDRV_HWDEP_IFACE_AUDIO_CODEC;
-	hwdep->private_data = fw_data;
-	hwdep->ops.ioctl_compat = wcdcal_hwdep_ioctl_compat;
-	hwdep->ops.ioctl = wcdcal_hwdep_ioctl;
-	hwdep->ops.release = wcdcal_hwdep_release;
+	cal = kzalloc(sizeof(*cal), GFP_KERNEL);
+	if (!cal)
+		return -ENOMEM;
+	cal->fw_data = fw_data;
 	mutex_init(&fw_data->lock);
 
 	for_each_set_bit(cal_bit, fw_data->cal_bit, WCD9XXX_MAX_CAL) {
-		set_bit(WCDCAL_UNINITIALISED,
-				&fw_data->wcdcal_state[cal_bit]);
-		fw[cal_bit] = kzalloc(sizeof *(fw[cal_bit]), GFP_KERNEL);
-		if (!fw[cal_bit])
-			goto end;
+		cal->fw[cal_bit].data = kzalloc(cal_size_info[cal_bit], GFP_KERNEL);
+		if (!cal->fw[cal_bit].data) {
+			err = -ENOMEM;
+			goto free_cal;
+		}
 	}
+
+	snprintf(hwname, sizeof(hwname), "Codec %s", component->name);
+	err = snd_hwdep_new(component->card->snd_card, hwname, node, &hwdep);
+	if (err < 0) {
+		dev_err(component->dev, "%s: new hwdep failed %d\n", __func__, err);
+		goto free_cal;
+	}
+	snprintf(hwdep->name, sizeof(hwdep->name), "Codec %s", component->name);
+	hwdep->iface = SNDRV_HWDEP_IFACE_AUDIO_CODEC;
+	hwdep->private_data = cal;
+	hwdep->private_free = wcdcal_hwdep_free;
+	hwdep->ops.ioctl_compat = wcdcal_hwdep_ioctl_compat;
+	hwdep->ops.ioctl = wcdcal_hwdep_ioctl;
+	hwdep->ops.release = wcdcal_hwdep_release;
+
+	/* The hwdep owns its buffers until the ALSA card releases it. */
 	for_each_set_bit(cal_bit, fw_data->cal_bit, WCD9XXX_MAX_CAL) {
-		fw[cal_bit]->data = kzalloc(cal_size_info[cal_bit],
-						GFP_KERNEL);
-		if (!fw[cal_bit]->data)
-			goto exit;
-		set_bit(WCDCAL_INITIALISED,
-			&fw_data->wcdcal_state[cal_bit]);
+		fw_data->fw[cal_bit] = &cal->fw[cal_bit];
+		set_bit(WCDCAL_UNINITIALISED, &fw_data->wcdcal_state[cal_bit]);
+		set_bit(WCDCAL_INITIALISED, &fw_data->wcdcal_state[cal_bit]);
 	}
 	return 0;
-exit:
-	for_each_set_bit(cal_bit, fw_data->cal_bit, WCD9XXX_MAX_CAL) {
-		kfree(fw[cal_bit]->data);
-		fw[cal_bit]->data = NULL;
-	}
-end:
-	for_each_set_bit(cal_bit, fw_data->cal_bit, WCD9XXX_MAX_CAL) {
-		kfree(fw[cal_bit]);
-		fw[cal_bit] = NULL;
-	}
-	return -ENOMEM;
+
+free_cal:
+	wcdcal_free_cal(cal);
+	return err;
 }
 #else
 int wcd_cal_create_hwdep(void *data, int node,
@@ -225,5 +244,5 @@ int wcd_cal_create_hwdep(void *data, int node,
 {
 	return 0;
 }
-#endif /* CONFIG_AUDIO_QGKI */
+#endif /* CONFIG_AUDIO_QGKI || CONFIG_RAPHAEL_AUDIO_TECHPACK */
 EXPORT_SYMBOL(wcd_cal_create_hwdep);
