@@ -63,6 +63,15 @@
  */
 #define FASTRPC_ATTR_NOVA	BIT(31)
 
+/*
+ * msm-5.4 FASTRPC_ATTR_NOMAP, only set by the adsprpc ABI: a DMA handle
+ * the DSP gets as a physical address, not mapped on the session's SMMU
+ * context bank (msm-5.4 adsprpc.c get_args() FASTRPC_DMAHANDLE_NOMAP,
+ * fastrpc_mmap_create()). Used for CP buffers (Goodix FOD: VMID_CP_CDSP)
+ * that the DSP reaches outside its HLOS context bank.
+ */
+#define FASTRPC_ATTR_NOMAP	BIT(30)
+
 #define DSP_UNSUPPORTED_API (0x80000414)
 /* MAX NUMBER of DSP ATTRIBUTES SUPPORTED */
 #define FASTRPC_MAX_DSP_ATTRIBUTES (256)
@@ -876,15 +885,32 @@ static int fastrpc_map_attach(struct fastrpc_user *fl, int fd,
 	}
 	map->table = table;
 
-	if (attr & FASTRPC_ATTR_SECUREMAP) {
+	if (attr & FASTRPC_ATTR_NOMAP) {
+		/*
+		 * msm-5.4 fastrpc_mmap_create() FASTRPC_DMAHANDLE_NOMAP: one
+		 * physically contiguous segment, its physical address and the
+		 * requested length, no context bank bits.
+		 */
+		if (map->table->orig_nents != 1) {
+			dev_err(sess->dev, "NOMAP fd %d has %u segments\n",
+				fd, map->table->orig_nents);
+			err = -EFAULT;
+			goto put_map;
+		}
+		map->attr = FASTRPC_ATTR_NOMAP;
+		map->phys = sg_phys(map->table->sgl);
+	} else if (attr & FASTRPC_ATTR_SECUREMAP) {
 		map->phys = sg_phys(map->table->sgl);
 	} else {
 		map->phys = sg_dma_address(map->table->sgl);
 		map->phys += ((u64)fl->sctx->sid << 32);
 	}
-	for_each_sg(map->table->sgl, sgl, map->table->nents,
-		sgl_index)
-		map->size += sg_dma_len(sgl);
+	if (attr & FASTRPC_ATTR_NOMAP)
+		map->size = len;
+	else
+		for_each_sg(map->table->sgl, sgl, map->table->nents,
+			sgl_index)
+			map->size += sg_dma_len(sgl);
 	if (len > map->size) {
 		dev_dbg(sess->dev, "Bad size passed len 0x%llx map size 0x%llx\n",
 				len, map->size);
@@ -900,7 +926,7 @@ static int fastrpc_map_attach(struct fastrpc_user *fl, int fd,
 	 * buffers on such channels too).
 	 */
 	if (!sess->sid && fl->cctx->pool_assigned &&
-	    !(attr & FASTRPC_ATTR_SECUREMAP)) {
+	    !(attr & (FASTRPC_ATTR_SECUREMAP | FASTRPC_ATTR_NOMAP))) {
 		dma_addr_t next = sg_dma_address(map->table->sgl);
 
 		for_each_sg(map->table->sgl, sgl, map->table->nents, sgl_index) {
@@ -978,7 +1004,9 @@ static int fastrpc_map_create(struct fastrpc_user *fl, int fd,
 	struct fastrpc_session_ctx *sess = fl->sctx;
 	int err = 0;
 
-	if (!fastrpc_map_lookup(fl, fd, ppmap)) {
+	/* buffers never reuse a NOMAP DMA handle map (msm-5.4 mflags) */
+	if (!fastrpc_map_lookup(fl, fd, ppmap) &&
+	    !((*ppmap)->attr & FASTRPC_ATTR_NOMAP)) {
 		if (!fastrpc_map_get(*ppmap))
 			return 0;
 		dev_dbg(sess->dev, "%s: Failed to get map fd=%d\n",
@@ -1062,9 +1090,12 @@ static int fastrpc_create_maps(struct fastrpc_invoke_ctx *ctx)
 		    ctx->args[i].length == 0)
 			continue;
 
+		/* msm-5.4 honours NOMAP on DMA handles only */
 		if (i < ctx->nbufs)
 			err = fastrpc_map_create(ctx->fl, ctx->args[i].fd,
-				 ctx->args[i].length, ctx->args[i].attr, &ctx->maps[i]);
+				 ctx->args[i].length,
+				 ctx->args[i].attr & ~FASTRPC_ATTR_NOMAP,
+				 &ctx->maps[i]);
 		else
 			err = fastrpc_map_attach(ctx->fl, ctx->args[i].fd,
 				 ctx->args[i].length, ctx->args[i].attr, &ctx->maps[i]);
