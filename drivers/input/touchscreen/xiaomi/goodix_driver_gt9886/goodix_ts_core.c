@@ -1192,6 +1192,20 @@ static int goodix_ts_gpio_setup(struct goodix_ts_core *core_data)
 		return r;
 	}
 
+	/* the supplies are switched by GPIOs; goodix_ts_power_on() set them */
+	r = devm_gpio_request_one(&core_data->pdev->dev, ts_bdata->vdd_gpio,
+				  GPIOF_OUT_INIT_HIGH, "ts_vdd_gpio");
+	if (r < 0) {
+		ts_err("Failed to request vdd gpio, r:%d", r);
+		return r;
+	}
+
+	r = devm_gpio_request_one(&core_data->pdev->dev, ts_bdata->avdd_gpio,
+				  GPIOF_OUT_INIT_HIGH, "ts_avdd_gpio");
+	if (r < 0) {
+		ts_err("Failed to request avdd gpio, r:%d", r);
+		return r;
+	}
 	return 0;
 }
 
