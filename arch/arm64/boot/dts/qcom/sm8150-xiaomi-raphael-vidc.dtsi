@@ -70,16 +70,17 @@
 		/* Clocks */
 		clock-names = "gcc_video_axic", "gcc_video_axi0",
 			"gcc_video_axi1", "core_clk", "vcodec_clk",
-			"cvp_clk";
+			"cvp_clk", "iris_ahb";
 		clocks = <&gcc GCC_VIDEO_AXIC_CLK>,
 			<&gcc GCC_VIDEO_AXI0_CLK>,
 			<&gcc GCC_VIDEO_AXI1_CLK>,
 			<&videocc VIDEO_CC_MVSC_CORE_CLK>,
 			<&videocc VIDEO_CC_MVS0_CORE_CLK>,
-			<&videocc VIDEO_CC_MVS1_CORE_CLK>;
+			<&videocc VIDEO_CC_MVS1_CORE_CLK>,
+			<&videocc VIDEO_CC_IRIS_AHB_CLK>;
 		qcom,proxy-clock-names = "gcc_video_axic",
 			"gcc_video_axi0", "gcc_video_axi1",
-			"core_clk", "vcodec_clk", "cvp_clk";
+			"core_clk", "vcodec_clk", "cvp_clk", "iris_ahb";
 
 		resets = <&gcc GCC_VIDEO_AXIC_CLK_BCR>,
 			<&videocc VIDEO_CC_MVSC_CORE_CLK_BCR>,
@@ -88,7 +89,7 @@
 		reset-names = "video_axi_reset", "video_core_reset",
 				"video_axi0_reset", "video_axi1_reset";
 
-		qcom,clock-configs = <0x0 0x0 0x0 0x1 0x1 0x1>;
+		qcom,clock-configs = <0x0 0x0 0x0 0x1 0x1 0x1 0x0>;
 		/* sm8150-v2.dtsi */
 		qcom,allowed-clock-rates = <240000000 338000000
 			365000000 444000000 533000000>;

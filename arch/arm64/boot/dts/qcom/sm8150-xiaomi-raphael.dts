@@ -1390,10 +1390,7 @@
 #include "sm8150-xiaomi-raphael-camera.dtsi"
 #include "sm8150-xiaomi-raphael-camera-sensor.dtsi"
 #endif
-/* msm_vidc also hangs the boot on 6.12 (bisect 2026-10-16, P5); out until fixed */
-#ifdef RAPHAEL_VIDEO
 #include "sm8150-xiaomi-raphael-vidc.dtsi"
-#endif
 #include "sm8150-xiaomi-raphael-audio.dtsi"
 
 /*
