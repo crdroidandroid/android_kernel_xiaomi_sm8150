@@ -148,7 +148,9 @@ int ptt_sock_send_msg_to_app(tAniHdr *wmsg, int radio, int src_mod, int pid)
 	}
 	wnl = (tAniNlHdr *) nlh;
 	wnl->radio = radio;
-	memcpy(&wnl->wmsg, wmsg, wmsg_length);
+	/* wmsg is the header of a variable-length message */
+	unsafe_memcpy(&wnl->wmsg, wmsg, wmsg_length,
+		      /* nlmsg_put() sized the skb for it */);
 #ifdef PTT_SOCK_DEBUG_VERBOSE
 	ptt_sock_dump_buf((const unsigned char *)skb->data, skb->len);
 #endif

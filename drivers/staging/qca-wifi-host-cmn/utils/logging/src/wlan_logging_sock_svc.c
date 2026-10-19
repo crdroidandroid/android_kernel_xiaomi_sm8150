@@ -704,8 +704,10 @@ static int send_filled_buffers_to_user(void)
 
 		wnl = (tAniNlHdr *) nlh;
 		wnl->radio = plog_msg->radio;
-		memcpy(&wnl->wmsg, plog_msg->logbuf,
-		       plog_msg->filled_length + sizeof(tAniHdr));
+		/* wmsg is the header of a variable-length message */
+		unsafe_memcpy(&wnl->wmsg, plog_msg->logbuf,
+			      plog_msg->filled_length + sizeof(tAniHdr),
+			      /* nlmsg_put() sized the skb for it */);
 
 		spin_lock_irqsave(&gwlan_logging.spin_lock, flags);
 		list_add_tail(&plog_msg->node, &gwlan_logging.free_list);
