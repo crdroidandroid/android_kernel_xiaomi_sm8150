@@ -681,14 +681,16 @@ int create_pkt_cmd_session_set_property(
 		u32 sid,
 		u32 ptype, void *pdata, u32 size)
 {
-	if (!pkt)
+	if (!pkt || (size && !pdata))
 		return -EINVAL;
+	if (size > VIDC_IFACEQ_VAR_LARGE_PKT_SIZE -
+		    struct_size(pkt, rg_property_data, 1))
+		return -E2BIG;
 
-	pkt->size = sizeof(struct hfi_cmd_session_set_property_packet);
+	pkt->size = struct_size(pkt, rg_property_data, 1) + size;
 	pkt->packet_type = HFI_CMD_SESSION_SET_PROPERTY;
 	pkt->sid = sid;
 	pkt->num_properties = 1;
-	pkt->size += size;
 	pkt->rg_property_data[0] = ptype;
 	if (size && pdata)
 		memcpy(&pkt->rg_property_data[1], pdata, size);

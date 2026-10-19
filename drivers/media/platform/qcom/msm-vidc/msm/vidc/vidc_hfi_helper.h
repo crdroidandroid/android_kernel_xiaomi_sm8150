@@ -908,14 +908,14 @@ struct hfi_cmd_sys_set_property_packet {
 	u32 size;
 	u32 packet_type;
 	u32 num_properties;
-	u32 rg_property_data[1];
+	u32 rg_property_data[];
 };
 
 struct hfi_cmd_sys_get_property_packet {
 	u32 size;
 	u32 packet_type;
 	u32 num_properties;
-	u32 rg_property_data[1];
+	u32 rg_property_data[];
 };
 
 struct hfi_cmd_sys_session_init_packet {
@@ -965,7 +965,7 @@ struct hfi_cmd_session_set_property_packet {
 	u32 packet_type;
 	u32 sid;
 	u32 num_properties;
-	u32 rg_property_data[1];
+	u32 rg_property_data[];
 };
 
 struct hfi_cmd_session_set_buffers_packet {
@@ -1035,7 +1035,7 @@ struct hfi_msg_sys_init_done_packet {
 	u32 packet_type;
 	u32 error_type;
 	u32 num_properties;
-	u32 rg_property_data[1];
+	u32 rg_property_data[];
 };
 
 struct hfi_msg_sys_pc_prep_done_packet {
@@ -1057,7 +1057,7 @@ struct hfi_msg_sys_session_init_done_packet {
 	u32 sid;
 	u32 error_type;
 	u32 num_properties;
-	u32 rg_property_data[1];
+	u32 rg_property_data[];
 };
 
 struct hfi_msg_sys_session_end_done_packet {
