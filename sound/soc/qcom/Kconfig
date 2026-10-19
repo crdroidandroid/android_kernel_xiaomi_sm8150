@@ -241,6 +241,7 @@ config RAPHAEL_AUDIO_TECHPACK
 	select SND_SOC_COMPRESS
 	select SND_HWDEP
 	select REGMAP_I2C
+	select MFD_CORE
 	help
 	  Builds the downstream Qualcomm audio-kernel (APR, QDSP6 drivers,
 	  msm-pcm-* ASoC platform, the sm8150 machine driver and the WCD
