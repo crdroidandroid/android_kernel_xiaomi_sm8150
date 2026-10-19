@@ -44,14 +44,30 @@
 			alignment = <0x0 0x400000>;
 			size = <0x0 0x1000000>;
 		};
+
+		/*
+		 * 5.4: sp_region, the "spss" HYP_CMA heap (qcom,ion-heap@13,
+		 * reg = <0x4000>, heap id 14). The Goodix fingerprint HAL
+		 * allocates its ION_FLAG_CP_CDSP buffer there; each buffer is
+		 * hyp-assigned to VMID_CP_CDSP while it is allocated.
+		 */
+		ion_spss_mem: ion-spss-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x2000000>;
+		};
 	};
 
-	/* /dev/ion; heap ids are the 5.4 ones, secure heaps are not provided */
+	/* /dev/ion; heap ids are the 5.4 ones, "spss" is the only secure heap */
 	ion {
 		compatible = "android,ion-compat";
 		memory-region = <&ion_qsecom_mem>, <&qseecom_ta_mem>,
-				<&ion_adsp_mem>, <&ion_user_contig_mem>;
-		memory-region-names = "qsecom", "qsecom_ta", "adsp", "user_contig";
+				<&ion_adsp_mem>, <&ion_user_contig_mem>,
+				<&ion_spss_mem>;
+		memory-region-names = "qsecom", "qsecom_ta", "adsp", "user_contig",
+				      "spss";
 	};
 };
 
