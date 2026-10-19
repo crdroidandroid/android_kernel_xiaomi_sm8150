@@ -3643,6 +3643,56 @@
 			};
 		};
 
+		/* CPU -> LLCC bandwidth monitor (msm-5.4: bimc-bwmon4, cpu-cpu-llcc-bw) */
+		pmu@90b6400 {
+			compatible = "qcom,sm8150-cpu-bwmon", "qcom,sdm845-bwmon";
+			reg = <0 0x090b6400 0 0x600>;
+
+			interrupts = <GIC_SPI 581 IRQ_TYPE_LEVEL_HIGH>;
+
+			interconnects = <&gem_noc MASTER_AMPSS_M0 3 &gem_noc SLAVE_LLCC 3>;
+			operating-points-v2 = <&cpu_bwmon_opp_table>;
+
+			/* msm-5.4 llcc-bw-opp-table, MB/s */
+			cpu_bwmon_opp_table: opp-table {
+				compatible = "operating-points-v2";
+
+				opp-0 {
+					opp-peak-kBps = <(2288 * 1000)>;
+				};
+
+				opp-1 {
+					opp-peak-kBps = <(4577 * 1000)>;
+				};
+
+				opp-2 {
+					opp-peak-kBps = <(7110 * 1000)>;
+				};
+
+				opp-3 {
+					opp-peak-kBps = <(9155 * 1000)>;
+				};
+
+				opp-4 {
+					opp-peak-kBps = <(12298 * 1000)>;
+				};
+
+				opp-5 {
+					opp-peak-kBps = <(14236 * 1000)>;
+				};
+
+				opp-6 {
+					opp-peak-kBps = <(15258 * 1000)>;
+				};
+			};
+		};
+
+		/*
+		 * The LLCC -> DDR monitor (bimc-bwmon5 @ 0x90cd000, SPI 81 on msm-5.4)
+		 * is not described yet: with qcom,sdm845-llcc-bwmon it probes but
+		 * never raises an interrupt or a vote on this SoC.
+		 */
+
 		dc_noc: interconnect@9160000 {
 			compatible = "qcom,sm8150-dc-noc";
 			reg = <0 0x09160000 0 0x3200>;
