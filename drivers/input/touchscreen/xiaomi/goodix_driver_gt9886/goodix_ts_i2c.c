@@ -1504,7 +1504,6 @@ static int goodix_touch_handler(struct goodix_ts_device *dev,
 	touch_num = coord_sta & 0x0F;
 
 	if (unlikely(touch_num > max_touch_num)) {
-		touch_num = -EINVAL;
 		r = -EINVAL;
 		goto exit_clean_sta;
 	} else if (unlikely(touch_num > 1)) {
@@ -1650,8 +1649,8 @@ static int goodix_event_handler(struct goodix_ts_device *dev,
 
 	if (likely((event_sta & GOODIX_TOUCH_EVENT) == GOODIX_TOUCH_EVENT)) {
 		/*handle touch event*/
-		goodix_touch_handler(dev, ts_event, pre_buf,
-				     4 + BYTES_PER_COORD);
+		r = goodix_touch_handler(dev, ts_event, pre_buf,
+					 4 + BYTES_PER_COORD);
 	} else if (unlikely((event_sta & GOODIX_REQUEST_EVENT) ==
 			    GOODIX_REQUEST_EVENT)) {
 		/* handle request event */
