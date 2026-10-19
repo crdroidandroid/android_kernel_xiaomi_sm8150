@@ -272,6 +272,14 @@
 	 */
 	qcom,select-utmi-as-pipe-clk;
 
+	/*
+	 * VBUS session from the PD policy engine (EXTCON_USB), as in the 5.4
+	 * DTS: it only reports USB for SDP/CDP/float. Without it the gadget
+	 * stays soft-connected on wall chargers, and its D+ pull-up spoils
+	 * the charger's QC2/3 (HVDCP) detection.
+	 */
+	extcon = <&pm8150b_pdphy>;
+
 	status = "okay";
 };
 
