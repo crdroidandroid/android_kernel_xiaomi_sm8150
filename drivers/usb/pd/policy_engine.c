@@ -3161,6 +3161,18 @@ static void handle_state_snk_transition_sink(struct usbpd *pd,
 	}
 }
 
+/* hvdcp_opti drives sources with a PPS APDO through the SMB1390 charge pump */
+static bool pd_source_has_pps(struct usbpd *pd)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(pd->received_pdos); i++)
+		if (PD_SRC_PDO_TYPE(pd->received_pdos[i]) ==
+		    PD_SRC_PDO_TYPE_AUGMENTED)
+			return true;
+	return false;
+}
+
 static void enter_state_snk_ready(struct usbpd *pd)
 {
 	pd->in_explicit_contract = true;
@@ -3176,6 +3188,7 @@ static void enter_state_snk_ready(struct usbpd *pd)
 
 	if (pd->current_pr == PR_SINK &&
 			pd->selected_pdo <= 1 &&
+			!pd_source_has_pps(pd) &&
 			pd->received_pdos[1] &&
 			PD_SRC_PDO_TYPE(pd->received_pdos[1]) == PD_SRC_PDO_TYPE_FIXED &&
 			PD_SRC_PDO_FIXED_VOLTAGE(pd->received_pdos[1]) * 50 == 9000) {
@@ -3933,6 +3946,11 @@ static void request_9v_after_verify_work(struct work_struct *w)
 
 	if (PD_SRC_PDO_TYPE(pdo) != PD_SRC_PDO_TYPE_FIXED) {
 		usbpd_err(&pd->dev, "9V work: PDO2 not fixed\n");
+		goto out;
+	}
+
+	if (pd_source_has_pps(pd)) {
+		usbpd_info(&pd->dev, "9V work: source has PPS, leaving it to hvdcp_opti\n");
 		goto out;
 	}
 
