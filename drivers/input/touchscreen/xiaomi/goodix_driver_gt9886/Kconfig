@@ -1,19 +1,21 @@
 #
 # Goodix touchscreen driver configuration
 #
-menuconfig TOUCHSCREEN_GOODIX_GTX8
-	bool "Goodix GTx8 touchscreen"
+menuconfig TOUCHSCREEN_XIAOMI_GT9886
+	bool "Xiaomi Goodix GT9886 touchscreen"
 	depends on I2C
 	help
-	  Say Y here if you have a Goodix GTx5xx touchscreen connected
-	  to your system.
+	  Say Y here if you have a Goodix GT9886 touchscreen driven with
+	  Xiaomi's firmware interface (double tap to wake, FOD), as on
+	  raphael. It binds to "goodix,gt9889" like TOUCHSCREEN_GOODIX_GTX8,
+	  so enable only one of the two.
 
 	  If unsure, say N.
 
-if TOUCHSCREEN_GOODIX_GTX8
+if TOUCHSCREEN_XIAOMI_GT9886
 
-config TOUCHSCREEN_GOODIX_GTX8_UPDATE
-	tristate "Goodix GTx8 firmware update module"
+config TOUCHSCREEN_XIAOMI_GT9886_UPDATE
+	tristate "Xiaomi GT9886 firmware update module"
 	default y
 	help
 	  Say Y here to enable support for doing firmware update.
@@ -22,8 +24,8 @@ config TOUCHSCREEN_GOODIX_GTX8_UPDATE
 
 	  To compile this driver as a module, choose M here.
 
-config TOUCHSCREEN_GOODIX_GTX8_GESTURE
-	tristate "Goodix GTx8 gesture wakeup feature"
+config TOUCHSCREEN_XIAOMI_GT9886_GESTURE
+	tristate "Xiaomi GT9886 gesture wakeup feature"
 	default y
 	help
 	  Say Y here to enable support for gesture wakeup feature..
@@ -32,8 +34,8 @@ config TOUCHSCREEN_GOODIX_GTX8_GESTURE
 
 	  To compile this driver as a module, choose M here.
 
-config TOUCHSCREEN_GOODIX_GTX8_TOOLS
-	tristate "Goodix touch tools support"
+config TOUCHSCREEN_XIAOMI_GT9886_TOOLS
+	tristate "Xiaomi GT9886 touch tools support"
 	default y
 	help
 	  Say Y here to enable debug tools.

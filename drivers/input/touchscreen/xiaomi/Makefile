@@ -1,0 +1,1 @@
+obj-$(CONFIG_TOUCHSCREEN_XIAOMI_GT9886) += goodix_driver_gt9886/
