@@ -19,6 +19,7 @@
  * default, the level the display port votes through dispcc).
  */
 
+#include <linux/clk.h>
 #include <linux/init.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
@@ -35,6 +36,7 @@ static int mmcx_hold_count;
 static int raphael_mmcx_hold_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
+	struct clk *clk;
 	u32 boot_level, floor;
 	int ret;
 
@@ -48,6 +50,11 @@ static int raphael_mmcx_hold_probe(struct platform_device *pdev)
 		boot_level = RPMH_REGULATOR_LEVEL_TURBO;
 	if (of_property_read_u32(dev->of_node, "xiaomi,floor-level", &floor))
 		floor = RPMH_REGULATOR_LEVEL_NOM;
+
+	/* Optional clocks held for good, e.g. the AOSS QDSS vote */
+	clk = devm_clk_get_optional_enabled(dev, NULL);
+	if (IS_ERR(clk))
+		return dev_err_probe(dev, PTR_ERR(clk), "failed to enable clock\n");
 
 	ret = devm_pm_runtime_enable(dev);
 	if (ret)

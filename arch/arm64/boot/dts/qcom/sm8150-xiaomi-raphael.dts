@@ -1390,6 +1390,8 @@
 /* IPA v4.1; the AP loads the GSI firmware (ipa_fws, from vendor) itself */
 &ipa {
 	qcom,gsi-loader = "self";
+	/* Send the AOP ipa_pc retention message, as msm-5.4's ipa_pc_qmp_enable() */
+	qcom,qmp = <&aoss_qmp>;
 	memory-region = <&ipa_fw_mem>;
 
 	status = "okay";
@@ -1918,9 +1920,16 @@
 		xiaomi,floor-level = <RPMH_REGULATOR_LEVEL_TURBO>;
 	};
 
+	/*
+	 * msm-5.4 keeps the AOSS QDSS clock (qdss_qmp_clk) on for good; on
+	 * 6.12 only icnss votes it, and drops it at WLAN FW ready, on modem
+	 * SSR and while Wi-Fi is off. Modem code touches QDSS/CoreSight (LOG
+	 * 68), so hold it from boot here.
+	 */
 	lmx-hold {
 		compatible = "xiaomi,raphael-mmcx-hold";
 		power-domains = <&rpmhpd SM8150_LMX>;
+		clocks = <&aoss_qmp>;
 		xiaomi,boot-level = <RPMH_REGULATOR_LEVEL_TURBO>;
 		xiaomi,floor-level = <RPMH_REGULATOR_LEVEL_TURBO>;
 	};
