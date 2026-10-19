@@ -46,6 +46,8 @@
  * secure context bank and never hyp-assigns per map on the CDSP).
  */
 #define ADSPRPC_ATTR_NOVA		0x1
+/* DMA handle passed to the DSP by physical address, no SMMU mapping */
+#define ADSPRPC_ATTR_NOMAP		0x10
 
 #define ADSPRPC_CONTROL_KALLOC		3
 #define ADSPRPC_CONTROL_WAKELOCK	4
@@ -379,9 +381,15 @@ static int adsprpc_invoke(struct fastrpc_user *fl, unsigned int cmd,
 			args[i].ptr = ra[i].pv;
 			args[i].length = ra[i].len;
 			args[i].fd = fds ? fds[i] : -1;
-			/* only NOVA changes what the kernel does (get_args()) */
-			args[i].attr = attrs && (attrs[i] & ADSPRPC_ATTR_NOVA) ?
-				       FASTRPC_ATTR_NOVA : 0;
+			/*
+			 * only NOVA (get_args()) and NOMAP (DMA handles,
+			 * fastrpc_map_attach()) change what the kernel does
+			 */
+			args[i].attr = 0;
+			if (attrs && (attrs[i] & ADSPRPC_ATTR_NOVA))
+				args[i].attr |= FASTRPC_ATTR_NOVA;
+			if (attrs && (attrs[i] & ADSPRPC_ATTR_NOMAP))
+				args[i].attr |= FASTRPC_ATTR_NOMAP;
 		}
 	}
 
