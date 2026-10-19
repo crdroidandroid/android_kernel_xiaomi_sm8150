@@ -1751,7 +1751,7 @@ static int goodix_touch_handler(struct goodix_ts_device *dev,
 	struct goodix_touch_data *touch_data = &ts_event->event_data.touch_data;
 	struct goodix_ts_coords *coords = &(touch_data->coords[0]);
 	int max_touch_num = dev->board_data->panel_max_id;
-	unsigned char buffer[4 + BYTES_PER_COORD * max_touch_num];
+	unsigned char buffer[4 + BYTES_PER_COORD * GOODIX_MAX_TOUCH];
 	unsigned char coord_sta;
 	int touch_num = 0, i, r;
 	unsigned char chksum = 0;
@@ -2091,8 +2091,7 @@ static void goodix_pdev_release(struct device *dev)
 	return;
 }
 
-static int goodix_i2c_probe(struct i2c_client *client,
-			    const struct i2c_device_id *dev_id)
+static int goodix_i2c_probe(struct i2c_client *client)
 {
 	struct goodix_ts_device *ts_device = NULL;
 	struct goodix_ts_board_data *ts_bdata = NULL;
@@ -2167,10 +2166,9 @@ static int goodix_i2c_probe(struct i2c_client *client,
 	return r;
 }
 
-static int goodix_i2c_remove(struct i2c_client *client)
+static void goodix_i2c_remove(struct i2c_client *client)
 {
 	platform_device_unregister(goodix_pdev);
-	return 0;
 }
 
 #ifdef CONFIG_OF

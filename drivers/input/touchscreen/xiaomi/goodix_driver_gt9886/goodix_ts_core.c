@@ -27,10 +27,7 @@
 #include <linux/completion.h>
 #include <linux/debugfs.h>
 #include <linux/of_irq.h>
-#ifdef CONFIG_DRM
 #include <linux/notifier.h>
-#include <linux/fb.h>
-#endif
 #include <linux/uaccess.h>
 #include <linux/proc_fs.h>
 //#include <linux/wakelock.h>
@@ -774,7 +771,7 @@ static void release_all_touches(struct goodix_ts_core *core_data)
 		input_mt_slot(core_data->input_dev, i);
 		input_mt_report_slot_state(core_data->input_dev, type, 0);
 	}
-	ts_err("enter:%s core_data->touch_id=%d\n", __func__,
+	ts_err("enter:%s core_data->touch_id=%lu\n", __func__,
 	       core_data->touch_id);
 	core_data->sleep_finger = core_data->touch_id;
 	core_data->touch_id = 0;
@@ -1194,6 +1191,7 @@ static int goodix_ts_gpio_setup(struct goodix_ts_core *core_data)
 		ts_err("Failed to request irq gpio, r:%d", r);
 		return r;
 	}
+
 	return 0;
 }
 
@@ -2103,8 +2101,8 @@ static ssize_t goodix_lockdown_info_read(struct file *file, char __user *buf,
 		return cnt;
 }
 
-static const struct file_operations goodix_lockdown_info_ops = {
-	.read = goodix_lockdown_info_read,
+static const struct proc_ops goodix_lockdown_info_ops = {
+	.proc_read = goodix_lockdown_info_read,
 };
 
 static ssize_t goodix_panel_color_show(struct device *dev,
@@ -2361,7 +2359,7 @@ static int goodix_ts_probe(struct platform_device *pdev)
 	}
 
 	if (core_data->gtp_tp_class == NULL)
-		core_data->gtp_tp_class = class_create(THIS_MODULE, "touch");
+		core_data->gtp_tp_class = class_create("touch");
 
 	core_data->gtp_touch_dev = device_create(core_data->gtp_tp_class, NULL,
 						 0x5d, core_data, "tp_dev");
@@ -2402,16 +2400,16 @@ out:
 	return r;
 }
 
-static int goodix_ts_remove(struct platform_device *pdev)
+static void goodix_ts_remove(struct platform_device *pdev)
 {
 	struct goodix_ts_core *core_data = platform_get_drvdata(pdev);
+
 	panel_event_notifier_unregister(core_data->panel_notifier);
 	//wake_lock_destroy(&core_data->tp_wakelock);
 	power_supply_unreg_notifier(&core_data->power_supply_notifier);
 	goodix_ts_power_off(core_data);
 	goodix_debugfs_exit();
 	goodix_ts_sysfs_exit(core_data);
-	return 0;
 }
 
 #ifdef CONFIG_PM

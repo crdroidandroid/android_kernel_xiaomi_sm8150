@@ -288,8 +288,8 @@ static int goodix_check_update(struct goodix_ts_device *dev,
 		ts_info("pid_len=%d\n", dev->reg.pid_len);
 		ts_info("tp.pid=%s fw.pid=%s\n", fw_ver.pid, fw_info->fw_pid);
 		if (memcmp(fw_ver.pid, fw_info->fw_pid, dev->reg.pid_len)) {
-			ts_err("tp.pid=0x%x fw.pid=0x%x\n", fw_ver.pid,
-			       fw_info->fw_pid);
+			ts_err("tp.pid=%.*s fw.pid=%.*s\n", dev->reg.pid_len,
+			       fw_ver.pid, dev->reg.pid_len, fw_info->fw_pid);
 			ts_err("Product ID is not match");
 			return -EPERM;
 		}
@@ -1292,11 +1292,11 @@ static int goodix_fw_update_init(struct goodix_ts_core *core_data,
 
 	/* find a valid firmware image name */
 	if (ts_bdata && ts_bdata->fw_name) {
-		strlcpy(fwu_ctrl->fw_name, ts_bdata->fw_name,
+		strscpy(fwu_ctrl->fw_name, ts_bdata->fw_name,
 			sizeof(fwu_ctrl->fw_name));
 		ts_info("find goodix firmware:%s\n", ts_bdata->fw_name);
 	} else {
-		strlcpy(fwu_ctrl->fw_name, TS_DEFAULT_FIRMWARE,
+		strscpy(fwu_ctrl->fw_name, TS_DEFAULT_FIRMWARE,
 			sizeof(fwu_ctrl->fw_name));
 		ts_info("can't find goodix firmware,use default name\n");
 	}

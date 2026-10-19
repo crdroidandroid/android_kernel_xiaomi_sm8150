@@ -1,5 +1,3 @@
-ccflags-y = -Wno-error
-
 obj-$(CONFIG_TOUCHSCREEN_XIAOMI_GT9886)     		+= goodix_ts_i2c.o
 obj-$(CONFIG_TOUCHSCREEN_XIAOMI_GT9886)           	+= goodix_ts_core.o
 obj-$(CONFIG_TOUCHSCREEN_XIAOMI_GT9886)           	+= goodix_cfg_bin.o

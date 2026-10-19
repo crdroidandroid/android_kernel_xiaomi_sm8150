@@ -26,13 +26,15 @@
 #include <linux/init.h>
 #include <linux/firmware.h>
 #include <linux/slab.h>
-#include <asm/unaligned.h>
+#include <linux/unaligned.h>
 #include <linux/vmalloc.h>
 #include <linux/kthread.h>
 #include <linux/version.h>
 #include <linux/delay.h>
 #include <linux/mutex.h>
 #include <linux/platform_device.h>
+#include <linux/i2c.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/input.h>
 #include <linux/interrupt.h>
 #include <linux/completion.h>
