@@ -1563,11 +1563,20 @@
 		motor,gpio-dir = <&tlmm 9 0x00>;
 		motor,gpio-pwren = <&tlmm 130 0x00>;
 
-		motor,rampup-pwm-period-ns = <625000>;
+		/*
+		 * Step rates as msm-5.4 actually produced them: its pwm-qti-lpg
+		 * rounds to the closest period with 6- or 9-bit resolution
+		 * (625000 -> 640000 ns, 52083 -> 53333 ns). Upstream LPG has
+		 * only 9-bit resolution and never exceeds the request, so 5.4's
+		 * numbers gave 532292 and 26615 ns: double speed, the stepper
+		 * stalls and buzzes. These are exact 9-bit periods within 0.2%
+		 * of 5.4's.
+		 */
+		motor,rampup-pwm-period-ns = <638750>;
 		motor,rampup-duration-ms = <50>;
-		motor,high-pwm-period-ns = <52083>;
+		motor,high-pwm-period-ns = <53230>;
 		motor,high-duration-ms = <720>;
-		motor,rampdown-pwm-period-ns = <625000>;
+		motor,rampdown-pwm-period-ns = <638750>;
 		motor,rampdown-duration-ms = <50>;
 		motor,step-mode = <2>;
 
