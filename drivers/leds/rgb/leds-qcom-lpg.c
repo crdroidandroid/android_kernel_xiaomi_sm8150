@@ -1221,9 +1221,14 @@ static int lpg_pattern_mc_clear(struct led_classdev *cdev)
  * counts in steps, and lo_idx picks the pattern entry the ramp starts at
  * (switching patterns resets it). Only the entries from lo_idx on are
  * written to the LUT, which is what 5.4's ramp played.
+ *
+ * xiaomi,camera-channels lists more LPG channels (reg) that play the camera
+ * pattern in step with the LED: raphael's pop-up camera has a light on each
+ * side, and msm-5.4 only ever lit the one on the notification channel.
  */
 #define LPG_XM_PATTERNS		2
 #define LPG_XM_LUT_MAX		64
+#define LPG_XM_MAX_CHANNELS	4
 
 struct lpg_xm_breath {
 	struct mutex lock;
@@ -1235,6 +1240,8 @@ struct lpg_xm_breath {
 	u8 pause_hi;
 	u8 pause_lo;
 	bool breath;
+	struct lpg_led *cam;
+	struct lpg_led *active;
 };
 
 static struct lpg_led *lpg_xm_led(struct device *dev)
@@ -1244,11 +1251,27 @@ static struct lpg_led *lpg_xm_led(struct device *dev)
 	return container_of(cdev, struct lpg_led, cdev);
 }
 
+/* Set every channel of @target (the LED, or the LED plus its camera channels) */
+static void lpg_xm_set(struct lpg_led *led, struct lpg_led *target,
+		       enum led_brightness value)
+{
+	struct mc_subled info[LPG_XM_MAX_CHANNELS];
+	unsigned int i;
+
+	for (i = 0; i < target->num_channels; i++)
+		info[i].brightness = value;
+
+	mutex_lock(&led->lpg->lock);
+	lpg_brightness_set(target, &led->cdev, info);
+	mutex_unlock(&led->lpg->lock);
+}
+
 static int lpg_xm_breath_start(struct lpg_led *led)
 {
 	struct lpg_xm_breath *xm = led->xm;
-	struct lpg_channel *chan = led->channels[0];
+	struct lpg_led *target = (xm->sel && xm->cam) ? xm->cam : led;
 	struct lpg *lpg = led->lpg;
+	struct lpg_channel *chan;
 	struct led_pattern *pattern;
 	unsigned int lo_idx, hi_idx;
 	unsigned int len, i;
@@ -1265,11 +1288,13 @@ static int lpg_xm_breath_start(struct lpg_led *led)
 	for (i = 0; i < len; i++)
 		pattern[i].brightness = xm->pattern[xm->sel][xm->lo_idx + i];
 
-	lpg_pattern_clear(led);
+	lpg_pattern_clear(target);
 
+	/* All channels ramp over the same LUT entries, so they stay in step */
 	mutex_lock(&lpg->lock);
 	ret = lpg_lut_store(lpg, pattern, len, &lo_idx, &hi_idx);
-	if (!ret) {
+	for (i = 0; !ret && i < target->num_channels; i++) {
+		chan = target->channels[i];
 		chan->ramp_tick_ms = xm->step_ms;
 		chan->ramp_ping_pong = false;
 		chan->ramp_oneshot = false;
@@ -1284,15 +1309,22 @@ static int lpg_xm_breath_start(struct lpg_led *led)
 	if (ret)
 		return ret;
 
+	xm->active = target;
 	led->cdev.brightness = led->cdev.max_brightness;
-	return lpg_brightness_single_set(&led->cdev, led->cdev.brightness);
+	lpg_xm_set(led, target, led->cdev.brightness);
+
+	return 0;
 }
 
 static void lpg_xm_breath_stop(struct lpg_led *led)
 {
-	lpg_pattern_clear(led);
+	struct lpg_xm_breath *xm = led->xm;
+	struct lpg_led *target = xm->active ? xm->active : led;
+
+	lpg_pattern_clear(target);
+	lpg_xm_set(led, target, LED_OFF);
+	xm->active = NULL;
 	led->cdev.brightness = LED_OFF;
-	lpg_brightness_single_set(&led->cdev, LED_OFF);
 }
 
 /* A plain brightness write ends the breath, as on msm-5.4 */
@@ -1305,7 +1337,7 @@ static int lpg_xm_brightness_set(struct led_classdev *cdev,
 	mutex_lock(&xm->lock);
 	if (xm->breath) {
 		xm->breath = false;
-		lpg_pattern_clear(led);
+		lpg_xm_breath_stop(led);
 	}
 	mutex_unlock(&xm->lock);
 
@@ -1539,6 +1571,37 @@ static int lpg_xm_init(struct lpg_led *led, struct device_node *np)
 		xm->pause_hi = min_t(u32, val, U8_MAX);
 	if (!of_property_read_u32(np, "xiaomi,ramp-pause-lo-count", &val))
 		xm->pause_lo = min_t(u32, val, U8_MAX);
+
+	ret = of_property_count_u32_elems(np, "xiaomi,camera-channels");
+	if (ret > 0) {
+		struct lpg_led *cam;
+		unsigned int i, n = ret;
+		u32 reg;
+
+		if (n + 1 > LPG_XM_MAX_CHANNELS || !xm->len[1])
+			return dev_err_probe(lpg->dev, -EINVAL,
+					     "%pOF: bad xiaomi,camera-channels\n", np);
+
+		cam = devm_kzalloc(lpg->dev, struct_size(cam, channels, n + 1),
+				   GFP_KERNEL);
+		if (!cam)
+			return -ENOMEM;
+		cam->lpg = lpg;
+		cam->num_channels = n + 1;
+		cam->channels[0] = led->channels[0];
+
+		for (i = 0; i < n; i++) {
+			of_property_read_u32_index(np, "xiaomi,camera-channels", i, &reg);
+			if (!reg || reg > lpg->num_channels ||
+			    lpg->channels[reg - 1].in_use)
+				return dev_err_probe(lpg->dev, -EINVAL,
+						     "%pOF: camera channel %u unusable\n",
+						     np, reg);
+			lpg->channels[reg - 1].in_use = true;
+			cam->channels[i + 1] = &lpg->channels[reg - 1];
+		}
+		xm->cam = cam;
+	}
 
 	led->xm = xm;
 	led->cdev.groups = lpg_xm_groups;
