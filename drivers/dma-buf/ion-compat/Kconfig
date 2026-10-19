@@ -2,6 +2,7 @@
 config DMABUF_ION_COMPAT
 	bool "Legacy /dev/ion for vendor userspace"
 	depends on DMABUF_HEAPS_SYSTEM && DMA_CMA && OF_RESERVED_MEM
+	depends on QCOM_SCM=y
 	help
 	  Provides /dev/ion with the ION ABI that Android 10+ libion and the
 	  Qualcomm msm-5.4 vendor blobs use (ION_IOC_NEW_ALLOC,
@@ -9,7 +10,8 @@ config DMABUF_ION_COMPAT
 	  The system heap is served by the "system" and "system-uncached"
 	  DMA-BUF heaps; the msm contiguous heaps (qsecom, qsecom_ta, adsp,
 	  user_contig) come from the CMA regions listed by the
-	  "android,ion-compat" device tree node. Secure heaps are not
-	  provided.
+	  "android,ion-compat" device tree node. Of the secure heaps only
+	  "spss" is provided: ION_FLAG_CP_CDSP buffers from a CMA region,
+	  hyp-assigned to the CDSP content-protection VM through SCM.
 
 	  If unsure, say N.

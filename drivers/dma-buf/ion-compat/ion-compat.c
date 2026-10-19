@@ -12,7 +12,15 @@
  * heaps. The contiguous msm heaps are backed by CMA regions named in the
  * "android,ion-compat" node; their dma-buf exporter follows
  * drivers/dma-buf/heaps/cma_heap.c (John Stultz, Benjamin Gaignard,
- * Andrew F. Davis). Secure and content-protection heaps are not provided.
+ * Andrew F. Davis).
+ *
+ * Of the secure heaps only msm-5.4's "spss" HYP_CMA heap (id 14) is
+ * provided, for ION_FLAG_CP_CDSP buffers: the Goodix fingerprint HAL
+ * (libgf_hal.so, IonMemory::carveoutIonMemalloc) allocates heap mask
+ * 0x4000 with that flag. As msm-5.4's ion_secure_cma_allocate() does, each
+ * buffer is taken from the heap's CMA region and hyp-assigned from HLOS to
+ * VMID_CP_CDSP, and handed back to HLOS before it is freed. The CPU cannot
+ * map such a buffer.
  */
 
 #include <linux/cma.h>
@@ -20,6 +28,7 @@
 #include <linux/dma-heap.h>
 #include <linux/dma-map-ops.h>
 #include <linux/dma-mapping.h>
+#include <linux/firmware/qcom/qcom_scm.h>
 #include <linux/fs.h>
 #include <linux/highmem.h>
 #include <linux/ion_compat.h>
@@ -78,6 +87,7 @@ struct ion_heap_query {
 
 /* msm-5.4 heap types, as ION_IOC_HEAP_QUERY reported them */
 #define ION_HEAP_TYPE_DMA	2
+#define ION_HEAP_TYPE_HYP_CMA	18
 #define ION_HEAP_TYPE_MSM_SYSTEM 21
 
 /* msm-5.4 heap ids (bit numbers) */
@@ -86,6 +96,7 @@ struct ion_heap_query {
 #define ION_ADSP_HEAP		4
 #define ION_USER_CONTIG_HEAP	6
 #define ION_QSECOM_HEAP		7
+#define ION_SPSS_HEAP		14
 #define ION_SYSTEM_HEAP		25
 /* QSEECOM's id in older ION headers; msm-5.4 aliases it to bit 7 */
 #define ION_LEGACY_QSECOM_HEAP	27
@@ -94,11 +105,19 @@ struct ion_compat_heap {
 	const char *name;	/* heap and memory-region name */
 	unsigned int id;
 	struct cma *cma;	/* NULL for the system heap */
+	/*
+	 * Secure (msm-5.4 HYP_CMA) heaps: the one ION_FLAG_CP_* flag they
+	 * take and the VMID a buffer is assigned to (msm-5.4 get_secure_vmid())
+	 */
+	u32 cp_flag;
+	int vmid;
 };
 
 /* Highest id first: msm-5.4 tries the requested heaps in that order */
 static struct ion_compat_heap ion_heaps[] = {
 	{ .name = "system",	 .id = ION_SYSTEM_HEAP },
+	{ .name = "spss",	 .id = ION_SPSS_HEAP,
+	  .cp_flag = ION_FLAG_CP_CDSP, .vmid = QCOM_SCM_VMID_CP_CDSP },
 	{ .name = "qsecom",	 .id = ION_QSECOM_HEAP },
 	{ .name = "user_contig", .id = ION_USER_CONTIG_HEAP },
 	{ .name = "adsp",	 .id = ION_ADSP_HEAP },
@@ -114,6 +133,7 @@ struct ion_compat_buffer {
 	struct page **pages;
 	pgoff_t pagecount;
 	bool cached;
+	bool secure;		/* assigned to heap->vmid, no CPU access */
 	int vmap_cnt;
 	void *vaddr;
 };
@@ -221,6 +241,10 @@ static int ion_compat_begin_cpu_access(struct dma_buf *dmabuf,
 	struct ion_compat_buffer *buffer = dmabuf->priv;
 	struct ion_compat_attachment *a;
 
+	/* msm-5.4 msm_ion_dma_buf_begin_cpu_access(): not on secure buffers */
+	if (buffer->secure)
+		return -EPERM;
+
 	if (!buffer->cached)
 		return 0;
 
@@ -244,6 +268,9 @@ static int ion_compat_end_cpu_access(struct dma_buf *dmabuf,
 {
 	struct ion_compat_buffer *buffer = dmabuf->priv;
 	struct ion_compat_attachment *a;
+
+	if (buffer->secure)
+		return -EPERM;
 
 	if (!buffer->cached)
 		return 0;
@@ -283,6 +310,13 @@ static int ion_compat_mmap(struct dma_buf *dmabuf, struct vm_area_struct *vma)
 {
 	struct ion_compat_buffer *buffer = dmabuf->priv;
 
+	/* msm-5.4 msm_ion_mmap(): "this buffer cannot be mapped to userspace" */
+	if (buffer->secure) {
+		pr_err_ratelimited("ion-compat: %s: secure %s buffer cannot be mapped\n",
+				   current->comm, buffer->heap->name);
+		return -EINVAL;
+	}
+
 	if ((vma->vm_flags & (VM_SHARED | VM_MAYSHARE)) == 0)
 		return -EINVAL;
 
@@ -303,6 +337,10 @@ static int ion_compat_vmap(struct dma_buf *dmabuf, struct iosys_map *map)
 	pgprot_t prot = PAGE_KERNEL;
 	void *vaddr;
 	int ret = 0;
+
+	/* msm-5.4 msm_ion_dma_buf_vmap(): no kernel mapping of secure buffers */
+	if (buffer->secure)
+		return -EINVAL;
 
 	mutex_lock(&buffer->lock);
 	if (buffer->vmap_cnt) {
@@ -342,6 +380,40 @@ static void ion_compat_vunmap(struct dma_buf *dmabuf, struct iosys_map *map)
 	iosys_map_clear(map);
 }
 
+/*
+ * msm-5.4 ion_hyp_assign_sg() and ion_hyp_unassign_sg() on the one-entry
+ * sg_table of a HYP_CMA buffer: HLOS (RWX) <-> heap->vmid with the
+ * permissions msm_secure_get_vmid_perms() gives it (RWX for VMID_CP_CDSP).
+ */
+static int ion_compat_hyp_assign(struct ion_compat_buffer *buffer, bool to_secure)
+{
+	struct ion_compat_heap *heap = buffer->heap;
+	phys_addr_t paddr = page_to_phys(buffer->cma_pages);
+	struct qcom_scm_vmperm dst;
+	u64 src;
+	int ret;
+
+	if (to_secure) {
+		src = BIT_ULL(QCOM_SCM_VMID_HLOS);
+		dst.vmid = heap->vmid;
+	} else {
+		src = BIT_ULL(heap->vmid);
+		dst.vmid = QCOM_SCM_VMID_HLOS;
+	}
+	dst.perm = QCOM_SCM_PERM_RWX;
+
+	ret = qcom_scm_assign_mem(paddr, buffer->len, &src, &dst, 1);
+	if (ret)
+		pr_err("ion-compat: %s: assign %pa+%#lx %s VMID %#x failed: %d\n",
+		       heap->name, &paddr, buffer->len,
+		       to_secure ? "to" : "back from", heap->vmid, ret);
+	else
+		pr_debug("ion-compat: %s: %pa+%#lx %s VMID %#x\n", heap->name,
+			 &paddr, buffer->len,
+			 to_secure ? "assigned to" : "returned from", heap->vmid);
+	return ret;
+}
+
 static void ion_compat_release(struct dma_buf *dmabuf)
 {
 	struct ion_compat_buffer *buffer = dmabuf->priv;
@@ -352,8 +424,18 @@ static void ion_compat_release(struct dma_buf *dmabuf)
 		buffer->vaddr = NULL;
 	}
 
+	/*
+	 * As msm-5.4 ion_secure_cma_free(): memory that cannot be handed back
+	 * to HLOS is leaked rather than returned to CMA
+	 */
+	if (buffer->secure && ion_compat_hyp_assign(buffer, false)) {
+		WARN(1, "ion-compat: %s: leaking %lu pages still assigned to VMID %#x\n",
+		     buffer->heap->name, buffer->pagecount, buffer->heap->vmid);
+	} else {
+		cma_release(buffer->heap->cma, buffer->cma_pages, buffer->pagecount);
+	}
+
 	kfree(buffer->pages);
-	cma_release(buffer->heap->cma, buffer->cma_pages, buffer->pagecount);
 	kfree(buffer);
 }
 
@@ -363,6 +445,9 @@ static int ion_compat_get_flags(struct dma_buf *dmabuf, unsigned long *flags)
 	struct ion_compat_buffer *buffer = dmabuf->priv;
 
 	*flags = buffer->cached ? ION_FLAG_CACHED : 0;
+	/* msm-5.4 reports the allocation flags, CP flag included */
+	if (buffer->secure)
+		*flags |= buffer->heap->cp_flag;
 	return 0;
 }
 
@@ -457,6 +542,19 @@ static struct dma_buf *ion_compat_cma_alloc(struct ion_compat_heap *heap,
 	buffer->heap = heap;
 	buffer->pagecount = pagecount;
 
+	/*
+	 * Secure heaps: the pages are zeroed and cleaned to memory above
+	 * (cached is false for them), so no dirty line is written back after
+	 * HLOS loses access. msm-5.4 ion_secure_cma_allocate() assigns after
+	 * the same CMA allocation and cache clean.
+	 */
+	if (heap->vmid) {
+		ret = ion_compat_hyp_assign(buffer, true);
+		if (ret)
+			goto free_page_array;
+		buffer->secure = true;
+	}
+
 	exp_info.exp_name = heap->name;
 	exp_info.ops = &ion_compat_buf_ops;
 	exp_info.size = buffer->len;
@@ -465,11 +563,19 @@ static struct dma_buf *ion_compat_cma_alloc(struct ion_compat_heap *heap,
 	dmabuf = dma_buf_export(&exp_info);
 	if (IS_ERR(dmabuf)) {
 		ret = PTR_ERR(dmabuf);
-		goto free_pages;
+		goto unassign;
 	}
 	return dmabuf;
 
-free_pages:
+unassign:
+	if (buffer->secure && ion_compat_hyp_assign(buffer, false)) {
+		WARN(1, "ion-compat: %s: leaking %lu pages still assigned to VMID %#x\n",
+		     heap->name, pagecount, heap->vmid);
+		kfree(buffer->pages);
+		kfree(buffer);
+		return ERR_PTR(ret);
+	}
+free_page_array:
 	kfree(buffer->pages);
 free_cma:
 	cma_release(heap->cma, cma_pages, pagecount);
@@ -497,9 +603,44 @@ static struct dma_buf *ion_compat_system_alloc(size_t size, bool cached)
 	return dma_heap_buffer_alloc(heap, size, O_RDWR | O_CLOEXEC, 0);
 }
 
-static struct dma_buf *ion_compat_heap_alloc(struct ion_compat_heap *heap,
-					     size_t size, bool cached)
+/*
+ * msm-5.4 ion_secure_cma_allocate(): a HYP_CMA heap only takes allocations
+ * with CP flags. Only the heap's own flag is accepted here; msm-5.4 would
+ * also assign to several VMIDs at once, which nothing here asks for.
+ */
+static struct dma_buf *ion_compat_secure_alloc(struct ion_compat_heap *heap,
+					       size_t size, u32 flags)
 {
+	struct dma_buf *dmabuf;
+
+	if ((flags & ION_FLAGS_CP_MASK) != heap->cp_flag) {
+		pr_warn_ratelimited("ion-compat: %s: %s heap: flags %#x, needs CP flag %#x\n",
+				    current->comm, heap->name, flags, heap->cp_flag);
+		return ERR_PTR(-EINVAL);
+	}
+
+	if (!qcom_scm_is_available())
+		return ERR_PTR(-ENODEV);
+
+	/* cache maintenance is not possible on secure memory */
+	dmabuf = ion_compat_cma_alloc(heap, size, false);
+	if (IS_ERR(dmabuf))
+		pr_warn_ratelimited("ion-compat: %s: %s heap: %zu bytes failed: %ld\n",
+				    current->comm, heap->name, size,
+				    PTR_ERR(dmabuf));
+	else
+		pr_info_ratelimited("ion-compat: %s: %s heap: %zu bytes for VMID %#x\n",
+				    current->comm, heap->name, size, heap->vmid);
+	return dmabuf;
+}
+
+static struct dma_buf *ion_compat_heap_alloc(struct ion_compat_heap *heap,
+					     size_t size, u32 flags)
+{
+	bool cached = flags & ION_FLAG_CACHED;
+
+	if (heap->vmid)
+		return ion_compat_secure_alloc(heap, size, flags);
 	if (heap->id == ION_SYSTEM_HEAP)
 		return ion_compat_system_alloc(size, cached);
 	return ion_compat_cma_alloc(heap, size, cached);
@@ -508,7 +649,7 @@ static struct dma_buf *ion_compat_heap_alloc(struct ion_compat_heap *heap,
 static struct dma_buf *ion_compat_alloc(size_t len, u32 heap_id_mask, u32 flags)
 {
 	struct dma_buf *dmabuf = ERR_PTR(-ENODEV);
-	bool cached = flags & ION_FLAG_CACHED;
+	bool secure = flags & (ION_FLAG_SECURE | ION_FLAGS_CP_MASK);
 	bool matched = false;
 	int i;
 
@@ -516,10 +657,17 @@ static struct dma_buf *ion_compat_alloc(size_t len, u32 heap_id_mask, u32 flags)
 	if (!len)
 		return ERR_PTR(-EINVAL);
 
-	if (flags & (ION_FLAG_SECURE | ION_FLAGS_CP_MASK)) {
-		pr_warn_ratelimited("ion-compat: %s: secure allocation (heaps %#x flags %#x) not supported\n",
-				    current->comm, heap_id_mask, flags);
-		return ERR_PTR(-EOPNOTSUPP);
+	/* secure allocations only come from the secure heaps */
+	if (secure) {
+		for (i = 0; i < ARRAY_SIZE(ion_heaps); i++)
+			if (ion_heaps[i].vmid && ion_heap_present(&ion_heaps[i]) &&
+			    (heap_id_mask & BIT(ion_heaps[i].id)))
+				break;
+		if (i == ARRAY_SIZE(ion_heaps)) {
+			pr_warn_ratelimited("ion-compat: %s: secure allocation (heaps %#x flags %#x) not supported\n",
+					    current->comm, heap_id_mask, flags);
+			return ERR_PTR(-EOPNOTSUPP);
+		}
 	}
 
 	/* the generic ION system heap; msm-5.4 has no heap there, pick ours */
@@ -531,8 +679,11 @@ static struct dma_buf *ion_compat_alloc(size_t len, u32 heap_id_mask, u32 flags)
 
 		if (!(heap_id_mask & BIT(heap->id)) || !ion_heap_present(heap))
 			continue;
+		/* msm-5.4 refuses secure flags on DMA heaps, CP-less HYP_CMA */
+		if (secure != !!heap->vmid)
+			continue;
 		matched = true;
-		dmabuf = ion_compat_heap_alloc(heap, len, cached);
+		dmabuf = ion_compat_heap_alloc(heap, len, flags);
 		if (!IS_ERR(dmabuf))
 			return dmabuf;
 	}
@@ -551,8 +702,7 @@ static struct dma_buf *ion_compat_alloc(size_t len, u32 heap_id_mask, u32 flags)
 /*
  * msm-5.4 kernel ion_alloc() for in-kernel users that still allocate by
  * heap mask (the msm-5.4 camera driver's cam_mem_mgr, msm_vidc's internal
- * buffers): same heaps, ids, flags and secure-allocation refusal as
- * ION_IOC_ALLOC.
+ * buffers): same heaps, ids and flags as ION_IOC_ALLOC.
  */
 struct dma_buf *ion_alloc(size_t len, unsigned int heap_id_mask,
 			  unsigned int flags)
@@ -621,7 +771,12 @@ static int ion_compat_query_heaps(struct ion_heap_query *query)
 
 		memset(&hdata, 0, sizeof(hdata));
 		strscpy(hdata.name, heap->name, sizeof(hdata.name));
-		hdata.type = heap->cma ? ION_HEAP_TYPE_DMA : ION_HEAP_TYPE_MSM_SYSTEM;
+		if (heap->vmid)
+			hdata.type = ION_HEAP_TYPE_HYP_CMA;
+		else if (heap->cma)
+			hdata.type = ION_HEAP_TYPE_DMA;
+		else
+			hdata.type = ION_HEAP_TYPE_MSM_SYSTEM;
 		hdata.heap_id = heap->id;
 
 		if (copy_to_user(&buffer[cnt], &hdata, sizeof(hdata)))
@@ -748,8 +903,13 @@ static int ion_compat_probe(struct platform_device *pdev)
 		}
 		heap->cma = dev->cma_area;
 		dev->cma_area = NULL;
-		dev_info(dev, "%s heap (id %u): %s\n", heap->name, heap->id,
-			 cma_get_name(heap->cma));
+		if (heap->vmid)
+			dev_info(dev, "%s heap (id %u): %s, secure, VMID %#x\n",
+				 heap->name, heap->id, cma_get_name(heap->cma),
+				 heap->vmid);
+		else
+			dev_info(dev, "%s heap (id %u): %s\n", heap->name,
+				 heap->id, cma_get_name(heap->cma));
 	}
 
 	ion_compat_dev = dev;
