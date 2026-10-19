@@ -3489,6 +3489,7 @@ const struct net_device_ops net_ops_struct = {
 	.ndo_get_stats = hdd_get_stats,
 	.ndo_set_mac_address = hdd_hostapd_set_mac_address,
 	.ndo_do_ioctl = hdd_ioctl,
+	.ndo_siocdevprivate = hdd_dev_private_ioctl,
 	.ndo_change_mtu = hdd_hostapd_change_mtu,
 	.ndo_select_queue = hdd_select_queue,
 };

@@ -5297,6 +5297,7 @@ static const struct net_device_ops wlan_drv_ops = {
 	.ndo_tx_timeout = hdd_tx_timeout,
 	.ndo_get_stats = hdd_get_stats,
 	.ndo_do_ioctl = hdd_ioctl,
+	.ndo_siocdevprivate = hdd_dev_private_ioctl,
 	.ndo_set_mac_address = hdd_set_mac_address,
 	.ndo_select_queue = hdd_select_queue,
 	.ndo_set_rx_mode = hdd_set_multicast_list,

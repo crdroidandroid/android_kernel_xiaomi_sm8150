@@ -7635,3 +7635,21 @@ int hdd_ioctl(struct net_device *net_dev, struct ifreq *ifr, int cmd)
 	return errno;
 }
 
+/**
+ * hdd_dev_private_ioctl() - ndo_siocdevprivate handler
+ * @dev: device upon which the ioctl was received
+ * @ifr: ioctl request information
+ * @data: user pointer to the request data (unused, ifr->ifr_data is used)
+ * @cmd: ioctl command
+ *
+ * Since v5.15 SIOCDEVPRIVATE..SIOCDEVPRIVATE+15 reach the driver through
+ * ndo_siocdevprivate only, never ndo_do_ioctl.
+ *
+ * Return: 0 on success, non-zero on error
+ */
+int hdd_dev_private_ioctl(struct net_device *dev, struct ifreq *ifr,
+			  void __user *data, int cmd)
+{
+	return hdd_ioctl(dev, ifr, cmd);
+}
+
