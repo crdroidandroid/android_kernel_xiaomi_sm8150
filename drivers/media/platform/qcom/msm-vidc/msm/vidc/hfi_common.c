@@ -1993,7 +1993,9 @@ static int venus_hfi_core_init(void *device)
 {
 	int rc = 0;
 	struct hfi_cmd_sys_init_packet pkt;
-	struct hfi_cmd_sys_get_property_packet version_pkt;
+	u8 version_packet[VIDC_IFACEQ_VAR_SMALL_PKT_SIZE];
+	struct hfi_cmd_sys_get_property_packet *version_pkt =
+		(struct hfi_cmd_sys_get_property_packet *) &version_packet;
 	struct venus_hfi_device *dev;
 
 	if (!device) {
@@ -2047,8 +2049,8 @@ static int venus_hfi_core_init(void *device)
 		goto err_core_init;
 	}
 
-	rc = call_hfi_pkt_op(dev, sys_image_version, &version_pkt);
-	if (rc || __iface_cmdq_write(dev, &version_pkt, DEFAULT_SID))
+	rc = call_hfi_pkt_op(dev, sys_image_version, version_pkt);
+	if (rc || __iface_cmdq_write(dev, version_pkt, DEFAULT_SID))
 		d_vpr_e("Failed to send image version pkt to f/w\n");
 
 	__sys_set_debug(device, (msm_vidc_debug & FW_LOGMASK) >> FW_LOGSHIFT,
