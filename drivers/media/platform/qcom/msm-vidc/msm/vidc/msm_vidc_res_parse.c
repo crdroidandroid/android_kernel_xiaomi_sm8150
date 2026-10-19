@@ -901,8 +901,10 @@ int read_platform_resources_from_dt(
 	res->register_base = kres ? kres->start : -1;
 	res->register_size = kres ? (kres->end + 1 - kres->start) : -1;
 
-	kres = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
-	res->irq = kres ? kres->start : -1;
+	rc = platform_get_irq(pdev, 0);
+	if (rc < 0)
+		return rc;
+	res->irq = rc;
 
 	rc = msm_vidc_load_subcache_info(res);
 	if (rc)
