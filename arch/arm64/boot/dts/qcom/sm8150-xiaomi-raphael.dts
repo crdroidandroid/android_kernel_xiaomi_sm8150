@@ -1566,6 +1566,8 @@
 		xiaomi,ramp-step-ms = <70>;
 		xiaomi,ramp-pause-hi-count = <2>;
 		xiaomi,ramp-pause-lo-count = <30>;
+		/* the pop-up camera's right-side light (LPG 0xb300, triled blue) */
+		xiaomi,camera-channels = <3>;
 	};
 };
 
