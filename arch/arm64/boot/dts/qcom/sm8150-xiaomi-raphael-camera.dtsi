@@ -563,8 +563,8 @@
 
 		cam_smmu_jpeg_cb: msm_cam_smmu_jpeg {
 			compatible = "qcom,msm-cam-smmu-cb";
-			iommus = <&apps_smmu 0x1180 0x20>,
-				<&apps_smmu 0x11A0 0x20>;
+			iommus = <&apps_smmu 0x2180 0x20>,
+				<&apps_smmu 0x21A0 0x20>;
 			qcom,iommu-dma-addr-pool = <0x7400000 0xd8c00000>;
 			memory-region = <&cam_iova_jpeg_lo &cam_iova_jpeg_hi>;
 			label = "jpeg";
@@ -588,13 +588,13 @@
 
 		cam_smmu_icp_cb: msm_cam_smmu_icp {
 			compatible = "qcom,msm-cam-smmu-cb";
-			iommus = <&apps_smmu 0x1222 0x0>,
-				<&apps_smmu 0x1080 0x20>,
-				<&apps_smmu 0x10A0 0x20>,
-				<&apps_smmu 0x1100 0x20>,
-				<&apps_smmu 0x1120 0x20>,
-				<&apps_smmu 0x10C0 0x0>,
-				<&apps_smmu 0x1140 0x0>;
+			iommus = <&apps_smmu 0x2222 0x0>,
+				<&apps_smmu 0x2080 0x20>,
+				<&apps_smmu 0x20A0 0x20>,
+				<&apps_smmu 0x2100 0x20>,
+				<&apps_smmu 0x2120 0x20>,
+				<&apps_smmu 0x20C0 0x0>,
+				<&apps_smmu 0x2140 0x0>;
 			qcom,iommu-dma-addr-pool = <0x10c00000 0xcf300000>;
 			memory-region = <&cam_iova_icp_lo &cam_iova_icp_hi>;
 			label = "icp";
@@ -649,7 +649,7 @@
 
 		cam_smmu_cpas_cdm_cb: msm_cam_smmu_cpas_cdm {
 			compatible = "qcom,msm-cam-smmu-cb";
-			iommus = <&apps_smmu 0x1000 0x0>;
+			iommus = <&apps_smmu 0x2000 0x0>;
 			qcom,iommu-dma-addr-pool = <0x7400000 0xd8c00000>;
 			memory-region = <&cam_iova_cpas_cdm_lo &cam_iova_cpas_cdm_hi>;
 			label = "cpas-cdm0";
@@ -673,8 +673,8 @@
 
 		cam_smmu_fd_cb: msm_cam_smmu_fd {
 			compatible = "qcom,msm-cam-smmu-cb";
-			iommus = <&apps_smmu 0x11C0 0x20>,
-				<&apps_smmu 0x11E0 0x20>;
+			iommus = <&apps_smmu 0x21C0 0x20>,
+				<&apps_smmu 0x21E0 0x20>;
 			qcom,iommu-dma-addr-pool = <0x7400000 0xd8c00000>;
 			memory-region = <&cam_iova_fd_lo &cam_iova_fd_hi>;
 			label = "fd";
@@ -692,8 +692,8 @@
 
 		cam_smmu_lrme_cb: msm_cam_smmu_lrme {
 			compatible = "qcom,msm-cam-smmu-cb";
-			iommus = <&apps_smmu 0x10e0 0x0>,
-				<&apps_smmu 0x1160 0x0>;
+			iommus = <&apps_smmu 0x20e0 0x0>,
+				<&apps_smmu 0x2160 0x0>;
 			qcom,iommu-dma-addr-pool = <0x7400000 0xd8c00000>;
 			memory-region = <&cam_iova_lrme_lo &cam_iova_lrme_hi>;
 			label = "lrme";
