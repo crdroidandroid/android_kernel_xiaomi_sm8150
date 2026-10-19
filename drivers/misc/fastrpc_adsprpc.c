@@ -39,6 +39,14 @@
 #define ADSPRPC_INIT_CREATE_STATIC	2
 #define ADSPRPC_INIT_ATTACH_SENSORS	3
 
+/*
+ * msm-5.4 per-buffer attributes (adsprpc_shared.h). Bit 0 is
+ * FASTRPC_ATTR_NOVA there but FASTRPC_ATTR_SECUREMAP upstream; msm-5.4
+ * has no secure-map attribute (it maps ION_FLAG_SECURE buffers on its
+ * secure context bank and never hyp-assigns per map on the CDSP).
+ */
+#define ADSPRPC_ATTR_NOVA		0x1
+
 #define ADSPRPC_CONTROL_KALLOC		3
 #define ADSPRPC_CONTROL_WAKELOCK	4
 #define ADSPRPC_CONTROL_PM		5
@@ -371,7 +379,9 @@ static int adsprpc_invoke(struct fastrpc_user *fl, unsigned int cmd,
 			args[i].ptr = ra[i].pv;
 			args[i].length = ra[i].len;
 			args[i].fd = fds ? fds[i] : -1;
-			args[i].attr = attrs ? attrs[i] : 0;
+			/* only NOVA changes what the kernel does (get_args()) */
+			args[i].attr = attrs && (attrs[i] & ADSPRPC_ATTR_NOVA) ?
+				       FASTRPC_ATTR_NOVA : 0;
 		}
 	}
 

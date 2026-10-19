@@ -55,6 +55,14 @@
 /* Add memory to userPD pool, for LLC heap */
 #define ADSP_MMAP_ADD_PAGES_LLC 0x3000,
 
+/*
+ * msm-5.4 FASTRPC_ATTR_NOVA, only set by the adsprpc ABI
+ * (fastrpc_adsprpc.c): the buffer has no user mapping, the DSP gets it
+ * from its start (msm-5.4 adsprpc.c get_args(): offset = 0). Kept clear
+ * of the uapi FASTRPC_ATTR_* bits.
+ */
+#define FASTRPC_ATTR_NOVA	BIT(31)
+
 #define DSP_UNSUPPORTED_API (0x80000414)
 /* MAX NUMBER of DSP ATTRIBUTES SUPPORTED */
 #define FASTRPC_MAX_DSP_ATTRIBUTES (256)
@@ -1128,12 +1136,14 @@ static int fastrpc_get_args(u32 kernel, struct fastrpc_invoke_ctx *ctx)
 			rpra[i].buf.pv = (u64) ctx->args[i].ptr;
 			pages[i].addr = ctx->maps[i]->phys;
 
-			mmap_read_lock(current->mm);
-			vma = find_vma(current->mm, ctx->args[i].ptr);
-			if (vma)
-				pages[i].addr += (ctx->args[i].ptr & PAGE_MASK) -
-						 vma->vm_start;
-			mmap_read_unlock(current->mm);
+			if (!(ctx->args[i].attr & FASTRPC_ATTR_NOVA)) {
+				mmap_read_lock(current->mm);
+				vma = find_vma(current->mm, ctx->args[i].ptr);
+				if (vma)
+					pages[i].addr += (ctx->args[i].ptr & PAGE_MASK) -
+							 vma->vm_start;
+				mmap_read_unlock(current->mm);
+			}
 
 			pg_start = (ctx->args[i].ptr & PAGE_MASK) >> PAGE_SHIFT;
 			pg_end = ((ctx->args[i].ptr + len - 1) & PAGE_MASK) >>
