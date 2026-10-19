@@ -14,13 +14,16 @@
  * drivers/dma-buf/heaps/cma_heap.c (John Stultz, Benjamin Gaignard,
  * Andrew F. Davis).
  *
- * Of the secure heaps only msm-5.4's "spss" HYP_CMA heap (id 14) is
+ * The msm-5.4 "spss" HYP_CMA heap (id 14) is
  * provided, for ION_FLAG_CP_CDSP buffers: the Goodix fingerprint HAL
  * (libgf_hal.so, IonMemory::carveoutIonMemalloc) allocates heap mask
  * 0x4000 with that flag. As msm-5.4's ion_secure_cma_allocate() does, each
  * buffer is taken from the heap's CMA region and hyp-assigned from HLOS to
  * VMID_CP_CDSP, and handed back to HLOS before it is freed. The CPU cannot
  * map such a buffer.
+ *
+ * The secure system heap supplies CP_NON_PIXEL buffers for the video
+ * encoder, with ownership transferred through SCM and no CPU mappings.
  */
 
 #include <linux/cma.h>
@@ -89,6 +92,7 @@ struct ion_heap_query {
 #define ION_HEAP_TYPE_DMA	2
 #define ION_HEAP_TYPE_HYP_CMA	18
 #define ION_HEAP_TYPE_MSM_SYSTEM 21
+#define ION_HEAP_TYPE_SYSTEM_SECURE 17
 
 /* msm-5.4 heap ids (bit numbers) */
 #define ION_GENERIC_SYSTEM_HEAP	0
@@ -96,6 +100,7 @@ struct ion_heap_query {
 #define ION_ADSP_HEAP		4
 #define ION_USER_CONTIG_HEAP	6
 #define ION_QSECOM_HEAP		7
+#define ION_SECURE_HEAP		10
 #define ION_SPSS_HEAP		14
 #define ION_SYSTEM_HEAP		25
 /* QSEECOM's id in older ION headers; msm-5.4 aliases it to bit 7 */
@@ -118,6 +123,8 @@ static struct ion_compat_heap ion_heaps[] = {
 	{ .name = "system",	 .id = ION_SYSTEM_HEAP },
 	{ .name = "spss",	 .id = ION_SPSS_HEAP,
 	  .cp_flag = ION_FLAG_CP_CDSP, .vmid = QCOM_SCM_VMID_CP_CDSP },
+	{ .name = "secure", .id = ION_SECURE_HEAP,
+	  .cp_flag = ION_FLAG_CP_NON_PIXEL, .vmid = QCOM_SCM_VMID_CP_NON_PIXEL },
 	{ .name = "qsecom",	 .id = ION_QSECOM_HEAP },
 	{ .name = "user_contig", .id = ION_USER_CONTIG_HEAP },
 	{ .name = "adsp",	 .id = ION_ADSP_HEAP },
@@ -134,6 +141,7 @@ struct ion_compat_buffer {
 	pgoff_t pagecount;
 	bool cached;
 	bool secure;		/* assigned to heap->vmid, no CPU access */
+	u32 flags;
 	int vmap_cnt;
 	void *vaddr;
 };
@@ -151,7 +159,9 @@ static struct dma_heap *ion_system_heap, *ion_system_uncached_heap;
 
 static bool ion_heap_present(const struct ion_compat_heap *heap)
 {
-	return heap->id == ION_SYSTEM_HEAP || heap->cma;
+	return heap->id == ION_SYSTEM_HEAP ||
+		(heap->id == ION_SECURE_HEAP && IS_REACHABLE(CONFIG_QCOM_SCM)) ||
+		heap->cma;
 }
 
 static int ion_compat_attach(struct dma_buf *dmabuf,
@@ -414,6 +424,23 @@ static int ion_compat_hyp_assign(struct ion_compat_buffer *buffer, bool to_secur
 	return ret;
 }
 
+static int ion_compat_unassign_nonpixel(struct page *pages, size_t size)
+{
+	struct qcom_scm_vmperm dest = {
+		.vmid = QCOM_SCM_VMID_HLOS,
+		.perm = QCOM_SCM_PERM_RWX,
+	};
+	u64 owner = BIT_ULL(QCOM_SCM_VMID_CP_NON_PIXEL);
+	int ret;
+
+	if (!IS_REACHABLE(CONFIG_QCOM_SCM))
+		return -EOPNOTSUPP;
+	ret = qcom_scm_assign_mem(page_to_phys(pages), size, &owner, &dest, 1);
+	if (ret)
+		pr_err("ion-compat: CP_NON_PIXEL reclaim failed: %d\n", ret);
+	return ret;
+}
+
 static void ion_compat_release(struct dma_buf *dmabuf)
 {
 	struct ion_compat_buffer *buffer = dmabuf->priv;
@@ -428,7 +455,12 @@ static void ion_compat_release(struct dma_buf *dmabuf)
 	 * As msm-5.4 ion_secure_cma_free(): memory that cannot be handed back
 	 * to HLOS is leaked rather than returned to CMA
 	 */
-	if (buffer->secure && ion_compat_hyp_assign(buffer, false)) {
+	if (buffer->heap->id == ION_SECURE_HEAP) {
+		/* Never return pages to the allocator while TZ still owns them. */
+		if (ion_compat_unassign_nonpixel(buffer->cma_pages, buffer->len))
+			return;
+		free_pages_exact(page_address(buffer->cma_pages), buffer->len);
+	} else if (buffer->secure && ion_compat_hyp_assign(buffer, false)) {
 		WARN(1, "ion-compat: %s: leaking %lu pages still assigned to VMID %#x\n",
 		     buffer->heap->name, buffer->pagecount, buffer->heap->vmid);
 	} else {
@@ -443,6 +475,11 @@ static void ion_compat_release(struct dma_buf *dmabuf)
 static int ion_compat_get_flags(struct dma_buf *dmabuf, unsigned long *flags)
 {
 	struct ion_compat_buffer *buffer = dmabuf->priv;
+
+	if (buffer->heap->id == ION_SECURE_HEAP) {
+		*flags = buffer->flags;
+		return 0;
+	}
 
 	*flags = buffer->cached ? ION_FLAG_CACHED : 0;
 	/* msm-5.4 reports the allocation flags, CP flag included */
@@ -585,6 +622,79 @@ free_buffer:
 	return ERR_PTR(ret);
 }
 
+static struct dma_buf *ion_compat_nonpixel_alloc(struct ion_compat_heap *heap,
+						 size_t size, u32 flags)
+{
+	struct qcom_scm_vmperm dest = {
+		.vmid = QCOM_SCM_VMID_CP_NON_PIXEL,
+		.perm = QCOM_SCM_PERM_RW,
+	};
+	u64 owner = BIT_ULL(QCOM_SCM_VMID_HLOS);
+	DEFINE_DMA_BUF_EXPORT_INFO(exp_info);
+	struct ion_compat_buffer *buffer;
+	struct dma_buf *dmabuf;
+	void *pages;
+	pgoff_t i;
+	int ret;
+
+	if (!IS_REACHABLE(CONFIG_QCOM_SCM))
+		return ERR_PTR(-EOPNOTSUPP);
+	if (!qcom_scm_is_available())
+		return ERR_PTR(-EPROBE_DEFER);
+	buffer = kzalloc(sizeof(*buffer), GFP_KERNEL);
+	if (!buffer)
+		return ERR_PTR(-ENOMEM);
+	buffer->pagecount = size >> PAGE_SHIFT;
+	buffer->pages = kmalloc_array(buffer->pagecount, sizeof(*buffer->pages), GFP_KERNEL);
+	if (!buffer->pages) {
+		ret = -ENOMEM;
+		goto free_buffer;
+	}
+	pages = alloc_pages_exact(size, GFP_KERNEL | __GFP_ZERO);
+	if (!pages) {
+		ret = -ENOMEM;
+		goto free_array;
+	}
+	buffer->cma_pages = virt_to_page(pages);
+	for (i = 0; i < buffer->pagecount; i++)
+		buffer->pages[i] = buffer->cma_pages + i;
+	ret = ion_compat_clean_pages(buffer->cma_pages, size);
+	if (ret)
+		goto free_pages;
+	ret = qcom_scm_assign_mem(page_to_phys(buffer->cma_pages), size,
+				  &owner, &dest, 1);
+	if (ret) {
+		/* A failed assignment can leave the ownership indeterminate. */
+		pr_err("ion-compat: CP_NON_PIXEL assignment failed: %d; retaining pages\n", ret);
+		goto free_array;
+	}
+
+	INIT_LIST_HEAD(&buffer->attachments);
+	mutex_init(&buffer->lock);
+	buffer->heap = heap;
+	buffer->len = size;
+	buffer->flags = flags & ~ION_FLAG_CACHED;
+	buffer->secure = true;
+	exp_info.exp_name = heap->name;
+	exp_info.ops = &ion_compat_buf_ops;
+	exp_info.size = size;
+	exp_info.flags = O_RDWR;
+	exp_info.priv = buffer;
+	dmabuf = dma_buf_export(&exp_info);
+	if (!IS_ERR(dmabuf))
+		return dmabuf;
+	ret = PTR_ERR(dmabuf);
+	if (ion_compat_unassign_nonpixel(buffer->cma_pages, size))
+		return ERR_PTR(ret);
+free_pages:
+	free_pages_exact(pages, size);
+free_array:
+	kfree(buffer->pages);
+free_buffer:
+	kfree(buffer);
+	return ERR_PTR(ret);
+}
+
 static struct dma_buf *ion_compat_system_alloc(size_t size, bool cached)
 {
 	struct dma_heap **slot = cached ? &ion_system_heap : &ion_system_uncached_heap;
@@ -638,6 +748,12 @@ static struct dma_buf *ion_compat_heap_alloc(struct ion_compat_heap *heap,
 					     size_t size, u32 flags)
 {
 	bool cached = flags & ION_FLAG_CACHED;
+
+	if (heap->id == ION_SECURE_HEAP) {
+		if ((flags & ION_FLAGS_CP_MASK) != ION_FLAG_CP_NON_PIXEL)
+			return ERR_PTR(-EOPNOTSUPP);
+		return ion_compat_nonpixel_alloc(heap, size, flags | ION_FLAG_SECURE);
+	}
 
 	if (heap->vmid)
 		return ion_compat_secure_alloc(heap, size, flags);
@@ -771,7 +887,9 @@ static int ion_compat_query_heaps(struct ion_heap_query *query)
 
 		memset(&hdata, 0, sizeof(hdata));
 		strscpy(hdata.name, heap->name, sizeof(hdata.name));
-		if (heap->vmid)
+		if (heap->id == ION_SECURE_HEAP)
+			hdata.type = ION_HEAP_TYPE_SYSTEM_SECURE;
+		else if (heap->vmid)
 			hdata.type = ION_HEAP_TYPE_HYP_CMA;
 		else if (heap->cma)
 			hdata.type = ION_HEAP_TYPE_DMA;
@@ -887,7 +1005,7 @@ static int ion_compat_probe(struct platform_device *pdev)
 	for (i = 0; i < ARRAY_SIZE(ion_heaps); i++) {
 		struct ion_compat_heap *heap = &ion_heaps[i];
 
-		if (heap->id == ION_SYSTEM_HEAP)
+		if (heap->id == ION_SYSTEM_HEAP || heap->id == ION_SECURE_HEAP)
 			continue;
 
 		idx = of_property_match_string(np, "memory-region-names", heap->name);

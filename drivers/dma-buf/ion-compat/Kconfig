@@ -10,8 +10,10 @@ config DMABUF_ION_COMPAT
 	  The system heap is served by the "system" and "system-uncached"
 	  DMA-BUF heaps; the msm contiguous heaps (qsecom, qsecom_ta, adsp,
 	  user_contig) come from the CMA regions listed by the
-	  "android,ion-compat" device tree node. Of the secure heaps only
-	  "spss" is provided: ION_FLAG_CP_CDSP buffers from a CMA region,
-	  hyp-assigned to the CDSP content-protection VM through SCM.
+	  "android,ion-compat" device tree node. The "spss" secure heap provides
+	  ION_FLAG_CP_CDSP buffers from a CMA region, hyp-assigned to the CDSP
+	  content-protection VM through SCM. The secure system heap supports
+	  CP_NON_PIXEL allocations for the video encoder. Other secure VMIDs
+	  are not provided by that heap.
 
 	  If unsure, say N.
