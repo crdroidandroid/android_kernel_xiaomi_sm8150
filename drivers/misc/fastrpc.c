@@ -930,6 +930,14 @@ static int fastrpc_map_attach(struct fastrpc_user *fl, int fd,
 		u64 src_perms = BIT(QCOM_SCM_VMID_HLOS);
 		struct qcom_scm_vmperm dst_perms[2] = {0};
 
+		/* without qcom,vmids there is no VM to assign to (VMID 0) */
+		if (!fl->cctx->vmcount) {
+			dev_err(sess->dev, "secure map of fd %d without qcom,vmids\n",
+				fd);
+			err = -EINVAL;
+			goto put_map;
+		}
+
 		dst_perms[0].vmid = QCOM_SCM_VMID_HLOS;
 		dst_perms[0].perm = QCOM_SCM_PERM_RW;
 		dst_perms[1].vmid = fl->cctx->vmperms[0].vmid;
