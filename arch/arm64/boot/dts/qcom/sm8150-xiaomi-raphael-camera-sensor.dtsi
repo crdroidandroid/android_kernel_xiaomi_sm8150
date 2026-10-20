@@ -49,6 +49,158 @@
 	};
 };
 
+/* PM8150L flash LED for the camera flash driver (qpnp-flash-v2, msm-5.4 values) */
+&pm8150l_flash {
+	compatible = "qcom,qpnp-flash-led-v2";
+	label = "flash";
+	interrupts = <0x5 0xd3 0x0 IRQ_TYPE_EDGE_RISING>,
+		     <0x5 0xd3 0x3 IRQ_TYPE_EDGE_RISING>,
+		     <0x5 0xd3 0x4 IRQ_TYPE_EDGE_RISING>;
+	interrupt-names = "led-fault-irq",
+			  "all-ramp-down-done-irq",
+			  "all-ramp-up-done-irq";
+	qcom,hdrm-auto-mode;
+	qcom,short-circuit-det;
+	qcom,open-circuit-det;
+	qcom,vph-droop-det;
+	qcom,thermal-derate-en;
+	qcom,thermal-derate-current = <200 500 1000>;
+	qcom,isc-delay = <192>;
+	io-channels = <&pm8150b_fg PSY_IIO_RESISTANCE>,
+		      <&pm8150b_fg PSY_IIO_VOLTAGE_OCV>,
+		      <&pm8150b_fg PSY_IIO_CURRENT_NOW>,
+		      <&pm8150b_charger PSY_IIO_FLASH_TRIGGER>,
+		      <&pm8150b_charger PSY_IIO_FLASH_ACTIVE>;
+	io-channel-names = "rbatt", "voltage_ocv", "current_now",
+			   "flash_trigger", "flash_active";
+	status = "okay";
+
+	pm8150l_flash0: qcom,flash_0 {
+		label = "flash";
+		qcom,led-name = "led:flash_0";
+		qcom,max-current = <1500>;
+		qcom,default-led-trigger = "flash0_trigger";
+		qcom,id = <0>;
+		qcom,current-ma = <1000>;
+		qcom,duration-ms = <1280>;
+		qcom,ires-ua = <12500>;
+		qcom,hdrm-voltage-mv = <325>;
+		qcom,hdrm-vol-hi-lo-win-mv = <100>;
+	};
+
+	pm8150l_flash1: qcom,flash_1 {
+		label = "flash";
+		qcom,led-name = "led:flash_1";
+		qcom,max-current = <1500>;
+		qcom,default-led-trigger = "flash1_trigger";
+		qcom,id = <1>;
+		qcom,current-ma = <1000>;
+		qcom,duration-ms = <1280>;
+		qcom,ires-ua = <12500>;
+		qcom,hdrm-voltage-mv = <325>;
+		qcom,hdrm-vol-hi-lo-win-mv = <100>;
+	};
+
+	pm8150l_flash2: qcom,flash_2 {
+		label = "flash";
+		qcom,led-name = "led:flash_2";
+		qcom,max-current = <750>;
+		qcom,default-led-trigger = "flash2_trigger";
+		qcom,id = <2>;
+		qcom,current-ma = <500>;
+		qcom,duration-ms = <1280>;
+		qcom,ires-ua = <12500>;
+		qcom,hdrm-voltage-mv = <325>;
+		qcom,hdrm-vol-hi-lo-win-mv = <100>;
+	};
+
+	pm8150l_torch0: qcom,torch_0 {
+		label = "torch";
+		qcom,led-name = "led:torch_0";
+		qcom,max-current = <500>;
+		qcom,default-led-trigger = "torch0_trigger";
+		qcom,id = <0>;
+		qcom,current-ma = <300>;
+		qcom,ires-ua = <12500>;
+		qcom,hdrm-voltage-mv = <325>;
+		qcom,hdrm-vol-hi-lo-win-mv = <100>;
+	};
+
+	pm8150l_torch1: qcom,torch_1 {
+		label = "torch";
+		qcom,led-name = "led:torch_1";
+		qcom,max-current = <500>;
+		qcom,default-led-trigger = "torch1_trigger";
+		qcom,id = <1>;
+		qcom,current-ma = <300>;
+		qcom,ires-ua = <12500>;
+		qcom,hdrm-voltage-mv = <325>;
+		qcom,hdrm-vol-hi-lo-win-mv = <100>;
+	};
+
+	pm8150l_torch2: qcom,torch_2 {
+		label = "torch";
+		qcom,led-name = "led:torch_2";
+		qcom,max-current = <500>;
+		qcom,default-led-trigger = "torch2_trigger";
+		qcom,id = <2>;
+		qcom,current-ma = <300>;
+		qcom,ires-ua = <12500>;
+		qcom,hdrm-voltage-mv = <325>;
+		qcom,hdrm-vol-hi-lo-win-mv = <100>;
+	};
+
+	pm8150l_switch0: qcom,led_switch_0 {
+		label = "switch";
+		qcom,led-name = "led:switch_0";
+		qcom,led-mask = <1>;
+		qcom,default-led-trigger = "switch0_trigger";
+	};
+
+	pm8150l_switch1: qcom,led_switch_1 {
+		label = "switch";
+		qcom,led-name = "led:switch_1";
+		qcom,led-mask = <2>;
+		qcom,default-led-trigger = "switch1_trigger";
+	};
+
+	pm8150l_switch2: qcom,led_switch_2 {
+		label = "switch";
+		qcom,led-name = "led:switch_2";
+		qcom,led-mask = <3>;
+		qcom,default-led-trigger = "switch2_trigger";
+	};
+};
+
+/ {
+	led_flash_rear: qcom,camera-flash0 {
+		cell-index = <0>;
+		compatible = "qcom,camera-flash";
+		flash-source = <&pm8150l_flash0 &pm8150l_flash1>;
+		torch-source = <&pm8150l_torch0 &pm8150l_torch1>;
+		switch-source = <&pm8150l_switch2>;
+		status = "ok";
+	};
+
+	led_flash_rear_aux: qcom,camera-flash1 {
+		cell-index = <1>;
+		compatible = "qcom,camera-flash";
+		flash-source = <&pm8150l_flash0 &pm8150l_flash1>;
+		torch-source = <&pm8150l_torch0 &pm8150l_torch1>;
+		switch-source = <&pm8150l_switch2>;
+		status = "ok";
+	};
+
+	led_flash_rear_aux2: qcom,camera-flash2 {
+		cell-index = <2>;
+		compatible = "qcom,camera-flash";
+		flash-source = <&pm8150l_flash0 &pm8150l_flash1>;
+		torch-source = <&pm8150l_torch0 &pm8150l_torch1>;
+		switch-source = <&pm8150l_switch2>;
+		status = "ok";
+	};
+};
+
 &tlmm {
 	cam_actuator_tele_en: cam-actuator-tele-en-state {
 		pins = "gpio84";
@@ -325,6 +477,7 @@
 		sensor-position-yaw = <180>;
 		actuator-src = <&actuator_rear>;
 		eeprom-src = <&eeprom_rear>;
+		led-flash-src = <&led_flash_rear>;
 		cam_vio-supply = <&camera_viodd_ldo>;
 		cam_vana-supply = <&vreg_bob>;
 		cam_vdig-supply = <&vreg_s8c_1p35>;
@@ -373,6 +526,7 @@
 		sensor-position-yaw = <180>;
 		actuator-src = <&actuator_rear_aux>;
 		eeprom-src = <&eeprom_rear_aux>;
+		led-flash-src = <&led_flash_rear_aux>;
 		cam_vio-supply = <&camera_viodd_ldo>;
 		cam_vana-supply = <&vreg_bob>;
 		cam_vdig-supply = <&vreg_s8c_1p35>;
@@ -515,6 +669,7 @@
 		sensor-position-pitch = <0>;
 		sensor-position-yaw = <180>;
 		eeprom-src = <&eeprom_ultra>;
+		led-flash-src = <&led_flash_rear_aux2>;
 		cam_vio-supply = <&camera_viodd_ldo>;
 		cam_vana-supply = <&vreg_bob>;
 		cam_vdig-supply = <&vreg_s8c_1p35>;
