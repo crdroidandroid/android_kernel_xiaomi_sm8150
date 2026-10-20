@@ -962,6 +962,16 @@ config LEDS_ACER_A500
 source "drivers/leds/blink/Kconfig"
 
 comment "Flash and Torch LED drivers"
+config LEDS_QPNP_FLASH_V2
+	tristate "Support for QPNP V2 Flash LEDs"
+	depends on LEDS_CLASS && MFD_SPMI_PMIC
+	select LEDS_TRIGGERS
+	help
+	  This driver supports the flash V2 LED functionality of Qualcomm
+	  Technologies, Inc. QPNP PMICs (PMI8998, PM8150L and derivatives),
+	  with the msm-5.4 qpnp_flash_led_prepare() interface the camera
+	  flash driver uses.
+
 source "drivers/leds/flash/Kconfig"
 
 comment "RGB LED drivers"
