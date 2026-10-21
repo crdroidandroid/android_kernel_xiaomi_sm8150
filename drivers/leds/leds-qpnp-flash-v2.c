@@ -1820,7 +1820,8 @@ static void qpnp_flash_led_brightness_set(struct led_classdev *led_cdev,
 	struct flash_node_data *fnode = NULL;
 	struct flash_switch_data *snode = NULL;
 	struct qpnp_flash_led *led = NULL;
-	int rc;
+	bool flashlight = false;
+	int rc, i;
 
 	/*
 	 * strncmp() must be used here since a prefix comparison is required
@@ -1834,6 +1835,10 @@ static void qpnp_flash_led_brightness_set(struct led_classdev *led_cdev,
 						strlen("led:torch"))) {
 		fnode = container_of(led_cdev, struct flash_node_data, cdev);
 		led = dev_get_drvdata(&fnode->pdev->dev);
+	} else if (!strcmp(led_cdev->name, "flashlight")) {
+		fnode = container_of(led_cdev, struct flash_node_data, cdev);
+		led = dev_get_drvdata(&fnode->pdev->dev);
+		flashlight = true;
 	}
 
 	if (!led) {
@@ -1846,6 +1851,17 @@ static void qpnp_flash_led_brightness_set(struct led_classdev *led_cdev,
 		rc = qpnp_flash_led_switch_set(snode, value > 0);
 		if (rc < 0)
 			pr_err("Failed to set flash LED switch rc=%d\n", rc);
+	} else if (flashlight) {
+		/* Xiaomi "flashlight": both rear torches on their own switches */
+		for (i = 0; i < led->num_fnodes; i++)
+			if (!strcmp(led->fnode[i].cdev.name, "led:torch_0") ||
+			    !strcmp(led->fnode[i].cdev.name, "led:torch_1"))
+				qpnp_flash_led_node_set(&led->fnode[i], value);
+		for (i = 0; i < led->num_snodes; i++)
+			if (!strcmp(led->snode[i].cdev.name, "led:switch_0") ||
+			    !strcmp(led->snode[i].cdev.name, "led:switch_1"))
+				qpnp_flash_led_switch_set(&led->snode[i],
+							  value > 0);
 	} else if (fnode) {
 		qpnp_flash_led_node_set(fnode, value);
 	}
