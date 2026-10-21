@@ -282,6 +282,8 @@ static int adsprpc_open(struct inode *inode, struct file *filp)
 	INIT_LIST_HEAD(&fl->maps);
 	INIT_LIST_HEAD(&fl->mmaps);
 	INIT_LIST_HEAD(&fl->user);
+	/* Dropped in fastrpc_device_release(), as for fastrpc_device_open() */
+	kref_init(&fl->refcount);
 	fl->tgid = current->tgid;
 	fl->is_secure_dev = node->secure;
 	filp->private_data = fl;
