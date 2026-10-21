@@ -5,7 +5,7 @@
 
 #include "nfc_common.h"
 
-/**
+/*
  * i2c_disable_irq()
  *
  * Check if interrupt is disabled or not
@@ -27,7 +27,7 @@ int i2c_disable_irq(struct nfc_dev *dev)
 	return 0;
 }
 
-/**
+/*
  * i2c_enable_irq()
  *
  * Check if interrupt is enabled or not
@@ -73,7 +73,7 @@ int i2c_read(struct nfc_dev *dev, char *buf, size_t count)
 	/* Read data */
 
 	ret = i2c_master_recv(dev->i2c_dev.client, buf, count);
-	NFCLOG_IPC(dev, false, "%s of %d bytes, ret %d", __func__, count,
+	NFCLOG_IPC(dev, false, "%s of %zu bytes, ret %d", __func__, count,
 								ret);
 	if (ret <= 0) {
 		pr_err("%s: i2c_master_recv returned %d\n", __func__, ret);
@@ -104,7 +104,7 @@ int i2c_write(struct nfc_dev *dev, const char *buf, size_t count,
 
 	pr_debug("%s : writing %zu bytes.\n", __func__, count);
 
-	NFCLOG_IPC(dev, false, "%s sending %d B", __func__, count);
+	NFCLOG_IPC(dev, false, "%s sending %zu B", __func__, count);
 
 	for (i = 0; i < disp_len; i++)
 		NFCLOG_IPC(dev, false, " %02x", buf[i]);
@@ -123,7 +123,7 @@ int i2c_write(struct nfc_dev *dev, const char *buf, size_t count,
 	return ret;
 }
 
-ssize_t nfc_i2c_dev_read(struct file *filp, char __user *buf,
+static ssize_t nfc_i2c_dev_read(struct file *filp, char __user *buf,
 			 size_t count, loff_t *offset)
 {
 	int ret;
@@ -220,7 +220,7 @@ err:
 	return ret;
 }
 
-ssize_t nfc_i2c_dev_write(struct file *filp, const char __user *buf,
+static ssize_t nfc_i2c_dev_write(struct file *filp, const char __user *buf,
 			  size_t count, loff_t *offset)
 {
 	int ret;
@@ -260,7 +260,6 @@ out:
 
 static const struct file_operations nfc_i2c_dev_fops = {
 	.owner = THIS_MODULE,
-	.llseek = no_llseek,
 	.read = nfc_i2c_dev_read,
 	.write = nfc_i2c_dev_write,
 	.open = nfc_dev_open,
@@ -268,7 +267,7 @@ static const struct file_operations nfc_i2c_dev_fops = {
 	.unlocked_ioctl = nfc_dev_ioctl,
 };
 
-int nfc_i2c_dev_probe(struct i2c_client *client, const struct i2c_device_id *id)
+int nfc_i2c_dev_probe(struct i2c_client *client)
 {
 	int ret = 0;
 	struct nfc_dev *nfc_dev = NULL;
@@ -350,19 +349,21 @@ int nfc_i2c_dev_probe(struct i2c_client *client, const struct i2c_device_id *id)
 	}
 	/* interrupt initializations */
 	pr_info("%s : requesting IRQ %d\n", __func__, client->irq);
-	i2c_dev->irq_enabled = true;
+	/* request it disabled, as i2c_disable_irq() did right after */
+	i2c_dev->irq_enabled = false;
 #ifdef CONFIG_MACH_XIAOMI_SM8150
 	ret = request_irq(client->irq, i2c_irq_handler,
-			  IRQF_TRIGGER_RISING, client->name, nfc_dev);
+			  IRQF_TRIGGER_RISING | IRQF_NO_AUTOEN,
+			  client->name, nfc_dev);
 #else
 	ret = request_irq(client->irq, i2c_irq_handler,
-			  IRQF_TRIGGER_HIGH, client->name, nfc_dev);
+			  IRQF_TRIGGER_HIGH | IRQF_NO_AUTOEN,
+			  client->name, nfc_dev);
 #endif
 	if (ret) {
 		pr_err("%s: request_irq failed\n", __func__);
 		goto err_nfc_misc_remove;
 	}
-	i2c_disable_irq(nfc_dev);
 	i2c_set_clientdata(client, nfc_dev);
 
 	ret = nfc_ldo_config(&client->dev, nfc_dev);
@@ -420,17 +421,15 @@ err:
 	return ret;
 }
 
-int nfc_i2c_dev_remove(struct i2c_client *client)
+void nfc_i2c_dev_remove(struct i2c_client *client)
 {
-	int ret = 0;
 	struct nfc_dev *nfc_dev = NULL;
 
 	pr_info("%s: remove device\n", __func__);
 	nfc_dev = i2c_get_clientdata(client);
 	if (!nfc_dev) {
 		pr_err("%s: device doesn't exist anymore\n", __func__);
-		ret = -ENODEV;
-		return ret;
+		return;
 	}
 
 	gpio_set_value(nfc_dev->gpio.ven, 0);
@@ -460,7 +459,6 @@ int nfc_i2c_dev_remove(struct i2c_client *client)
 		gpio_free(nfc_dev->gpio.ven);
 
 	kfree(nfc_dev);
-	return ret;
 }
 
 int nfc_i2c_dev_suspend(struct device *device)

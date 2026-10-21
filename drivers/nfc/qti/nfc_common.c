@@ -264,7 +264,7 @@ int nfc_misc_probe(struct nfc_dev *nfc_dev,
 			__func__, ret);
 		return ret;
 	}
-	nfc_dev->nfc_class = class_create(THIS_MODULE, classname);
+	nfc_dev->nfc_class = class_create(classname);
 	if (IS_ERR(nfc_dev->nfc_class)) {
 		ret = PTR_ERR(nfc_dev->nfc_class);
 		pr_err("%s: failed to register device class ret %d\n",
@@ -418,7 +418,7 @@ error:
  * VEN HIGH - eSE and NFCC both are powered on
  * VEN LOW - eSE and NFCC both are power down
  */
-int nfc_ese_pwr(struct nfc_dev *nfc_dev, unsigned long arg)
+static int nfc_ese_pwr(struct nfc_dev *nfc_dev, unsigned long arg)
 {
 	int ret = 0;
 
@@ -636,7 +636,7 @@ static int nfc_ioctl_power_states(struct nfc_dev *nfc_dev, unsigned long arg)
  *
  * Check the NFC Chipset and firmware version details
  */
-unsigned int nfc_ioctl_nfcc_info(struct file *filp, unsigned long arg)
+static unsigned int nfc_ioctl_nfcc_info(struct file *filp, unsigned long arg)
 {
 	unsigned int r = 0;
 	struct nfc_dev *nfc_dev = filp->private_data;
@@ -749,7 +749,7 @@ int nfc_dev_close(struct inode *inode, struct file *filp)
 }
 
 #ifndef CONFIG_MACH_XIAOMI_SM8150
-int is_data_available_for_read(struct nfc_dev *nfc_dev)
+static int is_data_available_for_read(struct nfc_dev *nfc_dev)
 {
 	int ret;
 
