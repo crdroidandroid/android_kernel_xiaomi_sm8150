@@ -155,6 +155,73 @@ struct ion_compat_attachment {
 
 static struct device *ion_compat_dev;
 static DEFINE_MUTEX(ion_compat_heap_lock);
+
+/*
+ * Secure HYP_CMA buffers that TZ would not take back. Handing a buffer of
+ * the fingerprint pipeline back from VMID_CP_CDSP fails with -EINVAL for as
+ * long as the CDSP side keeps it mapped, which it does past the HAL's death
+ * (msm-5.4 fails the same way, "batched_hyp_assign ... ret = -22", and leaks
+ * the pages). Rather than leak them, keep them assigned and give them to the
+ * next allocation of the same size from the same heap: they never leave the
+ * secure domain, and a restarted HAL gets its buffer back instead of running
+ * the pool dry.
+ */
+struct ion_compat_parked {
+	struct list_head node;
+	struct ion_compat_heap *heap;
+	struct page *cma_pages;
+	pgoff_t pagecount;
+};
+
+static LIST_HEAD(ion_compat_parked_list);
+static DEFINE_MUTEX(ion_compat_park_lock);
+
+static void ion_compat_park_pages(struct ion_compat_heap *heap,
+				  struct page *cma_pages, pgoff_t pagecount)
+{
+	struct ion_compat_parked *parked = kmalloc(sizeof(*parked), GFP_KERNEL);
+
+	if (!parked) {
+		WARN(1, "ion-compat: %s: leaking %lu pages still assigned to VMID %#x\n",
+		     heap->name, pagecount, heap->vmid);
+		return;
+	}
+
+	parked->heap = heap;
+	parked->cma_pages = cma_pages;
+	parked->pagecount = pagecount;
+	mutex_lock(&ion_compat_park_lock);
+	list_add_tail(&parked->node, &ion_compat_parked_list);
+	mutex_unlock(&ion_compat_park_lock);
+}
+
+static void ion_compat_park(struct ion_compat_buffer *buffer)
+{
+	pr_info("ion-compat: %s: %lu pages kept assigned to VMID %#x for reuse\n",
+		buffer->heap->name, buffer->pagecount, buffer->heap->vmid);
+	ion_compat_park_pages(buffer->heap, buffer->cma_pages, buffer->pagecount);
+}
+
+/* A parked buffer of exactly @pagecount pages from @heap, or NULL */
+static struct page *ion_compat_unpark(struct ion_compat_heap *heap,
+				      pgoff_t pagecount)
+{
+	struct ion_compat_parked *parked;
+	struct page *cma_pages = NULL;
+
+	mutex_lock(&ion_compat_park_lock);
+	list_for_each_entry(parked, &ion_compat_parked_list, node) {
+		if (parked->heap != heap || parked->pagecount != pagecount)
+			continue;
+		cma_pages = parked->cma_pages;
+		list_del(&parked->node);
+		kfree(parked);
+		break;
+	}
+	mutex_unlock(&ion_compat_park_lock);
+
+	return cma_pages;
+}
 static struct dma_heap *ion_system_heap, *ion_system_uncached_heap;
 
 static bool ion_heap_present(const struct ion_compat_heap *heap)
@@ -461,8 +528,7 @@ static void ion_compat_release(struct dma_buf *dmabuf)
 			return;
 		free_pages_exact(page_address(buffer->cma_pages), buffer->len);
 	} else if (buffer->secure && ion_compat_hyp_assign(buffer, false)) {
-		WARN(1, "ion-compat: %s: leaking %lu pages still assigned to VMID %#x\n",
-		     buffer->heap->name, buffer->pagecount, buffer->heap->vmid);
+		ion_compat_park(buffer);
 	} else {
 		cma_release(buffer->heap->cma, buffer->cma_pages, buffer->pagecount);
 	}
@@ -539,6 +605,26 @@ static struct dma_buf *ion_compat_cma_alloc(struct ion_compat_heap *heap,
 	if (align > CONFIG_CMA_ALIGNMENT)
 		align = CONFIG_CMA_ALIGNMENT;
 
+	/* A secure buffer TZ kept: still assigned, no CPU access to clear it */
+	if (heap->vmid) {
+		cma_pages = ion_compat_unpark(heap, pagecount);
+		if (cma_pages) {
+			buffer->pages = kmalloc_array(pagecount, sizeof(*buffer->pages),
+						      GFP_KERNEL);
+			if (!buffer->pages) {
+				ion_compat_park_pages(heap, cma_pages, pagecount);
+				goto free_buffer;
+			}
+			for (pg = 0; pg < pagecount; pg++)
+				buffer->pages[pg] = &cma_pages[pg];
+			buffer->cma_pages = cma_pages;
+			buffer->heap = heap;
+			buffer->pagecount = pagecount;
+			buffer->secure = true;
+			goto export;
+		}
+	}
+
 	cma_pages = cma_alloc(heap->cma, pagecount, align, false);
 	if (!cma_pages)
 		goto free_buffer;
@@ -592,6 +678,7 @@ static struct dma_buf *ion_compat_cma_alloc(struct ion_compat_heap *heap,
 		buffer->secure = true;
 	}
 
+export:
 	exp_info.exp_name = heap->name;
 	exp_info.ops = &ion_compat_buf_ops;
 	exp_info.size = buffer->len;
@@ -606,8 +693,7 @@ static struct dma_buf *ion_compat_cma_alloc(struct ion_compat_heap *heap,
 
 unassign:
 	if (buffer->secure && ion_compat_hyp_assign(buffer, false)) {
-		WARN(1, "ion-compat: %s: leaking %lu pages still assigned to VMID %#x\n",
-		     heap->name, pagecount, heap->vmid);
+		ion_compat_park(buffer);
 		kfree(buffer->pages);
 		kfree(buffer);
 		return ERR_PTR(ret);
