@@ -7,6 +7,7 @@
 #include <linux/bits.h>
 #include <linux/bug.h>
 #include <linux/completion.h>
+#include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/mutex.h>
 #include <linux/netdevice.h>
@@ -90,6 +91,16 @@
 #define GSI_EVT_RING_INT_MODT		(32 * 1) /* 1ms under 32KHz clock */
 
 #define GSI_CMD_TIMEOUT			50	/* milliseconds */
+#define GSI_GENERIC_CMD_TIMEOUT		200	/* milliseconds (msm-5.4 GSI_STOP_CMD_TIMEOUT_MS) */
+
+/* Delay between HALT attempts when the modem channel is busy (microseconds) */
+#define GSI_CHANNEL_MODEM_HALT_MIN_SLEEP	5000
+#define GSI_CHANNEL_MODEM_HALT_MAX_SLEEP	10000
+
+/* Distance between one EE's register block and the next for the
+ * per-channel registers (CH_C_CNTXT_0 and friends), IPA v3.x-v4.x
+ */
+#define GSI_EE_REG_STRIDE		0x4000
 
 #define GSI_CHANNEL_STOP_RETRIES	10
 #define GSI_CHANNEL_MODEM_HALT_RETRIES	10
@@ -174,6 +185,28 @@ static u32 gsi_channel_id(struct gsi_channel *channel)
 static bool gsi_channel_initialized(struct gsi_channel *channel)
 {
 	return !!channel->gsi;
+}
+
+/* Return the hardware state of one of the modem's channels.  The modem's
+ * channel registers follow the AP's by one EE stride; msm-5.4
+ * gsi_dump_halt_debug_reg() reads the same register.  Only the IPA v3.x/v4.x
+ * register layout has that fixed stride.
+ */
+static enum gsi_channel_state
+gsi_modem_channel_state(struct gsi *gsi, u32 channel_id)
+{
+	const struct reg *reg = gsi_reg(gsi, CH_C_CNTXT_0);
+	u32 offset;
+	u32 val;
+
+	if (gsi->version >= IPA_VERSION_5_0)
+		return GSI_CHANNEL_STATE_ERROR;	/* unknown */
+
+	offset = reg_n_offset(reg, channel_id);
+	offset += (GSI_EE_MODEM - GSI_EE_AP) * GSI_EE_REG_STRIDE;
+	val = ioread32(gsi->virt + offset);
+
+	return reg_decode(reg, CHSTATE, val);
 }
 
 /* Encode the channel protocol for the CH_C_CNTXT_0 register */
@@ -382,9 +415,9 @@ static u32 gsi_ring_index(struct gsi_ring *ring, u32 offset)
  * completion to be signaled.  Returns true if the command completes
  * or false if it times out.
  */
-static bool gsi_command(struct gsi *gsi, u32 reg, u32 val)
+static bool __gsi_command(struct gsi *gsi, u32 reg, u32 val, u32 timeout_ms)
 {
-	unsigned long timeout = msecs_to_jiffies(GSI_CMD_TIMEOUT);
+	unsigned long timeout = msecs_to_jiffies(timeout_ms);
 	struct completion *completion = &gsi->completion;
 
 	reinit_completion(completion);
@@ -392,6 +425,11 @@ static bool gsi_command(struct gsi *gsi, u32 reg, u32 val)
 	iowrite32(val, gsi->virt + reg);
 
 	return !!wait_for_completion_timeout(completion, timeout);
+}
+
+static bool gsi_command(struct gsi *gsi, u32 reg, u32 val)
+{
+	return __gsi_command(gsi, reg, val, GSI_CMD_TIMEOUT);
 }
 
 /* Return the hardware's notion of the current state of an event ring */
@@ -1300,6 +1338,7 @@ static void gsi_isr_gp_int1(struct gsi *gsi)
 	reg = gsi_reg(gsi, CNTXT_SCRATCH_0);
 	val = ioread32(gsi->virt + reg_offset(reg));
 	result = reg_decode(reg, GENERIC_EE_RESULT, val);
+	gsi->generic_result = result;
 
 	switch (result) {
 	case GENERIC_EE_SUCCESS:
@@ -1823,6 +1862,7 @@ static int gsi_generic_command(struct gsi *gsi, u32 channel_id,
 
 	val &= ~reg_fmask(reg, GENERIC_EE_RESULT);
 	iowrite32(val, gsi->virt + offset);
+	gsi->generic_result = 0;
 
 	/* Now issue the command */
 	reg = gsi_reg(gsi, GENERIC_CMD);
@@ -1832,7 +1872,8 @@ static int gsi_generic_command(struct gsi *gsi, u32 channel_id,
 	if (gsi->version >= IPA_VERSION_4_11)
 		val |= reg_encode(reg, GENERIC_PARAMS, params);
 
-	timeout = !gsi_command(gsi, reg_offset(reg), val);
+	timeout = !__gsi_command(gsi, reg_offset(reg), val,
+				 GSI_GENERIC_CMD_TIMEOUT);
 
 	/* Disable the GP_INT1 IRQ type again */
 	reg = gsi_reg(gsi, CNTXT_GLOB_IRQ_EN);
@@ -1841,8 +1882,15 @@ static int gsi_generic_command(struct gsi *gsi, u32 channel_id,
 	if (!timeout)
 		return gsi->result;
 
-	dev_err(gsi->dev, "GSI generic command %u to channel %u timed out\n",
-		opcode, channel_id);
+	/* As msm-5.4 gsi_halt_channel_ee(): the result code may have been
+	 * posted even though the completion interrupt never arrived.
+	 */
+	reg = gsi_reg(gsi, CNTXT_SCRATCH_0);
+	val = ioread32(gsi->virt + offset);
+	gsi->generic_result = reg_decode(reg, GENERIC_EE_RESULT, val);
+
+	dev_err(gsi->dev, "GSI generic command %u to channel %u timed out (result %u)\n",
+		opcode, channel_id, gsi->generic_result);
 
 	return -ETIMEDOUT;
 }
@@ -1853,19 +1901,37 @@ static int gsi_modem_channel_alloc(struct gsi *gsi, u32 channel_id)
 				   GSI_GENERIC_ALLOCATE_CHANNEL, 0);
 }
 
-static void gsi_modem_channel_halt(struct gsi *gsi, u32 channel_id)
+/* Returns 0, or a negative errno; -ETIMEDOUT if the GSI never answered */
+static int gsi_modem_channel_halt(struct gsi *gsi, u32 channel_id)
 {
 	u32 retries = GSI_CHANNEL_MODEM_HALT_RETRIES;
+	enum gsi_channel_state before;
+	enum gsi_channel_state after;
 	int ret;
 
-	do
+	before = gsi_modem_channel_state(gsi, channel_id);
+
+	/* msm-5.4 ipa3_halt_q6_gsi_channels() (ipa.c:3676-3693) sleeps
+	 * 5-10 ms between attempts when the channel is busy.
+	 */
+	ret = gsi_generic_command(gsi, channel_id, GSI_GENERIC_HALT_CHANNEL, 0);
+	while (ret == -EAGAIN && retries--) {
+		usleep_range(GSI_CHANNEL_MODEM_HALT_MIN_SLEEP,
+			     GSI_CHANNEL_MODEM_HALT_MAX_SLEEP);
 		ret = gsi_generic_command(gsi, channel_id,
 					  GSI_GENERIC_HALT_CHANNEL, 0);
-	while (ret == -EAGAIN && retries--);
+	}
+
+	after = gsi_modem_channel_state(gsi, channel_id);
+	dev_info(gsi->dev, "modem channel %u halt: state %u -> %u, result %u, ret %d, retries %u\n",
+		 channel_id, before, after, gsi->generic_result, ret,
+		 GSI_CHANNEL_MODEM_HALT_RETRIES - retries);
 
 	if (ret)
 		dev_err(gsi->dev, "error %d halting modem channel %u\n",
 			ret, channel_id);
+
+	return ret;
 }
 
 /* Whether the hardware has the channel STARTED (it can complete transactions) */
@@ -1881,8 +1947,9 @@ bool gsi_channel_started(struct gsi *gsi, u32 channel_id)
  * a channel left running by the crashed modem cannot be initialised by the
  * restarted one ("Failed to initialize GSI channel ... errval 5").
  */
-void gsi_modem_channels_halt(struct gsi *gsi, u32 mask)
+u32 gsi_modem_channels_halt(struct gsi *gsi, u32 mask)
 {
+	u32 timed_out = 0;
 	u32 channel_id;
 
 	mutex_lock(&gsi->mutex);
@@ -1891,10 +1958,13 @@ void gsi_modem_channels_halt(struct gsi *gsi, u32 mask)
 		channel_id = __fls(mask);
 		mask ^= BIT(channel_id);
 
-		gsi_modem_channel_halt(gsi, channel_id);
+		if (gsi_modem_channel_halt(gsi, channel_id) == -ETIMEDOUT)
+			timed_out |= BIT(channel_id);
 	}
 
 	mutex_unlock(&gsi->mutex);
+
+	return timed_out;
 }
 
 /* Enable or disable flow control for a modem GSI TX channel (IPA v4.2+) */

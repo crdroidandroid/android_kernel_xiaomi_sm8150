@@ -147,6 +147,7 @@ struct gsi {
 	u32 type_enabled_bitmap;	/* GSI IRQ types enabled */
 	u32 ieob_enabled_bitmap;	/* IEOB IRQ enabled (event rings) */
 	int result;			/* Negative errno (generic commands) */
+	u32 generic_result;		/* Raw GENERIC_EE_RESULT of the last one */
 	struct completion completion;	/* Signals GSI command completion */
 	struct mutex mutex;		/* protects commands, programming */
 	struct gsi_channel channel[GSI_CHANNEL_COUNT_MAX];
@@ -204,8 +205,10 @@ int gsi_channel_stop(struct gsi *gsi, u32 channel_id);
  * @mask:	Bitmap of the modem channel IDs to halt
  *
  * Used when the modem has crashed, before it is restarted.
+ *
+ * Return:	Bitmap of the channels whose HALT command timed out
  */
-void gsi_modem_channels_halt(struct gsi *gsi, u32 mask);
+u32 gsi_modem_channels_halt(struct gsi *gsi, u32 mask);
 
 /**
  * gsi_channel_started() - Whether a GSI channel is in the STARTED state
