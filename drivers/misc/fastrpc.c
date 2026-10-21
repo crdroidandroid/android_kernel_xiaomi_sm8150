@@ -1816,9 +1816,27 @@ static int fastrpc_device_release(struct inode *inode, struct file *file)
 {
 	struct fastrpc_user *fl = (struct fastrpc_user *)file->private_data;
 	struct fastrpc_channel_ctx *cctx = fl->cctx;
+	struct fastrpc_invoke_ctx *ctx, *n;
 	unsigned long flags;
+	LIST_HEAD(pending);
 
 	fastrpc_release_current_dsp_process(fl);
+
+	/*
+	 * Contexts left on the pending list by an interrupted or timed out
+	 * invocation can never be resumed once the file is released (no
+	 * ioctl can run any more), and each holds a reference to fl, which
+	 * fastrpc_user_free() would only drop. Drop them here, or fl, its
+	 * maps and the buffers they pin (e.g. the fingerprint HAL's 4 MiB
+	 * secure buffer on every HAL restart) are never freed.
+	 */
+	spin_lock(&fl->lock);
+	list_splice_init(&fl->pending, &pending);
+	spin_unlock(&fl->lock);
+	list_for_each_entry_safe(ctx, n, &pending, node) {
+		list_del(&ctx->node);
+		fastrpc_context_put(ctx);
+	}
 
 	spin_lock_irqsave(&cctx->lock, flags);
 	list_del(&fl->user);
