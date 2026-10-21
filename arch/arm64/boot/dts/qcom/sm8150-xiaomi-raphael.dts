@@ -1442,6 +1442,87 @@
 	};
 };
 
+/*
+ * NFC: NXP SN100 on QUP SE9 (i2c9, gpio39/40), as msm-5.4 qupv3_se9_i2c
+ * (default 100 kHz there too). raphaelin has no NFCC fitted; the driver
+ * does not talk to the chip at probe and the HAL only starts on sku=nfc.
+ */
+&qupv3_id_1 {
+	status = "okay";
+};
+
+/* As gpi_dma0 for i2c4; same 0xfa channel mask as msm-5.4 */
+&gpi_dma1 {
+	status = "okay";
+};
+
+&i2c9 {
+	status = "okay";
+
+	nq@28 {
+		compatible = "qcom,sn-nci";
+		reg = <0x28>;
+		qcom,sn-irq = <&tlmm 47 0x00>;
+		qcom,sn-ven = <&tlmm 103 0x00>;
+		qcom,sn-firm = <&tlmm 48 0x00>;
+		qcom,sn-clkreq = <&tlmm 113 0x00>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <47 0>;
+		interrupt-names = "nfc_irq";
+		/* Not selected by the driver, as on msm-5.4 */
+		pinctrl-names = "nfc_active", "nfc_suspend";
+		pinctrl-0 = <&nfc_int_active &nfc_enable_active
+			     &nfc_clk_req_active>;
+		pinctrl-1 = <&nfc_int_suspend &nfc_enable_suspend
+			     &nfc_clk_req_suspend>;
+	};
+};
+
+/* msm-5.4 raphael-pinctrl.dtsi nfc states */
+&tlmm {
+	nfc_int_active: nfc-int-active-state {
+		pins = "gpio47";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	nfc_int_suspend: nfc-int-suspend-state {
+		pins = "gpio47";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	nfc_enable_active: nfc-enable-active-state {
+		pins = "gpio48", "gpio103";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	nfc_enable_suspend: nfc-enable-suspend-state {
+		pins = "gpio48", "gpio103";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	nfc_clk_req_active: nfc-clk-req-active-state {
+		pins = "gpio113";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	nfc_clk_req_suspend: nfc-clk-req-suspend-state {
+		pins = "gpio113";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+};
+
 &qupv3_id_2 {
 	uart13: serial@c8c000 {
 		compatible = "qcom,geni-uart";
