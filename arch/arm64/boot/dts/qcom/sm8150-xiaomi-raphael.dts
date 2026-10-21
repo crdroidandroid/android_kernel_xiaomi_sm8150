@@ -1591,6 +1591,13 @@
 		xiaomi,ramp-pause-lo-count = <30>;
 		/* the pop-up camera's right-side light (LPG 0xb300, triled blue) */
 		xiaomi,camera-channels = <3>;
+		/*
+		 * Play the camera pattern at half speed and 60 % peak and let it
+		 * fade out after the service ends it, so the glow is still on
+		 * once the camera is up.
+		 */
+		xiaomi,camera-step-percent = <200>;
+		xiaomi,camera-peak-percent = <60>;
 	};
 };
 
