@@ -1038,6 +1038,7 @@ static inline int stop_streaming(struct msm_vidc_inst *inst)
 static void msm_vidc_stop_streaming(struct vb2_queue *q)
 {
 	struct msm_vidc_inst *inst;
+	struct vb2_buffer *vb, *next;
 	int rc = 0;
 
 	if (!q || !q->drv_priv) {
@@ -1068,6 +1069,10 @@ static void msm_vidc_stop_streaming(struct vb2_queue *q)
 		s_vpr_e(inst->sid,
 			"Failed STOP Streaming inst = %pK on cap = %d\n",
 			inst, q->type);
+	else
+		list_for_each_entry_safe(vb, next, &q->queued_list, queued_entry)
+			if (vb->state == VB2_BUF_STATE_ACTIVE)
+				vb2_buffer_done(vb, VB2_BUF_STATE_ERROR);
 }
 
 static int msm_vidc_queue_buf(struct msm_vidc_inst *inst,
