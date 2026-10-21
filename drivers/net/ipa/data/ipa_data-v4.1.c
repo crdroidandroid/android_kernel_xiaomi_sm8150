@@ -177,6 +177,12 @@ static const struct ipa_gsi_endpoint_data ipa_gsi_endpoint_data[] = {
 		.endpoint_id	= 13,
 		.toward_ipa	= false,
 	},
+	[IPA_ENDPOINT_MODEM_LTE_WIFI_AGGR_RX] = { /* Downstream: IPA_CLIENT_Q6_LTE_WIFI_AGGR_CONS */
+		.ee_id		= GSI_EE_MODEM,
+		.channel_id	= 5,	/* msm-5.4 ipa3_ep_mapping[IPA_4_1]: */
+		.endpoint_id	= 16,	/* { 16, 5, 9, 9, IPA_EE_Q6 } */
+		.toward_ipa	= false,
+	},
 };
 
 /* Source resource configuration data for an SoC having IPA v4.1 */
