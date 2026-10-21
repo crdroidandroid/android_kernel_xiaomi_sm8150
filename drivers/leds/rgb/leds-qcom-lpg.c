@@ -1225,6 +1225,12 @@ static int lpg_pattern_mc_clear(struct led_classdev *cdev)
  * xiaomi,camera-channels lists more LPG channels (reg) that play the camera
  * pattern in step with the LED: raphael's pop-up camera has a light on each
  * side, and msm-5.4 only ever lit the one on the notification channel.
+ *
+ * The pop-up service runs the camera pattern for a fixed 1.65 s from the
+ * moment the motor starts, so most of it plays while the lights are still
+ * inside the phone. xiaomi,camera-step-percent slows its steps down and
+ * xiaomi,camera-peak-percent dims it; when the service ends the effect, the
+ * current pass is allowed to finish (it fades to 0) instead of being cut.
  */
 #define LPG_XM_PATTERNS		2
 #define LPG_XM_LUT_MAX		64
@@ -1242,6 +1248,8 @@ struct lpg_xm_breath {
 	bool breath;
 	struct lpg_led *cam;
 	struct lpg_led *active;
+	unsigned int cam_step_pct;
+	unsigned int cam_peak_pct;
 };
 
 static struct lpg_led *lpg_xm_led(struct device *dev)
@@ -1274,6 +1282,7 @@ static int lpg_xm_breath_start(struct lpg_led *led)
 	struct lpg_channel *chan;
 	struct led_pattern *pattern;
 	unsigned int lo_idx, hi_idx;
+	unsigned int step = xm->step_ms;
 	unsigned int len, i;
 	int ret;
 
@@ -1285,9 +1294,21 @@ static int lpg_xm_breath_start(struct lpg_led *led)
 	if (!pattern)
 		return -ENOMEM;
 
-	for (i = 0; i < len; i++)
+	for (i = 0; i < len; i++) {
 		pattern[i].brightness = xm->pattern[xm->sel][xm->lo_idx + i];
+		if (xm->sel)
+			pattern[i].brightness = pattern[i].brightness *
+						xm->cam_peak_pct / 100;
+	}
+	if (xm->sel)
+		step = clamp_t(unsigned int, xm->step_ms * xm->cam_step_pct / 100,
+			       1, BIT(9) - 1);
 
+	/* A previous camera pass may still be fading out */
+	if (xm->active && xm->active != target) {
+		lpg_pattern_clear(xm->active);
+		lpg_xm_set(led, xm->active, LED_OFF);
+	}
 	lpg_pattern_clear(target);
 
 	/* All channels ramp over the same LUT entries, so they stay in step */
@@ -1295,12 +1316,12 @@ static int lpg_xm_breath_start(struct lpg_led *led)
 	ret = lpg_lut_store(lpg, pattern, len, &lo_idx, &hi_idx);
 	for (i = 0; !ret && i < target->num_channels; i++) {
 		chan = target->channels[i];
-		chan->ramp_tick_ms = xm->step_ms;
+		chan->ramp_tick_ms = step;
 		chan->ramp_ping_pong = false;
 		chan->ramp_oneshot = false;
 		chan->ramp_reverse = false;
-		chan->ramp_lo_pause_ms = xm->pause_lo * xm->step_ms;
-		chan->ramp_hi_pause_ms = xm->pause_hi * xm->step_ms;
+		chan->ramp_lo_pause_ms = xm->pause_lo * step;
+		chan->ramp_hi_pause_ms = xm->pause_hi * step;
 		chan->pattern_lo_idx = lo_idx;
 		chan->pattern_hi_idx = hi_idx;
 	}
@@ -1316,7 +1337,8 @@ static int lpg_xm_breath_start(struct lpg_led *led)
 	return 0;
 }
 
-static void lpg_xm_breath_stop(struct lpg_led *led)
+/* Switch the effect off now, including a camera pass that is fading out */
+static void lpg_xm_kill(struct lpg_led *led)
 {
 	struct lpg_xm_breath *xm = led->xm;
 	struct lpg_led *target = xm->active ? xm->active : led;
@@ -1324,6 +1346,35 @@ static void lpg_xm_breath_stop(struct lpg_led *led)
 	lpg_pattern_clear(target);
 	lpg_xm_set(led, target, LED_OFF);
 	xm->active = NULL;
+	led->cdev.brightness = LED_OFF;
+}
+
+static void lpg_xm_breath_stop(struct lpg_led *led)
+{
+	struct lpg_xm_breath *xm = led->xm;
+	struct lpg_led *target = xm->active;
+	unsigned int i;
+
+	if (!target || !xm->sel) {
+		lpg_xm_kill(led);
+		return;
+	}
+
+	/*
+	 * Camera pattern: stop repeating and let the running pass end; the
+	 * pattern ends at 0, so the lights fade out by themselves. The LUT
+	 * entries stay allocated until the next effect or brightness write.
+	 */
+	mutex_lock(&led->lpg->lock);
+	for (i = 0; i < target->num_channels; i++) {
+		struct lpg_channel *chan = target->channels[i];
+
+		chan->ramp_oneshot = true;
+		regmap_update_bits(led->lpg->map,
+				   chan->base + LPG_PATTERN_CONFIG_REG,
+				   LPG_PATTERN_CONFIG_REPEAT, 0);
+	}
+	mutex_unlock(&led->lpg->lock);
 	led->cdev.brightness = LED_OFF;
 }
 
@@ -1338,6 +1389,14 @@ static int lpg_xm_brightness_set(struct led_classdev *cdev,
 	if (xm->breath) {
 		xm->breath = false;
 		lpg_xm_breath_stop(led);
+	}
+	/* Leave a fading camera pass alone unless the LED is to be lit */
+	if (xm->active) {
+		if (value == LED_OFF) {
+			mutex_unlock(&xm->lock);
+			return 0;
+		}
+		lpg_xm_kill(led);
 	}
 	mutex_unlock(&xm->lock);
 
@@ -1571,6 +1630,12 @@ static int lpg_xm_init(struct lpg_led *led, struct device_node *np)
 		xm->pause_hi = min_t(u32, val, U8_MAX);
 	if (!of_property_read_u32(np, "xiaomi,ramp-pause-lo-count", &val))
 		xm->pause_lo = min_t(u32, val, U8_MAX);
+	xm->cam_step_pct = 100;
+	if (!of_property_read_u32(np, "xiaomi,camera-step-percent", &val))
+		xm->cam_step_pct = clamp_t(u32, val, 10, 1000);
+	xm->cam_peak_pct = 100;
+	if (!of_property_read_u32(np, "xiaomi,camera-peak-percent", &val))
+		xm->cam_peak_pct = clamp_t(u32, val, 1, 100);
 
 	ret = of_property_count_u32_elems(np, "xiaomi,camera-channels");
 	if (ret > 0) {
