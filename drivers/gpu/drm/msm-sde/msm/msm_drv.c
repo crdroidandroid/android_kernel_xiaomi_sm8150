@@ -421,7 +421,17 @@ static int msm_irq_install(struct drm_device *dev, unsigned int irq)
 
 	msm_irq_preinstall(dev);
 
-	ret = request_irq(irq, msm_irq, 0, dev->driver->name, dev);
+	/*
+	 * Keep the MDSS interrupt on the boot CPU. The vendor irq balancer
+	 * (msm_irqbalance on raphael) otherwise rotates it between cores, and
+	 * on this kernel SurfaceFlinger counts 2-4x more HWC missed frames
+	 * when it is serviced from any core but CPU0 (measured per-run deltas
+	 * on the same workload: CPU0 ~8, CPU1 ~15, CPU3 ~26, balanced 24-41).
+	 * msm-5.4 tolerates the move; why 6.12 does not is still open, so
+	 * this pins the best-measured placement rather than fixing the
+	 * underlying latency.
+	 */
+	ret = request_irq(irq, msm_irq, IRQF_NOBALANCING, dev->driver->name, dev);
 	if (ret)
 		return ret;
 
