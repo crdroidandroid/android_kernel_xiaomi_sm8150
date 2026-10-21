@@ -67,6 +67,8 @@ struct ipa_smp2p;
  * @channel_map:	Mapping of GSI channel to IPA endpoint
  * @name_map:		Mapping of IPA endpoint name to IPA endpoint
  * @setup_complete:	Flag indicating whether setup stage has completed
+ * @self_loader:	true if the AP loads the GSI firmware (can reload it)
+ * @gsi_lost:		GSI stopped answering during the last modem crash
  * @modem_state:	State of modem (stopped, running)
  * @modem_netdev:	Network device structure used for modem
  * @qmi:		QMI information
@@ -128,6 +130,8 @@ struct ipa {
 	struct ipa_endpoint *name_map[IPA_ENDPOINT_COUNT];
 
 	bool setup_complete;
+	bool self_loader;
+	bool gsi_lost;
 
 	atomic_t modem_state;		/* enum ipa_modem_state */
 	struct net_device *modem_netdev;
@@ -166,5 +170,17 @@ struct ipa {
  * and receipt of that interrupt triggers the call to ipa_setup().
  */
 int ipa_setup(struct ipa *ipa);
+
+/**
+ * ipa_gsi_reload() - Reload the GSI firmware and set the hardware up again
+ * @ipa:		IPA pointer
+ *
+ * Used after a modem crash left the GSI unresponsive (@gsi_lost), while
+ * the modem is stopped.  Tears down the GSI channels and AP endpoints,
+ * loads and authenticates the GSI firmware again as at probe, and redoes
+ * the setup stage.  The QMI state is kept.  Only possible when the AP is
+ * the GSI firmware loader.
+ */
+int ipa_gsi_reload(struct ipa *ipa);
 
 #endif /* _IPA_H_ */

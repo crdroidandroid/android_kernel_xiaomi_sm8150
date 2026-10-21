@@ -571,8 +571,10 @@ int ipa_modem_stop(struct ipa *ipa)
 static void ipa_modem_crashed(struct ipa *ipa)
 {
 	struct device *dev = ipa->dev;
+	enum gsi_channel_state cmd_state;
 	u32 modem_channels;
 	u32 endpoint_id;
+	u32 timed_out;
 	bool cmd_ok;
 	int ret;
 
@@ -607,7 +609,7 @@ static void ipa_modem_crashed(struct ipa *ipa)
 		if (ipa->endpoint[endpoint_id].ee_id == GSI_EE_MODEM)
 			modem_channels |= BIT(ipa->endpoint[endpoint_id].channel_id);
 	dev_info(dev, "halting modem GSI channels %#x\n", modem_channels);
-	gsi_modem_channels_halt(&ipa->gsi, modem_channels);
+	timed_out = gsi_modem_channels_halt(&ipa->gsi, modem_channels);
 
 	/*
 	 * The table, exception and memory resets are immediate commands on
@@ -616,10 +618,22 @@ static void ipa_modem_crashed(struct ipa *ipa)
 	 * it NOT_ALLOCATED), the commands never complete and the recovery
 	 * worker would wait forever, blocking SSR and reboot.
 	 */
-	cmd_ok = gsi_channel_started(&ipa->gsi,
+	cmd_state = gsi_channel_hw_state(&ipa->gsi,
 			ipa->name_map[IPA_ENDPOINT_AP_COMMAND_TX]->channel_id);
+	cmd_ok = cmd_state == GSI_CHANNEL_STATE_STARTED;
 	if (!cmd_ok)
-		dev_err(dev, "command channel not running, skipping table and memory resets\n");
+		dev_err(dev, "command channel not running (state %u), skipping table and memory resets\n",
+			cmd_state);
+
+	/* A HALT the GSI never answered, or an AP channel it forgot, means
+	 * its firmware state is gone; it is reloaded before the modem is
+	 * started again (ipa_gsi_reload() from the BEFORE_POWERUP notifier).
+	 */
+	if (timed_out || cmd_state == GSI_CHANNEL_STATE_NOT_ALLOCATED) {
+		dev_err(dev, "GSI lost: halt timeouts %#x, command channel state %u\n",
+			timed_out, cmd_state);
+		ipa->gsi_lost = true;
+	}
 
 	if (cmd_ok) {
 		ipa_table_reset(ipa, true);
@@ -661,6 +675,8 @@ static int ipa_modem_notify(struct notifier_block *nb, unsigned long action,
 	switch (action) {
 	case QCOM_SSR_BEFORE_POWERUP:
 		dev_info(dev, "received modem starting event\n");
+		if (ipa->gsi_lost)
+			(void)ipa_gsi_reload(ipa);
 		ipa_uc_power(ipa);
 		ipa_smp2p_notify_reset(ipa);
 		break;
