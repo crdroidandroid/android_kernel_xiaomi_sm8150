@@ -1398,6 +1398,8 @@ static int lpg_xm_brightness_set(struct led_classdev *cdev,
 		}
 		lpg_xm_kill(led);
 	}
+	/* stop/kill cleared the value the LED core stored before calling us */
+	cdev->brightness = value;
 	mutex_unlock(&xm->lock);
 
 	return lpg_brightness_single_set(cdev, value);
