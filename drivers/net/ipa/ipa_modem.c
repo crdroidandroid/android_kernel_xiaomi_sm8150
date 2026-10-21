@@ -576,6 +576,14 @@ static void ipa_modem_crashed(struct ipa *ipa)
 	bool cmd_ok;
 	int ret;
 
+	/* Stop queueing packets to the modem before anything else, as
+	 * msm-5.4 does on BEFORE_SHUTDOWN ("Stop netdev first to stop
+	 * queueing pkts to Q6", rmnet_ipa.c:2976-2978).  The later
+	 * ipa_stop() stops the queue again; that is harmless.
+	 */
+	if (ipa->modem_netdev)
+		netif_stop_queue(ipa->modem_netdev);
+
 	/* Prevent the modem from triggering a call to ipa_setup() */
 	ipa_smp2p_irq_disable_setup(ipa);
 
