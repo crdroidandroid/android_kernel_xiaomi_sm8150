@@ -530,6 +530,8 @@ static void ipa_client_init_driver_work(struct work_struct *work)
 
 	/* Send the request, and if successful wait for its response */
 	req = init_modem_driver_req(ipa_qmi);
+	dev_info(dev, "init driver request: skip_uc_load %u (valid %u)\n",
+		 req->skip_uc_load, req->skip_uc_load_valid);
 	/* The bye handler clears modem_sq before it looks for init_txn */
 	spin_lock(&ipa_qmi->init_txn_lock);
 	ipa_qmi->init_txn = &txn;
