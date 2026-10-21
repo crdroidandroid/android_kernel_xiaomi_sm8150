@@ -35,7 +35,6 @@ enum ipa_endpoint_name {
 	IPA_ENDPOINT_MODEM_AP_TX,
 	IPA_ENDPOINT_MODEM_AP_RX,
 	IPA_ENDPOINT_MODEM_DL_NLO_TX,
-	IPA_ENDPOINT_MODEM_LTE_WIFI_AGGR_RX,
 	IPA_ENDPOINT_COUNT,	/* Number of names (not an index) */
 };
 
