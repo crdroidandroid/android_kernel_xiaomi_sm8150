@@ -1309,6 +1309,23 @@ static void gsi_isr_glob_err(struct gsi *gsi)
 		dev_err(gsi->dev, "unexpected global error 0x%08x\n", type);
 }
 
+/* Map a GENERIC_EE_RESULT value to the generic command's return value */
+static int gsi_generic_result(struct gsi *gsi, u32 result)
+{
+	switch (result) {
+	case GENERIC_EE_SUCCESS:
+	case GENERIC_EE_INCORRECT_CHANNEL_STATE:
+		return 0;
+
+	case GENERIC_EE_RETRY:
+		return -EAGAIN;
+
+	default:
+		dev_err(gsi->dev, "global INT1 generic result %u\n", result);
+		return -EIO;
+	}
+}
+
 /* Generic EE interrupt handler */
 static void gsi_isr_gp_int1(struct gsi *gsi)
 {
@@ -1339,22 +1356,7 @@ static void gsi_isr_gp_int1(struct gsi *gsi)
 	val = ioread32(gsi->virt + reg_offset(reg));
 	result = reg_decode(reg, GENERIC_EE_RESULT, val);
 	gsi->generic_result = result;
-
-	switch (result) {
-	case GENERIC_EE_SUCCESS:
-	case GENERIC_EE_INCORRECT_CHANNEL_STATE:
-		gsi->result = 0;
-		break;
-
-	case GENERIC_EE_RETRY:
-		gsi->result = -EAGAIN;
-		break;
-
-	default:
-		dev_err(gsi->dev, "global INT1 generic result %u\n", result);
-		gsi->result = -EIO;
-		break;
-	}
+	gsi->result = gsi_generic_result(gsi, result);
 
 	complete(&gsi->completion);
 }
@@ -1882,17 +1884,31 @@ static int gsi_generic_command(struct gsi *gsi, u32 channel_id,
 	if (!timeout)
 		return gsi->result;
 
-	/* As msm-5.4 gsi_halt_channel_ee(): the result code may have been
-	 * posted even though the completion interrupt never arrived.
+	/* As msm-5.4 gsi_halt_channel_ee() (gsi.c:4615-4640): the result
+	 * code may have been posted even though the completion interrupt
+	 * never arrived.  Read it, once more after a short sleep if it is
+	 * still zero, and only give up when nothing was ever posted.
 	 */
 	reg = gsi_reg(gsi, CNTXT_SCRATCH_0);
 	val = ioread32(gsi->virt + offset);
 	gsi->generic_result = reg_decode(reg, GENERIC_EE_RESULT, val);
+	if (!gsi->generic_result) {
+		usleep_range(USEC_PER_MSEC, 2 * USEC_PER_MSEC);
+		val = ioread32(gsi->virt + offset);
+		gsi->generic_result = reg_decode(reg, GENERIC_EE_RESULT, val);
+	}
 
-	dev_err(gsi->dev, "GSI generic command %u to channel %u timed out (result %u)\n",
-		opcode, channel_id, gsi->generic_result);
+	if (!gsi->generic_result) {
+		dev_err(gsi->dev, "GSI generic command %u to channel %u timed out\n",
+			opcode, channel_id);
 
-	return -ETIMEDOUT;
+		return -ETIMEDOUT;
+	}
+
+	dev_warn(gsi->dev, "GSI generic command %u to channel %u completed without interrupt (result %u)\n",
+		 opcode, channel_id, gsi->generic_result);
+
+	return gsi_generic_result(gsi, gsi->generic_result);
 }
 
 static int gsi_modem_channel_alloc(struct gsi *gsi, u32 channel_id)
