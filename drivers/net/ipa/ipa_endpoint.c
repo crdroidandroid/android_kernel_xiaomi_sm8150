@@ -1164,8 +1164,11 @@ ipa_endpoint_init_hol_block_en(struct ipa_endpoint *endpoint, bool enable)
 
 	iowrite32(val, ipa->reg_virt + offset);
 
-	/* When enabling, the register must be written twice for IPA v4.5+ */
-	if (enable && ipa->version >= IPA_VERSION_4_5)
+	/* When enabling, the register must be written twice for IPA v4.0+
+	 * (msm-5.4 ipa3_q6_avoid_holb(): "For targets > IPA_4.0 issue
+	 * requires HOLB_EN to be written twice").
+	 */
+	if (enable && ipa->version >= IPA_VERSION_4_0)
 		iowrite32(val, ipa->reg_virt + offset);
 }
 
