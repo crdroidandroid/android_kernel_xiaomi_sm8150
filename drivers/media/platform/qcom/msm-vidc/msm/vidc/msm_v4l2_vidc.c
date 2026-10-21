@@ -499,7 +499,9 @@ static int msm_vidc_probe_vidc_device(struct platform_device *pdev)
 		goto err_core_init;
 	}
 	dev_set_drvdata(&pdev->dev, core);
-	msm_vidc_pil_set_device(&pdev->dev);
+	rc = msm_vidc_pil_set_device(&pdev->dev);
+	if (rc)
+		goto err_core_init;
 	rc = msm_vidc_initialize_core(pdev, core);
 	if (rc) {
 		d_vpr_e("Failed to init core\n");

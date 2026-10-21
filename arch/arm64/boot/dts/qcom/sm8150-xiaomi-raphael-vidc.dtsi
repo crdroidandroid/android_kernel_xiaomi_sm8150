@@ -70,17 +70,16 @@
 		/* Clocks */
 		clock-names = "gcc_video_axic", "gcc_video_axi0",
 			"gcc_video_axi1", "core_clk", "vcodec_clk",
-			"cvp_clk", "iris_ahb";
+			"cvp_clk";
 		clocks = <&gcc GCC_VIDEO_AXIC_CLK>,
 			<&gcc GCC_VIDEO_AXI0_CLK>,
 			<&gcc GCC_VIDEO_AXI1_CLK>,
 			<&videocc VIDEO_CC_MVSC_CORE_CLK>,
 			<&videocc VIDEO_CC_MVS0_CORE_CLK>,
-			<&videocc VIDEO_CC_MVS1_CORE_CLK>,
-			<&videocc VIDEO_CC_IRIS_AHB_CLK>;
+			<&videocc VIDEO_CC_MVS1_CORE_CLK>;
 		qcom,proxy-clock-names = "gcc_video_axic",
 			"gcc_video_axi0", "gcc_video_axi1",
-			"core_clk", "vcodec_clk", "cvp_clk", "iris_ahb";
+			"core_clk", "vcodec_clk", "cvp_clk";
 
 		resets = <&gcc GCC_VIDEO_AXIC_CLK_BCR>,
 			<&videocc VIDEO_CC_MVSC_CORE_CLK_BCR>,
@@ -107,6 +106,11 @@
 					1000 6533000
 					1000 1000
 					1000 6533000>;
+
+		venus_pil: venus-pil {
+			clocks = <&videocc VIDEO_CC_IRIS_AHB_CLK>;
+			clock-names = "ahb";
+		};
 
 		/* MMUs */
 		secure_non_pixel_cb {

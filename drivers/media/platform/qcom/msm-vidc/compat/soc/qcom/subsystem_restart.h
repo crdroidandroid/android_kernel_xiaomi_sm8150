@@ -9,7 +9,7 @@
 struct device;
 
 /* The msm_vidc platform device that owns the venus memory-region */
-void msm_vidc_pil_set_device(struct device *dev);
+int msm_vidc_pil_set_device(struct device *dev);
 
 void *subsystem_get_with_fwname(const char *name, const char *fw_name);
 void subsystem_put(void *subsystem);
