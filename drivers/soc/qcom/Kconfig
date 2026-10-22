@@ -321,6 +321,14 @@ config RAPHAEL_RQ_STATS
 	  deferred sleep, as msm-5.4's rq_stats did. Without it the daemon
 	  exits and is restarted every 5 seconds.
 
+config QCOM_CDSPRM
+	bool "Qualcomm CDSP resource manager"
+	depends on RPMSG
+	help
+	  Talks to the CDSP's sysmon on the cdsprmglink-apps-dsp channel:
+	  passes the CDSP's CPU L3 requests to the cdspl3 devfreq governor
+	  and runs the CDSP/NPU CX current limit for the NPU driver.
+
 config RAPHAEL_DEVFREQ_FLOOR
 	bool "Xiaomi raphael: msm-5.4 bus devfreq nodes as interconnect floors"
 	depends on PM_DEVFREQ && PM_OPP && INTERCONNECT

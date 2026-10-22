@@ -43,6 +43,7 @@ obj-$(CONFIG_QCOM_PANEL_EVENT_NOTIFIER) += panel_event_notifier.o
 obj-$(CONFIG_RAPHAEL_MMCX_HOLD) += raphael-mmcx-hold.o
 obj-$(CONFIG_RAPHAEL_RQ_STATS) += raphael-rq-stats.o
 obj-$(CONFIG_RAPHAEL_DEVFREQ_FLOOR) += raphael-devfreq-floor.o
+obj-$(CONFIG_QCOM_CDSPRM)	+= cdsprm.o
 obj-$(CONFIG_ICNSS) += msm_icnss.o
 msm_icnss-y := icnss.o
 msm_icnss-$(CONFIG_ICNSS_QMI) += icnss_qmi.o wlan_firmware_service_v01.o
