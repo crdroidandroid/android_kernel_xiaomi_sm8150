@@ -638,6 +638,14 @@
 &remoteproc_cdsp {
 	firmware-name = "cdsp.mdt";
 	status = "okay";
+
+	/*
+	 * The CDSP's path to memory: voted at maximum until handover (the
+	 * q6v5 boot proxy, msm-5.4 "pil-cdsp"), then held at the sm8150
+	 * CDSP's held bandwidth while it runs.
+	 */
+	interconnects = <&compute_noc MASTER_NPU QCOM_ICC_TAG_ACTIVE_ONLY
+			 &compute_noc SLAVE_CDSP_MEM_NOC QCOM_ICC_TAG_ACTIVE_ONLY>;
 };
 
 &remoteproc_slpi {
