@@ -598,18 +598,6 @@ static void ipa_modem_crashed(struct ipa *ipa)
 	ipa_endpoint_modem_hol_block_clear_all(ipa);
 
 	/*
-	 * As msm-5.4: halt the modem's own channels, both directions, before
-	 * cleaning up. Take them from the endpoint map; gsi->modem_channel_bitmap
-	 * only lists the channels the AP allocates for the modem (IPA v4.2).
-	 */
-	modem_channels = 0;
-	for (endpoint_id = 0; endpoint_id < ipa->endpoint_count; endpoint_id++)
-		if (ipa->endpoint[endpoint_id].ee_id == GSI_EE_MODEM)
-			modem_channels |= BIT(ipa->endpoint[endpoint_id].channel_id);
-	dev_info(dev, "halting modem GSI channels %#x\n", modem_channels);
-	gsi_modem_channels_halt(&ipa->gsi, modem_channels);
-
-	/*
 	 * The table, exception and memory resets are immediate commands on
 	 * the AP command channel. If the modem died while that channel was
 	 * not running (seen on raphael: a crash right after a restart leaves
@@ -638,6 +626,29 @@ static void ipa_modem_crashed(struct ipa *ipa)
 	ret = ipa_modem_stop(ipa);
 	if (ret)
 		dev_err(dev, "error %d stopping modem\n", ret);
+
+	/*
+	 * Only now, with the AP's own modem TX/RX endpoints stopped and the
+	 * modem's tables and exception path cleaned, halt the modem's own
+	 * channels (both directions; taken from the endpoint map, as
+	 * gsi->modem_channel_bitmap only lists the channels the AP allocates
+	 * for the modem on IPA v4.2). msm-4.14 and msm-5.4 do the same:
+	 * ipa3_q6_post_shutdown_cleanup() halts them after the Q6 table
+	 * cleanup and after rmnet_ipa tore the AP WAN pipes down, and first
+	 * makes sure the modem consumers still drop (ipa3_q6_avoid_holb(),
+	 * "the issue where SUSPEND was removed for some reason"). Halting
+	 * them while the AP still had packets in flight toward the modem left
+	 * the GSI in a state the restarted modem could not bring its channels
+	 * up from ("ipa_hal.c:5890 Failed to initialize GSI channel: CHID 1
+	 * errval 5", every restart, after a crash during data traffic).
+	 */
+	ipa_endpoint_modem_hol_block_clear_all(ipa);
+	modem_channels = 0;
+	for (endpoint_id = 0; endpoint_id < ipa->endpoint_count; endpoint_id++)
+		if (ipa->endpoint[endpoint_id].ee_id == GSI_EE_MODEM)
+			modem_channels |= BIT(ipa->endpoint[endpoint_id].channel_id);
+	dev_info(dev, "halting modem GSI channels %#x\n", modem_channels);
+	gsi_modem_channels_halt(&ipa->gsi, modem_channels);
 
 	/* Now prepare for the next modem boot */
 	if (cmd_ok) {
