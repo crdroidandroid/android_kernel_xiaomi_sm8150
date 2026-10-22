@@ -662,6 +662,90 @@ out_power_put:
 	(void)pm_runtime_put_autosuspend(dev);
 }
 
+/* Longest wait from modem power-up to the end of its INIT_DRIVER handshake */
+#define IPA_MODEM_BOOT_POWER_TIMEOUT_S	60
+
+/*
+ * Keep the IPA powered while the modem boots after a restart, as msm-4.14
+ * and msm-5.4 do: rmnet_ipa.c takes ipa3_proxy_clk_vote() at
+ * SUBSYS_BEFORE_POWERUP and drops it in ipa3_q6_handshake_complete() once
+ * the INIT_MODEM_DRIVER response arrived (msm-4.14 rmnet_ipa.c:3160-3168,
+ * 4147-4158, ipa_qmi_service.c:1616; msm-5.4 rmnet_ipa.c:3025-3038, 4397).
+ * Without it the IPA can runtime-suspend (stopping the AP channels and
+ * dropping its clocks) while the modem brings its own GSI channels up.
+ *
+ * The first boot is covered by the microcontroller proxy reference taken
+ * in ipa_uc_power().
+ */
+static void ipa_modem_boot_power_get(struct ipa *ipa)
+{
+	struct device *dev = ipa->dev;
+	int ret;
+
+	/* A timeout left over from an earlier boot must not drop this one */
+	cancel_delayed_work_sync(&ipa->modem_boot_timeout);
+
+	mutex_lock(&ipa->modem_boot_lock);
+
+	if (!ipa->modem_boot_power) {
+		ret = pm_runtime_get_sync(dev);
+		if (ret < 0) {
+			pm_runtime_put_noidle(dev);
+			dev_err(dev, "error %d getting power for modem boot\n",
+				ret);
+			goto out_unlock;
+		}
+		ipa->modem_boot_power = true;
+		dev_info(dev, "holding power for modem boot\n");
+	}
+
+	schedule_delayed_work(&ipa->modem_boot_timeout,
+			      IPA_MODEM_BOOT_POWER_TIMEOUT_S * HZ);
+
+out_unlock:
+	mutex_unlock(&ipa->modem_boot_lock);
+}
+
+static bool ipa_modem_boot_power_drop(struct ipa *ipa)
+{
+	struct device *dev = ipa->dev;
+	bool held;
+
+	mutex_lock(&ipa->modem_boot_lock);
+
+	held = ipa->modem_boot_power;
+	if (held) {
+		ipa->modem_boot_power = false;
+		pm_runtime_mark_last_busy(dev);
+		(void)pm_runtime_put_autosuspend(dev);
+	}
+
+	mutex_unlock(&ipa->modem_boot_lock);
+
+	return held;
+}
+
+/* Drop the modem boot power reference, if it is held */
+void ipa_modem_boot_power_put(struct ipa *ipa, const char *reason)
+{
+	/* The timeout work takes the lock itself; it finds nothing to drop */
+	cancel_delayed_work(&ipa->modem_boot_timeout);
+
+	if (ipa_modem_boot_power_drop(ipa))
+		dev_info(ipa->dev, "released modem boot power (%s)\n", reason);
+}
+
+static void ipa_modem_boot_timeout(struct work_struct *work)
+{
+	struct ipa *ipa = container_of(to_delayed_work(work), struct ipa,
+				       modem_boot_timeout);
+
+	if (ipa_modem_boot_power_drop(ipa))
+		dev_warn(ipa->dev,
+			 "modem boot not complete after %u s, releasing power\n",
+			 IPA_MODEM_BOOT_POWER_TIMEOUT_S);
+}
+
 static int ipa_modem_notify(struct notifier_block *nb, unsigned long action,
 			    void *data)
 {
@@ -673,6 +757,9 @@ static int ipa_modem_notify(struct notifier_block *nb, unsigned long action,
 	case QCOM_SSR_BEFORE_POWERUP:
 		dev_info(dev, "received modem starting event\n");
 		ipa_uc_power(ipa);
+		/* The first boot holds the microcontroller proxy reference */
+		if (!ipa->uc_powered)
+			ipa_modem_boot_power_get(ipa);
 		ipa_smp2p_notify_reset(ipa);
 		break;
 
@@ -685,6 +772,8 @@ static int ipa_modem_notify(struct notifier_block *nb, unsigned long action,
 			 notify_data->crashed ? "crashed" : "stopping");
 		if (ipa->setup_complete)
 			ipa_modem_crashed(ipa);
+		/* A modem that stops while booting no longer needs power */
+		ipa_modem_boot_power_put(ipa, "modem stopping");
 		break;
 
 	case QCOM_SSR_AFTER_SHUTDOWN:
@@ -702,6 +791,10 @@ static int ipa_modem_notify(struct notifier_block *nb, unsigned long action,
 int ipa_modem_config(struct ipa *ipa)
 {
 	void *notifier;
+
+	ipa->modem_boot_power = false;
+	mutex_init(&ipa->modem_boot_lock);
+	INIT_DELAYED_WORK(&ipa->modem_boot_timeout, ipa_modem_boot_timeout);
 
 	ipa->nb.notifier_call = ipa_modem_notify;
 
@@ -725,4 +818,9 @@ void ipa_modem_deconfig(struct ipa *ipa)
 
 	ipa->notifier = NULL;
 	memset(&ipa->nb, 0, sizeof(ipa->nb));
+
+	/* No more SSR events; drop a reference still held for a modem boot */
+	cancel_delayed_work_sync(&ipa->modem_boot_timeout);
+	(void)ipa_modem_boot_power_drop(ipa);
+	mutex_destroy(&ipa->modem_boot_lock);
 }

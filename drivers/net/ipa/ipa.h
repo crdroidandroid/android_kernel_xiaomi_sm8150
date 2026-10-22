@@ -6,6 +6,7 @@
 #ifndef _IPA_H_
 #define _IPA_H_
 
+#include <linux/mutex.h>
 #include <linux/notifier.h>
 #include <linux/types.h>
 #include <linux/workqueue.h>
@@ -40,6 +41,9 @@ struct ipa_smp2p;
  * @interrupt:		IPA Interrupt information
  * @uc_powered:		true if power is active by proxy for microcontroller
  * @uc_loaded:		true after microcontroller has reported it's ready
+ * @modem_boot_power:	true while a power reference is held for a modem boot
+ * @modem_boot_lock:	Protects @modem_boot_power
+ * @modem_boot_timeout: Drops @modem_boot_power if the handshake never ends
  * @reg_virt:		Virtual address used for IPA register access
  * @regs:		IPA register definitions
  * @mem_addr:		DMA address of IPA-local memory space
@@ -92,6 +96,10 @@ struct ipa {
 	struct ipa_interrupt *interrupt;
 	bool uc_powered;
 	bool uc_loaded;
+
+	bool modem_boot_power;
+	struct mutex modem_boot_lock;	/* protects modem_boot_power */
+	struct delayed_work modem_boot_timeout;
 
 	void __iomem *reg_virt;
 	const struct regs *regs;

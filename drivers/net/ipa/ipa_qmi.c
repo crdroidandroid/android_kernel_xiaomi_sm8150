@@ -175,6 +175,9 @@ static void ipa_server_bye(struct qmi_handle *qmi, unsigned int node)
 	ipa_qmi->modem_ready = false;
 	ipa_qmi->indication_requested = false;
 	ipa_qmi->indication_sent = false;
+
+	ipa_modem_boot_power_put(container_of(ipa_qmi, struct ipa, qmi),
+				 "modem gone");
 }
 
 static const struct qmi_ops ipa_server_ops = {
@@ -558,6 +561,8 @@ static void ipa_client_init_driver_work(struct work_struct *work)
 	if (!ret) {
 		ipa_qmi->modem_ready = true;
 		ipa_qmi_ready(ipa_qmi);		/* We might be ready now */
+		/* msm-4.14 ipa3_q6_handshake_complete() drops its vote here */
+		ipa_modem_boot_power_put(ipa, "init driver done");
 	} else {
 		/* If any error occurs we need to cancel the transaction */
 		qmi_txn_cancel(&txn);
