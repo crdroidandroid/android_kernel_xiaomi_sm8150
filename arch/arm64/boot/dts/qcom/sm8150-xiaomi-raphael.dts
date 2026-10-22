@@ -1911,6 +1911,126 @@
 		#power-domain-cells = <1>;
 	};
 
+	/*
+	 * NPU130 (msm-5.4 sm8150-npu.dtsi + the sm8150-v2.dtsi overrides). The
+	 * vdd/vdd_cx regulators are the npucc GDSC and the CX power domain,
+	 * voted per power level by the driver; the AOP is reached through
+	 * qcom,qmp; the CDSP CX limit goes through cdsprm. xo_clk is left out:
+	 * npucc keeps NPU_CC_XO_CLK on itself, and the NPU's power-off would
+	 * gate it (5.4 had it critical).
+	 */
+	msm_npu: npu@9800000 {
+		compatible = "qcom,msm-npu";
+		reg = <0 0x09800000 0 0x40000>,
+		      <0 0x09900000 0 0x10000>,
+		      <0 0x09960200 0 0x600>;
+		reg-names = "tcm", "core", "bwmon";
+		interrupts = <GIC_SPI 364 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 366 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 368 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "error_irq", "wdg_bite_irq", "ipc_irq";
+		iommus = <&apps_smmu 0x1081 0x400>;
+		memory-region = <&npu_mem>;
+		clocks = <&aoss_qmp>,
+			 <&gcc GCC_NPU_AT_CLK>,
+			 <&gcc GCC_NPU_TRIG_CLK>,
+			 <&npucc NPU_CC_ARMWIC_CORE_CLK>,
+			 <&npucc NPU_CC_CAL_DP_CLK>,
+			 <&npucc NPU_CC_CAL_DP_CDC_CLK>,
+			 <&npucc NPU_CC_CONF_NOC_AHB_CLK>,
+			 <&npucc NPU_CC_COMP_NOC_AXI_CLK>,
+			 <&npucc NPU_CC_NPU_CORE_CLK>,
+			 <&npucc NPU_CC_NPU_CORE_CTI_CLK>,
+			 <&npucc NPU_CC_NPU_CORE_APB_CLK>,
+			 <&npucc NPU_CC_NPU_CORE_ATB_CLK>,
+			 <&npucc NPU_CC_NPU_CPC_CLK>,
+			 <&npucc NPU_CC_NPU_CPC_TIMER_CLK>,
+			 <&npucc NPU_CC_QTIMER_CORE_CLK>,
+			 <&npucc NPU_CC_SLEEP_CLK>,
+			 <&npucc NPU_CC_BWMON_CLK>,
+			 <&npucc NPU_CC_PERF_CNT_CLK>,
+			 <&npucc NPU_CC_BTO_CORE_CLK>;
+		clock-names = "qdss_clk", "at_clk", "trig_clk",
+			      "armwic_core_clk", "cal_dp_clk", "cal_dp_cdc_clk",
+			      "conf_noc_ahb_clk", "comp_noc_axi_clk",
+			      "npu_core_clk", "npu_core_cti_clk",
+			      "npu_core_apb_clk", "npu_core_atb_clk",
+			      "npu_cpc_clk", "npu_cpc_timer_clk",
+			      "qtimer_core_clk", "sleep_clk", "bwmon_clk",
+			      "perf_cnt_clk", "bto_core_clk";
+		power-domains = <&npucc NPU_CORE_GDSC>, <&rpmhpd SM8150_CX>;
+		power-domain-names = "gdsc", "cx";
+		qcom,qmp = <&aoss_qmp>;
+		qcom,npu-cxlimit-enable;
+		interconnects = <&compute_noc MASTER_NPU QCOM_ICC_TAG_ALWAYS
+				 &compute_noc SLAVE_CDSP_MEM_NOC QCOM_ICC_TAG_ALWAYS>,
+				<&gem_noc MASTER_AMPSS_M0 QCOM_ICC_TAG_ALWAYS
+				 &config_noc SLAVE_IMEM_CFG QCOM_ICC_TAG_ALWAYS>;
+		interconnect-names = "icc-npu-cdspmem", "icc-cpu-imemcfg";
+		#cooling-cells = <2>;
+
+		qcom,npu-pwrlevels {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			compatible = "qcom,npu-pwrlevels";
+			initial-pwrlevel = <5>;
+
+			npu-pwrlevel@0 {
+				reg = <0>;
+				vreg = <1>;
+				clk-freq = <0 0 0 100000000 300000000
+					    300000000 19200000 150000000 100000000 37500000
+					    19200000 60000000 100000000 19200000 19200000
+					    0 19200000 300000000 19200000>;
+			};
+
+			npu-pwrlevel@1 {
+				reg = <1>;
+				vreg = <2>;
+				clk-freq = <0 0 0 150000000 400000000
+					    400000000 37500000 200000000 150000000 75000000
+					    19200000 120000000 150000000 19200000 19200000
+					    0 19200000 400000000 19200000>;
+			};
+
+			npu-pwrlevel@2 {
+				reg = <2>;
+				vreg = <3>;
+				clk-freq = <0 0 0 200000000 487000000
+					    487000000 37500000 300000000 200000000 150000000
+					    19200000 240000000 200000000 19200000 19200000
+					    0 19200000 487000000 19200000>;
+			};
+
+			npu-pwrlevel@3 {
+				reg = <3>;
+				vreg = <4>;
+				clk-freq = <0 0 0 300000000 652000000
+					    652000000 75000000 403000000 300000000 150000000
+					    19200000 240000000 300000000 19200000 19200000
+					    0 19200000 652000000 19200000>;
+			};
+
+			npu-pwrlevel@4 {
+				reg = <4>;
+				vreg = <6>;
+				clk-freq = <0 0 0 400000000 811000000
+					    811000000 75000000 533000000 400000000 150000000
+					    19200000 300000000 400000000 19200000 19200000
+					    0 19200000 811000000 19200000>;
+			};
+
+			npu-pwrlevel@5 {
+				reg = <5>;
+				vreg = <7>;
+				clk-freq = <0 0 0 400000000 908000000
+					    908000000 75000000 533000000 400000000 150000000
+					    19200000 300000000 400000000 19200000 19200000
+					    0 19200000 908000000 19200000>;
+			};
+		};
+	};
+
 	qcom,cpu-cpu-llcc-bw {
 		compatible = "xiaomi,raphael-devfreq-floor";
 		interconnects = <&gem_noc MASTER_AMPSS_M0 QCOM_ICC_TAG_ACTIVE_ONLY
@@ -2016,5 +2136,23 @@
 				 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ACTIVE_ONLY>;
 		xiaomi,freq-table = <DDR_BW_MBPS>;
 		xiaomi,bw-hwmon-tunables;
+	};
+};
+
+/* msm-5.4 sm8150-thermal.dtsi npu-step: throttle the NPU at 95 C */
+&{/thermal-zones/npu-thermal/trips} {
+	npu_trip0: npu-trip0 {
+		temperature = <95000>;
+		hysteresis = <0>;
+		type = "passive";
+	};
+};
+
+&{/thermal-zones/npu-thermal} {
+	cooling-maps {
+		map0 {
+			trip = <&npu_trip0>;
+			cooling-device = <&msm_npu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
 	};
 };

@@ -10,12 +10,12 @@
  * Includes
  * -------------------------------------------------------------------------
  */
-#include <linux/msm_dma_iommu_mapping.h>
-#include <soc/qcom/subsystem_restart.h>
 #include <linux/device.h>
 #include <linux/platform_device.h>
+#include <linux/dma-buf.h>
+#include <linux/dma-mapping.h>
 #include <linux/firmware.h>
-#include <linux/qcom_scm.h>
+#include <linux/firmware/qcom/qcom_scm.h>
 #include <linux/soc/qcom/mdt_loader.h>
 
 #include "npu_hw_access.h"
@@ -39,7 +39,7 @@ static uint32_t npu_reg_read(void __iomem *base, size_t size, uint32_t off)
 	}
 
 	if (off >= size) {
-		pr_err("offset exceeds io region %x:%x\n", off, size);
+		pr_err("offset exceeds io region %x:%zx\n", off, size);
 		return 0;
 	}
 
@@ -60,7 +60,7 @@ static void npu_reg_write(void __iomem *base, size_t size, uint32_t off,
 	}
 
 	if (off >= size) {
-		pr_err("offset exceeds io region %x:%x\n", off, size);
+		pr_err("offset exceeds io region %x:%zx\n", off, size);
 		return;
 	}
 
@@ -113,7 +113,7 @@ void npu_mem_write(struct npu_device *npu_dev, void *dst, void *src,
 
 	if (dst_off >= npu_dev->tcm_io.size ||
 		(npu_dev->tcm_io.size - dst_off) < size) {
-		pr_err("memory write exceeds io region %x:%x:%x\n",
+		pr_err("memory write exceeds io region %zx:%x:%zx\n",
 			dst_off, size, npu_dev->tcm_io.size);
 		return;
 	}
@@ -148,7 +148,7 @@ int32_t npu_mem_read(struct npu_device *npu_dev, void *src, void *dst,
 
 	if (src_off >= npu_dev->tcm_io.size ||
 		(npu_dev->tcm_io.size - src_off) < size) {
-		pr_err("memory read exceeds io region %x:%x:%x\n",
+		pr_err("memory read exceeds io region %zx:%x:%zx\n",
 			src_off, size, npu_dev->tcm_io.size);
 		return 0;
 	}
@@ -300,7 +300,6 @@ static void npu_free_npu_ion_buffer(struct npu_client
 int npu_mem_map(struct npu_client *client, int buf_hdl, uint32_t size,
 	uint64_t *addr)
 {
-	MODULE_IMPORT_NS(DMA_BUF);
 	int ret = 0;
 	struct npu_device *npu_dev = client->npu_dev;
 	struct npu_ion_buf *ion_buf = NULL;
@@ -334,9 +333,7 @@ int npu_mem_map(struct npu_client *client, int buf_hdl, uint32_t size,
 		goto map_end;
 	}
 
-	ion_buf->attachment->dma_map_attrs = DMA_ATTR_IOMMU_USE_UPSTREAM_HINT;
-
-	ion_buf->table = dma_buf_map_attachment(ion_buf->attachment,
+	ion_buf->table = dma_buf_map_attachment_unlocked(ion_buf->attachment,
 			DMA_BIDIRECTIONAL);
 	if (IS_ERR(ion_buf->table)) {
 		pr_err("npu dma_buf_map_attachment failed\n");
@@ -391,7 +388,6 @@ bool npu_mem_verify_addr(struct npu_client *client, uint64_t addr)
 
 void npu_mem_unmap(struct npu_client *client, int buf_hdl,  uint64_t addr)
 {
-	MODULE_IMPORT_NS(DMA_BUF);
 	struct npu_device *npu_dev = client->npu_dev;
 	struct npu_ion_buf *ion_buf = NULL;
 
@@ -407,7 +403,7 @@ void npu_mem_unmap(struct npu_client *client, int buf_hdl,  uint64_t addr)
 			ion_buf->iova);
 
 	if (ion_buf->table)
-		dma_buf_unmap_attachment(ion_buf->attachment, ion_buf->table,
+		dma_buf_unmap_attachment_unlocked(ion_buf->attachment, ion_buf->table,
 			DMA_BIDIRECTIONAL);
 	if (ion_buf->dma_buf && ion_buf->attachment)
 		dma_buf_detach(ion_buf->dma_buf, ion_buf->attachment);
@@ -454,7 +450,8 @@ int npu_subsystem_get(struct npu_device *npu_dev, const char *fw_name)
 	}
 	fw_size = qcom_mdt_get_size(firmware_p);
 	if (fw_size < 0 || fw_size > npu_dev->fw_io.mem_size) {
-		pr_err("npu fw size invalid, %lld\n", fw_size);
+		pr_err("npu fw size invalid, %zd\n", fw_size);
+		release_firmware(firmware_p);
 		return -EINVAL;
 	}
 	/* load the ELF segments to memory */
@@ -483,3 +480,5 @@ void npu_subsystem_put(struct npu_device *npu_dev)
 		pr_err("failed to shutdown: %d\n", ret);
 
 }
+
+MODULE_IMPORT_NS(DMA_BUF);

@@ -14,14 +14,12 @@
 #include <linux/cdev.h>
 #include <linux/delay.h>
 #include <linux/interrupt.h>
-#include <linux/mailbox_controller.h>
-#include <linux/mailbox_client.h>
 #include <linux/module.h>
 #include <linux/msm_npu.h>
 #include <linux/slab.h>
 #include <linux/types.h>
 #include <linux/uaccess.h>
-#include <linux/mailbox/qmp.h>
+#include <linux/soc/qcom/qcom_aoss.h>
 
 #include "npu_mgr.h"
 
@@ -38,7 +36,6 @@
 #define GROUP_BYTES 4
 
 #define NUM_MAX_CLK_NUM			24
-#define NPU_MAX_REGULATOR_NUM	2
 #define NPU_MAX_DT_NAME_LEN	    21
 #define NPU_MAX_PWRLEVELS		8
 #define NPU_MAX_STATS_BUF_SIZE 16384
@@ -86,11 +83,6 @@ struct npu_clk {
 	char clk_name[NPU_MAX_DT_NAME_LEN];
 };
 
-struct npu_regulator {
-	struct regulator *regulator;
-	char regulator_name[NPU_MAX_DT_NAME_LEN];
-};
-
 struct npu_debugfs_ctx {
 	struct dentry *root;
 	uint32_t reg_off;
@@ -101,13 +93,6 @@ struct npu_debugfs_reg_ctx {
 	char *buf;
 	size_t buf_len;
 	struct npu_device *npu_dev;
-};
-
-struct npu_mbox {
-	struct mbox_client client;
-	struct mbox_chan *chan;
-	struct npu_device *npu_dev;
-	uint32_t id;
 };
 
 /**
@@ -165,6 +150,7 @@ struct npu_pwrctrl {
 	uint32_t bwmon_enabled;
 	uint32_t uc_pwrlevel;
 	uint32_t cdsprm_pwrlevel;
+	bool rate_stale;		/* a clk_set_rate failed */
 	uint32_t fmax_pwrlevel;
 	uint32_t perf_mode_override;
 	uint32_t dcvs_mode;
@@ -205,6 +191,7 @@ struct npu_fw_io_data {
 
 struct npu_device {
 	struct mutex dev_lock;
+	struct mutex level_lock;	/* CX vote vs clock rates */
 
 	struct platform_device *pdev;
 
@@ -222,8 +209,8 @@ struct npu_device {
 	uint32_t core_clk_num;
 	struct npu_clk core_clks[NUM_MAX_CLK_NUM];
 
-	uint32_t regulator_num;
-	struct npu_regulator regulators[NPU_MAX_DT_NAME_LEN];
+	struct device *pd_gdsc;		/* NPU core GDSC */
+	struct device *pd_cx;		/* CX, voted per power level */
 
 	struct npu_irq irq[NPU_MAX_IRQ];
 
@@ -233,7 +220,8 @@ struct npu_device {
 	struct npu_smmu_ctx smmu_ctx;
 	struct npu_debugfs_ctx debugfs_ctx;
 
-	struct npu_mbox mbox_aop;
+	struct qmp *qmp;
+	bool cxlimit_registered;
 
 	struct thermal_cooling_device *tcdev;
 	struct npu_pwrctrl pwrctrl;
@@ -241,7 +229,6 @@ struct npu_device {
 
 	struct llcc_slice_desc *sys_cache;
 	uint32_t execute_v2_flag;
-	bool cxlimit_registered;
 	struct icc_path *icc_npu_cdspmem;
 	struct icc_path *icc_cpu_imemcfg;
 	uint32_t hw_version;

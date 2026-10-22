@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config MSM_NPU
+	tristate "QTI MSM Neural Processing Unit support"
+	depends on ARCH_QCOM && QCOM_SCM && QCOM_MDT_LOADER && INTERCONNECT
+	depends on QCOM_AOSS_QMP
+	help
+	  Driver for the SM8150 Neural Processing Unit (NPU130). It boots the
+	  NPU firmware (npu.mdt, PAS 23), manages the NPU power levels and
+	  exposes /dev/msm_npu, which the vendor NN HAL uses for its qti-hta
+	  NNAPI device.
+
+	  Say Y on SM8150 phones whose ROM ships the qti-hta NN HAL.

@@ -514,32 +514,17 @@ static int npu_notify_dsp(struct npu_device *npu_dev, bool pwr_up)
 	return ret;
 }
 
-#define MAX_LEN 128
-
 static int npu_notify_aop(struct npu_device *npu_dev, bool on)
 {
-	char buf[MAX_LEN];
-	struct qmp_pkt pkt;
-	int buf_size, rc = 0;
+	int rc;
 
-	if (!npu_dev->mbox_aop.chan) {
-		pr_warn("aop mailbox channel is not available\n");
+	if (!npu_dev->qmp) {
+		pr_warn("aop qmp is not available\n");
 		return 0;
 	}
 
-	buf_size = scnprintf(buf, MAX_LEN, "{class: bcm, res: npu_on, val: %d}",
-		on ? 1 : 0);
-	if (buf_size < 0) {
-		pr_err("prepare qmp notify buf failed\n");
-		return -EINVAL;
-	}
-
-	pr_debug("send msg %s to aop\n", buf);
-	memset(&pkt, 0, sizeof(pkt));
-	pkt.size = (buf_size + 3) & ~0x3;
-	pkt.data = buf;
-
-	rc = mbox_send_message(npu_dev->mbox_aop.chan, &pkt);
+	rc = qmp_send(npu_dev->qmp, "{class: bcm, res: npu_on, val: %d}",
+		      on ? 1 : 0);
 	if (rc < 0)
 		pr_err("qmp message send failed, ret=%d\n", rc);
 

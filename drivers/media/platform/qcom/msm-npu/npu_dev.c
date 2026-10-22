@@ -16,14 +16,16 @@
 #include <linux/of_platform.h>
 #include <linux/of_address.h>
 #include <linux/poll.h>
-#include <linux/regulator/consumer.h>
+#include <linux/pm_domain.h>
+#include <linux/pm_runtime.h>
+#include <dt-bindings/power/qcom,rpmhpd.h>
 #include <linux/sizes.h>
 #include <linux/thermal.h>
 #include <linux/soc/qcom/llcc-qcom.h>
 #include <linux/soc/qcom/cdsprm_cxlimit.h>
 #include <linux/devfreq.h>
 #include <linux/interconnect.h>
-#include <linux/qcom_scm.h>
+#include <linux/firmware/qcom/qcom_scm.h>
 #include "npu_common.h"
 #include "npu_hw.h"
 
@@ -34,7 +36,6 @@
 #define CLASS_NAME              "npu"
 #define DRIVER_NAME             "msm_npu"
 
-#define MBOX_OP_TIMEOUTMS 1000
 
 #define ICC_NPU_CDSPMEM          "icc-npu-cdspmem"
 #define ICC_CPU_IMEMCFG          "icc-cpu-imemcfg"
@@ -44,6 +45,7 @@
  */
 static int npu_enable_regulators(struct npu_device *npu_dev);
 static void npu_disable_regulators(struct npu_device *npu_dev);
+static int npu_set_cx_level(struct npu_device *npu_dev, uint32_t pwr_level);
 static int npu_enable_clocks(struct npu_device *npu_dev, bool post_pil);
 static void npu_disable_clocks(struct npu_device *npu_dev, bool post_pil);
 static int npu_enable_core_clocks(struct npu_device *npu_dev);
@@ -120,12 +122,14 @@ static int npu_of_parse_pwrlevels(struct npu_device *npu_dev,
 		struct device_node *node);
 static int npu_pwrctrl_init(struct npu_device *npu_dev);
 static int npu_probe(struct platform_device *pdev);
-static int npu_remove(struct platform_device *pdev);
+static void npu_remove(struct platform_device *pdev);
 static int npu_suspend(struct platform_device *dev, pm_message_t state);
 static int npu_resume(struct platform_device *dev);
 static int __init npu_init(void);
 static void __exit npu_exit(void);
 static int npu_set_power_level(struct npu_device *npu_dev, bool notify_cxlimit);
+static int __npu_set_power_level(struct npu_device *npu_dev,
+				 bool notify_cxlimit);
 static uint32_t npu_notify_cdsprm_cxlimit_corner(struct npu_device *npu_dev,
 	uint32_t pwr_lvl);
 static void npu_icc_init(struct npu_device *npu_dev);
@@ -217,6 +221,8 @@ static struct platform_driver npu_driver = {
 		.name = "msm_npu",
 		.of_match_table = npu_dt_match,
 		.pm = NULL,
+		/* remove() cannot stop running firmware; no manual unbind */
+		.suppress_bind_attrs = true,
 	},
 };
 
@@ -279,7 +285,7 @@ static ssize_t pwr_store(struct device *dev,
 	struct npu_device *npu_dev = dev_get_drvdata(dev);
 	bool pwr_on = false;
 
-	if (strtobool(buf, &pwr_on) < 0)
+	if (kstrtobool(buf, &pwr_on) < 0)
 		return -EINVAL;
 
 	if (pwr_on) {
@@ -433,7 +439,7 @@ static ssize_t fw_state_store(struct device *dev,
 	bool enable = false;
 	int rc;
 
-	if (strtobool(buf, &enable) < 0)
+	if (kstrtobool(buf, &enable) < 0)
 		return -EINVAL;
 
 	client.npu_dev = npu_dev;
@@ -534,15 +540,22 @@ static int npu_set_cdsprm_corner_limit(enum cdsprm_npu_corner corner)
 	struct npu_pwrctrl *pwr;
 	enum npu_power_level pwr_lvl;
 
+	int ret;
+
+	/* not probed yet: refuse, so the CDSP is not acked a cap not held */
 	if (!g_npu_dev)
-		return 0;
+		return -ENODEV;
 
 	pwr = &g_npu_dev->pwrctrl;
 	pwr_lvl = cdsprm_corner_to_npu_power_level(corner);
-	pwr->cdsprm_pwrlevel = pwr_lvl;
 	pr_debug("power level from cdsp %d\n", pwr_lvl);
 
-	return npu_set_power_level(g_npu_dev, false);
+	/* same lock as power-off, which resets cdsprm_pwrlevel */
+	mutex_lock(&g_npu_dev->level_lock);
+	pwr->cdsprm_pwrlevel = pwr_lvl;
+	ret = __npu_set_power_level(g_npu_dev, false);
+	mutex_unlock(&g_npu_dev->level_lock);
+	return ret;
 }
 
 static const struct cdsprm_npu_limit_cbs cdsprm_npu_limit_cbs = {
@@ -557,7 +570,6 @@ int npu_notify_cdsprm_cxlimit_activity(struct npu_device *npu_dev, bool enable)
 	pr_debug("notify cxlimit %s activity\n", enable ? "enable" : "disable");
 
 	return cdsprm_cxlimit_npu_activity_notify(enable ? 1 : 0);
-	return 0;
 }
 
 static uint32_t npu_notify_cdsprm_cxlimit_corner(
@@ -589,7 +601,6 @@ static int npu_cdsprm_cxlimit_init(struct npu_device *npu_dev)
 	npu_dev->cxlimit_registered = false;
 	if (enabled) {
 		ret = cdsprm_cxlimit_npu_limit_register(&cdsprm_npu_limit_cbs);
-		ret = 0;
 		if (ret) {
 			pr_err("register cxlimit npu limit failed\n");
 		} else {
@@ -607,7 +618,6 @@ static int npu_cdsprm_cxlimit_deinit(struct npu_device *npu_dev)
 
 	if (npu_dev->cxlimit_registered) {
 		ret = cdsprm_cxlimit_npu_limit_deregister();
-		ret = 0;
 		if (ret)
 			pr_err("deregister cxlimit npu limit failed\n");
 		npu_dev->cxlimit_registered = false;
@@ -619,6 +629,7 @@ static int npu_cdsprm_cxlimit_deinit(struct npu_device *npu_dev)
 int npu_enable_core_power(struct npu_device *npu_dev)
 {
 	struct npu_pwrctrl *pwr = &npu_dev->pwrctrl;
+	uint32_t lvl;
 	int ret = 0;
 
 	mutex_lock(&npu_dev->dev_lock);
@@ -631,16 +642,39 @@ int npu_enable_core_power(struct npu_device *npu_dev)
 		}
 
 
+		/*
+		 * The CDSP may cap the NPU (NPU_LIMIT_RX, applied under
+		 * level_lock) before it answers the corner, so do not wait
+		 * for it with level_lock held.
+		 */
+		lvl = npu_notify_cdsprm_cxlimit_corner(npu_dev,
+						       pwr->active_pwrlevel);
+
+		mutex_lock(&npu_dev->level_lock);
+		/* also honour a thermal/use-case change made during the wait */
+		pwr->active_pwrlevel = min3(lvl, pwr->cdsprm_pwrlevel,
+					    npu_calc_power_level(npu_dev));
+		pwr->rate_stale = false;
 		ret = npu_enable_core_clocks(npu_dev);
 		if (ret) {
+			mutex_unlock(&npu_dev->level_lock);
+			npu_notify_cdsprm_cxlimit_corner(npu_dev,
+							 NPU_PWRLEVEL_OFF);
 			npu_disable_regulators(npu_dev);
-			pwr->pwr_vote_num = 0;
 			npu_disable_icc_bw(npu_dev);
 			goto fail;
 		}
+		if (!pwr->rate_stale)
+			npu_set_cx_level(npu_dev, pwr->active_pwrlevel);
+		/* level changes read pwr_vote_num under level_lock */
+		pwr->pwr_vote_num++;
+		mutex_unlock(&npu_dev->level_lock);
 		npu_resume_devbw(npu_dev);
+	} else {
+		mutex_lock(&npu_dev->level_lock);
+		pwr->pwr_vote_num++;
+		mutex_unlock(&npu_dev->level_lock);
 	}
-	pwr->pwr_vote_num++;
 fail:
 	mutex_unlock(&npu_dev->dev_lock);
 
@@ -657,19 +691,29 @@ void npu_disable_core_power(struct npu_device *npu_dev)
 		return;
 	}
 
+	mutex_lock(&npu_dev->level_lock);
 	pwr->pwr_vote_num--;
-	if (!pwr->pwr_vote_num) {
-		npu_suspend_devbw(npu_dev);
-		npu_disable_core_clocks(npu_dev);
-		npu_disable_regulators(npu_dev);
-		npu_disable_icc_bw(npu_dev);
-		pwr->active_pwrlevel = pwr->default_pwrlevel;
-		pwr->uc_pwrlevel = pwr->max_pwrlevel;
-		pwr->cdsprm_pwrlevel = pwr->max_pwrlevel;
-		pwr->cur_dcvs_activity = pwr->num_pwrlevels;
-		pr_debug("setting back to power level=%d\n",
-			pwr->active_pwrlevel);
+	if (pwr->pwr_vote_num) {
+		mutex_unlock(&npu_dev->level_lock);
+		mutex_unlock(&npu_dev->dev_lock);
+		return;
 	}
+
+	/* reads the bwmon registers: before the clocks and GDSC go off */
+	npu_suspend_devbw(npu_dev);
+	npu_disable_core_clocks(npu_dev);
+	npu_disable_regulators(npu_dev);
+	pwr->active_pwrlevel = pwr->default_pwrlevel;
+	pwr->uc_pwrlevel = pwr->max_pwrlevel;
+	pwr->cdsprm_pwrlevel = pwr->max_pwrlevel;
+	pwr->cur_dcvs_activity = pwr->num_pwrlevels;
+	pr_debug("setting back to power level=%d\n", pwr->active_pwrlevel);
+	mutex_unlock(&npu_dev->level_lock);
+
+	/* not under level_lock, see npu_enable_core_power() */
+	npu_notify_cdsprm_cxlimit_corner(npu_dev, NPU_PWRLEVEL_OFF);
+
+	npu_disable_icc_bw(npu_dev);
 	mutex_unlock(&npu_dev->dev_lock);
 }
 
@@ -685,12 +729,20 @@ static void npu_disable_core_clocks(struct npu_device *npu_dev)
 
 int npu_enable_post_pil_clocks(struct npu_device *npu_dev)
 {
-	return npu_enable_clocks(npu_dev, true);
+	int ret;
+
+	/* npu_cpc_clk retunes npu_core_clk_src: same rule as level changes */
+	mutex_lock(&npu_dev->level_lock);
+	ret = npu_enable_clocks(npu_dev, true);
+	mutex_unlock(&npu_dev->level_lock);
+	return ret;
 }
 
 void npu_disable_post_pil_clocks(struct npu_device *npu_dev)
 {
+	mutex_lock(&npu_dev->level_lock);
 	npu_disable_clocks(npu_dev, true);
+	mutex_unlock(&npu_dev->level_lock);
 }
 
 static uint32_t npu_power_level_from_index(struct npu_device *npu_dev,
@@ -738,11 +790,32 @@ static uint32_t npu_calc_power_level(struct npu_device *npu_dev)
 	return ret_level;
 }
 
+static int __npu_set_power_level(struct npu_device *npu_dev,
+				 bool notify_cxlimit);
+
 static int npu_set_power_level(struct npu_device *npu_dev, bool notify_cxlimit)
+{
+	int ret;
+
+	/*
+	 * dev_lock keeps power on/off (and their CDSP notifies) out while
+	 * __npu_set_power_level() waits for the CDSP without level_lock
+	 */
+	mutex_lock(&npu_dev->dev_lock);
+	mutex_lock(&npu_dev->level_lock);
+	ret = __npu_set_power_level(npu_dev, notify_cxlimit);
+	mutex_unlock(&npu_dev->level_lock);
+	mutex_unlock(&npu_dev->dev_lock);
+	return ret;
+}
+
+static int __npu_set_power_level(struct npu_device *npu_dev,
+				 bool notify_cxlimit)
 {
 	struct npu_pwrctrl *pwr = &npu_dev->pwrctrl;
 	struct npu_pwrlevel *pwrlevel;
 	int i, ret = 0;
+	bool lower;
 	uint32_t pwr_level_to_set, pwr_level_to_cdsprm, pwr_level_idx;
 
 	/* get power level to set */
@@ -756,10 +829,16 @@ static int npu_set_power_level(struct npu_device *npu_dev, bool notify_cxlimit)
 		return 0;
 	}
 
-	/* notify cxlimit to get allowed power level */
-	if ((pwr_level_to_set > pwr->active_pwrlevel) && notify_cxlimit)
+	/*
+	 * notify cxlimit to get allowed power level; without level_lock,
+	 * which a CDSP limit sent before the answer needs
+	 */
+	if ((pwr_level_to_set > pwr->active_pwrlevel) && notify_cxlimit) {
+		mutex_unlock(&npu_dev->level_lock);
 		pwr_level_to_set = npu_notify_cdsprm_cxlimit_corner(
 					npu_dev, pwr_level_to_cdsprm);
+		mutex_lock(&npu_dev->level_lock);
+	}
 
 	pwr_level_to_set = min(pwr_level_to_set,
 		npu_dev->pwrctrl.cdsprm_pwrlevel);
@@ -773,6 +852,13 @@ static int npu_set_power_level(struct npu_device *npu_dev, bool notify_cxlimit)
 	pr_debug("setting power level to [%d]\n", pwr_level_to_set);
 	pwr_level_idx = npu_power_level_to_index(npu_dev, pwr_level_to_set);
 	pwrlevel = &npu_dev->pwrctrl.pwrlevels[pwr_level_idx];
+
+	if (pwr_level_to_set > pwr->active_pwrlevel) {
+		ret = npu_set_cx_level(npu_dev, max(pwr_level_to_set,
+			pwr->rate_stale ? pwr->max_pwrlevel : 0));
+		if (ret)
+			return ret;
+	}
 
 	for (i = 0; i < npu_dev->core_clk_num; i++) {
 		if (npu_is_exclude_rate_clock(
@@ -798,13 +884,25 @@ static int npu_set_power_level(struct npu_device *npu_dev, bool notify_cxlimit)
 		}
 	}
 
-	if ((pwr_level_to_cdsprm < pwr->active_pwrlevel) && notify_cxlimit) {
+	/* on failure some clocks kept the old rate: keep the old CX + level */
+	if (ret) {
+		pwr->rate_stale = true;
+		return ret;
+	}
+	if (pwr_level_to_set < pwr->active_pwrlevel && !pwr->rate_stale)
+		npu_set_cx_level(npu_dev, pwr_level_to_set);
+
+	lower = pwr_level_to_cdsprm < pwr->active_pwrlevel && notify_cxlimit;
+	pwr->active_pwrlevel = pwr_level_to_set;
+
+	/* the CDSP answers lowerings too: wait without level_lock */
+	if (lower) {
+		mutex_unlock(&npu_dev->level_lock);
 		npu_notify_cdsprm_cxlimit_corner(npu_dev,
 			pwr_level_to_cdsprm);
 		pr_debug("Notify cdsprm(post) %d\n", pwr_level_to_cdsprm);
+		mutex_lock(&npu_dev->level_lock);
 	}
-
-	pwr->active_pwrlevel = pwr_level_to_set;
 	return ret;
 }
 
@@ -932,13 +1030,8 @@ static int npu_enable_clocks(struct npu_device *npu_dev, bool post_pil)
 	struct npu_pwrlevel *pwrlevel;
 	uint32_t pwrlevel_to_set, pwrlevel_idx;
 
+	/* the CDSP corner notify happens in npu_enable_core_power() */
 	pwrlevel_to_set = pwr->active_pwrlevel;
-	if (!post_pil) {
-		pwrlevel_to_set = npu_notify_cdsprm_cxlimit_corner(
-			npu_dev, pwrlevel_to_set);
-		pr_debug("Notify cdsprm %d\n", pwrlevel_to_set);
-		pwr->active_pwrlevel = pwrlevel_to_set;
-	}
 
 	pwrlevel_idx = npu_power_level_to_index(npu_dev, pwrlevel_to_set);
 	pwrlevel = &pwr->pwrlevels[pwrlevel_idx];
@@ -973,6 +1066,7 @@ static int npu_enable_clocks(struct npu_device *npu_dev, bool post_pil)
 			pr_err("clk_set_rate %s to %ld failed\n",
 				core_clks[i].clk_name,
 				pwrlevel->clk_freq[i]);
+			pwr->rate_stale = true;
 			rc = 0;
 		}
 	}
@@ -999,10 +1093,6 @@ static void npu_disable_clocks(struct npu_device *npu_dev, bool post_pil)
 	int i = 0;
 	struct npu_clk *core_clks = npu_dev->core_clks;
 
-	if (!post_pil) {
-		npu_notify_cdsprm_cxlimit_corner(npu_dev, NPU_PWRLEVEL_OFF);
-		pr_debug("Notify cdsprm clock off\n");
-	}
 
 	for (i = npu_dev->core_clk_num - 1; i >= 0 ; i--) {
 		if (post_pil) {
@@ -1071,43 +1161,93 @@ npu_set_cur_state(struct thermal_cooling_device *cdev, unsigned long state)
  * Regulator Related
  * -------------------------------------------------------------------------
  */
+/*
+ * msm-5.4 raised CX through the NPU clocks' per-rate vdd tables. Upstream
+ * clocks carry no voltage, so vote the CX corner the NPU power level is
+ * named after; each level's clock rates need at most that corner.
+ */
+static const unsigned int npu_cx_levels[] = {
+	[NPU_PWRLEVEL_MINSVS] = RPMH_REGULATOR_LEVEL_MIN_SVS,
+	[NPU_PWRLEVEL_LOWSVS] = RPMH_REGULATOR_LEVEL_LOW_SVS,
+	[NPU_PWRLEVEL_SVS] = RPMH_REGULATOR_LEVEL_SVS,
+	[NPU_PWRLEVEL_SVS_L1] = RPMH_REGULATOR_LEVEL_SVS_L1,
+	[NPU_PWRLEVEL_NOM] = RPMH_REGULATOR_LEVEL_NOM,
+	[NPU_PWRLEVEL_NOM_L1] = RPMH_REGULATOR_LEVEL_NOM_L1,
+	[NPU_PWRLEVEL_TURBO] = RPMH_REGULATOR_LEVEL_TURBO,
+	[NPU_PWRLEVEL_TURBO_L1] = RPMH_REGULATOR_LEVEL_TURBO_L1,
+};
+
+static int npu_set_cx_level(struct npu_device *npu_dev, uint32_t pwr_level)
+{
+	unsigned int level = 0;
+
+	if (pwr_level == NPU_PWRLEVEL_OFF)
+		goto vote;
+
+	/*
+	 * Probe reads the HW version before the levels are parsed; the
+	 * clocks then get rate 0, i.e. their lowest entries (LOW_SVS in the
+	 * 5.4 vdd tables).
+	 */
+	if (!npu_dev->pwrctrl.num_pwrlevels) {
+		level = RPMH_REGULATOR_LEVEL_LOW_SVS;
+		goto vote;
+	}
+
+	/* the clocks run the DT level the request rounds to; vote its corner */
+	pwr_level = npu_dev->pwrctrl.pwrlevels[
+		npu_power_level_to_index(npu_dev, pwr_level)].pwr_level;
+	if (pwr_level < ARRAY_SIZE(npu_cx_levels))
+		level = npu_cx_levels[pwr_level];
+vote:
+
+	return dev_pm_genpd_set_performance_state(npu_dev->pd_cx, level);
+}
+
+/* the NPU core GDSC and CX (msm-5.4: the vdd and vdd_cx regulators) */
 static int npu_enable_regulators(struct npu_device *npu_dev)
 {
-	int i = 0;
-	int rc = 0;
 	struct npu_host_ctx *host_ctx = &npu_dev->host_ctx;
-	struct npu_regulator *regulators = npu_dev->regulators;
+	int rc;
 
-	if (!host_ctx->power_vote_num) {
-		for (i = 0; i < npu_dev->regulator_num; i++) {
-			rc = regulator_enable(regulators[i].regulator);
-			if (rc < 0) {
-				pr_err("%s enable failed\n",
-					regulators[i].regulator_name);
-				break;
-			}
-			pr_debug("regulator %s enabled\n",
-				regulators[i].regulator_name);
-		}
+	if (host_ctx->power_vote_num) {
+		host_ctx->power_vote_num++;
+		return 0;
 	}
+
+	rc = pm_runtime_resume_and_get(npu_dev->pd_cx);
+	if (rc)
+		return rc;
+
+	/* clocks restart at their last rate: cover any level until set */
+	rc = npu_set_cx_level(npu_dev, npu_dev->pwrctrl.max_pwrlevel);
+	if (rc)
+		goto put_cx;
+
+	rc = pm_runtime_resume_and_get(npu_dev->pd_gdsc);
+	if (rc)
+		goto put_cx;
+
 	host_ctx->power_vote_num++;
+	return 0;
+
+put_cx:
+	npu_set_cx_level(npu_dev, NPU_PWRLEVEL_OFF);
+	pm_runtime_put_sync(npu_dev->pd_cx);
+	pr_err("npu power on failed %d\n", rc);
 	return rc;
 }
 
 static void npu_disable_regulators(struct npu_device *npu_dev)
 {
-	int i = 0;
 	struct npu_host_ctx *host_ctx = &npu_dev->host_ctx;
-	struct npu_regulator *regulators = npu_dev->regulators;
 
-	if (host_ctx->power_vote_num > 0) {
-		for (i = 0; i < npu_dev->regulator_num; i++) {
-			regulator_disable(regulators[i].regulator);
-			pr_debug("regulator %s disabled\n",
-				regulators[i].regulator_name);
-		}
-		host_ctx->power_vote_num--;
-	}
+	if (!host_ctx->power_vote_num || --host_ctx->power_vote_num)
+		return;
+
+	pm_runtime_put_sync(npu_dev->pd_gdsc);
+	npu_set_cx_level(npu_dev, NPU_PWRLEVEL_OFF);
+	pm_runtime_put_sync(npu_dev->pd_cx);
 }
 
 /* -------------------------------------------------------------------------
@@ -1755,8 +1895,9 @@ static int npu_parse_dt_clock(struct npu_device *npu_dev)
 			sizeof(core_clks[i].clk_name));
 		core_clks[i].clk = devm_clk_get(&pdev->dev, clock_name);
 		if (IS_ERR(core_clks[i].clk)) {
-			pr_err("unable to get clk: %s\n", clock_name);
-			rc = -EINVAL;
+			rc = dev_err_probe(&pdev->dev,
+					   PTR_ERR(core_clks[i].clk),
+					   "unable to get clk: %s\n", clock_name);
 			break;
 		}
 	}
@@ -1765,45 +1906,34 @@ clk_err:
 	return rc;
 }
 
+static void npu_detach_pds(void *data)
+{
+	struct npu_device *npu_dev = data;
+
+	dev_pm_domain_detach(npu_dev->pd_cx, false);
+	dev_pm_domain_detach(npu_dev->pd_gdsc, false);
+}
+
 static int npu_parse_dt_regulator(struct npu_device *npu_dev)
 {
-	int rc = 0;
-	uint32_t i;
-	const char *name;
-	int num;
-	struct npu_regulator *regulators = npu_dev->regulators;
-	struct platform_device *pdev = npu_dev->pdev;
+	struct device *dev = &npu_dev->pdev->dev;
+	struct device *pd;
 
-	num = of_property_count_strings(pdev->dev.of_node,
-			"qcom,proxy-reg-names");
-	if (num <= 0) {
-		rc = -EINVAL;
-		pr_err("regulator not defined\n");
-		goto regulator_err;
-	}
-	if (num > NPU_MAX_REGULATOR_NUM) {
-		rc = -EINVAL;
-		pr_err("regulator number %d is over the limit %d\n", num,
-			NPU_MAX_REGULATOR_NUM);
-		num = NPU_MAX_REGULATOR_NUM;
-	}
+	pd = dev_pm_domain_attach_by_name(dev, "gdsc");
+	if (IS_ERR_OR_NULL(pd))
+		return dev_err_probe(dev, pd ? PTR_ERR(pd) : -ENODEV,
+				     "no gdsc power domain\n");
+	npu_dev->pd_gdsc = pd;
 
-	npu_dev->regulator_num = num;
-	for (i = 0; i < num; i++) {
-		of_property_read_string_index(pdev->dev.of_node,
-			"qcom,proxy-reg-names", i, &name);
-		strscpy(regulators[i].regulator_name, name,
-				sizeof(regulators[i].regulator_name));
-		regulators[i].regulator = devm_regulator_get(&pdev->dev, name);
-		if (IS_ERR(regulators[i].regulator)) {
-			pr_err("unable to get regulator: %s\n", name);
-			rc = -EINVAL;
-			break;
-		}
+	pd = dev_pm_domain_attach_by_name(dev, "cx");
+	if (IS_ERR_OR_NULL(pd)) {
+		dev_pm_domain_detach(npu_dev->pd_gdsc, false);
+		return dev_err_probe(dev, pd ? PTR_ERR(pd) : -ENODEV,
+				     "no cx power domain\n");
 	}
+	npu_dev->pd_cx = pd;
 
-regulator_err:
-	return rc;
+	return devm_add_action_or_reset(dev, npu_detach_pds, npu_dev);
 }
 
 static int npu_of_parse_pwrlevels(struct npu_device *npu_dev,
@@ -2010,31 +2140,26 @@ static int npu_irq_init(struct npu_device *npu_dev)
 	return ret;
 }
 
+/* AOP "npu_on" messages go through the AOSS QMP (msm-5.4: a mailbox) */
 static int npu_mbox_init(struct npu_device *npu_dev)
 {
-	struct platform_device *pdev = npu_dev->pdev;
-	struct npu_mbox *mbox_aop = &npu_dev->mbox_aop;
+	struct qmp *qmp = qmp_get(&npu_dev->pdev->dev);
 
-	if (of_find_property(pdev->dev.of_node, "mboxes", NULL)) {
-		mbox_aop->client.dev = &pdev->dev;
-		mbox_aop->client.tx_block = true;
-		mbox_aop->client.tx_tout = MBOX_OP_TIMEOUTMS;
-		mbox_aop->client.knows_txdone = false;
-
-		mbox_aop->chan = mbox_request_channel(&mbox_aop->client, 0);
-		if (IS_ERR(mbox_aop->chan)) {
-			pr_warn("aop mailbox is not available\n");
-			mbox_aop->chan = NULL;
-		}
+	if (IS_ERR(qmp)) {
+		if (PTR_ERR(qmp) == -EPROBE_DEFER)
+			return -EPROBE_DEFER;
+		pr_warn("aop qmp is not available\n");
+		qmp = NULL;
 	}
+	npu_dev->qmp = qmp;
 	return 0;
 }
 
 static void npu_mbox_deinit(struct npu_device *npu_dev)
 {
-	if (npu_dev->mbox_aop.chan) {
-		mbox_free_channel(npu_dev->mbox_aop.chan);
-		npu_dev->mbox_aop.chan = NULL;
+	if (npu_dev->qmp) {
+		qmp_put(npu_dev->qmp);
+		npu_dev->qmp = NULL;
 	}
 }
 
@@ -2167,6 +2292,7 @@ static int npu_probe(struct platform_device *pdev)
 		return -EFAULT;
 	npu_dev->pdev = pdev;
 	mutex_init(&npu_dev->dev_lock);
+	mutex_init(&npu_dev->level_lock);
 
 	platform_set_drvdata(pdev, npu_dev);
 	res = platform_get_resource_byname(pdev,
@@ -2281,7 +2407,7 @@ static int npu_probe(struct platform_device *pdev)
 		goto error_get_dev_num;
 	}
 
-	npu_dev->class = class_create(THIS_MODULE, CLASS_NAME);
+	npu_dev->class = class_create(CLASS_NAME);
 	if (IS_ERR(npu_dev->class)) {
 		rc = PTR_ERR(npu_dev->class);
 		pr_err("class_create failed: %d\n", rc);
@@ -2359,7 +2485,7 @@ error_get_dev_num:
 	return rc;
 }
 
-static int npu_remove(struct platform_device *pdev)
+static void npu_remove(struct platform_device *pdev)
 {
 	struct npu_device *npu_dev;
 
@@ -2378,8 +2504,6 @@ static int npu_remove(struct platform_device *pdev)
 	npu_mbox_deinit(npu_dev);
 	npu_icc_deinit(npu_dev);
 	g_npu_dev = NULL;
-
-	return 0;
 }
 
 /* -------------------------------------------------------------------------
