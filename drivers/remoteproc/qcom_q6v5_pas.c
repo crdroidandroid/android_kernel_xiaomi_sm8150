@@ -58,6 +58,9 @@ struct adsp_data {
 	int region_assign_count;
 	bool region_assign_shared;
 	int region_assign_vmid;
+
+	/* kBps kept on the interconnect path after handover, until stop */
+	u32 icc_held_peak;
 };
 
 struct qcom_adsp {
@@ -841,6 +844,7 @@ static int __adsp_probe(struct platform_device *pdev, const char **step)
 			     qcom_pas_handover);
 	if (ret)
 		goto detach_proxy_pds;
+	adsp->q6v5.held_peak = desc->icc_held_peak;
 
 	qcom_add_glink_subdev(rproc, &adsp->glink_subdev, desc->ssr_name);
 	qcom_add_smd_subdev(rproc, &adsp->smd_subdev);
@@ -1130,6 +1134,30 @@ static const struct adsp_data sm8150_cdsp_resource = {
 	.ssr_name = "cdsp",
 	.sysmon_name = "cdsp",
 	.ssctl_id = 0x17,
+};
+
+/*
+ * With its interconnect providers synced, the sm8150 CDSP's path to
+ * memory (compute_noc, BCM CO0) otherwise falls to the keepalive floor
+ * once the boot vote is handed over. Running at that level, the CDSP's
+ * traffic delays the CPUs: SurfaceFlinger misses CPU deadlines
+ * (sfLongCpu) about 12-17 times per 3000 frames of scrolling on raphael,
+ * 0-3 with this held.
+ */
+static const struct adsp_data sm8150_cdsp_held_resource = {
+	.crash_reason_smem = 601,
+	.firmware_name = "cdsp.mdt",
+	.pas_id = 18,
+	.auto_boot = true,
+	.proxy_pd_names = (char*[]){
+		"cx",
+		NULL
+	},
+	.load_state = "cdsp",
+	.ssr_name = "cdsp",
+	.sysmon_name = "cdsp",
+	.ssctl_id = 0x17,
+	.icc_held_peak = 1200000,
 };
 
 static const struct adsp_data sm8250_cdsp_resource = {
@@ -1547,7 +1575,7 @@ static const struct of_device_id adsp_of_match[] = {
 	{ .compatible = "qcom,sm6375-cdsp-pas", .data = &sm8150_cdsp_resource},
 	{ .compatible = "qcom,sm6375-mpss-pas", .data = &sm6375_mpss_resource},
 	{ .compatible = "qcom,sm8150-adsp-pas", .data = &sm8150_adsp_resource},
-	{ .compatible = "qcom,sm8150-cdsp-pas", .data = &sm8150_cdsp_resource},
+	{ .compatible = "qcom,sm8150-cdsp-pas", .data = &sm8150_cdsp_held_resource},
 	{ .compatible = "qcom,sm8150-mpss-pas", .data = &mpss_resource_init},
 	{ .compatible = "qcom,sm8150-slpi-pas", .data = &sdm845_slpi_resource_init},
 	{ .compatible = "qcom,sm8250-adsp-pas", .data = &sm8250_adsp_resource},

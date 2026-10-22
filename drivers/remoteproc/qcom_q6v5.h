@@ -20,6 +20,8 @@ struct qcom_q6v5 {
 	struct qmp *qmp;
 
 	struct icc_path *path;
+	/* peak kBps kept on @path from handover until stop, 0 to drop it */
+	u32 held_peak;
 
 	unsigned stop_bit;
 

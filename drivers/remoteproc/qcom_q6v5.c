@@ -172,7 +172,8 @@ static irqreturn_t q6v5_handover_interrupt(int irq, void *data)
 	if (q6v5->handover)
 		q6v5->handover(q6v5);
 
-	icc_set_bw(q6v5->path, 0, 0);
+	if (icc_set_bw(q6v5->path, 0, q6v5->held_peak))
+		dev_warn(q6v5->dev, "failed to set the held bandwidth\n");
 
 	q6v5->handover_issued = true;
 
