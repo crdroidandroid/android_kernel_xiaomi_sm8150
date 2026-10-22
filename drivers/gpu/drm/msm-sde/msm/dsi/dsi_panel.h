@@ -379,6 +379,7 @@ struct dsi_panel {
 
 	struct brightness_alpha_pair *fod_dim_lut;
 	u32 fod_dim_lut_count;
+	bool hbm_enabled;
 	struct drm_panel drm_panel;
 	struct mipi_dsi_host *host;
 	struct device *parent;
@@ -633,6 +634,8 @@ int dsi_panel_set_brightness_prepare_dcs_cmds(struct dsi_panel *panel,
 
 int dsi_panel_i2c_tx_cmd_set(struct dsi_panel *panel);
 int dsi_panel_set_fod_hbm(struct dsi_panel *panel, bool status);
+
+int dsi_panel_set_hbm(struct dsi_panel *panel, bool status);
 
 u32 dsi_panel_get_fod_dim_alpha(struct dsi_panel *panel);
 

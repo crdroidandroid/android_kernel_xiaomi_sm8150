@@ -886,7 +886,38 @@ int dsi_panel_set_fod_hbm(struct dsi_panel *panel, bool status)
 		DSI_ERR("[%s] failed to send DSI_CMD_SET_DISP_HBM_FOD_%s cmd, rc=%d\n",
 			panel->name, status ? "ON" : "OFF", rc);
 
+	/* HBM-FOD off also clears the panel's HBM bit: restore user HBM */
+	if (!rc && !status && panel->hbm_enabled)
+		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_DISP_HBM_ON, false);
+
 	return rc;
+}
+
+/*
+ * User high brightness mode (sunlight readability), from the panel's
+ * qcom,mdss-dsi-dispparam-hbm-{on,off}-command sets as on stock. The panel
+ * drops HBM when it is turned off or enters a low power mode, so the state
+ * is cleared there.
+ */
+int dsi_panel_set_hbm(struct dsi_panel *panel, bool status)
+{
+	enum dsi_cmd_set_type type = status ? DSI_CMD_SET_DISP_HBM_ON :
+					      DSI_CMD_SET_DISP_HBM_OFF;
+	int rc;
+
+	if (!panel->cur_mode || !panel->cur_mode->priv_info ||
+	    !panel->cur_mode->priv_info->cmd_sets[type].count)
+		return -EOPNOTSUPP;
+
+	rc = dsi_panel_tx_cmd_set(panel, type, false);
+	if (rc) {
+		DSI_ERR("[%s] failed to send DSI_CMD_SET_DISP_HBM_%s cmd, rc=%d\n",
+			panel->name, status ? "ON" : "OFF", rc);
+		return rc;
+	}
+
+	panel->hbm_enabled = status;
+	return 0;
 }
 
 int dsi_panel_set_backlight(struct dsi_panel *panel, u32 bl_lvl)
@@ -2600,6 +2631,8 @@ const char *cmd_set_prop_map[DSI_CMD_SET_MAX] = {
 	"qcom,mdss-dsi-custom-on-command",
 	"qcom,mdss-dsi-dispparam-hbm-fod-on-command",
 	"qcom,mdss-dsi-dispparam-hbm-fod-off-command",
+	"qcom,mdss-dsi-dispparam-hbm-on-command",
+	"qcom,mdss-dsi-dispparam-hbm-off-command",
 };
 
 /**
@@ -2663,6 +2696,8 @@ const char *cmd_set_state_map[DSI_CMD_SET_MAX] = {
 	"qcom,mdss-dsi-custom-on-command-state",
 	"qcom,mdss-dsi-dispparam-hbm-fod-on-command-state",
 	"qcom,mdss-dsi-dispparam-hbm-fod-off-command-state",
+	"qcom,mdss-dsi-dispparam-hbm-on-command-state",
+	"qcom,mdss-dsi-dispparam-hbm-off-command-state",
 };
 
 /**
@@ -5994,6 +6029,9 @@ int dsi_panel_set_lp1(struct dsi_panel *panel)
 	if (!panel->panel_initialized)
 		goto exit;
 
+	/* the doze commands rewrite the panel's control register */
+	panel->hbm_enabled = false;
+
 	/*
 	 * Consider LP1->LP2->LP1.
 	 * If the panel is already in LP mode, do not need to
@@ -7598,6 +7636,8 @@ int dsi_panel_disable(struct dsi_panel *panel)
 	}
 
 	mutex_lock(&panel->panel_lock);
+
+	panel->hbm_enabled = false;
 
 	/* Avoid sending panel off commands when ESD recovery is underway */
 	if (!atomic_read(&panel->esd_recovery_pending)) {

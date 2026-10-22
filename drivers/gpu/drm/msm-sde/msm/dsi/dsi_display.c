@@ -6553,12 +6553,73 @@ unlock:
 	return rc ? rc : count;
 }
 
+/*
+ * hbm (0644): user high brightness mode for sunlight readability (LiveDisplay
+ * ISunlightEnhancement); reads back 0 once the panel turned off or dozed.
+ */
+static ssize_t hbm_show(struct device *dev, struct device_attribute *attr,
+			char *buf)
+{
+	struct dsi_display *display = dev_get_drvdata(dev);
+
+	if (!display || !display->panel)
+		return -EINVAL;
+
+	return sysfs_emit(buf, "%d\n", display->panel->hbm_enabled);
+}
+
+static ssize_t hbm_store(struct device *dev, struct device_attribute *attr,
+			 const char *buf, size_t count)
+{
+	struct dsi_display *display = dev_get_drvdata(dev);
+	struct dsi_panel *panel;
+	bool val;
+	int rc;
+
+	if (!display || !display->panel)
+		return -EINVAL;
+	panel = display->panel;
+
+	rc = kstrtobool(buf, &val);
+	if (rc)
+		return rc;
+
+	dsi_panel_acquire_panel_lock(panel);
+	if (!panel->panel_initialized ||
+	    panel->power_mode == SDE_MODE_DPMS_LP1 ||
+	    panel->power_mode == SDE_MODE_DPMS_LP2) {
+		rc = -EAGAIN;
+		goto unlock;
+	}
+
+	if (val == panel->hbm_enabled)
+		goto unlock;
+
+	rc = dsi_display_clk_ctrl(display->dsi_clk_handle,
+				  DSI_CORE_CLK | DSI_LINK_CLK, DSI_CLK_ON);
+	if (rc) {
+		DSI_ERR("hbm: failed to enable DSI clocks: %d\n", rc);
+		goto unlock;
+	}
+
+	rc = dsi_panel_set_hbm(panel, val);
+
+	dsi_display_clk_ctrl(display->dsi_clk_handle,
+			     DSI_CORE_CLK | DSI_LINK_CLK, DSI_CLK_OFF);
+unlock:
+	dsi_panel_release_panel_lock(panel);
+
+	return rc ? rc : count;
+}
+
 static DEVICE_ATTR(fod_ui, 0444, fod_ui_show, NULL);
 static DEVICE_ATTR(fod_hbm, 0220, NULL, fod_hbm_store);
+static DEVICE_ATTR_RW(hbm);
 
 static struct attribute *dsi_display_fod_attrs[] = {
 	&dev_attr_fod_ui.attr,
 	&dev_attr_fod_hbm.attr,
+	&dev_attr_hbm.attr,
 	NULL,
 };
 
