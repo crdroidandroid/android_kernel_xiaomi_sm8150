@@ -347,6 +347,46 @@ static inline int devfreq_get_freq_level(struct devfreq *devfreq,
 	return -EINVAL;
 }
 
+/*
+ * Move up to the slowest level that covers the chosen level's frequency plus
+ * capacity_headroom (kHz). freq_table runs from the fastest level down.
+ */
+static unsigned long tz_add_headroom(struct devfreq *devfreq,
+		struct devfreq_msm_adreno_tz_data *priv, int level)
+{
+	unsigned long *table = devfreq->profile->freq_table;
+	unsigned long target = table[level] +
+		READ_ONCE(priv->capacity_headroom) * 1000UL;
+	int lev = level;
+
+	while (lev > 0 && table[lev] < target)
+		lev--;
+
+	priv->base_level = level;
+	priv->boost_freq = lev != level ? table[lev] : 0;
+	return table[lev];
+}
+
+/*
+ * While boosted, give TZ the busy time the GPU would have at the governor's
+ * own level, so the boost doesn't make it pick an ever lower base level.
+ */
+static u64 tz_base_busy(struct devfreq *devfreq,
+		struct devfreq_msm_adreno_tz_data *priv,
+		struct devfreq_dev_status *stats)
+{
+	unsigned long base_freq;
+	u64 busy = stats->busy_time;
+
+	if (priv->boost_freq) {
+		base_freq = devfreq->profile->freq_table[priv->base_level];
+		if (base_freq && stats->current_frequency > base_freq)
+			busy = div_u64(busy * stats->current_frequency, base_freq);
+	}
+
+	return min_t(u64, busy, stats->total_time);
+}
+
 static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
 {
 	int result = 0;
@@ -376,7 +416,7 @@ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
 	/* busy_time should not go over total_time */
 	stats->busy_time = min_t(u64, busy_time, stats->total_time);
 
-	priv->bin.busy_time += stats->busy_time;
+	priv->bin.busy_time += tz_base_busy(devfreq, priv, stats);
 
 	if (stats->private_data)
 		context_count =  *((int *)stats->private_data);
@@ -392,6 +432,9 @@ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
 	if ((stats->total_time == 0) ||
 		(priv->bin.total_time < FLOOR) ||
 		(unsigned int) priv->bin.busy_time < MIN_BUSY) {
+		/* Drop or resize a boost the HAL changed while the GPU was light */
+		if (priv->boost_freq)
+			*freq = tz_add_headroom(devfreq, priv, priv->base_level);
 		return 0;
 	}
 
@@ -400,6 +443,14 @@ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
 		pr_err(TAG "bad freq %ld\n", stats->current_frequency);
 		return level;
 	}
+
+	/*
+	 * Run the algorithm from the governor's own level, not the boosted one.
+	 * A cap below the boost but above that level must not become the new
+	 * base, or the headroom would be added on top again.
+	 */
+	if (priv->boost_freq)
+		level = max(level, priv->base_level);
 
 	/*
 	 * If there is an extended block of busy processing,
@@ -426,7 +477,7 @@ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
 		level = min_t(int, level, devfreq->profile->max_state - 1);
 	}
 
-	*freq = devfreq->profile->freq_table[level];
+	*freq = tz_add_headroom(devfreq, priv, level);
 	return 0;
 }
 
@@ -451,6 +502,7 @@ static int __tz_init(struct devfreq *devfreq)
 	devfreq->data = gpu_profile->private_data;
 
 	priv = devfreq->data;
+	priv->boost_freq = 0;
 
 	out = 1;
 	if (devfreq->profile->max_state < ARRAY_SIZE(tz_pwrlevels)) {
@@ -510,6 +562,7 @@ static int tz_suspend(struct devfreq *devfreq)
 
 	priv->bin.total_time = 0;
 	priv->bin.busy_time = 0;
+	priv->boost_freq = 0;
 	return 0;
 }
 

@@ -1082,6 +1082,62 @@ static ssize_t freq_table_mhz_show(struct device *dev,
 	return _freq_table_mhz_show(device, buf);
 }
 
+/* GPU capacity boost for the power HAL's ADPF sessions, in kHz */
+static ssize_t capacity_headroom_store(struct device *dev,
+					struct device_attribute *attr,
+					const char *buf, size_t count)
+{
+	struct kgsl_device *device = dev_get_drvdata(dev);
+	struct devfreq_msm_adreno_tz_data *priv =
+		device->pwrscale.gpu_profile.private_data;
+	u32 val;
+	int ret;
+
+	if (!priv)
+		return -ENODEV;
+
+	ret = kstrtou32(buf, 0, &val);
+	if (ret)
+		return ret;
+
+	if (val == READ_ONCE(priv->capacity_headroom))
+		return count;
+
+	WRITE_ONCE(priv->capacity_headroom, val);
+
+	/* Apply it now rather than at the next busy sample */
+	kgsl_mutex_lock(&device->mutex);
+	if (device->pwrscale.enabled && device->state != KGSL_STATE_SLUMBER)
+		kthread_queue_work(device->pwrscale.devfreq_notify_worker,
+				&device->pwrscale.devfreq_notify_work);
+	kgsl_mutex_unlock(&device->mutex);
+	return count;
+}
+
+static ssize_t capacity_headroom_show(struct device *dev,
+					struct device_attribute *attr,
+					char *buf)
+{
+	struct kgsl_device *device = dev_get_drvdata(dev);
+	struct devfreq_msm_adreno_tz_data *priv =
+		device->pwrscale.gpu_profile.private_data;
+
+	if (!priv)
+		return -ENODEV;
+
+	return sysfs_emit(buf, "%u\n", READ_ONCE(priv->capacity_headroom));
+}
+
+static ssize_t cur_freq_show(struct device *dev,
+					struct device_attribute *attr,
+					char *buf)
+{
+	struct kgsl_device *device = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%lu\n",
+		kgsl_pwrctrl_active_freq(&device->pwrctrl) / 1000);
+}
+
 static ssize_t _gpu_tmu_show(struct kgsl_device *device,
 					char *buf)
 {
@@ -1343,6 +1399,8 @@ static DEVICE_ATTR_RW(max_clock_mhz);
 static DEVICE_ATTR_RO(clock_mhz);
 static DEVICE_ATTR_RO(freq_table_mhz);
 static DEVICE_ATTR_RW(pwrscale);
+static DEVICE_ATTR_RW(capacity_headroom);
+static DEVICE_ATTR_RO(cur_freq);
 static BIN_ATTR_RW(gpu_trans_stat, 0);
 
 static const struct attribute *pwrctrl_attr_list[] = {
@@ -1373,6 +1431,8 @@ static const struct attribute *pwrctrl_attr_list[] = {
 	&dev_attr_freq_table_mhz.attr,
 	&dev_attr_temp.attr,
 	&dev_attr_pwrscale.attr,
+	&dev_attr_capacity_headroom.attr,
+	&dev_attr_cur_freq.attr,
 	NULL,
 };
 

@@ -58,6 +58,12 @@ struct devfreq_msm_adreno_tz_data {
 	u32 mod_percent;
 	/* Increase IB vote on high ddr stall */
 	bool fast_bus_hint;
+	/* Extra kHz on top of the governor's choice, from the power HAL */
+	u32 capacity_headroom;
+	/* Level the governor chose before the headroom was added */
+	int base_level;
+	/* Frequency set because of the headroom, 0 if none */
+	unsigned long boost_freq;
 };
 
 struct msm_adreno_extended_profile {
