@@ -1967,4 +1967,31 @@
 		xiaomi,freq-table = <L3_HZ>;
 		xiaomi,bus-width = <16>;
 	};
+
+	/*
+	 * The CDSP's L3 vote: init.qti.dcvs.sh switches it to the cdspl3
+	 * governor, which follows the CDSP's L3 requests. No 5.4 name
+	 * (18321920.qcom,...): the script's "soc/ * cdsp-l3-lat/devfreq" glob
+	 * only matches the platform device's own devfreq.
+	 */
+	qcom,cdsp-cdsp-l3-lat {
+		compatible = "xiaomi,raphael-devfreq-floor";
+		interconnects = <&osm_l3 MASTER_OSM_L3_APPS &osm_l3 SLAVE_OSM_L3>;
+		xiaomi,freq-table = <L3_HZ>;
+		xiaomi,bus-width = <16>;
+	};
+
+	/*
+	 * post_boot.sh writes the bw_hwmon tunables of the NPU's DDR vote.
+	 * 6.12 has no NPU driver, and 5.4's bw_hwmon read the NPU's own
+	 * bwmon (in the NPU block, behind the NPU clocks), so this is a
+	 * floor like the CPU ones.
+	 */
+	qcom,npu-npu-ddr-bw {
+		compatible = "xiaomi,raphael-devfreq-floor";
+		interconnects = <&compute_noc MASTER_NPU QCOM_ICC_TAG_ACTIVE_ONLY
+				 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ACTIVE_ONLY>;
+		xiaomi,freq-table = <DDR_BW_MBPS>;
+		xiaomi,bw-hwmon-tunables;
+	};
 };

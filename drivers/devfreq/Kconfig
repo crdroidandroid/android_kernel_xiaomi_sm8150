@@ -73,6 +73,14 @@ config DEVFREQ_GOV_PASSIVE
 	  through sysfs entries. The passive governor recommends that
 	  devfreq device uses the OPP table to get the frequency/voltage.
 
+config DEVFREQ_GOV_CDSPL3
+	bool "QTI DEVFREQ governor for CDSP L3 requests"
+	depends on QCOM_CDSPRM
+	help
+	  Sets a devfreq device (the CPU L3 vote) to the L3 frequency the
+	  CDSP asks for through the CDSP resource manager, for the
+	  IO-coherent traffic the CDSP generates.
+
 comment "DEVFREQ Drivers"
 
 config ARM_EXYNOS_BUS_DEVFREQ
