@@ -630,10 +630,10 @@ int ipa_endpoint_modem_exception_reset_all(struct ipa *ipa)
 	u32 endpoint_id;
 	u32 count;
 
-	/* We need one command per modem TX endpoint, plus the commands
-	 * that clear the pipeline.
+	/* We need one command per modem TX endpoint, one for the AP's
+	 * modem TX endpoint, plus the commands that clear the pipeline.
 	 */
-	count = ipa->modem_tx_count + ipa_cmd_pipeline_clear_count();
+	count = ipa->modem_tx_count + 1 + ipa_cmd_pipeline_clear_count();
 	trans = ipa_cmd_trans_alloc(ipa, count);
 	if (!trans) {
 		dev_err(ipa->dev,
@@ -646,9 +646,16 @@ int ipa_endpoint_modem_exception_reset_all(struct ipa *ipa)
 		const struct reg *reg;
 		u32 offset;
 
-		/* We only reset modem TX endpoints */
+		/* We only reset modem TX endpoints, and the AP's modem TX
+		 * endpoint: with embedded pipe filtering by the modem its
+		 * status goes to the modem's MODEM_AP_RX.  msm-4.14 disables
+		 * status there too (ipa.c:3979-4004, APPS_WAN_PROD with
+		 * modem_cfg_emb_pipe_flt); ipa_endpoint_enable_one() turns
+		 * it back on.
+		 */
 		endpoint = &ipa->endpoint[endpoint_id];
-		if (!(endpoint->ee_id == GSI_EE_MODEM && endpoint->toward_ipa))
+		if (!(endpoint->ee_id == GSI_EE_MODEM && endpoint->toward_ipa) &&
+		    endpoint != ipa->name_map[IPA_ENDPOINT_AP_MODEM_TX])
 			continue;
 
 		reg = ipa_reg(ipa, ENDP_STATUS);
@@ -1859,6 +1866,11 @@ int ipa_endpoint_enable_one(struct ipa_endpoint *endpoint)
 		       endpoint->toward_ipa ? 'T' : 'R', endpoint_id,
 		       endpoint->channel_id, endpoint->ee_id,
 		       test_bit(endpoint_id, ipa->set_up));
+
+	/* Restore status disabled by ipa_endpoint_modem_exception_reset_all() */
+	if (endpoint->toward_ipa && endpoint->config.status_enable)
+		ipa_endpoint_status(endpoint);
+
 	ret = gsi_channel_start(gsi, endpoint->channel_id);
 	if (ret) {
 		dev_err(ipa->dev,
