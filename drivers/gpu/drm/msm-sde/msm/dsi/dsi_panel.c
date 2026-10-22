@@ -920,6 +920,52 @@ int dsi_panel_set_hbm(struct dsi_panel *panel, bool status)
 	return 0;
 }
 
+/*
+ * Xiaomi AOD brightness, done in the kernel: in LP1/LP2 the panel runs its
+ * own low power mode at one of two fixed levels, doze-hbm (bright) or
+ * doze-lbm (dim), and ignores the DCS brightness. Pick the level from the
+ * doze brightness Android sets (SystemUI follows the AOD light sensor), so
+ * AOD dims in the dark without a userspace helper writing panel state.
+ * Called with the panel lock held.
+ */
+#define DSI_DOZE_HBM_MIN_BL(panel)	((panel)->bl_config.bl_max_level / 32)
+
+static int dsi_panel_update_doze(struct dsi_panel *panel)
+{
+	bool hbm = panel->doze_bl >= DSI_DOZE_HBM_MIN_BL(panel);
+	enum dsi_cmd_set_type type = hbm ? DSI_CMD_SET_DOZE_HBM :
+					   DSI_CMD_SET_DOZE_LBM;
+	int rc;
+
+	if (!panel->doze_enabled || !panel->cur_mode ||
+	    !panel->cur_mode->priv_info ||
+	    !panel->cur_mode->priv_info->cmd_sets[type].count)
+		return 0;
+
+	if (panel->doze_applied && panel->doze_hbm == hbm)
+		return 0;
+
+	rc = dsi_panel_tx_cmd_set(panel, type, false);
+	if (rc) {
+		DSI_ERR("[%s] failed to send DSI_CMD_SET_DOZE_%s cmd, rc=%d\n",
+			panel->name, hbm ? "HBM" : "LBM", rc);
+		return rc;
+	}
+
+	panel->doze_applied = true;
+	panel->doze_hbm = hbm;
+	return 0;
+}
+
+/* 0: not dozing (or no doze commands), 1: doze-lbm, 2: doze-hbm */
+int dsi_panel_get_doze_mode(struct dsi_panel *panel)
+{
+	if (!panel->doze_enabled || !panel->doze_applied)
+		return 0;
+
+	return panel->doze_hbm ? 2 : 1;
+}
+
 int dsi_panel_set_backlight(struct dsi_panel *panel, u32 bl_lvl)
 {
 	int rc = 0;
@@ -929,6 +975,13 @@ int dsi_panel_set_backlight(struct dsi_panel *panel, u32 bl_lvl)
 		return 0;
 
 	DSI_DEBUG("backlight type:%d lvl:%d\n", bl->type, bl_lvl);
+
+	if (panel->doze_enabled && bl->type == DSI_BACKLIGHT_DCS) {
+		if (bl_lvl)
+			panel->doze_bl = bl_lvl;
+		return dsi_panel_update_doze(panel);
+	}
+
 	switch (bl->type) {
 	case DSI_BACKLIGHT_WLED:
 		rc = backlight_device_set_brightness(bl->raw_bd, bl_lvl);
@@ -2633,6 +2686,8 @@ const char *cmd_set_prop_map[DSI_CMD_SET_MAX] = {
 	"qcom,mdss-dsi-dispparam-hbm-fod-off-command",
 	"qcom,mdss-dsi-dispparam-hbm-on-command",
 	"qcom,mdss-dsi-dispparam-hbm-off-command",
+	"qcom,mdss-dsi-doze-hbm-command",
+	"qcom,mdss-dsi-doze-lbm-command",
 };
 
 /**
@@ -2698,6 +2753,8 @@ const char *cmd_set_state_map[DSI_CMD_SET_MAX] = {
 	"qcom,mdss-dsi-dispparam-hbm-fod-off-command-state",
 	"qcom,mdss-dsi-dispparam-hbm-on-command-state",
 	"qcom,mdss-dsi-dispparam-hbm-off-command-state",
+	"qcom,mdss-dsi-doze-hbm-command-state",
+	"qcom,mdss-dsi-doze-lbm-command-state",
 };
 
 /**
@@ -6051,6 +6108,13 @@ int dsi_panel_set_lp1(struct dsi_panel *panel)
 				panel->name, rc);
 	}
 
+	if (!panel->doze_enabled) {
+		panel->doze_enabled = true;
+		panel->doze_applied = false;
+		panel->doze_bl = panel->bl_config.bl_level;
+	}
+	dsi_panel_update_doze(panel);
+
 exit:
 	mutex_unlock(&panel->panel_lock);
 	return rc;
@@ -6125,10 +6189,15 @@ int dsi_panel_set_nolp(struct dsi_panel *panel)
 	     panel->power_mode == SDE_MODE_DPMS_LP2))
 		dsi_pwr_panel_regulator_mode_set(&panel->power_info,
 			"ibb", REGULATOR_MODE_NORMAL);
+	panel->doze_enabled = false;
 	rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_NOLP, false);
 	if (rc)
 		DSI_ERR("[%s] failed to send DSI_CMD_SET_NOLP cmd, rc=%d\n",
 		       panel->name, rc);
+	/* brightness writes were held back while dozing */
+	else if (panel->bl_config.type == DSI_BACKLIGHT_DCS &&
+		 panel->bl_config.bl_level)
+		dsi_panel_set_backlight(panel, panel->bl_config.bl_level);
 exit:
 	mutex_unlock(&panel->panel_lock);
 	return rc;
@@ -7638,6 +7707,7 @@ int dsi_panel_disable(struct dsi_panel *panel)
 	mutex_lock(&panel->panel_lock);
 
 	panel->hbm_enabled = false;
+	panel->doze_enabled = false;
 
 	/* Avoid sending panel off commands when ESD recovery is underway */
 	if (!atomic_read(&panel->esd_recovery_pending)) {

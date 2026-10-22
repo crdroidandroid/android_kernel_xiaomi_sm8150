@@ -6612,14 +6612,33 @@ unlock:
 	return rc ? rc : count;
 }
 
+/* doze_mode (0444): AOD panel mode, see dsi_panel_get_doze_mode() */
+static ssize_t doze_mode_show(struct device *dev, struct device_attribute *attr,
+			      char *buf)
+{
+	struct dsi_display *display = dev_get_drvdata(dev);
+	int mode;
+
+	if (!display || !display->panel)
+		return -EINVAL;
+
+	dsi_panel_acquire_panel_lock(display->panel);
+	mode = dsi_panel_get_doze_mode(display->panel);
+	dsi_panel_release_panel_lock(display->panel);
+
+	return sysfs_emit(buf, "%d\n", mode);
+}
+
 static DEVICE_ATTR(fod_ui, 0444, fod_ui_show, NULL);
 static DEVICE_ATTR(fod_hbm, 0220, NULL, fod_hbm_store);
 static DEVICE_ATTR_RW(hbm);
+static DEVICE_ATTR_RO(doze_mode);
 
 static struct attribute *dsi_display_fod_attrs[] = {
 	&dev_attr_fod_ui.attr,
 	&dev_attr_fod_hbm.attr,
 	&dev_attr_hbm.attr,
+	&dev_attr_doze_mode.attr,
 	NULL,
 };
 
