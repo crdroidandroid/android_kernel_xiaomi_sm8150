@@ -169,6 +169,8 @@ struct ipa_endpoint {
 	struct delayed_work replenish_work;		/* global wq */
 };
 
+void ipa_endpoint_hol_block_drop(struct ipa_endpoint *endpoint);
+
 void ipa_endpoint_modem_hol_block_clear_all(struct ipa *ipa);
 
 void ipa_endpoint_modem_pause_all(struct ipa *ipa, bool enable);
@@ -179,6 +181,15 @@ int ipa_endpoint_skb_tx(struct ipa_endpoint *endpoint, struct sk_buff *skb);
 
 int ipa_endpoint_enable_one(struct ipa_endpoint *endpoint);
 void ipa_endpoint_disable_one(struct ipa_endpoint *endpoint);
+
+/**
+ * ipa_endpoint_reset_stopped() - Reset a disabled endpoint's GSI channel
+ * @endpoint:	Endpoint whose channel gsi_channel_stop() has stopped
+ *
+ * The channel is left ALLOCATED with an empty ring, and all its
+ * transactions are retired.  An endpoint whose stop failed is left alone.
+ */
+void ipa_endpoint_reset_stopped(struct ipa_endpoint *endpoint);
 
 void ipa_endpoint_suspend_one(struct ipa_endpoint *endpoint);
 void ipa_endpoint_resume_one(struct ipa_endpoint *endpoint);

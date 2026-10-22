@@ -623,9 +623,22 @@ static void ipa_modem_crashed(struct ipa *ipa)
 
 	ipa_endpoint_modem_pause_all(ipa, false);
 
+	/* msm-4.14 tears the AP WAN pipes down at this point
+	 * (ipa3_teardown_sys_pipe(), ipa_dp.c:1294-1401): it makes the WAN
+	 * consumer drop (ipa3_disable_data_path(), ipa_client.c:104-116),
+	 * stops the channels and resets them, so they restart from empty
+	 * rings with the next modem.  Do the same; the HOLB drop is undone
+	 * when the endpoint is enabled again.
+	 */
+	ipa_endpoint_hol_block_drop(ipa->name_map[IPA_ENDPOINT_AP_MODEM_RX]);
+
 	ret = ipa_modem_stop(ipa);
-	if (ret)
+	if (ret) {
 		dev_err(dev, "error %d stopping modem\n", ret);
+	} else {
+		ipa_endpoint_reset_stopped(ipa->name_map[IPA_ENDPOINT_AP_MODEM_TX]);
+		ipa_endpoint_reset_stopped(ipa->name_map[IPA_ENDPOINT_AP_MODEM_RX]);
+	}
 
 	/*
 	 * Only now, with the AP's own modem TX/RX endpoints stopped and the

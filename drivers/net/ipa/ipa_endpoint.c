@@ -1185,6 +1185,13 @@ static void ipa_endpoint_init_hol_block_disable(struct ipa_endpoint *endpoint)
 	ipa_endpoint_init_hol_block_en(endpoint, false);
 }
 
+/* Make an AP RX endpoint drop (rather than hold) what it can't deliver */
+void ipa_endpoint_hol_block_drop(struct ipa_endpoint *endpoint)
+{
+	ipa_endpoint_init_hol_block_disable(endpoint);
+	ipa_endpoint_init_hol_block_enable(endpoint, 0);
+}
+
 void ipa_endpoint_modem_hol_block_clear_all(struct ipa *ipa)
 {
 	u32 endpoint_id = 0;
@@ -1862,6 +1869,9 @@ int ipa_endpoint_enable_one(struct ipa_endpoint *endpoint)
 	}
 
 	if (!endpoint->toward_ipa) {
+		/* Undo a HOLB drop set by ipa_endpoint_hol_block_drop() */
+		if (!endpoint->config.rx.holb_drop)
+			ipa_endpoint_init_hol_block_disable(endpoint);
 		ipa_trace_info(ipa->dev, "ep %u: suspend irq on\n", endpoint_id);
 		ipa_interrupt_suspend_enable(ipa->interrupt, endpoint_id);
 		ipa_trace_info(ipa->dev, "ep %u: replenish on\n", endpoint_id);
@@ -1896,6 +1906,42 @@ void ipa_endpoint_disable_one(struct ipa_endpoint *endpoint)
 	if (ret)
 		dev_err(ipa->dev, "error %d attempting to stop endpoint %u\n",
 			ret, endpoint_id);
+}
+
+void ipa_endpoint_reset_stopped(struct ipa_endpoint *endpoint)
+{
+	u32 channel_id = endpoint->channel_id;
+	struct ipa *ipa = endpoint->ipa;
+	struct gsi *gsi = &ipa->gsi;
+	int ret;
+
+	ret = gsi_channel_reset_ready(gsi, channel_id);
+	if (!ret && test_bit(endpoint->endpoint_id, ipa->enabled))
+		ret = -EBUSY;
+	if (ret) {
+		/* Nothing to do for a channel never started or already reset */
+		if (ret != -EALREADY)
+			dev_err(ipa->dev,
+				"endpoint %u channel %u not stopped, not resetting it\n",
+				endpoint->endpoint_id, channel_id);
+		return;
+	}
+
+	if (!endpoint->toward_ipa)
+		cancel_delayed_work_sync(&endpoint->replenish_work);
+
+	/* Retire what completed before the stop, so no event the hardware
+	 * posted for the old ring is left behind, then reset the channel
+	 * and retire the transactions the reset cancelled.  Receive
+	 * buffers are freed here and replenished when the endpoint is next
+	 * enabled; unsent TX skbs are dropped.
+	 */
+	gsi_channel_retire(gsi, channel_id);
+	ipa_endpoint_reset(endpoint);
+	gsi_channel_retire(gsi, channel_id);
+
+	dev_info(ipa->dev, "reset channel %u for endpoint %u\n",
+		 channel_id, endpoint->endpoint_id);
 }
 
 void ipa_endpoint_suspend_one(struct ipa_endpoint *endpoint)

@@ -1022,6 +1022,8 @@ int gsi_channel_start(struct gsi *gsi, u32 channel_id)
 	if (ret) {
 		gsi_irq_ieob_disable_one(gsi, channel->evt_ring_id);
 		napi_disable(&channel->napi);
+	} else {
+		channel->napi_enabled = true;
 	}
 
 	return ret;
@@ -1076,6 +1078,7 @@ int gsi_channel_stop(struct gsi *gsi, u32 channel_id)
 	/* Disable the completion interrupt and NAPI if successful */
 	gsi_irq_ieob_disable_one(gsi, channel->evt_ring_id);
 	napi_disable(&channel->napi);
+	channel->napi_enabled = false;
 
 	return 0;
 }
@@ -1096,6 +1099,14 @@ void gsi_channel_reset(struct gsi *gsi, u32 channel_id, bool doorbell)
 	channel->tre_ring.index = 0;
 	gsi_channel_program(channel, doorbell);
 	gsi_channel_trans_cancel_pending(channel);
+
+	/* Cancelled TX transactions are never reported as queued or
+	 * completed; don't count them in the next report either.
+	 */
+	channel->queued_byte_count = channel->byte_count;
+	channel->queued_trans_count = channel->trans_count;
+	channel->compl_byte_count = channel->byte_count;
+	channel->compl_trans_count = channel->trans_count;
 
 	mutex_unlock(&gsi->mutex);
 }
@@ -1955,6 +1966,35 @@ bool gsi_channel_started(struct gsi *gsi, u32 channel_id)
 {
 	return gsi_channel_state(&gsi->channel[channel_id]) ==
 		GSI_CHANNEL_STATE_STARTED;
+}
+
+int gsi_channel_reset_ready(struct gsi *gsi, u32 channel_id)
+{
+	struct gsi_channel *channel = &gsi->channel[channel_id];
+	enum gsi_channel_state state;
+
+	if (channel->napi_enabled)
+		return -EBUSY;
+
+	state = gsi_channel_state(channel);
+	if (state == GSI_CHANNEL_STATE_STOPPED ||
+	    state == GSI_CHANNEL_STATE_ERROR)
+		return 0;
+
+	return state == GSI_CHANNEL_STATE_ALLOCATED ? -EALREADY : -EBUSY;
+}
+
+void gsi_channel_retire(struct gsi *gsi, u32 channel_id)
+{
+	struct gsi_channel *channel = &gsi->channel[channel_id];
+	struct gsi_trans *trans;
+
+	/* Only NAPI polls a running channel */
+	if (WARN_ON(channel->napi_enabled))
+		return;
+
+	while ((trans = gsi_channel_poll_one(channel)))
+		gsi_trans_complete(trans);
 }
 
 /* Halt the given modem GSI channels after the modem has crashed.  msm-5.4

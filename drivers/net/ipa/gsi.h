@@ -119,6 +119,7 @@ struct gsi_channel {
 	struct gsi_trans_info trans_info;
 
 	struct napi_struct napi;
+	bool napi_enabled;		/* started by gsi_channel_start() */
 };
 
 /* Hardware values signifying the state of an event ring */
@@ -218,6 +219,29 @@ u32 gsi_modem_channels_halt(struct gsi *gsi, u32 mask);
  * Return:	true if the hardware reports the channel STARTED
  */
 bool gsi_channel_started(struct gsi *gsi, u32 channel_id);
+
+/**
+ * gsi_channel_reset_ready() - Whether a stopped channel can be reset
+ * @gsi:	GSI pointer
+ * @channel_id:	Channel to check
+ *
+ * Return:	0 if gsi_channel_stop() succeeded on the channel (so its NAPI
+ *		context is disabled) and the hardware reports it STOPPED or
+ *		ERROR; -EALREADY if it is ALLOCATED (never started, or already
+ *		reset); -EBUSY otherwise
+ */
+int gsi_channel_reset_ready(struct gsi *gsi, u32 channel_id);
+
+/**
+ * gsi_channel_retire() - Retire the transactions of a stopped channel
+ * @gsi:	GSI pointer
+ * @channel_id:	Channel stopped by gsi_channel_stop()
+ *
+ * Complete and free, in the caller's context, every transaction the
+ * hardware has finished (including events posted before the stop) or a
+ * reset has cancelled.  NAPI cannot do this while the channel is stopped.
+ */
+void gsi_channel_retire(struct gsi *gsi, u32 channel_id);
 
 /**
  * gsi_modem_channel_flow_control() - Set channel flow control state (IPA v4.2+)
