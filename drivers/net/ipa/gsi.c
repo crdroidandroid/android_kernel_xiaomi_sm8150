@@ -90,7 +90,9 @@
 /* Delay period for interrupt moderation (in 32KHz IPA internal timer ticks) */
 #define GSI_EVT_RING_INT_MODT		(32 * 1) /* 1ms under 32KHz clock */
 
-#define GSI_CMD_TIMEOUT			50	/* milliseconds */
+/* AP channel and event ring command timeouts (msm-4.14 gsi.c:25-28) */
+#define GSI_CMD_TIMEOUT			1000	/* milliseconds */
+#define GSI_STOP_CMD_TIMEOUT		200	/* milliseconds */
 #define GSI_GENERIC_CMD_TIMEOUT		200	/* milliseconds (msm-5.4 GSI_STOP_CMD_TIMEOUT_MS) */
 
 /* Delay between HALT attempts when the modem channel is busy (microseconds) */
@@ -427,11 +429,6 @@ static bool __gsi_command(struct gsi *gsi, u32 reg, u32 val, u32 timeout_ms)
 	return !!wait_for_completion_timeout(completion, timeout);
 }
 
-static bool gsi_command(struct gsi *gsi, u32 reg, u32 val)
-{
-	return __gsi_command(gsi, reg, val, GSI_CMD_TIMEOUT);
-}
-
 /* Return the hardware's notion of the current state of an event ring */
 static enum gsi_evt_ring_state
 gsi_evt_ring_state(struct gsi *gsi, u32 evt_ring_id)
@@ -460,7 +457,7 @@ static void gsi_evt_ring_command(struct gsi *gsi, u32 evt_ring_id,
 	val = reg_encode(reg, EV_CHID, evt_ring_id);
 	val |= reg_encode(reg, EV_OPCODE, opcode);
 
-	timeout = !gsi_command(gsi, reg_offset(reg), val);
+	timeout = !__gsi_command(gsi, reg_offset(reg), val, GSI_CMD_TIMEOUT);
 
 	gsi_irq_ev_ctrl_disable(gsi);
 
@@ -567,8 +564,15 @@ gsi_channel_command(struct gsi_channel *channel, enum gsi_ch_cmd_opcode opcode)
 	struct gsi *gsi = channel->gsi;
 	struct device *dev = gsi->dev;
 	const struct reg *reg;
+	u32 timeout_ms;
 	bool timeout;
 	u32 val;
+
+	/* msm-4.14 waits 200 ms for STOP (retried by its callers) and
+	 * 1 s or more for every other channel command.
+	 */
+	timeout_ms = opcode == GSI_CH_STOP ? GSI_STOP_CMD_TIMEOUT
+					   : GSI_CMD_TIMEOUT;
 
 	/* Enable the completion interrupt for the command */
 	gsi_irq_ch_ctrl_enable(gsi, channel_id);
@@ -577,15 +581,20 @@ gsi_channel_command(struct gsi_channel *channel, enum gsi_ch_cmd_opcode opcode)
 	val = reg_encode(reg, CH_CHID, channel_id);
 	val |= reg_encode(reg, CH_OPCODE, opcode);
 
-	timeout = !gsi_command(gsi, reg_offset(reg), val);
+	timeout = !__gsi_command(gsi, reg_offset(reg), val, timeout_ms);
 
 	gsi_irq_ch_ctrl_disable(gsi);
 
 	if (!timeout)
 		return;
 
-	dev_err(dev, "GSI command %u for channel %u timed out, state %u\n",
-		opcode, channel_id, gsi_channel_state(channel));
+	/* A timed-out STOP is retried; gsi_channel_stop_retry() reports it */
+	if (opcode == GSI_CH_STOP)
+		dev_dbg(dev, "GSI STOP for channel %u timed out, state %u\n",
+			channel_id, gsi_channel_state(channel));
+	else
+		dev_err(dev, "GSI command %u for channel %u timed out, state %u\n",
+			opcode, channel_id, gsi_channel_state(channel));
 }
 
 /* Allocate GSI channel in NOT_ALLOCATED state */
@@ -677,6 +686,14 @@ static int gsi_channel_stop_command(struct gsi_channel *channel)
 
 	/* We may have to try again if stop is in progress */
 	if (state == GSI_CHANNEL_STATE_STOP_IN_PROC)
+		return -EAGAIN;
+
+	/* Or if the channel is still running: the STOP timed out while the
+	 * IPA was busy (msm-4.14 retries a timed-out STOP up to ten times,
+	 * ipa_dp.c:1326-1333), or a late completion of an earlier STOP
+	 * ended this wait early.
+	 */
+	if (state == GSI_CHANNEL_STATE_STARTED)
 		return -EAGAIN;
 
 	dev_err(dev, "channel %u bad state %u after stop\n",
@@ -1040,6 +1057,17 @@ static int gsi_channel_stop_retry(struct gsi_channel *channel)
 			break;
 		usleep_range(3 * USEC_PER_MSEC, 5 * USEC_PER_MSEC);
 	} while (retries--);
+
+	if (ret == -EAGAIN)
+		dev_err(channel->gsi->dev,
+			"channel %u not stopped after %u attempts, state %u\n",
+			gsi_channel_id(channel), GSI_CHANNEL_STOP_RETRIES + 1,
+			gsi_channel_state(channel));
+	else if (!ret && retries != GSI_CHANNEL_STOP_RETRIES)
+		dev_info(channel->gsi->dev,
+			 "channel %u stopped after %u attempts\n",
+			 gsi_channel_id(channel),
+			 GSI_CHANNEL_STOP_RETRIES - retries + 1);
 
 	return ret;
 }
