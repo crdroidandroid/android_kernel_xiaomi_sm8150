@@ -250,6 +250,44 @@
 	};
 };
 
+/*
+ * Energy model fitted to freqbench on this phone (6.12, 1-core CoreMark,
+ * battery current_now): P = C * V^2 * f with the OPP voltages from the
+ * cpufreq-hw LUT. Median per-OPP C; sm8150.dtsi has 232/369/421.
+ */
+
+&CPU0 {
+	dynamic-power-coefficient = <81>;
+};
+
+&CPU1 {
+	dynamic-power-coefficient = <81>;
+};
+
+&CPU2 {
+	dynamic-power-coefficient = <81>;
+};
+
+&CPU3 {
+	dynamic-power-coefficient = <81>;
+};
+
+&CPU4 {
+	dynamic-power-coefficient = <300>;
+};
+
+&CPU5 {
+	dynamic-power-coefficient = <300>;
+};
+
+&CPU6 {
+	dynamic-power-coefficient = <300>;
+};
+
+&CPU7 {
+	dynamic-power-coefficient = <352>;
+};
+
 &adsp_mem {
 	reg = <0x0 0x8be00000 0x0 0x2200000>;
 };
