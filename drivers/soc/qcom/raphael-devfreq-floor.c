@@ -32,7 +32,6 @@
 #include <linux/platform_device.h>
 #include <linux/pm_opp.h>
 #include <linux/sizes.h>
-#include <linux/slab.h>
 #include <linux/units.h>
 
 /* 5.4 devfreq_icc: MB/s -> icc units (kBps), MBYTE / 1000 per MB/s */
@@ -48,7 +47,6 @@ enum floor_tunable {
 };
 
 struct devfreq_floor {
-	struct device *dev;		/* the device devfreq is named after */
 	struct icc_path *path;
 	struct devfreq *df;
 	struct devfreq_dev_profile profile;
@@ -187,46 +185,6 @@ static void floor_remove_opps(void *data)
 	dev_pm_opp_remove_all_dynamic(data);
 }
 
-static void floor_release(struct device *dev)
-{
-	kfree(dev);
-}
-
-static void floor_unregister(void *data)
-{
-	device_unregister(data);
-}
-
-/*
- * 18321110.qcom,cpuN-cpu-l3-lat was a platform device name on 5.4 (reg at
- * the L3 frequency table). Here that reg would land inside osm_l3's region
- * and make osm-l3's ioremap fail with -EBUSY, so the L3 nodes have no reg
- * and name a plain child device after the 5.4 platform device instead.
- */
-static struct device *floor_named_dev(struct device *parent, const char *name)
-{
-	struct device *dev;
-	int ret;
-
-	dev = kzalloc(sizeof(*dev), GFP_KERNEL);
-	if (!dev)
-		return ERR_PTR(-ENOMEM);
-
-	device_initialize(dev);
-	dev->parent = parent;
-	dev->release = floor_release;
-	ret = dev_set_name(dev, "%s", name);
-	if (!ret)
-		ret = device_add(dev);
-	if (ret) {
-		put_device(dev);
-		return ERR_PTR(ret);
-	}
-
-	ret = devm_add_action_or_reset(parent, floor_unregister, dev);
-	return ret ? ERR_PTR(ret) : dev;
-}
-
 static int raphael_devfreq_floor_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -265,25 +223,18 @@ static int raphael_devfreq_floor_probe(struct platform_device *pdev)
 	if (IS_ERR(f->path))
 		return dev_err_probe(dev, PTR_ERR(f->path), "no interconnect path\n");
 
-	f->dev = dev;
-	if (!of_property_read_string(np, "xiaomi,devfreq-name", &name)) {
-		f->dev = floor_named_dev(dev, name);
-		if (IS_ERR(f->dev))
-			return dev_err_probe(dev, PTR_ERR(f->dev),
-					     "cannot add %s\n", name);
-	}
-	dev_set_drvdata(f->dev, f);
+	dev_set_drvdata(dev, f);
 
 	/* devfreq reads its limits from the OPP table */
 	for (i = 0; i < f->count; i++) {
-		ret = dev_pm_opp_add(f->dev, f->table[i], 0);
+		ret = dev_pm_opp_add(dev, f->table[i], 0);
 		if (ret) {
-			dev_pm_opp_remove_all_dynamic(f->dev);
+			dev_pm_opp_remove_all_dynamic(dev);
 			return dev_err_probe(dev, ret, "cannot add OPP %u\n",
 					     f->table[i]);
 		}
 	}
-	ret = devm_add_action_or_reset(dev, floor_remove_opps, f->dev);
+	ret = devm_add_action_or_reset(dev, floor_remove_opps, dev);
 	if (ret)
 		return ret;
 
@@ -294,7 +245,7 @@ static int raphael_devfreq_floor_probe(struct platform_device *pdev)
 	f->profile.initial_freq = f->table[0];
 	f->profile.target = floor_target;
 
-	f->df = devfreq_add_device(f->dev, &f->profile,
+	f->df = devfreq_add_device(dev, &f->profile,
 				   DEVFREQ_GOV_POWERSAVE, NULL);
 	if (IS_ERR(f->df))
 		return dev_err_probe(dev, PTR_ERR(f->df), "devfreq failed\n");
@@ -302,6 +253,21 @@ static int raphael_devfreq_floor_probe(struct platform_device *pdev)
 	ret = devm_add_action_or_reset(dev, floor_remove_devfreq, f);
 	if (ret)
 		return ret;
+
+	/*
+	 * 18321110.qcom,cpuN-cpu-l3-lat was a platform device name on 5.4 (reg
+	 * at the L3 frequency table). Here that reg would land inside osm_l3's
+	 * region and make osm-l3's ioremap fail with -EBUSY, so the L3 nodes
+	 * have no reg and only the devfreq device takes the 5.4 name. It stays
+	 * under the soc:qcom,cpuN-cpu-l3-lat platform device, where the vendor
+	 * sepolicy's genfscon labels it vendor_sysfs_devfreq.
+	 */
+	if (!of_property_read_string(np, "xiaomi,devfreq-name", &name)) {
+		ret = device_rename(&f->df->dev, name);
+		if (ret)
+			return dev_err_probe(dev, ret, "cannot rename to %s\n",
+					     name);
+	}
 
 	if (of_property_read_bool(np, "xiaomi,bw-hwmon-tunables")) {
 		ret = sysfs_create_group(&f->df->dev.kobj, &floor_bw_hwmon_group);
