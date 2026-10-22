@@ -12,6 +12,8 @@
 
 /* minimum number of input buffers */
 #define MIN_INPUT_BUFFERS 4
+#define HEIF_DEC_TOTAL_INPUT_BUFFERS 12
+#define HEIF_DEC_EXTRA_OUTPUT_BUFFERS 8
 /* Max number of PERF eligible sessions */
 #define MAX_PERF_ELIGIBLE_SESSIONS 4
 
@@ -790,6 +792,9 @@ static int msm_vidc_get_extra_input_buff_count(struct msm_vidc_inst *inst)
 
 	core = inst->core;
 
+	if (is_heif_decoder(inst))
+		return (HEIF_DEC_TOTAL_INPUT_BUFFERS - MIN_INPUT_BUFFERS);
+
 	/*
 	 * For a non-realtime session, extra buffers are not required.
 	 * For thumbnail session, extra buffers are not required as
@@ -865,6 +870,9 @@ static int msm_vidc_get_extra_output_buff_count(struct msm_vidc_inst *inst)
 	}
 
 	core = inst->core;
+
+	if (is_heif_decoder(inst))
+		return HEIF_DEC_EXTRA_OUTPUT_BUFFERS;
 
 	/*
 	 * For a non-realtime session, extra buffers are not required.
@@ -959,6 +967,11 @@ u32 msm_vidc_calculate_dec_input_frame_size(struct msm_vidc_inst *inst)
 		div_factor = 1;
 		if (num_mbs < NUM_MBS_720P)
 			base_res_mbs = base_res_mbs * 2;
+	}
+	/* For HEIF image, use the actual resolution to calc buffer size */
+	if (is_heif_decoder(inst)) {
+		base_res_mbs = num_mbs;
+		div_factor = 1;
 	}
 
 	frame_size = base_res_mbs * MB_SIZE_IN_PIXEL * 3 / 2 / div_factor;

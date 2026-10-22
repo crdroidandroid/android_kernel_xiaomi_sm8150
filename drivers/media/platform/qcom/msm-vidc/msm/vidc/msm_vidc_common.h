@@ -102,6 +102,18 @@ static inline u32 get_v4l2_codec(struct msm_vidc_inst *inst)
 	return f->fmt.pix_mp.pixelformat;
 }
 
+static inline bool is_heif_decoder(struct msm_vidc_inst *inst)
+{
+	struct v4l2_ctrl *ctrl = NULL;
+
+	if (inst->session_type == MSM_VIDC_DECODER &&
+		get_v4l2_codec(inst) == V4L2_PIX_FMT_HEVC) {
+		ctrl = get_ctrl(inst, V4L2_CID_MPEG_VIDC_VDEC_HEIF_MODE);
+		return (ctrl->val > 0);
+	}
+	return false;
+}
+
 static inline bool is_image_session(struct msm_vidc_inst *inst)
 {
 	/* Grid may or may not be enabled for an image encode session */

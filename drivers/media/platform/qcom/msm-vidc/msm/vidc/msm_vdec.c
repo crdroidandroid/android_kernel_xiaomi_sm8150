@@ -415,6 +415,24 @@ static struct msm_vidc_ctrl msm_vdec_ctrls[] = {
 		.default_value = 0,
 		.step = 1,
 	},
+	{
+		.id = V4L2_CID_MPEG_VIDC_VIDEO_DISABLE_TIMESTAMP_REORDER,
+		.name = "Disable TimeStamp Reorder",
+		.type = V4L2_CTRL_TYPE_BOOLEAN,
+		.minimum = V4L2_MPEG_MSM_VIDC_DISABLE,
+		.maximum = V4L2_MPEG_MSM_VIDC_ENABLE,
+		.default_value = V4L2_MPEG_MSM_VIDC_DISABLE,
+		.step = 1,
+	},
+	{
+		.id = V4L2_CID_MPEG_VIDC_VDEC_HEIF_MODE,
+		.name = "HEIF Decoder",
+		.type = V4L2_CTRL_TYPE_BOOLEAN,
+		.minimum = V4L2_MPEG_MSM_VIDC_DISABLE,
+		.maximum = V4L2_MPEG_MSM_VIDC_ENABLE,
+		.default_value = V4L2_MPEG_MSM_VIDC_DISABLE,
+		.step = 1,
+	},
 };
 
 #define NUM_CTRLS ARRAY_SIZE(msm_vdec_ctrls)
@@ -656,6 +674,10 @@ int msm_vdec_s_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f)
 			s_vpr_e(inst->sid, "Failed to open instance\n");
 			goto err_invalid_fmt;
 		}
+
+		/* HEIF mode set before the HEVC input format */
+		if (is_heif_decoder(inst))
+			inst->flags |= VIDC_TURBO;
 
 		mplane->plane_fmt[0].sizeimage =
 			msm_vidc_calculate_dec_input_frame_size(inst);
@@ -947,6 +969,35 @@ int msm_vdec_s_ctrl(struct msm_vidc_inst *inst, struct v4l2_ctrl *ctrl)
 		inst->batch.enable = is_batching_allowed(inst);
 		break;
 	case V4L2_CID_MPEG_VIDC_VIDEO_LOWLATENCY_HINT:
+		break;
+	case V4L2_CID_MPEG_VIDC_VIDEO_DISABLE_TIMESTAMP_REORDER:
+		/* this driver never reorders decoder timestamps */
+		break;
+	case V4L2_CID_MPEG_VIDC_VDEC_HEIF_MODE:
+		if (!is_heif_decoder(inst))
+			break;
+		/*
+		 * Only set turbo (OPERATING_RATE owns clearing it); S_FMT sets
+		 * it too when HEIF mode came before the HEVC input format.
+		 */
+		inst->flags |= VIDC_TURBO;
+		inst->batch.enable = is_batching_allowed(inst);
+		/* sizes and counts are fixed once input buffers exist */
+		if (inst->state >= MSM_VIDC_LOAD_RESOURCES ||
+		    vb2_get_num_buffers(&inst->bufq[INPUT_PORT].vb2_bufq))
+			break;
+		inst->fmts[INPUT_PORT].v4l2_fmt.fmt.pix_mp.plane_fmt[0].sizeimage =
+			msm_vidc_calculate_dec_input_frame_size(inst);
+		rc = msm_vidc_calculate_buffer_counts(inst);
+		if (rc) {
+			s_vpr_e(inst->sid,
+				"%s: failed to calculate heif buffer count\n",
+				__func__);
+			return rc;
+		}
+		break;
+	case V4L2_CID_MPEG_VIDC_VIDEO_STREAM_OUTPUT_MODE:
+		/* decided from the output format, see update_stream_output_mode */
 		break;
 	default:
 		s_vpr_e(inst->sid, "Unknown control %#x\n", ctrl->id);

@@ -1627,6 +1627,7 @@ static inline int msm_vidc_power_save_mode_enable(struct msm_vidc_inst *inst,
 	u32 prop_id = 0;
 	void *pdata = NULL;
 	struct hfi_device *hdev = NULL;
+	struct v4l2_ctrl *ctrl;
 	u32 hfi_perf_mode;
 
 	hdev = inst->core->device;
@@ -1637,6 +1638,14 @@ static inline int msm_vidc_power_save_mode_enable(struct msm_vidc_inst *inst,
 		return 0;
 	}
 
+	/*
+	 * Complexity 0 on a non-realtime session asks for power save; HEIF
+	 * image sessions always run at max quality.
+	 */
+	if (!enable && !is_realtime_session(inst) && !is_image_session(inst)) {
+		ctrl = get_ctrl(inst, V4L2_CID_MPEG_VIDC_VENC_COMPLEXITY);
+		enable = !ctrl->val;
+	}
 	prop_id = HFI_PROPERTY_CONFIG_VENC_PERF_MODE;
 	hfi_perf_mode = enable ? HFI_VENC_PERFMODE_POWER_SAVE :
 		HFI_VENC_PERFMODE_MAX_QUALITY;
