@@ -6,9 +6,11 @@
  * upstream providers: gpucc/gcc clocks, the GPU_CX/GPU_GX GDSCs as power
  * domains, the gem_noc->EBI interconnect and the upstream adreno_smmu.
  *
- * Only speed bin 0 (585 MHz, raphael's SM8150) is described: without a
- * speed_bin nvmem cell KGSL reads bin 0. ACD stays off (no AOP mailbox),
- * L3 voting off (no DCVS backend).
+ * GPU levels: the MoZoiD v2 table from kondors1995's 4.14 kernel, picked by
+ * the qfprom speed bin: 0 = SM8150, 1 = SM8150-AC (855+/860). qcom,level is
+ * the 4.14 opp-microvolt vote; the GMU rounds it up to the next GFX ARC
+ * corner as on 4.14. The acd-level values follow the 4.14 ACD table, but
+ * ACD stays off (no AOP mailbox), and L3 voting is off (no DCVS backend).
  */
 
 #include <dt-bindings/clock/qcom,gpucc-sm8150.h>
@@ -49,6 +51,8 @@
 		clock-names = "rbbmtimer_clk", "mem_clk", "mem_iface_clk",
 			      "gmu_clk", "ahb_clk";
 		qcom,isense-clk-on-level = <1>;
+		nvmem-cells = <&gpu_speed_bin>;
+		nvmem-cell-names = "speed_bin";
 
 		/* GDSCs: on the GMU node, where a6xx_gmu_probe() attaches them */
 
@@ -108,51 +112,118 @@
 
 				qcom,gpu-pwrlevel@0 {
 					reg = <0>;
-					qcom,gpu-freq = <585000000>;
-					qcom,level = <256>;
+					qcom,gpu-freq = <770000000>;
+					qcom,level = <297>;
 					qcom,bus-freq = <11>;
-					qcom,bus-min = <11>;
+					qcom,bus-min = <10>;
 					qcom,bus-max = <11>;
 					qcom,acd-level = <0x802d5ffd 0x5411>;
 				};
 
 				qcom,gpu-pwrlevel@1 {
 					reg = <1>;
-					qcom,gpu-freq = <499200000>;
-					qcom,level = <224>;
-					qcom,bus-freq = <9>;
-					qcom,bus-min = <8>;
+					qcom,gpu-freq = <715000000>;
+					qcom,level = <201>;
+					qcom,bus-freq = <10>;
+					qcom,bus-min = <9>;
 					qcom,bus-max = <11>;
 					qcom,acd-level = <0xa02d5ffd 0x6011>;
 				};
 
 				qcom,gpu-pwrlevel@2 {
 					reg = <2>;
-					qcom,gpu-freq = <427000000>;
-					qcom,level = <192>;
-					qcom,bus-freq = <6>;
-					qcom,bus-min = <5>;
-					qcom,bus-max = <9>;
+					qcom,gpu-freq = <615000000>;
+					qcom,level = <135>;
+					qcom,bus-freq = <9>;
+					qcom,bus-min = <8>;
+					qcom,bus-max = <10>;
 					qcom,acd-level = <0xa02d5ffd 0x6111>;
 				};
 
 				qcom,gpu-pwrlevel@3 {
 					reg = <3>;
-					qcom,gpu-freq = <345000000>;
-					qcom,level = <128>;
-					qcom,bus-freq = <3>;
-					qcom,bus-min = <3>;
-					qcom,bus-max = <5>;
+					qcom,gpu-freq = <515000000>;
+					qcom,level = <75>;
+					qcom,bus-freq = <8>;
+					qcom,bus-min = <8>;
+					qcom,bus-max = <9>;
 					qcom,acd-level = <0xa02d5ffd 0x6911>;
 				};
 
 				qcom,gpu-pwrlevel@4 {
 					reg = <4>;
-					qcom,gpu-freq = <257000000>;
-					qcom,level = <64>;
-					qcom,bus-freq = <3>;
-					qcom,bus-min = <2>;
-					qcom,bus-max = <4>;
+					qcom,gpu-freq = <340000000>;
+					qcom,level = <25>;
+					qcom,bus-freq = <1>;
+					qcom,bus-min = <1>;
+					qcom,bus-max = <1>;
+					qcom,acd-level = <0xa02d5ffd 0x7611>;
+				};
+
+				qcom,gpu-pwrlevel@5 {
+					reg = <5>;
+					qcom,gpu-freq = <0>;
+					qcom,level = <0>;
+					qcom,bus-freq = <0>;
+					qcom,bus-min = <0>;
+					qcom,bus-max = <0>;
+				};
+			};
+
+			qcom,gpu-pwrlevels-1 {
+				#address-cells = <1>;
+				#size-cells = <0>;
+				qcom,speed-bin = <1>;
+				qcom,initial-pwrlevel = <4>;
+				qcom,throttle-pwrlevel = <0>;
+
+				qcom,gpu-pwrlevel@0 {
+					reg = <0>;
+					qcom,gpu-freq = <692000000>;
+					qcom,level = <201>;
+					qcom,bus-freq = <10>;
+					qcom,bus-min = <9>;
+					qcom,bus-max = <11>;
+					qcom,acd-level = <0x802d5ffd 0x5411>;
+				};
+
+				qcom,gpu-pwrlevel@1 {
+					reg = <1>;
+					qcom,gpu-freq = <675000000>;
+					qcom,level = <201>;
+					qcom,bus-freq = <10>;
+					qcom,bus-min = <9>;
+					qcom,bus-max = <11>;
+					qcom,acd-level = <0xa02d5ffd 0x6011>;
+				};
+
+				qcom,gpu-pwrlevel@2 {
+					reg = <2>;
+					qcom,gpu-freq = <615000000>;
+					qcom,level = <135>;
+					qcom,bus-freq = <9>;
+					qcom,bus-min = <8>;
+					qcom,bus-max = <10>;
+					qcom,acd-level = <0xa02d5ffd 0x6111>;
+				};
+
+				qcom,gpu-pwrlevel@3 {
+					reg = <3>;
+					qcom,gpu-freq = <515000000>;
+					qcom,level = <75>;
+					qcom,bus-freq = <8>;
+					qcom,bus-min = <8>;
+					qcom,bus-max = <9>;
+					qcom,acd-level = <0xa02d5ffd 0x6911>;
+				};
+
+				qcom,gpu-pwrlevel@4 {
+					reg = <4>;
+					qcom,gpu-freq = <340000000>;
+					qcom,level = <25>;
+					qcom,bus-freq = <1>;
+					qcom,bus-min = <1>;
+					qcom,bus-max = <1>;
 					qcom,acd-level = <0xa02d5ffd 0x7611>;
 				};
 
