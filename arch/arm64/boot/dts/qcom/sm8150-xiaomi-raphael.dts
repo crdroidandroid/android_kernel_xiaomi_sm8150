@@ -15,6 +15,7 @@
 
 /dts-v1/;
 
+#include <dt-bindings/clock/qcom,npucc-sm8150.h>
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/iio/qcom,spmi-vadc.h>
 #include <dt-bindings/iio/qti_power_supply_iio.h>
@@ -1888,6 +1889,28 @@
 			1267200000 1344000000 1440000000 1536000000 1612800000
 
 &soc {
+	/* NPU clock controller + NPU core GDSC (msm-5.4 qcom,npucc, sm8150-gdsc.dtsi) */
+	npucc: clock-controller@9910000 {
+		compatible = "qcom,sm8150-npucc";
+		reg = <0 0x09910000 0 0x10000>;
+		clocks = <&rpmhcc RPMH_CXO_CLK>,
+			 <&gcc GCC_NPU_GPLL0_CLK_SRC>,
+			 <&gcc GCC_NPU_GPLL0_DIV_CLK_SRC>,
+			 <&gcc GCC_NPU_AXI_CLK>,
+			 <&gcc GCC_NPU_AT_CLK>,
+			 <&gcc GCC_NPU_TRIG_CLK>,
+			 <&aoss_qmp>;
+		clock-names = "bi_tcxo", "gcc_npu_gpll0_clk_src",
+			      "gcc_npu_gpll0_div_clk_src", "gcc_npu_axi_clk",
+			      "gcc_npu_at_clk", "gcc_npu_trig_clk", "qdss_qmp_clk";
+		/* 5.4 votes CX per rate; low_svs covers the probe-time CRC */
+		power-domains = <&rpmhpd SM8150_CX>;
+		required-opps = <&rpmhpd_opp_low_svs>;
+		#clock-cells = <1>;
+		#reset-cells = <1>;
+		#power-domain-cells = <1>;
+	};
+
 	qcom,cpu-cpu-llcc-bw {
 		compatible = "xiaomi,raphael-devfreq-floor";
 		interconnects = <&gem_noc MASTER_AMPSS_M0 QCOM_ICC_TAG_ACTIVE_ONLY
