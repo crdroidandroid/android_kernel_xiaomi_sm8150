@@ -108,10 +108,11 @@ enum ipa_firmware_loader {
  * called from ipa_probe() after GSI firmware has been successfully
  * loaded, authenticated, and started by Trust Zone.
  */
-static int ipa_hw_setup(struct ipa *ipa)
+int ipa_setup(struct ipa *ipa)
 {
 	struct ipa_endpoint *exception_endpoint;
 	struct ipa_endpoint *command_endpoint;
+	struct device *dev = ipa->dev;
 	int ret;
 
 	ret = gsi_setup(&ipa->gsi);
@@ -146,45 +147,10 @@ static int ipa_hw_setup(struct ipa *ipa)
 
 	ipa_endpoint_default_route_set(ipa, exception_endpoint->endpoint_id);
 
-	return 0;
-
-err_command_disable:
-	ipa_endpoint_disable_one(command_endpoint);
-err_endpoint_teardown:
-	ipa_endpoint_teardown(ipa);
-	gsi_teardown(&ipa->gsi);
-
-	return ret;
-}
-
-/* Inverse of ipa_hw_setup() */
-static void ipa_hw_teardown(struct ipa *ipa)
-{
-	struct ipa_endpoint *exception_endpoint;
-	struct ipa_endpoint *command_endpoint;
-
-	ipa_endpoint_default_route_clear(ipa);
-	exception_endpoint = ipa->name_map[IPA_ENDPOINT_AP_LAN_RX];
-	ipa_endpoint_disable_one(exception_endpoint);
-	command_endpoint = ipa->name_map[IPA_ENDPOINT_AP_COMMAND_TX];
-	ipa_endpoint_disable_one(command_endpoint);
-	ipa_endpoint_teardown(ipa);
-	gsi_teardown(&ipa->gsi);
-}
-
-int ipa_setup(struct ipa *ipa)
-{
-	struct device *dev = ipa->dev;
-	int ret;
-
-	ret = ipa_hw_setup(ipa);
-	if (ret)
-		return ret;
-
 	/* We're all set.  Now prepare for communication with the modem */
 	ret = ipa_qmi_setup(ipa);
 	if (ret)
-		goto err_hw_teardown;
+		goto err_default_route_clear;
 
 	ipa->setup_complete = true;
 
@@ -192,8 +158,14 @@ int ipa_setup(struct ipa *ipa)
 
 	return 0;
 
-err_hw_teardown:
-	ipa_hw_teardown(ipa);
+err_default_route_clear:
+	ipa_endpoint_default_route_clear(ipa);
+	ipa_endpoint_disable_one(exception_endpoint);
+err_command_disable:
+	ipa_endpoint_disable_one(command_endpoint);
+err_endpoint_teardown:
+	ipa_endpoint_teardown(ipa);
+	gsi_teardown(&ipa->gsi);
 
 	return ret;
 }
@@ -204,11 +176,20 @@ err_hw_teardown:
  */
 static void ipa_teardown(struct ipa *ipa)
 {
+	struct ipa_endpoint *exception_endpoint;
+	struct ipa_endpoint *command_endpoint;
+
 	/* We're going to tear everything down, as if setup never completed */
 	ipa->setup_complete = false;
 
 	ipa_qmi_teardown(ipa);
-	ipa_hw_teardown(ipa);
+	ipa_endpoint_default_route_clear(ipa);
+	exception_endpoint = ipa->name_map[IPA_ENDPOINT_AP_LAN_RX];
+	ipa_endpoint_disable_one(exception_endpoint);
+	command_endpoint = ipa->name_map[IPA_ENDPOINT_AP_COMMAND_TX];
+	ipa_endpoint_disable_one(command_endpoint);
+	ipa_endpoint_teardown(ipa);
+	gsi_teardown(&ipa->gsi);
 }
 
 static void
@@ -663,74 +644,6 @@ out_release_firmware:
 	return ret;
 }
 
-/* Reload the GSI firmware after a modem crash left the GSI unresponsive.
- * Called from the SSR notifier while the modem is stopped.  msm-5.4 never
- * needs this (its GSI survives the crash); we do it only to break out of
- * the "every restarted modem asserts in its GSI setup" loop.
- */
-int ipa_gsi_reload(struct ipa *ipa)
-{
-	struct device *dev = ipa->dev;
-	int ret;
-
-	if (!ipa->self_loader) {
-		dev_err(dev, "GSI lost but the AP is not the GSI firmware loader\n");
-		return -EOPNOTSUPP;
-	}
-
-	/* The PAS reset touches IPA, which must be clocked (see
-	 * ipa_fw_retry_work()).
-	 */
-	ret = pm_runtime_get_sync(dev);
-	if (ret < 0) {
-		dev_err(dev, "error %d getting power to reload the GSI firmware\n",
-			ret);
-		goto out_power_put;
-	}
-
-	/* From here on the setup stage is undone until the reload succeeds;
-	 * a failure leaves it that way, so a further crash is not handled
-	 * on a dead GSI.
-	 */
-	ipa->setup_complete = false;
-	ipa_hw_teardown(ipa);
-
-	/* Trust Zone refuses to authenticate an image it considers running;
-	 * remoteproc shuts a PAS down before every reload too.
-	 */
-	ret = qcom_scm_pas_shutdown(IPA_PAS_ID);
-	if (ret)
-		dev_err(dev, "error %d shutting the GSI firmware down\n", ret);
-
-	ret = ipa_firmware_load(dev);
-	if (ret) {
-		dev_err(dev, "error %d reloading the GSI firmware\n", ret);
-		goto out_power_put;
-	}
-
-	ret = ipa_hw_setup(ipa);
-	if (ret) {
-		dev_err(dev, "error %d setting up after the GSI firmware reload\n",
-			ret);
-		goto out_power_put;
-	}
-
-	ret = ipa_mem_zero_modem(ipa);
-	if (ret)
-		dev_err(dev, "error %d zeroing modem memory regions\n", ret);
-
-	ipa->setup_complete = true;
-	ipa->gsi_lost = false;
-	dev_info(dev, "GSI firmware reloaded\n");
-	ret = 0;
-
-out_power_put:
-	pm_runtime_mark_last_busy(dev);
-	(void)pm_runtime_put_autosuspend(dev);
-
-	return ret;
-}
-
 static const struct of_device_id ipa_match[] = {
 	{
 		.compatible	= "qcom,msm8998-ipa",
@@ -993,7 +906,6 @@ static int ipa_probe(struct platform_device *pdev)
 	ipa->power = power;
 	ipa->version = data->version;
 	ipa->modem_route_count = data->modem_route_count;
-	ipa->self_loader = loader == IPA_LOADER_SELF;
 	init_completion(&ipa->completion);
 
 	ret = ipa_reg_init(ipa, pdev);

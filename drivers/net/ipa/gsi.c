@@ -1950,10 +1950,11 @@ static int gsi_modem_channel_halt(struct gsi *gsi, u32 channel_id)
 	return ret;
 }
 
-/* The hardware state of an AP channel */
-enum gsi_channel_state gsi_channel_hw_state(struct gsi *gsi, u32 channel_id)
+/* Whether the hardware has the channel STARTED (it can complete transactions) */
+bool gsi_channel_started(struct gsi *gsi, u32 channel_id)
 {
-	return gsi_channel_state(&gsi->channel[channel_id]);
+	return gsi_channel_state(&gsi->channel[channel_id]) ==
+		GSI_CHANNEL_STATE_STARTED;
 }
 
 /* Halt the given modem GSI channels after the modem has crashed.  msm-5.4

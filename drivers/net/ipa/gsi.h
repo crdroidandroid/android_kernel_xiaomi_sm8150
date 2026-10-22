@@ -211,13 +211,13 @@ int gsi_channel_stop(struct gsi *gsi, u32 channel_id);
 u32 gsi_modem_channels_halt(struct gsi *gsi, u32 mask);
 
 /**
- * gsi_channel_hw_state() - Read the hardware state of an AP GSI channel
+ * gsi_channel_started() - Whether a GSI channel is in the STARTED state
  * @gsi:	GSI pointer
  * @channel_id:	Channel to check
  *
- * Return:	The CHSTATE field of the channel's CH_C_CNTXT_0 register
+ * Return:	true if the hardware reports the channel STARTED
  */
-enum gsi_channel_state gsi_channel_hw_state(struct gsi *gsi, u32 channel_id);
+bool gsi_channel_started(struct gsi *gsi, u32 channel_id);
 
 /**
  * gsi_modem_channel_flow_control() - Set channel flow control state (IPA v4.2+)
