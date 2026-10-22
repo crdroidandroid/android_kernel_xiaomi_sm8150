@@ -492,16 +492,16 @@ int pd_phy_write(u16 hdr, const u8 *data, size_t data_len, enum pd_sop_type sop)
 	dev_dbg(pdphy->dev, "%s: hdr %x frame sop_type %d\n",
 			__func__, hdr, sop);
 
-	if (data_len > USB_PDPHY_MAX_DATA_OBJ_LEN) {
-		dev_err(pdphy->dev, "%s: invalid data object len %zu\n",
-			__func__, data_len);
-		return -EINVAL;
-	}
-
-	/* Validate total length fits in TX_SIZE register (4 bits = max 15) */
-	if (total_len == 0 || total_len > 16) {
-		dev_err(pdphy->dev, "%s: invalid total length %zu\n",
-			__func__, total_len);
+	/*
+	 * TX_SIZE is a byte: header plus data, minus one. A message can be
+	 * the 2-byte header plus seven 4-byte objects (30 bytes). Treating
+	 * the field as 4 bits rejected Source_Capabilities_Extended and the
+	 * policy engine soft-reset on every retry.
+	 */
+	if (data_len > USB_PDPHY_MAX_DATA_OBJ_LEN ||
+	    total_len > USB_PDPHY_MAX_DATA_OBJ_LEN + USB_PDPHY_MSG_HDR_LEN) {
+		dev_err(pdphy->dev, "%s: invalid length data %zu total %zu\n",
+			__func__, data_len, total_len);
 		return -EINVAL;
 	}
 
