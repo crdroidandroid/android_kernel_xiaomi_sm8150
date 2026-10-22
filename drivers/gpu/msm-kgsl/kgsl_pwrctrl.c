@@ -749,11 +749,12 @@ static ssize_t __force_on_store(struct device *dev,
 
 	/*
 	 * The GMU owns the GPU clocks and rails, so nothing can be forced on.
-	 * Clearing a force is then a no-op: accept it, so the power HAL's
-	 * resets (it writes 0 on every hint release) don't fail and log.
+	 * Accept the write as a no-op, as msm-4.14 did (its clk/rail paths
+	 * return before the force flags with the GMU), so the power HAL's
+	 * LAUNCH boost and its release don't fail and log on every hint.
 	 */
 	if (gmu_core_gpmu_isenabled(device))
-		return val ? -EOPNOTSUPP : count;
+		return count;
 
 	kgsl_mutex_lock(&device->mutex);
 	__force_on(device, flag, val);
