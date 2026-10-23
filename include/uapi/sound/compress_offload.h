@@ -234,4 +234,41 @@ struct snd_compr_task_status {
 #define SND_COMPR_TRIGGER_DRAIN 7 /*FIXME move this to pcm.h */
 #define SND_COMPR_TRIGGER_NEXT_TRACK 8
 #define SND_COMPR_TRIGGER_PARTIAL_DRAIN 9
+/*
+ * Qualcomm extensions from msm-5.4: snd_compr_metadata keys and values the
+ * techpack audio driver handles, and the header of compressed capture
+ * buffers.
+ */
+#define SNDRV_COMPRESS_PATH_DELAY			3
+#define SNDRV_COMPRESS_RENDER_MODE			4
+#define SNDRV_COMPRESS_CLK_REC_MODE			5
+#define SNDRV_COMPRESS_RENDER_WINDOW			6
+#define SNDRV_COMPRESS_START_DELAY			7
+#define SNDRV_COMPRESS_ENABLE_ADJUST_SESSION_CLOCK	8
+#define SNDRV_COMPRESS_ADJUST_SESSION_CLOCK		9
+#define SNDRV_COMPRESS_LATENCY_MODE			10
+#define SNDRV_COMPRESS_DSP_POSITION			10
+
+#define SNDRV_COMPRESS_RENDER_MODE_AUDIO_MASTER		0
+#define SNDRV_COMPRESS_RENDER_MODE_STC_MASTER		1
+#define SNDRV_COMPRESS_RENDER_MODE_TTP			2
+
+#define SNDRV_COMPRESS_CLK_REC_MODE_NONE		0
+#define SNDRV_COMPRESS_CLK_REC_MODE_AUTO		1
+
+#define SNDRV_COMPRESS_LEGACY_LATENCY_MODE		0
+#define SNDRV_COMPRESS_LOW_LATENCY_MODE			1
+
+/**
+ * struct snd_compr_audio_info: compressed input audio information
+ * @frame_size: length of the encoded frame with valid data
+ * @reserved: reserved for future use
+ */
+struct snd_compr_audio_info {
+	__u32 frame_size;
+	__u32 reserved[15];
+} __attribute__((packed, aligned(4)));
+
+#define SND_COMPR_AUDIO_INFO
+
 #endif

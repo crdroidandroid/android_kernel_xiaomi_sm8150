@@ -62,50 +62,10 @@ static inline void do_gettimeofday(struct __kernel_old_timeval *tv)
 #define timespec timespec64
 #define ktime_to_timespec ktime_to_timespec64
 
-/*
- * msm-5.4 extensions of <sound/compress_params.h> and
- * <sound/compress_offload.h> the audio-kernel uses internally (values as
- * in msm-5.4's UAPI headers; 6.12's UAPI headers are left alone).
- */
+/* The msm-5.4 compress extensions are in <sound/compress_params.h> and
+ * <sound/compress_offload.h> (UAPI). */
 #include <sound/compress_params.h>
-#ifndef COMPRESSED_TIMESTAMP_FLAG
-#define COMPRESSED_TIMESTAMP_FLAG		0x0001
-#endif
-#define SND_AUDIOCODEC_TRUEHD			((__u32) 0x00001001)
-#define SND_AUDIOCODEC_DTS_PASS_THROUGH		((__u32) 0x00001002)
-#define SND_AUDIOCODEC_DTS_LBR			((__u32) 0x00001003)
-#define SND_AUDIOCODEC_DTS_TRANSCODE_LOOPBACK	((__u32) 0x00001004)
-#define SND_AUDIOCODEC_PASS_THROUGH		((__u32) 0x00001005)
-#define SND_AUDIOCODEC_MP2			((__u32) 0x00001006)
-#define SND_AUDIOCODEC_DTS_LBR_PASS_THROUGH	((__u32) 0x00001007)
-#define SND_AUDIOCODEC_AC3			((__u32) 0x00001008)
-#define SND_AUDIOCODEC_AC3_PASS_THROUGH		((__u32) 0x00001009)
-#define SND_AUDIOCODEC_DTS			((__u32) 0x0000100A)
-#define SND_AUDIOCODEC_EAC3			((__u32) 0x0000100B)
-
-struct snd_codec_metadata {
-	__u32 length;
-	__u32 offset;
-	__u64 timestamp;
-	__u32 reserved[4];
-};
-/* msm-5.4 <sound/compress_offload.h> metadata keys and modes */
-#define SNDRV_COMPRESS_PATH_DELAY			3
-#define SNDRV_COMPRESS_RENDER_MODE			4
-#define SNDRV_COMPRESS_CLK_REC_MODE			5
-#define SNDRV_COMPRESS_RENDER_WINDOW			6
-#define SNDRV_COMPRESS_START_DELAY			7
-#define SNDRV_COMPRESS_ENABLE_ADJUST_SESSION_CLOCK	8
-#define SNDRV_COMPRESS_ADJUST_SESSION_CLOCK		9
-#define SNDRV_COMPRESS_LATENCY_MODE			10
-#define SNDRV_COMPRESS_RENDER_MODE_AUDIO_MASTER		0
-#define SNDRV_COMPRESS_RENDER_MODE_STC_MASTER		1
-#define SNDRV_COMPRESS_RENDER_MODE_TTP			2
-#define SNDRV_COMPRESS_CLK_REC_MODE_NONE		0
-#define SNDRV_COMPRESS_CLK_REC_MODE_AUTO		1
-#define SNDRV_COMPRESS_LEGACY_LATENCY_MODE		0
-#define SNDRV_COMPRESS_LOW_LATENCY_MODE			1
-#define SNDRV_COMPRESS_DSP_POSITION			10
+#include <sound/compress_offload.h>
 
 /* PM_QOS_CPU_DMA_LATENCY became the CPU latency QoS API in 5.7 */
 #define pm_qos_request_active cpu_latency_qos_request_active
