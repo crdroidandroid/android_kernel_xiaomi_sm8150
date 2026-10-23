@@ -1172,6 +1172,18 @@ endif
 
 export INSTALL_HDR_PATH = $(objtree)/$(hdr-prefix)usr
 
+# UAPI of the vendor drivers carried in-tree (msm-sde, msm-vidc, techpack/*,
+# the msm-5.4 vendor uapi imports): msm-5.4 installed techpack/*/include/uapi
+# with the kernel headers, and the vendor HALs include them as <display/...>,
+# <media/...>, <linux/msm_ipa.h> and the like. Each one is installed into its
+# own staging dir (Makefile.headersinst removes the headers it does not own
+# from the directories it installs into) and then merged into usr/include.
+vendor-uapi-dirs := $(patsubst $(srctree)/%,%,$(wildcard \
+	$(srctree)/drivers/gpu/drm/msm-sde/include/uapi \
+	$(srctree)/drivers/media/platform/qcom/msm-vidc/include/uapi/vidc_kona \
+	$(srctree)/drivers/soc/qcom/msm-5.4-uapi/include/uapi \
+	$(srctree)/techpack/*/include/uapi))
+
 quiet_cmd_headers_install = INSTALL $(INSTALL_HDR_PATH)/include
       cmd_headers_install = \
 	mkdir -p $(INSTALL_HDR_PATH); \
@@ -1188,6 +1200,13 @@ ifeq ($(KBUILD_EXTMOD),)
 endif
 	$(Q)$(MAKE) $(hdr-inst)=$(hdr-prefix)include/uapi
 	$(Q)$(MAKE) $(hdr-inst)=$(hdr-prefix)arch/$(SRCARCH)/include/uapi
+ifeq ($(KBUILD_EXTMOD),)
+	$(Q)rm -rf usr/vendor-include; i=0; for d in $(vendor-uapi-dirs); do \
+		i=$$((i + 1)); \
+		$(MAKE) $(hdr-inst)=$$d dst=usr/vendor-include/$$i || exit; \
+	done; \
+	for v in usr/vendor-include/*/; do cp -a $$v. usr/include/; done
+endif
 
 ifeq ($(KBUILD_EXTMOD),)
 
