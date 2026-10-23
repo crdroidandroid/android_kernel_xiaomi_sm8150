@@ -1180,7 +1180,7 @@ export INSTALL_HDR_PATH = $(objtree)/$(hdr-prefix)usr
 # from the directories it installs into) and then merged into usr/include.
 vendor-uapi-dirs := $(patsubst $(srctree)/%,%,$(wildcard \
 	$(srctree)/drivers/gpu/drm/msm-sde/include/uapi \
-	$(srctree)/drivers/media/platform/qcom/msm-vidc/include/uapi/vidc_kona \
+	$(srctree)/techpack/video/include/uapi/vidc \
 	$(srctree)/drivers/soc/qcom/msm-5.4-uapi/include/uapi \
 	$(srctree)/techpack/*/include/uapi))
 
