@@ -2,27 +2,22 @@
 /*
  * Device tree overlay for the dtbo partition of the Xiaomi Redmi K20 Pro.
  *
- * The bootloader (ABL) applies the dtbo entry matching the board on top of
- * the kernel's dtb, and it merges the overlay's root properties too. All
- * of raphael's configuration lives in sm8150-xiaomi-raphael.dts, so this
- * overlay carries nothing but the identity ABL matches on (board-id, as
- * the msm-5.4 dtbo had) and the dtb's own model and compatible, so that
- * applying it leaves the device tree unchanged.
+ * ABL applies the dtbo entry whose qcom,board-id matches the board on top
+ * of the kernel's dtb and refuses to boot without one. All of raphael's
+ * configuration lives in sm8150-xiaomi-raphael.dts, so the overlay carries
+ * only that board-id and changes nothing.
  *
- * ABL refuses an overlay without any fragment and falls back to fastboot,
- * so the overlay also carries one harmless fragment on &soc, which gives
- * it the __fixups__ ABL's libufdt expects.
+ * ABL's libufdt predates AOSP commit fba5805 ("Handle overlaying without
+ * node __symbols__") and fails an overlay without a __fixups__ node, so
+ * the overlay references one label of the dtb, which is built with -@.
  */
 
 /dts-v1/;
 /plugin/;
 
 / {
-	model = "Xiaomi Redmi K20 Pro (raphael)";
-	compatible = "xiaomi,raphael", "qcom,sm8150";
 	qcom,board-id = <0x28 0x00>;
 };
 
 &soc {
-	xiaomi,dtbo = "raphael";
 };
