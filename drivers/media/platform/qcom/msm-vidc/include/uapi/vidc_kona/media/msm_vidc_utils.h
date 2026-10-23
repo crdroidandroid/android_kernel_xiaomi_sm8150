@@ -347,6 +347,17 @@ struct msm_vidc_recoverysei_payload {
 	__u32 flags;
 };
 
+#define MSM_VIDC_EXTRADATA_INPUT_CROP 0x0700000E
+struct msm_vidc_input_crop_payload {
+	__u32 size;
+	__u32 version;
+	__u32 port_index;
+	__u32 left;
+	__u32 top;
+	__u32 width;
+	__u32 height;
+};
+
 #define MSM_VIDC_EXTRADATA_ASPECT_RATIO 0x7F100003
 struct msm_vidc_aspect_ratio_payload {
 	__u32 size;
@@ -384,6 +395,7 @@ struct msm_vidc_output_crop_payload {
 struct msm_vidc_extradata_index {
 	__u32 type;
 	union {
+		struct msm_vidc_input_crop_payload input_crop;
 		struct msm_vidc_aspect_ratio_payload aspect_ratio;
 	};
 };
