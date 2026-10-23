@@ -1,0 +1,8 @@
+UAPI headers of msm-5.4 vendor interfaces that this kernel does not carry
+in include/uapi, imported unmodified from msm-5.4 (erg-raphael-5-4
+MI_RAPHAEL_5.4 602f57bc0fcc, include/uapi/linux). They are installed by
+headers_install (see vendor-uapi-dirs in the top Makefile) because the
+sm8150 vendor userspace builds against them: ion.h/msm_ion.h (display,
+media; /dev/ion is ion-compat here), msm_ipa.h, rmnet_ipa_fd_ioctl.h,
+rmnet_data.h (ipacm, librmnetctl), and what they include:
+ipa_qmi_service_v01.h, msm_ion_ids.h.
