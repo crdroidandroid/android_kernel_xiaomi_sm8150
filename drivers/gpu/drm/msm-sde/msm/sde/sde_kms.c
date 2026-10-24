@@ -2938,6 +2938,36 @@ static int sde_kms_hfi_boot_init(struct sde_kms *sde_kms)
 	return ret;
 }
 
+/*
+ * The catalog marks every DPU as HDR capable, and the CRTC exports that as
+ * "has_hdr"/"has_hdr_plus". The composer reports HDR10/HLG/HDR10+ for a
+ * built-in display based on "has_hdr" alone, so apps send PQ/HLG video and
+ * the composer switches the panel into its HDR colour mode while such a layer
+ * is on screen. A DSI panel that does not declare HDR in its DT must not be
+ * advertised as HDR: drop the capability when no DSI panel declares it and no
+ * external display (which negotiates HDR with the sink) is present.
+ */
+static void _sde_kms_update_hdr_caps(struct sde_kms *sde_kms)
+{
+	struct dsi_display *display;
+	int i;
+
+	if (!sde_kms->dsi_display_count || sde_kms->dp_display_count ||
+			sde_kms->edp_display_count)
+		return;
+
+	for (i = 0; i < sde_kms->dsi_display_count; i++) {
+		display = sde_kms->dsi_displays[i];
+		if (display && display->panel &&
+				display->panel->hdr_props.hdr_enabled)
+			return;
+	}
+
+	clear_bit(SDE_FEATURE_HDR, sde_kms->catalog->features);
+	clear_bit(SDE_FEATURE_HDR_PLUS, sde_kms->catalog->features);
+	SDE_DEBUG("no HDR panel, not advertising HDR\n");
+}
+
 static int _sde_kms_drm_obj_init(struct sde_kms *sde_kms)
 {
 	struct drm_device *dev;
@@ -2972,6 +3002,8 @@ static int _sde_kms_drm_obj_init(struct sde_kms *sde_kms)
 	 */
 	if (!_sde_kms_get_displays(sde_kms))
 		(void)_sde_kms_setup_displays(dev, priv, sde_kms);
+
+	_sde_kms_update_hdr_caps(sde_kms);
 
 	for (i = 0; i < catalog->mixer_count; i++)
 		if (catalog->mixer[i].dummy_mixer)
