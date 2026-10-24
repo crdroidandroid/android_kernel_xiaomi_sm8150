@@ -52,6 +52,8 @@
 
 #define HFI_FEATURE_DCVS	0
 #define HFI_FEATURE_HWSCHED	1
+/* Feature 1 is ECP on the msm-4.14 era A640/A680 GMU firmware */
+#define HFI_FEATURE_ECP		HFI_FEATURE_HWSCHED
 #define HFI_FEATURE_PREEMPTION	2
 #define HFI_FEATURE_CLOCKS_ON	3
 #define HFI_FEATURE_BUS_ON	4

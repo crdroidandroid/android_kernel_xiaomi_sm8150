@@ -717,6 +717,18 @@ int a6xx_hfi_start(struct adreno_device *adreno_dev)
 	 * send H2F_MSG_CORE_FW_START and features for A640 devices
 	 */
 	if (GMU_VER_MAJOR(device->gmu_core.ver.hfi) >= 2) {
+		/*
+		 * msm-4.14 turned ECP off on every A640/A680 GMU boot, ahead of
+		 * the other features. Do the same so the GMU firmware runs with
+		 * the configuration it shipped with.
+		 */
+		if (adreno_is_a640_family(adreno_dev)) {
+			result = a6xx_hfi_send_feature_ctrl(adreno_dev,
+					HFI_FEATURE_ECP, 0, 0);
+			if (result)
+				goto err;
+		}
+
 		result = a6xx_hfi_send_acd_feature_ctrl(adreno_dev);
 		if (result)
 			goto err;
