@@ -323,8 +323,11 @@ static unsigned int __get_gmu_wfi_config(struct adreno_device *adreno_dev)
 {
 	unsigned int rev = ADRENO_GPUREV(adreno_dev);
 
-	if ((rev == ADRENO_REV_A620) || adreno_is_a640(adreno_dev) ||
-		adreno_is_a650(adreno_dev))
+	/*
+	 * msm-4.14 cleared GMU_CX_GMU_WFI_CONFIG before every GMU start and
+	 * never set it on A640; keep the A640 GMU on that configuration.
+	 */
+	if ((rev == ADRENO_REV_A620) || adreno_is_a650(adreno_dev))
 		return 0x00000002;
 
 	return 0x00000000;
