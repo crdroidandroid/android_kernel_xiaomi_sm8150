@@ -167,6 +167,21 @@ static int build_dcvs_table(struct adreno_device *adreno_dev)
 /* BIT(3) is used to vote for GPU performance mode through GMU */
 #define ACV_GPU_PERFMODE_VOTE	BIT(3)
 
+/*
+ * A640 (SM8150): msm-4.14 built the GMU DDR votes with the msm_bus TCS
+ * query of the gfx3d -> EBI path. That lists the BCMs in VCD order (MC0
+ * vcd 0, SH0 vcd 1, ACV vcd 11) and, through its wait bitmask calculation,
+ * asks for completion on the first command only. freedreno's
+ * a640_build_bw_table() has the same addresses and wait bitmask 0x01.
+ */
+static struct bcm a640_ddr_bcms[] = {
+	{ .name = "MC0", .buswidth = 4 },
+	{ .name = "SH0", .buswidth = 16 },
+	{ .name = "ACV", .fixed = true },
+};
+
+#define A640_DDR_WAIT_BITMASK	BIT(0)
+
 static int build_bw_table(struct adreno_device *adreno_dev)
 {
 	struct a6xx_gmu_device *gmu = to_a6xx_gmu(adreno_dev);
@@ -177,13 +192,23 @@ static int build_bw_table(struct adreno_device *adreno_dev)
 	u32 count = 0;
 	int ret;
 
-	ddr = adreno_rpmh_build_bw_votes(adreno_ddr_bcms, ARRAY_SIZE(adreno_ddr_bcms),
-		pwr->ddr_table, pwr->ddr_table_count, ACV_GPU_PERFMODE_VOTE, 0,
-		adreno_dev->gmu_ab);
+	if (adreno_is_a640(adreno_dev))
+		ddr = adreno_rpmh_build_bw_votes(a640_ddr_bcms,
+			ARRAY_SIZE(a640_ddr_bcms), pwr->ddr_table,
+			pwr->ddr_table_count, ACV_GPU_PERFMODE_VOTE, 0,
+			adreno_dev->gmu_ab);
+	else
+		ddr = adreno_rpmh_build_bw_votes(adreno_ddr_bcms,
+			ARRAY_SIZE(adreno_ddr_bcms), pwr->ddr_table,
+			pwr->ddr_table_count, ACV_GPU_PERFMODE_VOTE, 0,
+			adreno_dev->gmu_ab);
 	KGSL_RPMH_STEP("ddr votes %d (%d levels)", PTR_ERR_OR_ZERO(ddr),
 		pwr->ddr_table_count);
 	if (IS_ERR(ddr))
 		return PTR_ERR(ddr);
+
+	if (adreno_is_a640(adreno_dev))
+		ddr->wait_bitmask = A640_DDR_WAIT_BITMASK;
 
 	/* The CNOC table is optional: kgsl_bus_get_table() returns an ERR_PTR without it */
 	cnoc_table = kgsl_bus_get_table(device->pdev, "qcom,bus-table-cnoc",
