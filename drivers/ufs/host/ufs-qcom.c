@@ -356,6 +356,9 @@ static int ufs_qcom_enable_lane_clks(struct ufs_qcom_host *host)
 {
 	int err;
 
+	if (host->is_lane_clks_enabled)
+		return 0;
+
 	err = clk_bulk_prepare_enable(host->num_clks, host->clks);
 	if (err)
 		return err;
@@ -512,9 +515,16 @@ static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 	if (ret)
 		return ret;
 
-	if (phy->power_count)
+	if (phy->power_count) {
+		/*
+		 * The lane symbol clocks are sourced from the PHY PLL, so turn
+		 * them off before the PHY goes down. hce_enable_notify() turns
+		 * them back on once the PHY is up, which keeps the enable
+		 * balanced across repeated HCE (probe re-init, host reset).
+		 */
+		ufs_qcom_disable_lane_clks(host);
 		phy_power_off(phy);
-
+	}
 
 	/* phy initialization - calibrate the phy */
 	ret = phy_init(phy);
