@@ -182,6 +182,21 @@ static struct bcm a640_ddr_bcms[] = {
 
 #define A640_DDR_WAIT_BITMASK	BIT(0)
 
+/*
+ * The msm-4.14 GMU CNOC client voted gfx3d -> SNOC_CNOC_SLV (off / 100 KBps),
+ * a path through SH2 (qns_gem_noc_snoc), SN15 (qnm_gemnoc) and SN3
+ * (qns_cnoc). With qcom,bus-table-cnoc = <0 100> this gives the same
+ * commands as freedreno's a640_build_bw_table(): 0x40000000/0/0x40000000
+ * off, 0x60000001/0x20000001/0x60000001 on, completion on SH2 only.
+ */
+static struct bcm a640_cnoc_bcms[] = {
+	{ .name = "SH2", .buswidth = 8 },
+	{ .name = "SN15", .buswidth = 8 },
+	{ .name = "SN3", .buswidth = 8 },
+};
+
+#define A640_CNOC_WAIT_BITMASK	BIT(0)
+
 static int build_bw_table(struct adreno_device *adreno_dev)
 {
 	struct a6xx_gmu_device *gmu = to_a6xx_gmu(adreno_dev);
@@ -218,7 +233,11 @@ static int build_bw_table(struct adreno_device *adreno_dev)
 		count = 0;
 	}
 
-	if (count > 0)
+	if (count > 0 && adreno_is_a640(adreno_dev))
+		cnoc = adreno_rpmh_build_bw_votes(a640_cnoc_bcms,
+			ARRAY_SIZE(a640_cnoc_bcms), cnoc_table, count, 0, 0,
+			adreno_dev->gmu_ab);
+	else if (count > 0)
 		cnoc = adreno_rpmh_build_bw_votes(adreno_cnoc_bcms,
 			ARRAY_SIZE(adreno_cnoc_bcms), cnoc_table, count, 0, 0,
 			adreno_dev->gmu_ab);
@@ -230,6 +249,9 @@ static int build_bw_table(struct adreno_device *adreno_dev)
 		adreno_rpmh_free_bw_votes(ddr);
 		return PTR_ERR(cnoc);
 	}
+
+	if (cnoc && adreno_is_a640(adreno_dev))
+		cnoc->wait_bitmask = A640_CNOC_WAIT_BITMASK;
 
 	ret = CMD_MSG_HDR(gmu->hfi.bw_table, H2F_MSG_BW_VOTE_TBL);
 	if (ret)

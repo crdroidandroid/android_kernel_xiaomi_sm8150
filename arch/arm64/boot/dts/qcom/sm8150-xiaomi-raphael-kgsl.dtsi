@@ -61,6 +61,8 @@
 		/* DDR bandwidth table from raphael's 5.4 DT */
 		qcom,bus-table-ddr = <0 781250 1171875 1761718 2136718 2660156
 				      3000000 3972656 5285156 6074218 7046875 8171875>;
+		/* GMU CNOC votes (off, on) as on msm-4.14 and msm-5.4 */
+		qcom,bus-table-cnoc = <0 100>;
 
 		zap-shader {
 			memory-region = <&gpu_mem>;
