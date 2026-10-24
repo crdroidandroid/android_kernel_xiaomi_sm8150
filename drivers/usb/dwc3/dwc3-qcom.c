@@ -209,6 +209,7 @@ static int dwc3_qcom_register_extcon(struct dwc3_qcom *qcom)
 {
 	struct device		*dev = qcom->dev;
 	struct extcon_dev	*host_edev;
+	int			vbus;
 	int			ret;
 
 	if (!of_property_read_bool(dev->of_node, "extcon"))
@@ -249,11 +250,23 @@ static int dwc3_qcom_register_extcon(struct dwc3_qcom *qcom)
 	}
 
 	/* Update initial VBUS override based on extcon state */
-	if (extcon_get_state(qcom->edev, EXTCON_USB) ||
-	    !extcon_get_state(host_edev, EXTCON_USB_HOST))
+	vbus = extcon_get_state(qcom->edev, EXTCON_USB);
+	if (vbus > 0 || !extcon_get_state(host_edev, EXTCON_USB_HOST))
 		dwc3_qcom_vbus_notifier(&qcom->vbus_nb, true, qcom->edev);
 	else
 		dwc3_qcom_vbus_notifier(&qcom->vbus_nb, false, qcom->edev);
+
+	/*
+	 * Without a host the override above assumes VBUS even when no cable
+	 * is in. Only a real VBUS session may hold the wakeup source and
+	 * soft-connect the gadget: extcon is already 0 then, so no later
+	 * event would release them and the system would never suspend.
+	 */
+	if (vbus <= 0) {
+		qcom->vbus_present = false;
+		mod_delayed_work(system_wq, &qcom->vbus_session_work, 0);
+		__pm_relax(qcom->vbus_ws);
+	}
 
 	return 0;
 }
