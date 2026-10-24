@@ -800,11 +800,25 @@ static int hdd_soc_recovery_reinit(struct device *dev,
 		return 0;
 	}
 
-	/* SSR transition is initiated at the beginning of soc shutdown */
-	errno = osif_psoc_sync_trans_resume(dev, &psoc_sync);
-	QDF_BUG(!errno);
-	if (errno)
-		return errno;
+	/*
+	 * A failed re-init ends the SSR transition below, but the platform
+	 * driver does not shut the driver down again before it retries the
+	 * re-init on the next firmware ready (icnss keeps ICNSS_SHUTDOWN_DONE
+	 * set after a failure), so no transition is active then. Start one
+	 * for the retry instead of asserting; consecutive failures are still
+	 * counted in __hdd_soc_recovery_reinit().
+	 */
+	errno = osif_psoc_sync_trans_start(dev, &psoc_sync);
+	if (!errno) {
+		hdd_info("no SSR transition active, retrying a failed re-init");
+		osif_psoc_sync_wait_for_ops(psoc_sync);
+	} else {
+		/* SSR transition is initiated at the beginning of soc shutdown */
+		errno = osif_psoc_sync_trans_resume(dev, &psoc_sync);
+		QDF_BUG(!errno);
+		if (errno)
+			return errno;
+	}
 
 	errno = __hdd_soc_recovery_reinit(dev, bdev, bid, bus_type);
 
