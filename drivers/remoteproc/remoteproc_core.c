@@ -28,6 +28,8 @@
 #include <linux/string.h>
 #include <linux/debugfs.h>
 #include <linux/rculist.h>
+#include <linux/rwsem.h>
+#include <linux/suspend.h>
 #include <linux/remoteproc.h>
 #include <linux/iommu.h>
 #include <linux/idr.h>
@@ -60,6 +62,15 @@ static int rproc_release_carveout(struct rproc *rproc,
 /* Unique indices for remoteproc devices */
 static DEFINE_IDA(rproc_dev_index);
 static struct workqueue_struct *rproc_recovery_wq;
+
+/*
+ * Keep a recovery's firmware load and boot out of system suspend, as
+ * msm-5.4 PIL does with pil_pm_rwsem. The firmware comes from userspace
+ * through the sysfs fallback; once the freezer has disabled the usermode
+ * helper, request_firmware() fails with -EAGAIN and the crashed remote is
+ * left offline for good.
+ */
+static DECLARE_RWSEM(rproc_pm_rwsem);
 
 static const char * const rproc_crash_names[] = {
 	[RPROC_MMUFAULT]	= "mmufault",
@@ -1803,17 +1814,22 @@ static int rproc_boot_recovery(struct rproc *rproc)
 	/* generate coredump */
 	rproc->ops->coredump(rproc);
 
+	down_read(&rproc_pm_rwsem);
+
 	/* load firmware */
 	ret = request_firmware(&firmware_p, rproc->firmware, dev);
 	if (ret < 0) {
 		dev_err(dev, "request_firmware failed: %d\n", ret);
-		return ret;
+		goto out;
 	}
 
 	/* boot the remote processor up again */
 	ret = rproc_start(rproc, firmware_p);
 
 	release_firmware(firmware_p);
+
+out:
+	up_read(&rproc_pm_rwsem);
 
 	return ret;
 }
@@ -2763,8 +2779,30 @@ static void __exit rproc_exit_panic(void)
 	atomic_notifier_chain_unregister(&panic_notifier_list, &rproc_panic_nb);
 }
 
+static int rproc_pm_notify(struct notifier_block *nb, unsigned long event,
+			   void *data)
+{
+	switch (event) {
+	case PM_SUSPEND_PREPARE:
+		/* Wait for a recovery that is loading firmware */
+		down_write(&rproc_pm_rwsem);
+		break;
+	case PM_POST_SUSPEND:
+		up_write(&rproc_pm_rwsem);
+		break;
+	}
+
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block rproc_pm_nb = {
+	.notifier_call = rproc_pm_notify,
+};
+
 static int __init remoteproc_init(void)
 {
+	int ret;
+
 	rproc_recovery_wq = alloc_workqueue("rproc_recovery_wq",
 						WQ_UNBOUND | WQ_FREEZABLE, 0);
 	if (!rproc_recovery_wq) {
@@ -2777,6 +2815,10 @@ static int __init remoteproc_init(void)
 	rproc_init_cdev();
 	rproc_init_panic();
 
+	ret = register_pm_notifier(&rproc_pm_nb);
+	if (ret)
+		pr_warn("remoteproc: no suspend notifier: %d\n", ret);
+
 	return 0;
 }
 subsys_initcall(remoteproc_init);
@@ -2788,6 +2830,7 @@ static void __exit remoteproc_exit(void)
 	if (!rproc_recovery_wq)
 		return;
 
+	unregister_pm_notifier(&rproc_pm_nb);
 	rproc_exit_panic();
 	rproc_exit_debugfs();
 	rproc_exit_sysfs();
