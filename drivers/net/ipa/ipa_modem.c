@@ -645,11 +645,14 @@ static void ipa_modem_crashed(struct ipa *ipa)
 	 * modem's tables and exception path cleaned, halt the modem's own
 	 * channels (both directions; taken from the endpoint map, as
 	 * gsi->modem_channel_bitmap only lists the channels the AP allocates
-	 * for the modem on IPA v4.2). msm-4.14 and msm-5.4 do the same:
-	 * ipa3_q6_post_shutdown_cleanup() halts them after the Q6 table
-	 * cleanup and after rmnet_ipa tore the AP WAN pipes down, and first
-	 * makes sure the modem consumers still drop (ipa3_q6_avoid_holb(),
-	 * "the issue where SUSPEND was removed for some reason"). Halting
+	 * for the modem on IPA v4.2). msm-4.14, which raphael shipped with,
+	 * does the same on IPA v4.x: ipa3_q6_post_shutdown_cleanup() halts
+	 * them after the Q6 table cleanup and after rmnet_ipa tore the AP WAN
+	 * pipes down, and first makes sure the modem consumers still drop
+	 * (ipa3_q6_avoid_holb(), "the issue where SUSPEND was removed for
+	 * some reason"). msm-5.4 (techpack/dataipa) halts them earlier, in
+	 * ipa3_q6_pre_shutdown_cleanup() before the table cleanup, and its
+	 * post-shutdown cleanup returns before any halt on v4.x. Halting
 	 * them while the AP still had packets in flight toward the modem left
 	 * the GSI in a state the restarted modem could not bring its channels
 	 * up from ("ipa_hal.c:5890 Failed to initialize GSI channel: CHID 1
