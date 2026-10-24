@@ -117,6 +117,9 @@ struct qcom_icc_node {
  * @vote_scale: scaling factor for vote_x and vote_y
  * @enable_mask: optional mask to send as vote instead of vote_x/vote_y
  * @dirty: flag used to indicate whether the bcm needs to be committed
+ * @committed: whether @committed_x/@committed_y hold what the hardware has
+ * @committed_x: vote_x values of the last successful commit
+ * @committed_y: vote_y values of the last successful commit
  * @keepalive: flag used to indicate whether a keepalive is required
  * @aux_data: auxiliary data used when calculating threshold values and
  * communicating with RPMh
@@ -134,6 +137,9 @@ struct qcom_icc_bcm {
 	u64 vote_scale;
 	u32 enable_mask;
 	bool dirty;
+	bool committed;
+	u64 committed_x[QCOM_ICC_NUM_BUCKETS];
+	u64 committed_y[QCOM_ICC_NUM_BUCKETS];
 	bool keepalive;
 	struct bcm_db aux_data;
 	struct list_head list;

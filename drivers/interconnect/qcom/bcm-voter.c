@@ -124,6 +124,36 @@ static void bcm_aggregate(struct qcom_icc_bcm *bcm)
 	}
 }
 
+static bool bcm_vote_changed(struct qcom_icc_bcm *bcm)
+{
+	size_t bucket;
+
+	if (!bcm->committed)
+		return true;
+
+	/*
+	 * After a sleep/wake cycle the hardware holds the WAKE vote, so only
+	 * an AMC vote equal to it is known to still be in place.
+	 */
+	if (bcm->vote_x[QCOM_ICC_BUCKET_AMC] != bcm->vote_x[QCOM_ICC_BUCKET_WAKE] ||
+	    bcm->vote_y[QCOM_ICC_BUCKET_AMC] != bcm->vote_y[QCOM_ICC_BUCKET_WAKE])
+		return true;
+
+	for (bucket = 0; bucket < QCOM_ICC_NUM_BUCKETS; bucket++)
+		if (bcm->vote_x[bucket] != bcm->committed_x[bucket] ||
+		    bcm->vote_y[bucket] != bcm->committed_y[bucket])
+			return true;
+
+	return false;
+}
+
+static void bcm_vote_save(struct qcom_icc_bcm *bcm)
+{
+	memcpy(bcm->committed_x, bcm->vote_x, sizeof(bcm->committed_x));
+	memcpy(bcm->committed_y, bcm->vote_y, sizeof(bcm->committed_y));
+	bcm->committed = true;
+}
+
 static inline void tcs_cmd_gen(struct tcs_cmd *cmd, u64 vote_x, u64 vote_y,
 			       u32 addr, bool commit, bool wait)
 {
@@ -285,12 +315,27 @@ int qcom_icc_bcm_voter_commit(struct bcm_voter *voter)
 		return 0;
 
 	mutex_lock(&voter->lock);
-	list_for_each_entry(bcm, &voter->commit_list, list) {
+	list_for_each_entry_safe(bcm, bcm_tmp, &voter->commit_list, list) {
 		if (bcm->enable_mask)
 			bcm_aggregate_mask(bcm);
 		else
 			bcm_aggregate(bcm);
+
+		/*
+		 * The hardware keeps the last vote, so a BCM whose votes did
+		 * not change needs no new command. cpufreq votes on every
+		 * frequency change, mostly with the same aggregate.
+		 */
+		if (!bcm_vote_changed(bcm))
+			list_del_init(&bcm->list);
 	}
+
+	/*
+	 * Nothing changed: the active votes are in place and the cached WAKE
+	 * and SLEEP sets still match, so skip the invalidate and the rebuild.
+	 */
+	if (list_empty(&voter->commit_list))
+		goto out;
 
 	/*
 	 * Pre sort the BCMs based on VCD for ease of generating a command list
@@ -319,8 +364,10 @@ int qcom_icc_bcm_voter_commit(struct bcm_voter *voter)
 		goto out;
 	}
 
-	list_for_each_entry_safe(bcm, bcm_tmp, &voter->commit_list, list)
+	list_for_each_entry_safe(bcm, bcm_tmp, &voter->commit_list, list) {
+		bcm_vote_save(bcm);
 		list_del_init(&bcm->list);
+	}
 
 	list_for_each_entry_safe(bcm, bcm_tmp, &voter->ws_list, ws_list) {
 		/*
@@ -347,7 +394,7 @@ int qcom_icc_bcm_voter_commit(struct bcm_voter *voter)
 	ret = rpmh_write_batch(voter->dev, RPMH_WAKE_ONLY_STATE, cmds, commit_idx);
 	if (ret) {
 		pr_err("Error sending WAKE RPMH requests (%d)\n", ret);
-		goto out;
+		goto out_ws_err;
 	}
 
 	tcs_list_gen(voter, QCOM_ICC_BUCKET_SLEEP, cmds, commit_idx);
@@ -355,9 +402,15 @@ int qcom_icc_bcm_voter_commit(struct bcm_voter *voter)
 	ret = rpmh_write_batch(voter->dev, RPMH_SLEEP_STATE, cmds, commit_idx);
 	if (ret) {
 		pr_err("Error sending SLEEP RPMH requests (%d)\n", ret);
-		goto out;
+		goto out_ws_err;
 	}
 
+	goto out;
+
+out_ws_err:
+	/* The cached WAKE/SLEEP sets are stale: resend these next time. */
+	list_for_each_entry(bcm, &voter->ws_list, ws_list)
+		bcm->committed = false;
 out:
 	list_for_each_entry_safe(bcm, bcm_tmp, &voter->commit_list, list)
 		list_del_init(&bcm->list);
