@@ -10,6 +10,7 @@
 #include <linux/module.h>
 #include <linux/mod_devicetable.h>
 #include <linux/platform_device.h>
+#include <linux/pm_runtime.h>
 #include <linux/spinlock.h>
 #include <linux/types.h>
 #include <crypto/algapi.h>
@@ -24,6 +25,7 @@
 #define QCE_QUEUE_LENGTH	1
 
 #define QCE_DEFAULT_MEM_BANDWIDTH	393600
+#define QCE_AUTOSUSPEND_DELAY_MS	500
 
 static const struct qce_algo_ops *qce_ops[] = {
 #ifdef CONFIG_CRYPTO_DEV_QCE_SKCIPHER
@@ -83,22 +85,41 @@ static int qce_handle_request(struct crypto_async_request *async_req)
 	return ret;
 }
 
+/*
+ * Requests can be queued from atomic context and from the done tasklet, but
+ * powering the engine up (clocks, interconnect vote) may sleep, so requests
+ * are dequeued and started from a work item.
+ */
 static int qce_handle_queue(struct qce_device *qce,
 			    struct crypto_async_request *req)
 {
+	unsigned long flags;
+	int ret = 0;
+
+	if (req) {
+		spin_lock_irqsave(&qce->lock, flags);
+		ret = crypto_enqueue_request(&qce->queue, req);
+		spin_unlock_irqrestore(&qce->lock, flags);
+	}
+
+	queue_work(system_highpri_wq, &qce->queue_work);
+
+	return ret;
+}
+
+static void qce_queue_work(struct work_struct *work)
+{
+	struct qce_device *qce = container_of(work, struct qce_device, queue_work);
 	struct crypto_async_request *async_req, *backlog;
 	unsigned long flags;
-	int ret = 0, err;
+	int err;
 
 	spin_lock_irqsave(&qce->lock, flags);
-
-	if (req)
-		ret = crypto_enqueue_request(&qce->queue, req);
 
 	/* busy, do not dequeue request */
 	if (qce->req) {
 		spin_unlock_irqrestore(&qce->lock, flags);
-		return ret;
+		return;
 	}
 
 	backlog = crypto_get_backlog(&qce->queue);
@@ -109,7 +130,7 @@ static int qce_handle_queue(struct qce_device *qce,
 	spin_unlock_irqrestore(&qce->lock, flags);
 
 	if (!async_req)
-		return ret;
+		return;
 
 	if (backlog) {
 		spin_lock_bh(&qce->lock);
@@ -117,13 +138,24 @@ static int qce_handle_queue(struct qce_device *qce,
 		spin_unlock_bh(&qce->lock);
 	}
 
+	/* the reference is dropped by qce_tasklet_req_done() */
+	err = pm_runtime_resume_and_get(qce->dev);
+	if (err) {
+		spin_lock_irqsave(&qce->lock, flags);
+		qce->req = NULL;
+		spin_unlock_irqrestore(&qce->lock, flags);
+		local_bh_disable();
+		crypto_request_complete(async_req, err);
+		local_bh_enable();
+		queue_work(system_highpri_wq, &qce->queue_work);
+		return;
+	}
+
 	err = qce_handle_request(async_req);
 	if (err) {
 		qce->result = err;
 		tasklet_schedule(&qce->done_tasklet);
 	}
-
-	return ret;
 }
 
 static void qce_tasklet_req_done(unsigned long data)
@@ -137,8 +169,11 @@ static void qce_tasklet_req_done(unsigned long data)
 	qce->req = NULL;
 	spin_unlock_irqrestore(&qce->lock, flags);
 
-	if (req)
+	if (req) {
 		crypto_request_complete(req, qce->result);
+		pm_runtime_mark_last_busy(qce->dev);
+		pm_runtime_put_autosuspend(qce->dev);
+	}
 
 	qce_handle_queue(qce, NULL);
 }
@@ -191,6 +226,50 @@ static int qce_check_version(struct qce_device *qce)
 	return 0;
 }
 
+static int qce_runtime_suspend(struct device *dev)
+{
+	struct qce_device *qce = dev_get_drvdata(dev);
+
+	clk_disable_unprepare(qce->bus);
+	clk_disable_unprepare(qce->iface);
+	clk_disable_unprepare(qce->core);
+
+	return icc_set_bw(qce->mem_path, 0, 0);
+}
+
+static int qce_runtime_resume(struct device *dev)
+{
+	struct qce_device *qce = dev_get_drvdata(dev);
+	int ret;
+
+	ret = icc_set_bw(qce->mem_path, QCE_DEFAULT_MEM_BANDWIDTH, QCE_DEFAULT_MEM_BANDWIDTH);
+	if (ret)
+		return ret;
+
+	ret = clk_prepare_enable(qce->core);
+	if (ret)
+		goto err_mem_path_disable;
+
+	ret = clk_prepare_enable(qce->iface);
+	if (ret)
+		goto err_clks_core;
+
+	ret = clk_prepare_enable(qce->bus);
+	if (ret)
+		goto err_clks_iface;
+
+	return 0;
+
+err_clks_iface:
+	clk_disable_unprepare(qce->iface);
+err_clks_core:
+	clk_disable_unprepare(qce->core);
+err_mem_path_disable:
+	icc_set_bw(qce->mem_path, 0, 0);
+
+	return ret;
+}
+
 static int qce_crypto_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -228,21 +307,9 @@ static int qce_crypto_probe(struct platform_device *pdev)
 	if (IS_ERR(qce->mem_path))
 		return PTR_ERR(qce->mem_path);
 
-	ret = icc_set_bw(qce->mem_path, QCE_DEFAULT_MEM_BANDWIDTH, QCE_DEFAULT_MEM_BANDWIDTH);
+	ret = qce_runtime_resume(dev);
 	if (ret)
 		return ret;
-
-	ret = clk_prepare_enable(qce->core);
-	if (ret)
-		goto err_mem_path_disable;
-
-	ret = clk_prepare_enable(qce->iface);
-	if (ret)
-		goto err_clks_core;
-
-	ret = clk_prepare_enable(qce->bus);
-	if (ret)
-		goto err_clks_iface;
 
 	ret = qce_dma_request(qce->dev, &qce->dma);
 	if (ret)
@@ -255,27 +322,37 @@ static int qce_crypto_probe(struct platform_device *pdev)
 	spin_lock_init(&qce->lock);
 	tasklet_init(&qce->done_tasklet, qce_tasklet_req_done,
 		     (unsigned long)qce);
+	INIT_WORK(&qce->queue_work, qce_queue_work);
 	crypto_init_queue(&qce->queue, QCE_QUEUE_LENGTH);
 
 	qce->async_req_enqueue = qce_async_request_enqueue;
 	qce->async_req_done = qce_async_request_done;
 
+	/* the engine is powered from here on; idle it once probe is done */
+	pm_runtime_set_autosuspend_delay(dev, QCE_AUTOSUSPEND_DELAY_MS);
+	pm_runtime_use_autosuspend(dev);
+	pm_runtime_get_noresume(dev);
+	pm_runtime_set_active(dev);
+	pm_runtime_enable(dev);
+
 	ret = qce_register_algs(qce);
 	if (ret)
-		goto err_dma;
+		goto err_pm;
+
+	pm_runtime_mark_last_busy(dev);
+	pm_runtime_put_autosuspend(dev);
 
 	return 0;
 
+err_pm:
+	pm_runtime_disable(dev);
+	pm_runtime_set_suspended(dev);
+	pm_runtime_put_noidle(dev);
+	pm_runtime_dont_use_autosuspend(dev);
 err_dma:
 	qce_dma_release(&qce->dma);
 err_clks:
-	clk_disable_unprepare(qce->bus);
-err_clks_iface:
-	clk_disable_unprepare(qce->iface);
-err_clks_core:
-	clk_disable_unprepare(qce->core);
-err_mem_path_disable:
-	icc_set_bw(qce->mem_path, 0, 0);
+	qce_runtime_suspend(dev);
 
 	return ret;
 }
@@ -284,13 +361,38 @@ static void qce_crypto_remove(struct platform_device *pdev)
 {
 	struct qce_device *qce = platform_get_drvdata(pdev);
 
-	tasklet_kill(&qce->done_tasklet);
 	qce_unregister_algs(qce);
+	cancel_work_sync(&qce->queue_work);
+	tasklet_kill(&qce->done_tasklet);
 	qce_dma_release(&qce->dma);
-	clk_disable_unprepare(qce->bus);
-	clk_disable_unprepare(qce->iface);
-	clk_disable_unprepare(qce->core);
+
+	pm_runtime_disable(&pdev->dev);
+	if (!pm_runtime_status_suspended(&pdev->dev))
+		qce_runtime_suspend(&pdev->dev);
+	pm_runtime_set_suspended(&pdev->dev);
+	pm_runtime_dont_use_autosuspend(&pdev->dev);
 }
+
+static int qce_suspend(struct device *dev)
+{
+	struct qce_device *qce = dev_get_drvdata(dev);
+	unsigned long flags;
+	bool busy;
+
+	/* abort the transition rather than cut power under a request */
+	spin_lock_irqsave(&qce->lock, flags);
+	busy = qce->req || qce->queue.qlen;
+	spin_unlock_irqrestore(&qce->lock, flags);
+	if (busy)
+		return -EBUSY;
+
+	return pm_runtime_force_suspend(dev);
+}
+
+static const struct dev_pm_ops qce_crypto_pm_ops = {
+	RUNTIME_PM_OPS(qce_runtime_suspend, qce_runtime_resume, NULL)
+	SYSTEM_SLEEP_PM_OPS(qce_suspend, pm_runtime_force_resume)
+};
 
 static const struct of_device_id qce_crypto_of_match[] = {
 	{ .compatible = "qcom,crypto-v5.1", },
@@ -306,6 +408,7 @@ static struct platform_driver qce_crypto_driver = {
 	.driver = {
 		.name = KBUILD_MODNAME,
 		.of_match_table = qce_crypto_of_match,
+		.pm = pm_ptr(&qce_crypto_pm_ops),
 	},
 };
 module_platform_driver(qce_crypto_driver);
