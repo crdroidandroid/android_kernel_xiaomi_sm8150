@@ -47,6 +47,11 @@ struct adsp_data {
 	bool decrypt_shutdown;
 
 	char **proxy_pd_names;
+	/*
+	 * Keep the proxy power domain devices out of system suspend: the
+	 * remote votes them itself while it runs.
+	 */
+	bool proxy_pds_syscore;
 
 	const char *load_state;
 	const char *ssr_name;
@@ -751,7 +756,7 @@ static int __adsp_probe(struct platform_device *pdev, const char **step)
 	struct rproc *rproc;
 	const char *fw_name, *dtb_fw_name = NULL;
 	const struct rproc_ops *ops = &adsp_ops;
-	int ret;
+	int ret, i;
 
 	desc = of_device_get_match_data(&pdev->dev);
 	if (!desc)
@@ -838,6 +843,18 @@ static int __adsp_probe(struct platform_device *pdev, const char **step)
 	if (ret < 0)
 		goto unassign_mem;
 	adsp->proxy_pd_count = ret;
+
+	/*
+	 * After handover the proxy votes are dropped and the virtual genpd
+	 * devices sit runtime suspended. In system suspend genpd's noirq
+	 * callbacks then power the remote's CX/MSS domains off and back on
+	 * underneath it; on sm8150 the running modem does not survive that
+	 * (PS_HOLD reset within a few suspends).
+	 */
+	if (desc->proxy_pds_syscore && adsp->proxy_pd_count > 1) {
+		for (i = 0; i < adsp->proxy_pd_count; i++)
+			dev_pm_syscore_device(adsp->proxy_pds[i], true);
+	}
 
 	*step = "q6v5-init (irqs/smem-state)";
 	ret = qcom_q6v5_init(&adsp->q6v5, pdev, rproc, desc->crash_reason_smem, desc->load_state,
@@ -1305,6 +1322,7 @@ static const struct adsp_data mpss_resource_init = {
 		"mss",
 		NULL
 	},
+	.proxy_pds_syscore = true,
 	.load_state = "modem",
 	.ssr_name = "mpss",
 	.sysmon_name = "modem",
