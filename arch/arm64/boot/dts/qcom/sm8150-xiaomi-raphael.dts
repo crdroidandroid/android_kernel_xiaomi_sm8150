@@ -1935,6 +1935,12 @@
 		xiaomi,boot-level = <RPMH_REGULATOR_LEVEL_TURBO>;
 		xiaomi,floor-level = <RPMH_REGULATOR_LEVEL_TURBO>;
 	};
+
+	/* msm-4.14 sm8150.dtsi: tell the AOP to run DDR in perfmode */
+	aop-ddrss-cmds {
+		compatible = "qcom,aop-ddrss-cmds";
+		qcom,qmp = <&aoss_qmp>;
+	};
 };
 
 /*
