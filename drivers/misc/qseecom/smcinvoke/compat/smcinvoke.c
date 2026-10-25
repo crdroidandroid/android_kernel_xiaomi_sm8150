@@ -71,6 +71,9 @@
 #define SMCINVOKE_SCM_EBUSY_MAX_RETRY		200
 #define TZCB_ERR_RATELIMIT_INTERVAL		(1*HZ)
 #define TZCB_ERR_RATELIMIT_BURST		1
+/* in the uapi header since the 64-bit-field ABI; the 5.4 one lacks them */
+#define DEFAULT_CB_OBJ_THREAD_CNT		4
+#define SMCINVOKE_TZ_MIN_BUF_SIZE		4096
 
 //print tzcb err per sec
 #define smci_err_ratelimited(fmt, ...) do {		\
@@ -2665,7 +2668,7 @@ static long process_accept_req(struct file *filp, unsigned int cmd,
 		 * new cb requests.
 		 */
 		if (!cb_txn) {
-			smci_err_ratelimited("txn %llu either invalid or removed from Q\n",
+			smci_err_ratelimited("txn %u either invalid or removed from Q\n",
 					user_args.txn_id);
 			goto start_waiting_for_requests;
 		}
