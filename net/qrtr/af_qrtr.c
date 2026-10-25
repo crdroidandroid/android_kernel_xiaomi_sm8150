@@ -150,6 +150,7 @@ struct qrtr_tx_flow {
 
 #define QRTR_TX_FLOW_HIGH	10
 #define QRTR_TX_FLOW_LOW	5
+#define QRTR_TX_RESUME_TIMEOUT	(2 * HZ)
 
 static int qrtr_local_enqueue(struct qrtr_node *node, struct sk_buff *skb,
 			      int type, struct sockaddr_qrtr *from,
@@ -284,7 +285,8 @@ static void qrtr_tx_flow_reset(struct qrtr_node *node, u32 remote_node,
  * the low watermark is passed the confirm_rx flag is set on the outgoing
  * message, which will trigger the remote to send a control message of the type
  * QRTR_TYPE_RESUME_TX to reset the counter. If the high watermark is hit
- * further transmision should be paused.
+ * further transmision should be paused; if no RESUME_TX arrives within
+ * QRTR_TX_RESUME_TIMEOUT the next packet asks for one again.
  *
  * Return: 1 if confirm_rx should be set, 0 otherwise or errno failure
  */
@@ -319,25 +321,42 @@ static int qrtr_tx_wait(struct qrtr_node *node, int dest_node, int dest_port,
 	if (!flow)
 		return 1;
 
-	spin_lock_irq(&flow->resume_tx.lock);
-	ret = wait_event_interruptible_locked_irq(flow->resume_tx,
-						  flow->pending < QRTR_TX_FLOW_HIGH ||
-						  flow->tx_failed ||
-						  !node->ep);
-	if (ret < 0) {
-		confirm_rx = ret;
-	} else if (!node->ep) {
-		confirm_rx = -EPIPE;
-	} else if (flow->tx_failed) {
-		flow->tx_failed = 0;
-		confirm_rx = 1;
-	} else {
-		flow->pending++;
-		confirm_rx = flow->pending == QRTR_TX_FLOW_LOW;
-	}
-	spin_unlock_irq(&flow->resume_tx.lock);
+	for (;;) {
+		spin_lock_irq(&flow->resume_tx.lock);
+		if (!node->ep) {
+			confirm_rx = -EPIPE;
+		} else if (flow->tx_failed) {
+			flow->tx_failed = 0;
+			confirm_rx = 1;
+		} else if (flow->pending < QRTR_TX_FLOW_HIGH) {
+			flow->pending++;
+			confirm_rx = flow->pending == QRTR_TX_FLOW_LOW;
+		} else {
+			confirm_rx = -EAGAIN;
+		}
+		spin_unlock_irq(&flow->resume_tx.lock);
+		if (confirm_rx != -EAGAIN)
+			return confirm_rx;
 
-	return confirm_rx;
+		ret = wait_event_interruptible_timeout(flow->resume_tx,
+				READ_ONCE(flow->pending) < QRTR_TX_FLOW_HIGH ||
+				READ_ONCE(flow->tx_failed) ||
+				!READ_ONCE(node->ep),
+				QRTR_TX_RESUME_TIMEOUT);
+		if (ret < 0)
+			return ret;
+		if (ret)
+			continue;
+
+		/*
+		 * No RESUME_TX: the packet that asked for it was lost, e.g.
+		 * dropped by a remote that restarted. Ask again rather than
+		 * wait forever; a live remote answers and resets the count.
+		 */
+		pr_warn_ratelimited("qrtr: no resume-tx from %d:%d, asking again\n",
+				    dest_node, dest_port);
+		return 1;
+	}
 }
 
 /**
