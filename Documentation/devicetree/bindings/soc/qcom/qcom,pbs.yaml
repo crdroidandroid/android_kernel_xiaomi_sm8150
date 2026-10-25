@@ -18,6 +18,7 @@ properties:
   compatible:
     items:
       - enum:
+          - qcom,pm8150b-pbs
           - qcom,pmi632-pbs
       - const: qcom,pbs
 
