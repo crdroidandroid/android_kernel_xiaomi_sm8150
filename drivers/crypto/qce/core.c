@@ -10,6 +10,7 @@
 #include <linux/module.h>
 #include <linux/mod_devicetable.h>
 #include <linux/platform_device.h>
+#include <linux/pm.h>
 #include <linux/spinlock.h>
 #include <linux/types.h>
 #include <crypto/algapi.h>
@@ -292,6 +293,42 @@ static void qce_crypto_remove(struct platform_device *pdev)
 	clk_disable_unprepare(qce->core);
 }
 
+/*
+ * Keep the CE1 DDR vote for as long as the system runs: TZ and UFS inline
+ * encryption use the crypto engine behind Linux's back, and dropping the
+ * path while they may (runtime PM, or a wake-only vote that RPMh removes in
+ * every APSS idle) garbles data written to UFS. In system suspend nothing
+ * runs: drop it after the devices that issue I/O have suspended, so the
+ * sleep set no longer keeps DDR and CX up, and restore it before they
+ * resume.
+ */
+static int qce_suspend_noirq(struct device *dev)
+{
+	struct qce_device *qce = dev_get_drvdata(dev);
+	unsigned long flags;
+	bool busy;
+
+	spin_lock_irqsave(&qce->lock, flags);
+	busy = qce->req;
+	spin_unlock_irqrestore(&qce->lock, flags);
+	if (busy)
+		return -EBUSY;
+
+	return icc_set_bw(qce->mem_path, 0, 0);
+}
+
+static int qce_resume_noirq(struct device *dev)
+{
+	struct qce_device *qce = dev_get_drvdata(dev);
+
+	return icc_set_bw(qce->mem_path, QCE_DEFAULT_MEM_BANDWIDTH,
+			  QCE_DEFAULT_MEM_BANDWIDTH);
+}
+
+static const struct dev_pm_ops qce_crypto_pm_ops = {
+	NOIRQ_SYSTEM_SLEEP_PM_OPS(qce_suspend_noirq, qce_resume_noirq)
+};
+
 static const struct of_device_id qce_crypto_of_match[] = {
 	{ .compatible = "qcom,crypto-v5.1", },
 	{ .compatible = "qcom,crypto-v5.4", },
@@ -306,6 +343,7 @@ static struct platform_driver qce_crypto_driver = {
 	.driver = {
 		.name = KBUILD_MODNAME,
 		.of_match_table = qce_crypto_of_match,
+		.pm = pm_sleep_ptr(&qce_crypto_pm_ops),
 	},
 };
 module_platform_driver(qce_crypto_driver);
