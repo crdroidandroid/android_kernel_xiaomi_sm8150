@@ -121,10 +121,6 @@ static int setup_gx_arc_votes(struct adreno_device *adreno_dev,
 
 }
 
-/* DEBUG raphael 6.12 bring-up: trace the RPMh table build; drop once it works */
-#define KGSL_RPMH_STEP(fmt, ...) \
-	dev_info(GMU_PDEV_DEV(KGSL_DEVICE(adreno_dev)), "rpmh: " fmt "\n", ##__VA_ARGS__)
-
 static int build_dcvs_table(struct adreno_device *adreno_dev)
 {
 	struct a6xx_gmu_device *gmu = to_a6xx_gmu(adreno_dev);
@@ -138,29 +134,23 @@ static int build_dcvs_table(struct adreno_device *adreno_dev)
 		return ret;
 
 	ret = adreno_rpmh_arc_cmds(&gx_arc, "gfx.lvl");
-	KGSL_RPMH_STEP("gfx.lvl ret %d num %u", ret, gx_arc.num);
 	if (ret)
 		return ret;
 
 	ret = adreno_rpmh_arc_cmds(&cx_arc, "cx.lvl");
-	KGSL_RPMH_STEP("cx.lvl ret %d num %u", ret, cx_arc.num);
 	if (ret)
 		return ret;
 
 	ret = adreno_rpmh_arc_cmds(&mx_arc, "mx.lvl");
-	KGSL_RPMH_STEP("mx.lvl ret %d num %u", ret, mx_arc.num);
 	if (ret)
 		return ret;
 
 	ret = setup_cx_arc_votes(adreno_dev, &cx_arc, &mx_arc,
 					device->gmu_core.freqs, device->gmu_core.vlvls);
-	KGSL_RPMH_STEP("cx votes ret %d", ret);
 	if (ret)
 		return ret;
 
 	ret = setup_gx_arc_votes(adreno_dev, &gx_arc, &mx_arc, &cx_arc);
-	KGSL_RPMH_STEP("gx votes ret %d (%d pwrlevels)", ret,
-		device->pwrctrl.num_pwrlevels);
 	return ret;
 }
 
@@ -217,8 +207,6 @@ static int build_bw_table(struct adreno_device *adreno_dev)
 			ARRAY_SIZE(adreno_ddr_bcms), pwr->ddr_table,
 			pwr->ddr_table_count, ACV_GPU_PERFMODE_VOTE, 0,
 			adreno_dev->gmu_ab);
-	KGSL_RPMH_STEP("ddr votes %d (%d levels)", PTR_ERR_OR_ZERO(ddr),
-		pwr->ddr_table_count);
 	if (IS_ERR(ddr))
 		return PTR_ERR(ddr);
 
@@ -243,7 +231,6 @@ static int build_bw_table(struct adreno_device *adreno_dev)
 			adreno_dev->gmu_ab);
 
 	kfree(cnoc_table);
-	KGSL_RPMH_STEP("cnoc table count %u votes %d", count, PTR_ERR_OR_ZERO(cnoc));
 
 	if (IS_ERR(cnoc)) {
 		adreno_rpmh_free_bw_votes(ddr);
@@ -273,8 +260,6 @@ int a6xx_build_rpmh_tables(struct adreno_device *adreno_dev)
 	if (ret)
 		return ret;
 
-	KGSL_RPMH_STEP("dcvs table done");
 	ret = build_bw_table(adreno_dev);
-	KGSL_RPMH_STEP("bw table ret %d", ret);
 	return ret;
 }
