@@ -6,8 +6,6 @@
 #ifndef _CORE_H_
 #define _CORE_H_
 
-#include <linux/workqueue.h>
-
 #include "dma.h"
 
 /**
@@ -15,7 +13,6 @@
  * @queue: crypto request queue
  * @lock: the lock protects queue and req
  * @done_tasklet: done tasklet object
- * @queue_work: dequeues and starts requests; runs where runtime PM may sleep
  * @req: current active request
  * @result: result of current transform
  * @base: virtual IO base
@@ -33,7 +30,6 @@ struct qce_device {
 	struct crypto_queue queue;
 	spinlock_t lock;
 	struct tasklet_struct done_tasklet;
-	struct work_struct queue_work;
 	struct crypto_async_request *req;
 	int result;
 	void __iomem *base;
