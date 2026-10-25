@@ -1946,6 +1946,30 @@
 		qcom,qmp = <&aoss_qmp>;
 		status = "disabled";
 	};
+
+	/*
+	 * msm-5.4's SLPI sleep state: the sensors framework batches while the
+	 * "sleepstate" bit is clear and raises "sleepstate_see" to wake us.
+	 */
+	smp2p-slpi {
+		sleepstate_smp2p_out: sleepstate-out {
+			qcom,entry-name = "sleepstate";
+			#qcom,smem-state-cells = <1>;
+		};
+
+		sleepstate_smp2p_in: sleepstate-in {
+			qcom,entry-name = "sleepstate_see";
+			interrupt-controller;
+			#interrupt-cells = <2>;
+		};
+	};
+
+	smp2p-sleepstate {
+		compatible = "qcom,smp2p-sleepstate";
+		qcom,smem-states = <&sleepstate_smp2p_out 0>;
+		interrupts-extended = <&sleepstate_smp2p_in 0 IRQ_TYPE_EDGE_RISING>;
+		interrupt-names = "smp2p-sleepstate-in";
+	};
 };
 
 /*
