@@ -398,6 +398,54 @@ static irqreturn_t pm8xxx_alarm_trigger(int irq, void *dev_id)
 	return IRQ_HANDLED;
 }
 
+/*
+ * An alarm that expires while the device is off powers it on, but the edge is
+ * gone by the time the interrupt is requested, so pm8xxx_alarm_trigger() never
+ * runs for it and the alarm stays enabled. The PMIC then takes the asserted
+ * alarm as a power-on trigger again on every power off, so the device can
+ * never stay off (and never reaches the off-mode charger). Disable such an
+ * alarm, like the interrupt handler would have.
+ */
+static int pm8xxx_rtc_clear_expired_alarm(struct pm8xxx_rtc *rtc_dd)
+{
+	const struct pm8xxx_rtc_regs *regs = rtc_dd->regs;
+	u8 value[NUM_8_BIT_RTC_REGS];
+	unsigned int ctrl_reg;
+	u32 secs, alarm_secs;
+	int rc;
+
+	rc = regmap_read(rtc_dd->regmap, regs->alarm_ctrl, &ctrl_reg);
+	if (rc)
+		return rc;
+
+	if (!(ctrl_reg & regs->alarm_en))
+		return 0;
+
+	rc = regmap_bulk_read(rtc_dd->regmap, regs->alarm_rw, value,
+			      sizeof(value));
+	if (rc)
+		return rc;
+
+	alarm_secs = get_unaligned_le32(value);
+
+	rc = pm8xxx_rtc_read_raw(rtc_dd, &secs);
+	if (rc)
+		return rc;
+
+	if (alarm_secs > secs)
+		return 0;
+
+	dev_info(rtc_dd->dev, "disabling expired alarm\n");
+
+	rc = regmap_update_bits(rtc_dd->regmap, regs->alarm_ctrl,
+				regs->alarm_en, 0);
+	if (rc)
+		return rc;
+
+	return regmap_update_bits(rtc_dd->regmap, regs->alarm_ctrl2,
+				  PM8xxx_RTC_ALARM_CLEAR, 0);
+}
+
 static int pm8xxx_rtc_enable(struct pm8xxx_rtc *rtc_dd)
 {
 	const struct pm8xxx_rtc_regs *regs = rtc_dd->regs;
@@ -498,6 +546,10 @@ static int pm8xxx_rtc_probe(struct platform_device *pdev)
 	}
 
 	rc = pm8xxx_rtc_enable(rtc_dd);
+	if (rc)
+		return rc;
+
+	rc = pm8xxx_rtc_clear_expired_alarm(rtc_dd);
 	if (rc)
 		return rc;
 
