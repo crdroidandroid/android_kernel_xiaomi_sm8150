@@ -13,6 +13,7 @@
 #include "rmnet_vnd.h"
 #include "rmnet_map.h"
 #include "rmnet_handlers.h"
+#include "qmi_rmnet.h"
 
 #define RMNET_IP_VERSION_4 0x40
 #define RMNET_IP_VERSION_6 0x60
@@ -62,6 +63,9 @@ __rmnet_map_ingress_handler(struct sk_buff *skb,
 	u8 mux_id;
 
 	if (map_header->flags & MAP_CMD_FLAG) {
+		/* The modem talks: don't take it for an idle link */
+		qmi_rmnet_set_dl_msg_active(port);
+
 		/* Packet contains a MAP command (not data) */
 		if (port->data_format & RMNET_FLAGS_INGRESS_MAP_COMMANDS)
 			return rmnet_map_command(skb, port);
@@ -98,6 +102,7 @@ __rmnet_map_ingress_handler(struct sk_buff *skb,
 	}
 
 	skb_trim(skb, len);
+	qmi_rmnet_work_maybe_restart(port);
 	rmnet_deliver_skb(skb);
 	return;
 

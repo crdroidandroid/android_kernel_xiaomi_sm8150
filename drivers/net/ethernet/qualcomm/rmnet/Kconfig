@@ -25,3 +25,14 @@ config RMNET_QMI_DFC
 	  stopped while it has no grant.
 
 	  It can be turned off at runtime with rmnet.dfc_enable=0.
+
+config RMNET_WDA_POWERSAVE
+	bool "Modem data powersave hint (WDA) for Qualcomm netmgrd"
+	depends on RMNET_QMI_DFC
+	help
+	  When netmgrd asks for it, bind the modem's WDA QMI service (0x1A)
+	  and tell the modem to enter data powersave, which stops its DFC
+	  indications, once no packet moved for a work interval (1 s by
+	  default). The next packet takes it out of powersave.
+
+	  It can be turned off at runtime with rmnet.wda_powersave=0.
