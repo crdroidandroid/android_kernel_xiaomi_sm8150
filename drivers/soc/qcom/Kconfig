@@ -286,6 +286,13 @@ config QCOM_INLINE_CRYPTO_ENGINE
 	tristate
 	select QCOM_SCM
 
+config QCOM_AOP_DDRSS_COMMANDS
+	tristate "Send DDR subsystem commands to the AOP"
+	depends on QCOM_AOSS_QMP
+	help
+	  Sends the AOP the DDR subsystem commands msm-4.14 sent once at boot
+	  over the AOSS QMP ("{class: ddr, perfmode: on}" on SM8150).
+
 config QCOM_PBS
 	tristate "PBS trigger support for Qualcomm Technologies, Inc. PMICS"
 	depends on SPMI
