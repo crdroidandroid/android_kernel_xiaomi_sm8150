@@ -1231,6 +1231,8 @@
 		io-channel-names = "charge_done", "recharge_soc";
 		nvmem = <&pm8150_sdam_2>;
 		nvmem-names = "fg_sdam";
+		/* ESR calibration PBS client, msm-4.14/5.4 qcom,pmic-pbs */
+		qcom,pbs = <&pm8150b_pbs>;
 
 		qcom,battery-data = <&raphael_batterydata>;
 		qcom,rapid-soc-dec-en;

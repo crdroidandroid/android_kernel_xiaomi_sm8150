@@ -150,6 +150,11 @@
 			status = "disabled";
 		};
 
+		pm8150b_pbs: pbs@7200 {
+			compatible = "qcom,pm8150b-pbs", "qcom,pbs";
+			reg = <0x7200>;
+		};
+
 		pm8150b_gpios: gpio@c000 {
 			compatible = "qcom,pm8150b-gpio", "qcom,spmi-gpio";
 			reg = <0xc000>;
