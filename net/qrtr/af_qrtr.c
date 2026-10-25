@@ -238,6 +238,41 @@ static void qrtr_tx_resume(struct qrtr_node *node, struct sk_buff *skb)
 	consume_skb(skb);
 }
 
+/*
+ * Forget the flow control state towards a remote port, or towards every port
+ * of a remote node when @remote_port is -1. A remote that restarts comes back
+ * with the same node id and often the same port numbers, but never sends a
+ * RESUME_TX for packets the old instance (or the new one, before its server
+ * existed) dropped, so a stale pending count would block every later sender
+ * to that port in qrtr_tx_wait() forever.
+ */
+static void qrtr_tx_flow_reset(struct qrtr_node *node, u32 remote_node,
+			       int remote_port)
+{
+	struct qrtr_tx_flow *flow;
+	unsigned long index;
+	int pending;
+
+	xa_for_each(&node->qrtr_tx_flow, index, flow) {
+		if ((index >> 32) != remote_node)
+			continue;
+		if (remote_port >= 0 && (u32)index != remote_port)
+			continue;
+
+		spin_lock(&flow->resume_tx.lock);
+		pending = flow->pending;
+		flow->pending = 0;
+		spin_unlock(&flow->resume_tx.lock);
+		if (!pending)
+			continue;
+
+		if (pending >= QRTR_TX_FLOW_HIGH)
+			pr_info("qrtr: unblocked tx to %u:%u\n",
+				remote_node, (u32)index);
+		wake_up_interruptible_all(&flow->resume_tx);
+	}
+}
+
 /**
  * qrtr_tx_wait() - flow control for outgoing packets
  * @node:	qrtr_node that the packet is to be send to
@@ -518,6 +553,16 @@ int qrtr_endpoint_post(struct qrtr_endpoint *ep, const void *data, size_t len)
 
 		pkt = data + hdrlen;
 		qrtr_node_assign(node, le32_to_cpu(pkt->server.node));
+		qrtr_tx_flow_reset(node, le32_to_cpu(pkt->server.node),
+				   le32_to_cpu(pkt->server.port));
+	} else if (cb->type == QRTR_TYPE_DEL_CLIENT &&
+		   size >= sizeof(struct qrtr_ctrl_pkt)) {
+		const struct qrtr_ctrl_pkt *pkt = data + hdrlen;
+
+		qrtr_tx_flow_reset(node, le32_to_cpu(pkt->client.node),
+				   le32_to_cpu(pkt->client.port));
+	} else if (cb->type == QRTR_TYPE_BYE) {
+		qrtr_tx_flow_reset(node, cb->src_node, -1);
 	}
 
 	if (cb->type == QRTR_TYPE_RESUME_TX) {
