@@ -7,7 +7,6 @@
  */
 
 #include <linux/ctype.h>
-#include <linux/kstrtox.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/printk.h>
@@ -24,39 +23,6 @@ static int __init raphael_trace_setup(char *str)
 	return 1;
 }
 __setup("raphael.trace_comm=", raphael_trace_setup);
-
-static bool raphael_trace_logerr;
-
-static int __init raphael_trace_logerr_setup(char *str)
-{
-	return kstrtobool(str, &raphael_trace_logerr) == 0;
-}
-__setup("raphael.trace_logerr=", raphael_trace_logerr_setup);
-
-/*
- * raphael.trace_logerr=1: print every liblog -> logd datagram of priority
- * ERROR or FATAL from any process (crash backtraces, FATAL EXCEPTION), at
- * warning level so it survives init lowering the console loglevel.
- * liblog packet: log id (1), tid (2), realtime (8), priority (1), tag, msg.
- */
-void raphael_trace_logerr_buf(const void *buf, size_t len)
-{
-	char out[320];
-	const u8 *b = buf;
-	size_t i, n;
-
-	if (!raphael_trace_logerr || len < 13)
-		return;
-	if (b[0] == 2 || b[11] < 6 || b[11] > 7)	/* skip events log, below ERROR */
-		return;
-
-	n = min_t(size_t, len - 12, sizeof(out) - 1);
-	for (i = 0; i < n; i++)
-		out[i] = isprint(b[12 + i]) ? b[12 + i] : ' ';
-	out[n] = '\0';
-	pr_warn("rlog %c %s[%d]: %s\n", b[11] == 7 ? 'F' : 'E', current->comm,
-		task_pid_nr(current), out);
-}
 
 bool raphael_trace_match(void)
 {

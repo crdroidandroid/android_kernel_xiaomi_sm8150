@@ -7,6 +7,5 @@
 
 bool raphael_trace_match(void);
 void raphael_trace_buf(const char *what, const void *buf, size_t len);
-void raphael_trace_logerr_buf(const void *buf, size_t len);
 
 #endif
