@@ -209,6 +209,15 @@ config QCOM_SMP2P
 	  Say yes here to support the Qualcomm Shared Memory Point to Point
 	  protocol.
 
+config QCOM_SMP2P_SLEEPSTATE
+	tristate "Qualcomm SMP2P sleep state"
+	depends on QCOM_SMP2P
+	depends on PM_SLEEP
+	help
+	  Tell a remote processor over SMP2P when the system suspends and
+	  resumes, and let it wake the system up. The SM8150 sensors
+	  framework on the SLPI uses it to batch while the system sleeps.
+
 config QCOM_SMSM
 	tristate "Qualcomm Shared Memory State Machine"
 	depends on MAILBOX
