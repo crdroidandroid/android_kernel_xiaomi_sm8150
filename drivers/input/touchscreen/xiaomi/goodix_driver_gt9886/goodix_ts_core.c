@@ -937,8 +937,8 @@ static int goodix_ts_input_report(struct input_dev *dev,
 			input_report_abs(dev, ABS_MT_WIDTH_MAJOR,
 					 coords->overlapping_area);
 			if (!__test_and_set_bit(i, &core_data->touch_id)) {
-				ts_info("[GTP] %s report press:%d", __func__,
-					i);
+				dev_dbg(core_data->ts_dev->dev,
+					"[GTP] %s report press:%d", __func__, i);
 			}
 			dev_dbg(core_data->ts_dev->dev,
 				"[GTP] %s report:[%d](%d, %d, %d, %d)",
@@ -959,8 +959,8 @@ static int goodix_ts_input_report(struct input_dev *dev,
 							 0);
 					core_data->sleep_finger = 0;
 				}
-				ts_info("[GTP] %s report leave:%d", __func__,
-					i);
+				dev_dbg(core_data->ts_dev->dev,
+					"[GTP] %s report leave:%d", __func__, i);
 			}
 		}
 	}
