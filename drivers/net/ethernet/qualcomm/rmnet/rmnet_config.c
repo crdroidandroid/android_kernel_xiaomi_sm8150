@@ -7,6 +7,7 @@
 #include <net/sock.h>
 #include <linux/module.h>
 #include <linux/netlink.h>
+#include <linux/rtnetlink.h>
 #include <linux/netdevice.h>
 #include <linux/ipa_rmnet.h>
 #include "rmnet_config.h"
@@ -17,9 +18,24 @@
 
 /* Local Definitions and Declarations */
 
-static const struct nla_policy rmnet_policy[IFLA_RMNET_MAX + 1] = {
+/* Attributes of Qualcomm's datarmnet (msm-5.4), sent by netmgrd and
+ * librmnetctl after the upstream ones.
+ */
+enum {
+	/* struct tcmsg, tcm_family is the DFC command */
+	IFLA_RMNET_DFC_QOS = __IFLA_RMNET_MAX,
+	/* Uplink aggregation parameters, IPA programs its own */
+	IFLA_RMNET_UL_AGG_PARAMS,
+	__IFLA_RMNET_EXT_MAX,
+};
+
+#define IFLA_RMNET_EXT_MAX (__IFLA_RMNET_EXT_MAX - 1)
+
+static const struct nla_policy rmnet_policy[IFLA_RMNET_EXT_MAX + 1] = {
 	[IFLA_RMNET_MUX_ID]	= { .type = NLA_U16 },
 	[IFLA_RMNET_FLAGS]	= { .len = sizeof(struct ifla_rmnet_flags) },
+	[IFLA_RMNET_DFC_QOS]	= { .len = sizeof(struct tcmsg) },
+	[IFLA_RMNET_UL_AGG_PARAMS] = { .type = NLA_BINARY },
 };
 
 static int rmnet_is_real_dev_registered(const struct net_device *real_dev)
@@ -162,6 +178,11 @@ static int rmnet_newlink(struct net *src_net, struct net_device *dev,
 		return -ENODEV;
 	}
 
+	if (!data[IFLA_RMNET_MUX_ID]) {
+		NL_SET_ERR_MSG_MOD(extack, "MUX ID not specified");
+		return -EINVAL;
+	}
+
 	ep = kzalloc(sizeof(*ep), GFP_KERNEL);
 	if (!ep)
 		return -ENOMEM;
@@ -302,10 +323,16 @@ static int rmnet_rtnl_validate(struct nlattr *tb[], struct nlattr *data[],
 {
 	u16 mux_id;
 
-	if (!data || !data[IFLA_RMNET_MUX_ID]) {
-		NL_SET_ERR_MSG_MOD(extack, "MUX ID not specified");
+	if (!data) {
+		NL_SET_ERR_MSG_MOD(extack, "rmnet attributes not specified");
 		return -EINVAL;
 	}
+
+	/* netmgrd changes a link with only IFLA_RMNET_DFC_QOS: the MUX ID
+	 * is required by newlink only.
+	 */
+	if (!data[IFLA_RMNET_MUX_ID])
+		return 0;
 
 	mux_id = nla_get_u16(data[IFLA_RMNET_MUX_ID]);
 	if (mux_id > (RMNET_MAX_LOGICAL_EP - 1)) {
@@ -377,6 +404,12 @@ static int rmnet_changelink(struct net_device *dev, struct nlattr *tb[],
 		}
 	}
 
+	if (data[IFLA_RMNET_DFC_QOS]) {
+		const struct tcmsg *tcm = nla_data(data[IFLA_RMNET_DFC_QOS]);
+
+		netdev_dbg(dev, "DFC command %u ignored\n", tcm->tcm_family);
+	}
+
 	return 0;
 }
 
@@ -421,7 +454,7 @@ nla_put_failure:
 
 struct rtnl_link_ops rmnet_link_ops __read_mostly = {
 	.kind		= "rmnet",
-	.maxtype	= IFLA_RMNET_MAX,
+	.maxtype	= IFLA_RMNET_EXT_MAX,
 	.priv_size	= sizeof(struct rmnet_priv),
 	.setup		= rmnet_vnd_setup,
 	.validate	= rmnet_rtnl_validate,

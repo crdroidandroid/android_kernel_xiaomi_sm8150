@@ -359,9 +359,9 @@ int rmnet_vnd_do_flow_control(struct net_device *rmnet_dev, int enable)
 	 * latency sensitive than enable
 	 */
 	if (unlikely(enable))
-		netif_wake_queue(rmnet_dev);
+		netif_tx_wake_all_queues(rmnet_dev);
 	else
-		netif_stop_queue(rmnet_dev);
+		netif_tx_stop_all_queues(rmnet_dev);
 
 	return 0;
 }
