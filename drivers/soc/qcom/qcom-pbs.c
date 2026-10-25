@@ -76,7 +76,7 @@ int qcom_pbs_trigger_event(struct pbs_dev *pbs, u8 bitmap)
 {
 	unsigned int val;
 	u16 bit_pos;
-	int ret;
+	int ret, ret2;
 
 	if (WARN_ON(!bitmap))
 		return -EINVAL;
@@ -128,8 +128,10 @@ int qcom_pbs_trigger_event(struct pbs_dev *pbs, u8 bitmap)
 	}
 
 out_clear_scratch1:
-	/* Clear all the requested bitmap */
-	ret = regmap_update_bits(pbs->regmap, pbs->base + PBS_CLIENT_SCRATCH1, bitmap, 0);
+	/* Clear all the requested bitmap, keeping the first error */
+	ret2 = regmap_update_bits(pbs->regmap, pbs->base + PBS_CLIENT_SCRATCH1, bitmap, 0);
+	if (ret >= 0)
+		ret = ret2;
 
 out:
 	mutex_unlock(&pbs->lock);
