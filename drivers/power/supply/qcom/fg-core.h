@@ -31,6 +31,8 @@
 #include "fg-gen4-iio.h"
 #include "fg-alg.h"
 
+struct pbs_dev;
+
 #define fg_dbg(fg, reason, fmt, ...)			\
 	do {							\
 		if (*fg->debug_mask & (reason))		\
@@ -774,7 +776,8 @@ struct fg_gen4_chip {
 	struct cap_learning	*cl;
 	struct ttf		*ttf;
 	struct soh_profile	*sp;
-	struct device_node	*pbs_dev;
+	struct pbs_dev		*pbs_dev;
+	bool			pbs_present;
 	struct nvmem_device	*fg_nvmem;
 	struct votable		*delta_esr_irq_en_votable;
 	struct votable		*pl_disable_votable;

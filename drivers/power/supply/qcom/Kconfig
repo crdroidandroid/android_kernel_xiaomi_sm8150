@@ -26,6 +26,7 @@ config QPNP_FG_GEN4
 	bool "QPNP GEN4 fuel gauge driver"
 	depends on MFD_SPMI_PMIC
 	depends on IIO
+	depends on QCOM_PBS=y || !QCOM_PBS
 	select QCOM_POWER_SUPPLY_LIB
 	help
 	  Say Y here to enable the GEN4 Fuel Gauge driver. This adds support

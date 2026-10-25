@@ -14,7 +14,7 @@
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <linux/iio/consumer.h>
-#include <linux/qpnp/qpnp-pbs.h>
+#include <linux/soc/qcom/qcom-pbs.h>
 #include <linux/qpnp/qpnp-revid.h>
 #include <linux/thermal.h>
 #ifdef CONFIG_MACH_XIAOMI_SM8150
@@ -1101,7 +1101,7 @@ static int fg_gen4_set_calibrate_level(struct fg_gen4_chip *chip, int val)
 	int rc;
 	u8 buf;
 
-	if (!chip->pbs_dev)
+	if (!chip->pbs_present)
 		return -ENODEV;
 
 	if (is_debug_batt_id(fg))
@@ -1118,6 +1118,21 @@ static int fg_gen4_set_calibrate_level(struct fg_gen4_chip *chip, int val)
 	if (chip->dt.force_calib_level != -EINVAL)
 		val = chip->dt.force_calib_level;
 
+	/*
+	 * Look the PBS client up on first use, as msm-4.14's qpnp-pbs did,
+	 * so a missing PBS device cannot hold off the fuel gauge probe.
+	 */
+	if (!chip->pbs_dev) {
+		struct pbs_dev *pbs = get_pbs_client_device(fg->dev);
+
+		if (IS_ERR(pbs)) {
+			rc = PTR_ERR(pbs);
+			pr_err("Error in getting the PBS device rc=%d\n", rc);
+			return rc == -EPROBE_DEFER ? -EAGAIN : rc;
+		}
+		chip->pbs_dev = pbs;
+	}
+
 	buf = (u8)val;
 	rc = fg_write(fg, SDAM1_MEM_124_REG, &buf, 1);
 	if (rc < 0) {
@@ -1126,8 +1141,7 @@ static int fg_gen4_set_calibrate_level(struct fg_gen4_chip *chip, int val)
 		return rc;
 	}
 
-	buf = 0x1;
-	rc = qpnp_pbs_trigger_event(chip->pbs_dev, buf);
+	rc = qcom_pbs_trigger_event(chip->pbs_dev, 0x1);
 	if (rc < 0) {
 		pr_err("Error in triggering PBS rc=%d\n", rc);
 		return rc;
@@ -6076,13 +6090,7 @@ static int fg_gen4_parse_dt(struct fg_gen4_chip *chip)
 	if (rc < 0)
 		return rc;
 
-	if (of_find_property(node, "qcom,pmic-pbs", NULL)) {
-		chip->pbs_dev = of_parse_phandle(node, "qcom,pmic-pbs", 0);
-		if (!chip->pbs_dev) {
-			pr_err("Missing qcom,pmic-pbs property\n");
-			return -ENODEV;
-		}
-	}
+	chip->pbs_present = of_property_present(node, "qcom,pbs");
 
 	rc = fg_gen4_parse_nvmem_dt(chip);
 	if (rc < 0)
