@@ -130,6 +130,7 @@ struct smp2p_entry {
  * @ipc_bit:	bit in regmap@offset to kick to signal remote processor
  * @mbox_client: mailbox client handle
  * @mbox_chan:	apcs ipc mailbox channel handle
+ * @irq:	interrupt from the remote processor
  * @inbound:	list of inbound entries
  * @outbound:	list of outbound entries
  */
@@ -156,6 +157,8 @@ struct qcom_smp2p {
 
 	struct mbox_client mbox_client;
 	struct mbox_chan *mbox_chan;
+
+	int irq;
 
 	struct list_head inbound;
 	struct list_head outbound;
@@ -361,6 +364,14 @@ static int smp2p_set_irq_type(struct irq_data *irqd, unsigned int type)
 	return 0;
 }
 
+static int smp2p_set_irq_wake(struct irq_data *irqd, unsigned int on)
+{
+	struct smp2p_entry *entry = irq_data_get_irq_chip_data(irqd);
+
+	/* The entry's interrupts can only wake through the edge's interrupt */
+	return irq_set_irq_wake(entry->smp2p->irq, on);
+}
+
 static void smp2p_irq_print_chip(struct irq_data *irqd, struct seq_file *p)
 {
 	struct smp2p_entry *entry = irq_data_get_irq_chip_data(irqd);
@@ -373,6 +384,7 @@ static struct irq_chip smp2p_irq_chip = {
 	.irq_mask       = smp2p_mask_irq,
 	.irq_unmask     = smp2p_unmask_irq,
 	.irq_set_type	= smp2p_set_irq_type,
+	.irq_set_wake	= smp2p_set_irq_wake,
 	.irq_print_chip = smp2p_irq_print_chip,
 };
 
@@ -573,6 +585,7 @@ static int qcom_smp2p_probe(struct platform_device *pdev)
 	irq = platform_get_irq(pdev, 0);
 	if (irq < 0)
 		return irq;
+	smp2p->irq = irq;
 
 	smp2p->mbox_client.dev = &pdev->dev;
 	smp2p->mbox_client.knows_txdone = true;
