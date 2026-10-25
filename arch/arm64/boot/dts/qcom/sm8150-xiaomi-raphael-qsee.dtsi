@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 /*
  * QSEECOM (/dev/qseecom, for the vendor keymaster, gatekeeper and
- * qseecomd), /dev/ion for the vendor blobs that still allocate through it,
- * and TZ-unwrapped hardware-wrapped inline encryption keys.
+ * qseecomd), SMCInvoke (/dev/smcinvoke, for the Mink clients: Widevine's
+ * trusted-app loader, ssgtzd, mlid), /dev/ion for the vendor blobs that
+ * still allocate through it, and TZ-unwrapped hardware-wrapped inline
+ * encryption keys.
  * Values from the device tree raphael's 5.4 kernel boots with.
  */
 
@@ -68,6 +70,16 @@
 				<&ion_spss_mem>;
 		memory-region-names = "qsecom", "qsecom_ta", "adsp", "user_contig",
 				      "spss";
+	};
+
+	/*
+	 * /dev/smcinvoke. 5.4's node also carried QSEECOM's secapp-region
+	 * reg, which the driver never reads; QSEECOM's node owns it here.
+	 */
+	smcinvoke {
+		compatible = "qcom,smcinvoke";
+		/* SM8150's QTEE only knows the original invoke command */
+		qcom,support-legacy_smc;
 	};
 };
 
