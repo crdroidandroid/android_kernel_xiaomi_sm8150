@@ -46,6 +46,8 @@ enum qcom_scm_arg_types {
  * struct qcom_scm_desc
  * @arginfo:	Metadata describing the arguments in args[]
  * @args:	The array of arguments for the secure syscall
+ * @no_retry:	Return -EBUSY at once instead of retrying while TZ is busy;
+ *		for callers that run their own retry loop
  */
 struct qcom_scm_desc {
 	u32 svc;
@@ -53,6 +55,7 @@ struct qcom_scm_desc {
 	u32 arginfo;
 	u64 args[MAX_QCOM_SCM_ARGS];
 	u32 owner;
+	bool no_retry;
 };
 
 /**
@@ -159,6 +162,12 @@ struct qcom_tzmem_pool *qcom_scm_get_tzmem_pool(void);
 
 #define QCOM_SCM_SVC_GPU			0x28
 #define QCOM_SCM_SVC_GPU_INIT_REGS		0x01
+
+/* SMCInvoke (Mink object invoke), owned by the trusted OS */
+#define QCOM_SCM_SVC_SMCINVOKE			0x06
+#define QCOM_SCM_SMCINVOKE_INVOKE_LEGACY	0x00
+#define QCOM_SCM_SMCINVOKE_CB_RSP		0x01
+#define QCOM_SCM_SMCINVOKE_INVOKE		0x02
 
 /* common error codes */
 #define QCOM_SCM_V2_EBUSY	-12

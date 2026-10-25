@@ -141,6 +141,17 @@ bool qcom_scm_lmh_dcvsh_available(void);
 int qcom_scm_gpu_init_regs(u32 gpu_req);
 int qcom_scm_qseecom_legacy_call(u32 cmd_id, u32 arginfo, const u64 *args,
 				 u64 *ret);
+int qcom_scm_invoke_smc_legacy(phys_addr_t in_buf, size_t in_buf_size,
+			       phys_addr_t out_buf, size_t out_buf_size,
+			       int32_t *result, u64 *response_type,
+			       unsigned int *data);
+int qcom_scm_invoke_smc(phys_addr_t in_buf, size_t in_buf_size,
+			phys_addr_t out_buf, size_t out_buf_size,
+			int32_t *result, u64 *response_type,
+			unsigned int *data);
+int qcom_scm_invoke_callback_response(phys_addr_t out_buf,
+				      size_t out_buf_size, int32_t *result,
+				      u64 *response_type, unsigned int *data);
 int qcom_scm_kgsl_set_smmu_aperture(unsigned int num_context_bank);
 int qcom_scm_io_reset(void);
 bool qcom_scm_dcvs_core_available(void);

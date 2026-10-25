@@ -1592,6 +1592,119 @@ int qcom_scm_qseecom_legacy_call(u32 cmd_id, u32 arginfo, const u64 *args,
 }
 EXPORT_SYMBOL_GPL(qcom_scm_qseecom_legacy_call);
 
+static int qcom_scm_smcinvoke_call(struct qcom_scm_desc *desc,
+				   int32_t *result, u64 *response_type,
+				   unsigned int *data)
+{
+	struct qcom_scm_res res = {};
+	int ret;
+
+	if (!__scm)
+		return -EPROBE_DEFER;
+
+	desc->svc = QCOM_SCM_SVC_SMCINVOKE;
+	desc->owner = ARM_SMCCC_OWNER_TRUSTED_OS;
+	/* the SMCInvoke driver retries -EBUSY itself, as msm-5.4's noretry call */
+	desc->no_retry = true;
+
+	ret = qcom_scm_call(__scm->dev, desc, &res);
+
+	if (response_type)
+		*response_type = res.result[0];
+	if (result)
+		*result = res.result[1];
+	if (data)
+		*data = res.result[2];
+
+	return ret;
+}
+
+static int qcom_scm_smcinvoke_invoke(u32 cmd, phys_addr_t in_buf,
+				     size_t in_buf_size, phys_addr_t out_buf,
+				     size_t out_buf_size, int32_t *result,
+				     u64 *response_type, unsigned int *data)
+{
+	struct qcom_scm_desc desc = {
+		.cmd = cmd,
+		.arginfo = QCOM_SCM_ARGS(4, QCOM_SCM_RW, QCOM_SCM_VAL,
+					 QCOM_SCM_RW, QCOM_SCM_VAL),
+		.args[0] = in_buf,
+		.args[1] = in_buf_size,
+		.args[2] = out_buf,
+		.args[3] = out_buf_size,
+	};
+
+	return qcom_scm_smcinvoke_call(&desc, result, response_type, data);
+}
+
+/**
+ * qcom_scm_invoke_smc_legacy() - Send an SMCInvoke request, legacy command
+ * @in_buf:        physical address of the request buffer
+ * @in_buf_size:   its size
+ * @out_buf:       physical address of the response buffer
+ * @out_buf_size:  its size
+ * @result:        the invoked object's result
+ * @response_type: how the call completed (done, callback or listener
+ *                 request pending)
+ * @data:          response data (e.g. the listener id)
+ *
+ * For QTEEs that only implement the original invoke command, which the
+ * device tree marks with qcom,support-legacy_smc. Used by the downstream
+ * SMCInvoke driver (/dev/smcinvoke).
+ */
+int qcom_scm_invoke_smc_legacy(phys_addr_t in_buf, size_t in_buf_size,
+			       phys_addr_t out_buf, size_t out_buf_size,
+			       int32_t *result, u64 *response_type,
+			       unsigned int *data)
+{
+	return qcom_scm_smcinvoke_invoke(QCOM_SCM_SMCINVOKE_INVOKE_LEGACY,
+					 in_buf, in_buf_size, out_buf,
+					 out_buf_size, result, response_type,
+					 data);
+}
+EXPORT_SYMBOL_GPL(qcom_scm_invoke_smc_legacy);
+
+/*
+ * qcom_scm_invoke_smc() - as qcom_scm_invoke_smc_legacy(), with the current
+ * invoke command.
+ */
+int qcom_scm_invoke_smc(phys_addr_t in_buf, size_t in_buf_size,
+			phys_addr_t out_buf, size_t out_buf_size,
+			int32_t *result, u64 *response_type,
+			unsigned int *data)
+{
+	return qcom_scm_smcinvoke_invoke(QCOM_SCM_SMCINVOKE_INVOKE, in_buf,
+					 in_buf_size, out_buf, out_buf_size,
+					 result, response_type, data);
+}
+EXPORT_SYMBOL_GPL(qcom_scm_invoke_smc);
+
+/**
+ * qcom_scm_invoke_callback_response() - Answer QTEE's callback request
+ * @out_buf:       physical address of the buffer holding the response
+ * @out_buf_size:  its size
+ * @result:        the invoked object's result
+ * @response_type: how the call completed
+ * @data:          response data
+ *
+ * Completes an SMCInvoke request that QTEE suspended to call an object
+ * served by Linux.
+ */
+int qcom_scm_invoke_callback_response(phys_addr_t out_buf,
+				      size_t out_buf_size, int32_t *result,
+				      u64 *response_type, unsigned int *data)
+{
+	struct qcom_scm_desc desc = {
+		.cmd = QCOM_SCM_SMCINVOKE_CB_RSP,
+		.arginfo = QCOM_SCM_ARGS(2, QCOM_SCM_RW, QCOM_SCM_VAL),
+		.args[0] = out_buf,
+		.args[1] = out_buf_size,
+	};
+
+	return qcom_scm_smcinvoke_call(&desc, result, response_type, data);
+}
+EXPORT_SYMBOL_GPL(qcom_scm_invoke_callback_response);
+
 /**
  * qcom_scm_kgsl_set_smmu_aperture() - Let the GPU CP program its own SMMU
  * context bank (per-process pagetables).
