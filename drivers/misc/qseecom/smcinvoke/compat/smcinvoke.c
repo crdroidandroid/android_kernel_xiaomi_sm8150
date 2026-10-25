@@ -561,6 +561,8 @@ static void smcinvoke_shmbridge_post_process(void)
 							handle);
 					dma_buf_put(dmabuf_to_free);
 				}
+				if (ret == -EBUSY)
+					msleep(SMCINVOKE_SCM_EBUSY_WAIT_MS);
 			} while (-EBUSY == ret);
 		}
 	} while (1);
@@ -637,6 +639,9 @@ static int smcinvoke_object_post_process(void)
 			do {
 				ret = smcinvoke_release_tz_object(&in_shm, &out_shm,
 					       	entry->data.tzhandle,  entry->data.context_type);
+				/* The SCM calls don't retry EBUSY themselves */
+				if (ret == -EBUSY)
+					msleep(SMCINVOKE_SCM_EBUSY_WAIT_MS);
 			} while (-EBUSY == ret);
 		} else {
 			pr_err("entry is NULL, pos:%#llx\n", (uint64_t)pos);
@@ -1892,7 +1897,7 @@ static int marshal_out_invoke_req(const uint8_t *buf, uint32_t buf_size,
 
 		ret = get_uhandle_from_tzhandle(tz_args->handle,
 				TZHANDLE_GET_SERVER(tz_args->handle),
-				&temp_fd, NO_LOCK, context_type);
+				&temp_fd, TAKE_LOCK, context_type);
 
 		args_buf[i].o.fd = temp_fd;
 
