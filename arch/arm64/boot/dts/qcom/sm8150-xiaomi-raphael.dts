@@ -1936,10 +1936,15 @@
 		xiaomi,floor-level = <RPMH_REGULATOR_LEVEL_TURBO>;
 	};
 
-	/* msm-4.14 sm8150.dtsi: tell the AOP to run DDR in perfmode */
+	/*
+	 * msm-4.14 sm8150.dtsi: tell the AOP to run DDR in perfmode. msm-5.4
+	 * never sent it and nothing turns it off again, so it stays disabled
+	 * until its idle and suspend current is measured.
+	 */
 	aop-ddrss-cmds {
 		compatible = "qcom,aop-ddrss-cmds";
 		qcom,qmp = <&aoss_qmp>;
+		status = "disabled";
 	};
 };
 
