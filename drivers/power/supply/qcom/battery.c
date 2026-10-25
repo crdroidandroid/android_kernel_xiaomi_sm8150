@@ -58,6 +58,7 @@ struct pl_data {
 	int			slave_pct;
 	int			slave_fcc_ua;
 	int			main_fcc_ua;
+	int			cp_notified_fcc_ua;
 	int			restricted_current;
 	bool			restricted_charging_enabled;
 	struct votable		*fcc_votable;
@@ -1102,10 +1103,17 @@ static int pl_fcc_vote_callback(struct votable *votable, void *data,
 	}
 
 	rerun_election(chip->pl_disable_votable);
-	/* When FCC changes, trigger psy changed event for CC mode */
-
-	if (!IS_ERR_OR_NULL(chip->iio_chan_list_cp))
+	/*
+	 * When FCC changes, trigger psy changed event for CC mode. Every
+	 * battery psy change re-runs this election, so skip the event when
+	 * FCC is unchanged; otherwise each battery uevent is echoed by a
+	 * charge_pump_master one.
+	 */
+	if (!IS_ERR_OR_NULL(chip->iio_chan_list_cp) &&
+	    total_fcc_ua != chip->cp_notified_fcc_ua) {
+		chip->cp_notified_fcc_ua = total_fcc_ua;
 		power_supply_changed(chip->cp_master_psy);
+	}
 
 	return 0;
 }
