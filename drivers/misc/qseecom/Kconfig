@@ -8,3 +8,13 @@ config QSEECOM
 	  interface that the vendor keymaster, gatekeeper and qseecomd use
 	  to load and talk to trusted apps in QSEE. Not upstream's
 	  QCOM_QSEECOM (UEFI secure apps).
+
+config QCOM_SMCINVOKE
+	tristate "Qualcomm SMCInvoke (/dev/smcinvoke)"
+	depends on QSEECOM
+	help
+	  Qualcomm's downstream SMCInvoke driver with the /dev/smcinvoke
+	  ioctl interface through which vendor libraries (libminkdescriptor,
+	  used by the trusted-app loader, Widevine's OEMCrypto and others)
+	  invoke Mink objects in QTEE. Hands listener requests from QTEE to
+	  QSEECOM.

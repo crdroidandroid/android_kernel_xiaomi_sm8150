@@ -14,6 +14,7 @@
 #include <linux/printk.h>
 #include <linux/qtee_shmbridge.h>
 #include <linux/sizes.h>
+#include <linux/string.h>
 
 static struct qcom_tzmem_pool *qseecom_tzmem_pool;
 static DEFINE_MUTEX(qseecom_tzmem_lock);
@@ -45,11 +46,13 @@ bool qtee_shmbridge_is_enabled(void)
 {
 	return false;
 }
+EXPORT_SYMBOL_GPL(qtee_shmbridge_is_enabled);
 
 int32_t qtee_shmbridge_query(phys_addr_t paddr)
 {
 	return 0;
 }
+EXPORT_SYMBOL_GPL(qtee_shmbridge_query);
 
 int32_t qtee_shmbridge_register(phys_addr_t paddr, size_t size,
 				uint32_t *ns_vmid_list,
@@ -59,11 +62,13 @@ int32_t qtee_shmbridge_register(phys_addr_t paddr, size_t size,
 {
 	return 0;
 }
+EXPORT_SYMBOL_GPL(qtee_shmbridge_register);
 
 int32_t qtee_shmbridge_deregister(uint64_t handle)
 {
 	return 0;
 }
+EXPORT_SYMBOL_GPL(qtee_shmbridge_deregister);
 
 int32_t qtee_shmbridge_allocate_shm(size_t size, struct qtee_shm *shm)
 {
@@ -78,9 +83,12 @@ int32_t qtee_shmbridge_allocate_shm(size_t size, struct qtee_shm *shm)
 		return -ENOMEM;
 
 	shm->paddr = qcom_tzmem_to_phys(shm->vaddr);
+	/* as the 5.4 driver did: callers parse what they don't write */
+	memset(shm->vaddr, 0, shm->size);
 
 	return 0;
 }
+EXPORT_SYMBOL_GPL(qtee_shmbridge_allocate_shm);
 
 void qtee_shmbridge_free_shm(struct qtee_shm *shm)
 {
@@ -90,12 +98,15 @@ void qtee_shmbridge_free_shm(struct qtee_shm *shm)
 	qcom_tzmem_free(shm->vaddr);
 	shm->vaddr = NULL;
 }
+EXPORT_SYMBOL_GPL(qtee_shmbridge_free_shm);
 
 /* tzmem memory is uncached: nothing to flush or invalidate */
 void qtee_shmbridge_flush_shm_buf(struct qtee_shm *shm)
 {
 }
+EXPORT_SYMBOL_GPL(qtee_shmbridge_flush_shm_buf);
 
 void qtee_shmbridge_inv_shm_buf(struct qtee_shm *shm)
 {
 }
+EXPORT_SYMBOL_GPL(qtee_shmbridge_inv_shm_buf);

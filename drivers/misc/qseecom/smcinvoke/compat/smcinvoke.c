@@ -36,6 +36,7 @@
 #include <asm/cacheflush.h>
 #include <linux/qtee_shmbridge.h>
 #include <linux/kthread.h>
+#include <linux/sizes.h>
 #include <linux/of.h>
 #include "smcinvoke.h"
 #include "smcinvoke_object.h"
@@ -107,6 +108,10 @@
 #define SMCINVOKE_SERVER_STATE_DEFUNCT		1
 
 #define CBOBJ_MAX_RETRIES 50
+/* callback buffers come from the tzmem pool QSEECOM uses too */
+#define SMCINVOKE_MAX_CB_BUF_SIZE	SZ_64K
+/* hard cap while the server's accept threads are frozen: 30 s awake */
+#define CBOBJ_MAX_SUSPENDED_RETRIES 300
 #define FOR_ARGS(ndxvar, counts, section) \
 	for (ndxvar = OBJECT_COUNTS_INDEX_##section(counts); \
 		ndxvar < (OBJECT_COUNTS_INDEX_##section(counts) \
@@ -361,10 +366,10 @@ struct smcinvoke_mem_obj {
 };
 
 static LIST_HEAD(g_bridge_postprocess);
-DEFINE_MUTEX(bridge_postprocess_lock);
+static DEFINE_MUTEX(bridge_postprocess_lock);
 
 static LIST_HEAD(g_object_postprocess);
-DEFINE_MUTEX(object_postprocess_lock);
+static DEFINE_MUTEX(object_postprocess_lock);
 
 struct bridge_deregister {
 	uint64_t shmbridge_handle;
@@ -748,24 +753,37 @@ static int smcinvoke_postprocess_kthread_func(void *data)
 }
 
 
+/*
+ * QTEEs that need the legacy invoke command predate ADCI; msm-5.4 never
+ * sent adciAccept to them, so don't run that thread there.
+ */
+static int smcinvoke_nr_kthreads(void)
+{
+	return legacy_smc_call ? ADCI_WORKER_THREAD : MAX_THREAD_NUMBER;
+}
+
 static int smcinvoke_create_kthreads(void)
 {
 	int i, rc = 0;
+	struct task_struct *task;
 	const enum worker_thread_type thread_type[MAX_THREAD_NUMBER] = {
 		SHMB_WORKER_THREAD, OBJECT_WORKER_THREAD, ADCI_WORKER_THREAD};
 
-	for (i = 0; i < MAX_THREAD_NUMBER; i++) {
+	for (i = 0; i < smcinvoke_nr_kthreads(); i++) {
 		init_waitqueue_head(&smcinvoke[i].postprocess_kthread_wq);
 		smcinvoke[i].type = thread_type[i];
-		smcinvoke[i].postprocess_kthread_task = kthread_run(
-				smcinvoke_postprocess_kthread_func,
-				&smcinvoke[i], thread_name[i]);
-		if (IS_ERR(smcinvoke[i].postprocess_kthread_task)) {
-			rc = PTR_ERR(smcinvoke[i].postprocess_kthread_task);
+		task = kthread_create(smcinvoke_postprocess_kthread_func,
+				      &smcinvoke[i], thread_name[i]);
+		if (IS_ERR(task)) {
+			rc = PTR_ERR(task);
 			pr_err("fail to create kthread to postprocess, rc = %x\n",
 					rc);
 			return rc;
 		}
+		/* the ADCI thread exits on its own: keep it for kthread_stop() */
+		get_task_struct(task);
+		smcinvoke[i].postprocess_kthread_task = task;
+		wake_up_process(task);
 		atomic_set(&smcinvoke[i].postprocess_kthread_state,
 				POST_KT_SLEEP);
 	}
@@ -796,7 +814,10 @@ static void smcinvoke_destroy_kthreads(void)
 	}
 
 	for (i = 0; i < MAX_THREAD_NUMBER; i++) {
-		kthread_stop(smcinvoke[i].postprocess_kthread_task);
+		if (!smcinvoke[i].postprocess_kthread_task)
+			continue;
+		kthread_stop_put(smcinvoke[i].postprocess_kthread_task);
+		smcinvoke[i].postprocess_kthread_task = NULL;
 	}
 }
 
@@ -897,9 +918,12 @@ static void del_mem_map_obj_locked(struct kref *kref)
 		dma_buf_unmap_attachment(mem_obj->buf_attach,
 				mem_obj->sgt, DMA_BIDIRECTIONAL);
 #endif
+		mem_obj->sgt = NULL;
 	}
-	if (mem_obj->buf_attach)
+	if (mem_obj->buf_attach) {
 		dma_buf_detach(mem_obj->dma_buf, mem_obj->buf_attach);
+		mem_obj->buf_attach = NULL;
+	}
 
 	/*
 	 * mem_regn obj and mem_map obj are held into mem_obj structure which
@@ -1104,8 +1128,13 @@ static uint16_t get_server_id(int cb_server_fd)
 	struct smcinvoke_file_data *svr_cxt = NULL;
 	struct file *tmp_filp = fget(cb_server_fd);
 
-	if (!tmp_filp || !FILE_IS_REMOTE_OBJ(tmp_filp))
+	if (!tmp_filp)
 		return server_id;
+
+	if (!FILE_IS_REMOTE_OBJ(tmp_filp)) {
+		fput(tmp_filp);
+		return server_id;
+	}
 
 	svr_cxt = tmp_filp->private_data;
 	if (svr_cxt && svr_cxt->context_type == SMCINVOKE_OBJ_TYPE_SERVER)
@@ -1439,13 +1468,20 @@ static int get_uhandle_from_tzhandle(int32_t tzhandle, int32_t srvr_id,
 		if (mem_obj != NULL) {
 			int fd;
 
-			fd = mem_obj->mem_obj_user_fd;
-			if (fd < 0)
-				goto exit_lock;
-			*uhandle = fd;
-			ret = 0;
+			/*
+			 * A new fd of its own, as msm-5.4 did: the receiver
+			 * owns and closes it, and the fd the object came in
+			 * with may belong to another process or be closed.
+			 */
+			get_dma_buf(mem_obj->dma_buf);
+			fd = dma_buf_fd(mem_obj->dma_buf, O_CLOEXEC);
+			if (fd < 0) {
+				dma_buf_put(mem_obj->dma_buf);
+			} else {
+				*uhandle = fd;
+				ret = 0;
+			}
 		}
-exit_lock:
 		MUTEX_UNLOCK(lock)
 	} else if (TZHANDLE_IS_REMOTE(tzhandle)) {
 		/* if execution comes here => tzhandle is an unsigned int */
@@ -1602,7 +1638,8 @@ static int invoke_cmd_handler(int cmd, phys_addr_t in_paddr, size_t in_buf_len,
 	case SMCINVOKE_CB_RSP_CMD:
 		if (legacy_smc_call)
 			qtee_shmbridge_flush_shm_buf(out_shm);
-		ret = qcom_scm_invoke_callback_response(virt_to_phys(out_buf), out_buf_len,
+		/* out_buf is a qtee_shm (tzmem) mapping, not in the linear map */
+		ret = qcom_scm_invoke_callback_response(out_paddr, out_buf_len,
 				result, response_type, data);
 		if (legacy_smc_call) {
 			qtee_shmbridge_inv_shm_buf(in_shm);
@@ -1627,11 +1664,9 @@ static void process_tzcb_req(void *buf, size_t buf_len, struct file **arr_filp)
 	int ret = OBJECT_ERROR_DEFUNCT;
 	int cbobj_retries = 0;
 	long timeout_jiff;
-	bool wait_interrupted = false;
 	struct smcinvoke_cb_txn *cb_txn = NULL;
 	struct smcinvoke_tzcb_req *cb_req = NULL, *tmp_cb_req = NULL;
 	struct smcinvoke_server_info *srvr_info = NULL;
-	struct smcinvoke_mem_obj *mem_obj = NULL;
 	uint16_t server_id = 0;
 
 	if (buf_len < sizeof(struct smcinvoke_tzcb_req)) {
@@ -1644,21 +1679,14 @@ static void process_tzcb_req(void *buf, size_t buf_len, struct file **arr_filp)
 	/* check whether it is to be served by kernel or userspace */
 	if (TZHANDLE_IS_KERNEL_OBJ(cb_req->hdr.tzhandle)) {
 		return process_kernel_obj(buf, buf_len);
-	} else if (TZHANDLE_IS_MEM_MAP_OBJ(cb_req->hdr.tzhandle)) {
+	} else if (TZHANDLE_IS_MEM_OBJ(cb_req->hdr.tzhandle)) {
 		/*
-		 * MEM_MAP memory object is created and owned by kernel,
-		 * hence its processing(handling deletion) is done in
-		 * kernel context.
+		 * Both kinds of memory object are released here, as msm-5.4
+		 * did: raphael's libminkdescriptor predates forwarding the
+		 * release of a memory region to the userspace server that
+		 * passed it in, and doesn't expect that callback.
 		 */
 		return process_mem_obj(buf, buf_len);
-	} else if(TZHANDLE_IS_MEM_RGN_OBJ(cb_req->hdr.tzhandle)) {
-		/*
-		 * MEM_RGN memory objects are created and owned by userspace,
-		 * and hence their deletion/handling requires going back to the
-		 * userspace, similar to that of callback objects. If we enter
-		 * this 'if' condition, its no-op here, and proceed similar to
-		 * case of callback objects.
-		 */
 	} else if (!TZHANDLE_IS_CB_OBJ(cb_req->hdr.tzhandle)) {
 		pr_err("Request object is not a callback object %x\n",
 			cb_req->hdr.tzhandle);
@@ -1702,17 +1730,7 @@ static void process_tzcb_req(void *buf, size_t buf_len, struct file **arr_filp)
 	mutex_lock(&g_smcinvoke_lock);
 	++cb_reqs_inflight;
 
-	if(TZHANDLE_IS_MEM_RGN_OBJ(cb_req->hdr.tzhandle)) {
-		mem_obj= find_mem_obj_locked(TZHANDLE_GET_OBJID(cb_req->hdr.tzhandle),SMCINVOKE_MEM_RGN_OBJ);
-		if(!mem_obj) {
-			pr_err("mem obj with tzhandle : %d not found",cb_req->hdr.tzhandle);
-			mutex_unlock(&g_smcinvoke_lock);
-			goto out;
-		}
-		server_id = mem_obj->server->server_id;
-	} else {
-		server_id = TZHANDLE_GET_SERVER(cb_req->hdr.tzhandle);
-	}
+	server_id = TZHANDLE_GET_SERVER(cb_req->hdr.tzhandle);
 
 	srvr_info = get_cb_server_locked(server_id);
 	if (!srvr_info || srvr_info->state == SMCINVOKE_SERVER_STATE_DEFUNCT) {
@@ -1742,47 +1760,34 @@ static void process_tzcb_req(void *buf, size_t buf_len, struct file **arr_filp)
 	/* timeout before 1s otherwise tzbusy would come */
 	timeout_jiff = msecs_to_jiffies(100);
 
-	while (cbobj_retries < CBOBJ_MAX_RETRIES) {
-		if (wait_interrupted) {
-			ret = wait_event_timeout(srvr_info->rsp_wait_q,
-					(cb_txn->state == SMCINVOKE_REQ_PROCESSED) ||
-					(srvr_info->state == SMCINVOKE_SERVER_STATE_DEFUNCT),
-					timeout_jiff);
-		} else {
-			ret = wait_event_interruptible_timeout(srvr_info->rsp_wait_q,
-					(cb_txn->state == SMCINVOKE_REQ_PROCESSED) ||
-					(srvr_info->state == SMCINVOKE_SERVER_STATE_DEFUNCT),
-					timeout_jiff);
-		}
-		if (ret == 0) {
-			if (srvr_info->is_server_suspended == 0) {
-				smci_err_ratelimited("CBobj timed out waiting on cbtxn :%d,cb-tzhandle:%d,retry:%d,op:%d counts :%d\n",
-						cb_txn->txn_id,cb_req->hdr.tzhandle, cbobj_retries,
-						cb_req->hdr.op, cb_req->hdr.counts);
-				smci_err_ratelimited("CBobj %d timedout pid %x,tid %x, srvr state=%d, srvr id:%u\n",
-						cb_req->hdr.tzhandle, current->pid,
-						current->tgid, srvr_info->state,
-						srvr_info->server_id);
-			}
-		} else {
-			/* wait_event returned due to a signal */
-			if (srvr_info->state != SMCINVOKE_SERVER_STATE_DEFUNCT &&
-					cb_txn->state != SMCINVOKE_REQ_PROCESSED) {
-				wait_interrupted = true;
-			} else {
-				break;
-			}
+	while (1) {
+		/*
+		 * Freezable, so a pending callback doesn't fail the freezer;
+		 * a real signal aborts the callback, as on msm-5.4.
+		 */
+		ret = wait_event_freezable_timeout(srvr_info->rsp_wait_q,
+				(cb_txn->state == SMCINVOKE_REQ_PROCESSED) ||
+				(srvr_info->state == SMCINVOKE_SERVER_STATE_DEFUNCT),
+				timeout_jiff);
+		if (ret)
+			break;
+		if (srvr_info->is_server_suspended == 0) {
+			smci_err_ratelimited("CBobj timed out waiting on cbtxn :%d,cb-tzhandle:%d,retry:%d,op:%d counts :%d\n",
+					cb_txn->txn_id, cb_req->hdr.tzhandle, cbobj_retries,
+					cb_req->hdr.op, cb_req->hdr.counts);
+			smci_err_ratelimited("CBobj %d timedout pid %x,tid %x, srvr state=%d, srvr id:%u\n",
+					cb_req->hdr.tzhandle, current->pid,
+					current->tgid, srvr_info->state,
+					srvr_info->server_id);
 		}
 		/*
-		 * If bit corresponding to any accept thread is set, invoke threads
-		 * should wait infinitely for the accept thread to come back with
-		 * response.
+		 * While an accept thread is frozen, wait longer for it to come
+		 * back with the response, but not forever: QTEE holds the
+		 * invoke's context until it gets an answer.
 		 */
-		if (srvr_info->is_server_suspended > 0) {
-			cbobj_retries = 0;
-		} else {
-			cbobj_retries++;
-		}
+		if (++cbobj_retries >= (srvr_info->is_server_suspended ?
+				CBOBJ_MAX_SUSPENDED_RETRIES : CBOBJ_MAX_RETRIES))
+			break;
 	}
 
 out:
@@ -1956,10 +1961,12 @@ static void process_piggyback_cb_data(uint8_t *outbuf, size_t buf_len)
 		piggyback_offset = TZCB_BUF_OFFSET(msg);
 
 	piggyback_offset = size_align(piggyback_offset, SMCINVOKE_ARGS_ALIGN_SIZE);
+	if (piggyback_offset >= buf_len)
+		return;
 
 	// Jump to piggy back data offset
 	piggyback_buf = (uint8_t *)msg + piggyback_offset;
-	piggyback_buf_size = g_max_cb_buf_size - piggyback_offset;
+	piggyback_buf_size = buf_len - piggyback_offset;
 
 	process_piggyback_data(piggyback_buf, piggyback_buf_size);
 }
@@ -2363,11 +2370,12 @@ out:
 		offset = size_align(offset, SMCINVOKE_ARGS_ALIGN_SIZE);
 		async_buf_begin = (uint8_t *)tzcb_req + offset;
 
-		if (async_buf_begin - (void *)tzcb_req > g_max_cb_buf_size) {
+		if (async_buf_begin - (void *)tzcb_req >= cb_txn->cb_req_bytes) {
 			pr_err("Unable to add memory object info to the async channel\n");
 			break;
 		} else {
-			async_buf_size = g_max_cb_buf_size - (async_buf_begin - (void *)tzcb_req);
+			async_buf_size = cb_txn->cb_req_bytes -
+					 (async_buf_begin - (void *)tzcb_req);
 		}
 
 		mutex_lock(&g_smcinvoke_lock);
@@ -2407,9 +2415,18 @@ static void process_piggyback_data(void *buf, size_t buf_size)
 	struct smcinvoke_piggyback_msg *msg = buf;
 	int32_t *objs = msg->objs;
 
+	if (buf_size < sizeof(*msg))
+		return;
+
 	if (msg->version == 0) {
 		/* QTEE reset the buffer if it is unused. */
 		return;
+	}
+
+	if (msg->counts > (buf_size - sizeof(*msg)) / sizeof(*objs)) {
+		pr_err("piggyback object count %u exceeds the buffer\n",
+		       msg->counts);
+		goto out;
 	}
 
 	for (i = 0; i < msg->counts; i++) {
@@ -2427,6 +2444,7 @@ static void process_piggyback_data(void *buf, size_t buf_size)
 		/* cbobjs_in_flight will be adjusted during CB processing */
 	}
 
+out:
 	/* Reset output buffer after processing.*/
 	memset(buf, 0, buf_size);
 }
@@ -2578,6 +2596,11 @@ static long process_server_req(struct file *filp, unsigned int cmd,
 	kref_init(&server_info->ref_cnt);
 	init_waitqueue_head(&server_info->req_wait_q);
 	init_waitqueue_head(&server_info->rsp_wait_q);
+	if (server_req.cb_buf_size > SMCINVOKE_MAX_CB_BUF_SIZE) {
+		pr_warn("%s: cb_buf_size %u capped to %u\n", current->comm,
+			server_req.cb_buf_size, SMCINVOKE_MAX_CB_BUF_SIZE);
+		server_req.cb_buf_size = SMCINVOKE_MAX_CB_BUF_SIZE;
+	}
 	server_info->cb_buf_size = server_req.cb_buf_size;
 	hash_init(server_info->reqs_table);
 	hash_init(server_info->responses_table);
@@ -3199,6 +3222,9 @@ static int smcinvoke_probe(struct platform_device *pdev)
 	unsigned int count = 1;
 	int rc = 0;
 
+	if (!qcom_scm_is_available())
+		return -EPROBE_DEFER;
+
 	rc = dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(64));
 	if (rc) {
 		pr_err("dma_set_mask_and_coherent failed %d\n", rc);
@@ -3211,6 +3237,7 @@ static int smcinvoke_probe(struct platform_device *pdev)
 	rc = smcinvoke_create_kthreads();
 	if (rc) {
 		pr_err("smcinvoke_create_kthreads failed %d\n", rc);
+		smcinvoke_destroy_kthreads();
 		return rc;
 	}
 
@@ -3232,9 +3259,9 @@ static int smcinvoke_probe(struct platform_device *pdev)
 	}
 	class_dev = device_create(driver_class, NULL, smcinvoke_device_no,
 						NULL, SMCINVOKE_DEV);
-	if (!class_dev) {
+	if (IS_ERR(class_dev)) {
+		rc = PTR_ERR(class_dev);
 		pr_err("class_device_create failed %d\n", rc);
-		rc = -ENOMEM;
 		goto exit_destroy_class;
 	}
 
@@ -3257,7 +3284,8 @@ static int smcinvoke_probe(struct platform_device *pdev)
 		pr_err("failed to get qseecom kernel func ops %d", rc);
 	}
 #endif
-	__wakeup_postprocess_kthread(&smcinvoke[ADCI_WORKER_THREAD]);
+	if (smcinvoke[ADCI_WORKER_THREAD].postprocess_kthread_task)
+		__wakeup_postprocess_kthread(&smcinvoke[ADCI_WORKER_THREAD]);
 	return 0;
 
 exit_destroy_device:
