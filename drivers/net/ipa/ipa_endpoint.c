@@ -25,7 +25,6 @@
 #include "ipa_reg.h"
 #include "ipa_table.h"
 #include "ipa_version.h"
-#include "ipa_trace.h"
 
 /* Hardware is told about receive buffers once a "batch" has been queued */
 #define IPA_REPLENISH_BATCH	16		/* Must be non-zero */
@@ -1862,11 +1861,6 @@ int ipa_endpoint_enable_one(struct ipa_endpoint *endpoint)
 	struct gsi *gsi = &ipa->gsi;
 	int ret;
 
-	ipa_trace_info(ipa->dev, "enable %cX ep %u ch %u ee %u set_up %d\n",
-		       endpoint->toward_ipa ? 'T' : 'R', endpoint_id,
-		       endpoint->channel_id, endpoint->ee_id,
-		       test_bit(endpoint_id, ipa->set_up));
-
 	/* Restore status disabled by ipa_endpoint_modem_exception_reset_all() */
 	if (endpoint->toward_ipa && endpoint->config.status_enable)
 		ipa_endpoint_status(endpoint);
@@ -1884,14 +1878,11 @@ int ipa_endpoint_enable_one(struct ipa_endpoint *endpoint)
 		/* Undo a HOLB drop set by ipa_endpoint_hol_block_drop() */
 		if (!endpoint->config.rx.holb_drop)
 			ipa_endpoint_init_hol_block_disable(endpoint);
-		ipa_trace_info(ipa->dev, "ep %u: suspend irq on\n", endpoint_id);
 		ipa_interrupt_suspend_enable(ipa->interrupt, endpoint_id);
-		ipa_trace_info(ipa->dev, "ep %u: replenish on\n", endpoint_id);
 		ipa_endpoint_replenish_enable(endpoint);
 	}
 
 	__set_bit(endpoint_id, ipa->enabled);
-	ipa_trace_info(ipa->dev, "ep %u: enabled\n", endpoint_id);
 
 	return 0;
 }
@@ -2043,9 +2034,6 @@ static void ipa_endpoint_setup_one(struct ipa_endpoint *endpoint)
 	ipa_endpoint_program(endpoint);
 
 	__set_bit(endpoint->endpoint_id, endpoint->ipa->set_up);
-	ipa_trace_info(endpoint->ipa->dev, "ep %u ch %u %cX set up\n",
-		       endpoint->endpoint_id, channel_id,
-		       endpoint->toward_ipa ? 'T' : 'R');
 }
 
 static void ipa_endpoint_teardown_one(struct ipa_endpoint *endpoint)
@@ -2205,9 +2193,6 @@ static void ipa_endpoint_init_one(struct ipa *ipa, enum ipa_endpoint_name name,
 	endpoint->config = data->endpoint.config;
 
 	__set_bit(endpoint->endpoint_id, ipa->defined);
-	ipa_trace_info(ipa->dev, "name %u -> ep %u ch %u ee %u %cX\n", name,
-		       data->endpoint_id, data->channel_id, data->ee_id,
-		       data->toward_ipa ? 'T' : 'R');
 }
 
 static void ipa_endpoint_exit_one(struct ipa_endpoint *endpoint)
