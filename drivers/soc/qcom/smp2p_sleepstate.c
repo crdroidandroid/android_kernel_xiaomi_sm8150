@@ -56,6 +56,7 @@ static int smp2p_sleepstate_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct smp2p_sleepstate *ss;
+	unsigned int bit;
 	int irq, ret;
 
 	ss = devm_kzalloc(dev, sizeof(*ss), GFP_KERNEL);
@@ -63,7 +64,11 @@ static int smp2p_sleepstate_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	ss->dev = dev;
-	ss->state = devm_qcom_smem_state_get(dev, NULL, NULL);
+	/*
+	 * The lookup always stores the reference's bit cell; like msm-5.4 the
+	 * driver ignores it, the remote expects the awake bit at 12.
+	 */
+	ss->state = devm_qcom_smem_state_get(dev, NULL, &bit);
 	if (IS_ERR(ss->state))
 		return dev_err_probe(dev, PTR_ERR(ss->state),
 				     "failed to get the sleepstate entry\n");
