@@ -1873,7 +1873,6 @@ static int kgsl_pwrctrl_probe_cx_gdsc(struct kgsl_device *device, struct platfor
 
 	if (of_property_read_bool(pdev->dev.of_node, "power-domains")) {
 		/* Get virtual device handle for CX GDSC to control it */
-		dev_info(&pdev->dev, "gdsc: attach cx\n"); /* DEBUG bring-up */
 		struct device *cx_pd = dev_pm_domain_attach_by_name(&pdev->dev, "cx");
 
 		if (IS_ERR_OR_NULL(cx_pd)) {
@@ -1883,7 +1882,6 @@ static int kgsl_pwrctrl_probe_cx_gdsc(struct kgsl_device *device, struct platfor
 		}
 		pwr->cx_pd = cx_pd;
 
-		dev_info(&pdev->dev, "gdsc: attach gmu_cx\n"); /* DEBUG bring-up */
 		pwr->gmu_cx_pd = dev_pm_domain_attach_by_name(&pdev->dev, "gmu_cx");
 		if (IS_ERR_OR_NULL(pwr->gmu_cx_pd)) {
 			/* device->dev isn't set yet while the GMU component binds */
@@ -1912,7 +1910,6 @@ static int kgsl_pwrctrl_probe_gx_gdsc(struct kgsl_device *device, struct platfor
 
 	if (of_property_read_bool(pdev->dev.of_node, "power-domains")) {
 		/* Get virtual device handle for GX GDSC to control it */
-		dev_info(&pdev->dev, "gdsc: attach gx\n"); /* DEBUG bring-up */
 		struct device *gx_pd = dev_pm_domain_attach_by_name(&pdev->dev, "gx");
 
 		if (IS_ERR_OR_NULL(gx_pd)) {
@@ -1921,7 +1918,6 @@ static int kgsl_pwrctrl_probe_gx_gdsc(struct kgsl_device *device, struct platfor
 			return IS_ERR(gx_pd) ? PTR_ERR(gx_pd) : -EINVAL;
 		}
 		pwr->gx_pd = gx_pd;
-		dev_info(&pdev->dev, "gdsc: gx attached\n"); /* DEBUG bring-up */
 		dev_pm_syscore_device(pwr->gx_pd, true);
 	} else {
 		struct regulator *gx_regulator = devm_regulator_get(&pdev->dev, "vdd");
