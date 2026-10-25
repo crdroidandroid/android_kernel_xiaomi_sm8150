@@ -81,7 +81,6 @@
 #include <linux/kernel.h>
 #include <linux/signal.h>
 #include <linux/sched/signal.h>
-#include <linux/raphael-trace.h>
 #include <linux/errno.h>
 #include <linux/string.h>
 #include <linux/stat.h>
@@ -2064,8 +2063,6 @@ static int unix_dgram_sendmsg(struct socket *sock, struct msghdr *msg,
 	err = skb_copy_datagram_from_iter(skb, 0, &msg->msg_iter, len);
 	if (err)
 		goto out_free;
-	if (raphael_trace_match())
-		raphael_trace_buf("dgram", skb->data, min_t(size_t, len, skb_headlen(skb)));
 
 	timeo = sock_sndtimeo(sk, msg->msg_flags & MSG_DONTWAIT);
 
