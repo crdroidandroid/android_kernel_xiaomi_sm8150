@@ -79,6 +79,7 @@ struct dfc_qmi_data {
 	struct workqueue_struct *dfc_wq;
 	struct work_struct svc_arrive;
 	struct work_struct svc_exit;
+	struct work_struct query_work;
 	struct qmi_handle handle;
 	struct sockaddr_qrtr ssctl;
 	struct svc_info svc;
@@ -976,10 +977,13 @@ int dfc_bearer_flow_ctl(struct net_device *dev,
 {
 	bool enable = bearer->grant_size ? true : false;
 
-	if (enable)
+	if (enable) {
 		qos->fc_enable++;
-	else
+		bearer->wdog_wait = 0;
+	} else {
 		qos->fc_disable++;
+		qmi_rmnet_wdog_arm(qos, bearer);
+	}
 
 	/* Do not flow disable the TCP ACK queue in TCP bidir: it is opened
 	 * first to drain ACKs faster. If there is a grant but no TCP
@@ -1009,6 +1013,7 @@ static void dfc_all_bearer_flow_ctl(struct net_device *dev,
 		bearer->tcp_bidir = DFC_IS_TCP_BIDIR(ancillary);
 		bearer->last_grant = fc_info->num_bytes;
 		bearer->last_seq = fc_info->seq_num;
+		bearer->fc_ref = jiffies;
 
 		dfc_bearer_flow_ctl(dev, bearer, qos);
 	}
@@ -1030,6 +1035,9 @@ static void dfc_update_fc_map(struct net_device *dev, struct qos_info *qos,
 
 	if (!itm)
 		return;
+
+	/* The modem is alive and talking about the bearer */
+	itm->fc_ref = jiffies;
 
 	/* The RAT switch flag indicates the start and end of the switch.
 	 * Ignore indications in between.
@@ -1134,6 +1142,8 @@ static void dfc_update_tx_link_status(struct net_device *dev,
 	itm = qmi_rmnet_get_bearer_map(qos, binfo->bearer_id);
 	if (!itm)
 		return;
+
+	itm->fc_ref = jiffies;
 
 	/* If no change in tx status, ignore */
 	if (itm->tx_off == !tx_status)
@@ -1398,6 +1408,37 @@ static const struct qmi_msg_handler qmi_indication_handler[] = {
 	{},
 };
 
+/* The watchdog's grant query, in process context without RTNL */
+static void dfc_query_work(struct work_struct *work)
+{
+	struct dfc_qmi_data *data = container_of(work, struct dfc_qmi_data,
+						 query_work);
+
+	if (!READ_ONCE(data->restart_state))
+		dfc_qmi_query_flow(data);
+}
+
+/* From the watchdog timer: query the grants of every bound client. The
+ * caller is an RCU reader; a client is unlinked and a grace period passes
+ * before it is freed.
+ */
+void dfc_qmi_request_query(struct rmnet_port *port)
+{
+	struct dfc_qmi_data *data;
+	struct qmi_info *qmi;
+	int i;
+
+	qmi = qmi_rmnet_get_qmi(port);
+	if (!qmi)
+		return;
+
+	for (i = 0; i < MAX_CLIENT_NUM; i++) {
+		data = READ_ONCE(qmi->dfc_clients[i]);
+		if (data && !READ_ONCE(data->restart_state))
+			queue_work(system_unbound_wq, &data->query_work);
+	}
+}
+
 int dfc_qmi_client_init(struct rmnet_port *port, int index,
 			struct svc_info *psvc, struct qmi_info *qmi)
 {
@@ -1417,6 +1458,7 @@ int dfc_qmi_client_init(struct rmnet_port *port, int index,
 	spin_lock_init(&data->qmi_ind_lock);
 	INIT_WORK(&data->svc_arrive, dfc_svc_init);
 	INIT_WORK(&data->svc_exit, dfc_svc_exit_work);
+	INIT_WORK(&data->query_work, dfc_query_work);
 
 	data->dfc_wq = alloc_ordered_workqueue("dfc_wq", 0);
 	if (!data->dfc_wq) {
@@ -1472,6 +1514,8 @@ void dfc_qmi_client_exit(void *dfc_data)
 
 	dfc_qmi_client_release(data);
 
+	/* Queued by the watchdog before the client was unlinked */
+	cancel_work_sync(&data->query_work);
 	drain_workqueue(data->dfc_wq);
 	destroy_workqueue(data->dfc_wq);
 

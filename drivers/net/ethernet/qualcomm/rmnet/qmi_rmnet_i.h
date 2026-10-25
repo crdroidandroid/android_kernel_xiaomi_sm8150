@@ -23,6 +23,17 @@ struct rmnet_port;
 #define DEFAULT_MQ_NUM 0
 #define ACK_MQ_OFFSET (MAX_MQ_NUM - 1)
 
+/* A bearer queue the modem has left stopped and silent this long is
+ * queried, and reopened if the modem doesn't answer for it (a lost grant,
+ * RAT switch end or TX on must not stall it). A bearer the modem said is
+ * off (TX off, RAT switch) is given longer.
+ */
+#define DFC_WDOG_TIMEOUT msecs_to_jiffies(3000)
+#define DFC_WDOG_HELD_TIMEOUT msecs_to_jiffies(30000)
+#define DFC_WDOG_QUERY_WAIT msecs_to_jiffies(2000)
+#define DFC_WDOG_PERIOD msecs_to_jiffies(1000)
+#define DFC_WDOG_MAX_WAIT msecs_to_jiffies(60000)
+
 /* The only mode msm-5.4 datarmnet supports: one TX queue per bearer plus
  * a TCP ACK queue per bearer at ACK_MQ_OFFSET.
  */
@@ -43,6 +54,9 @@ struct rmnet_bearer_map {
 	bool tcp_bidir;
 	bool rat_switch;
 	bool tx_off;
+	unsigned long fc_ref;	/* jiffies of the last flow off or modem word */
+	unsigned long wdog_query; /* jiffies of the watchdog's query, 0: none */
+	unsigned long wdog_wait; /* backed off timeout after "still off" answers */
 	struct qos_info *qos;
 };
 
@@ -78,11 +92,14 @@ struct qos_info {
 	spinlock_t qos_lock;		/* protects the maps and grants */
 	bool dfc_active;		/* a DFC client is bound: account */
 	bool exiting;			/* the device is going away */
+	struct timer_list wdog;
 	/* Counters, shown in debugfs */
 	u64 flow_ind;
 	u64 fc_disable;
 	u64 fc_enable;
 	u64 acks;
+	u64 wdog_query;
+	u64 wdog_force;
 };
 
 /* Per rmnet port (rmnet_ipa0); created by NLMSG_CLIENT_SETUP, under RTNL */
@@ -139,6 +156,7 @@ bool qmi_rmnet_bearer_has_mq(struct qos_info *qos,
 			     struct rmnet_bearer_map *bearer);
 bool qmi_rmnet_bearer_queues(struct net_device *dev, struct qos_info *qos,
 			     struct rmnet_bearer_map *bearer);
+void qmi_rmnet_wdog_arm(struct qos_info *qos, struct rmnet_bearer_map *bearer);
 void qmi_rmnet_update_dfc_active(struct rmnet_port *port);
 void qmi_rmnet_query_flows(struct qmi_info *qmi);
 void qmi_rmnet_enable_all_flows(struct rmnet_port *port);
@@ -153,6 +171,7 @@ void dfc_qmi_client_exit(void *dfc_data);
 void dfc_qmi_burst_check(struct net_device *dev, struct qos_info *qos,
 			 int ip_type, u32 mark, unsigned int len);
 void dfc_qmi_query_flow(void *dfc_data);
+void dfc_qmi_request_query(struct rmnet_port *port);
 int dfc_bearer_flow_ctl(struct net_device *dev,
 			struct rmnet_bearer_map *bearer,
 			struct qos_info *qos);

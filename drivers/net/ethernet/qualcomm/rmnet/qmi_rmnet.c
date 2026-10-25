@@ -22,6 +22,7 @@
 #include <linux/rtnetlink.h>
 #include <linux/seq_file.h>
 #include <linux/tcp.h>
+#include <net/sch_generic.h>
 #include <net/tcp.h>
 #include "rmnet_config.h"
 #include "qmi_rmnet.h"
@@ -232,10 +233,22 @@ bool qmi_rmnet_bearer_has_mq(struct qos_info *qos,
 	return false;
 }
 
+/* The bearer's queue stopped: start watching it; under qos_lock */
+void qmi_rmnet_wdog_arm(struct qos_info *qos, struct rmnet_bearer_map *bearer)
+{
+	bearer->fc_ref = jiffies;
+	if (!timer_pending(&qos->wdog))
+		mod_timer(&qos->wdog, jiffies + DFC_WDOG_PERIOD);
+}
+
 static void qmi_rmnet_mq_set(struct net_device *dev, int mq_idx,
 			     struct rmnet_bearer_map *bearer)
 {
 	bool enable = bearer->grant_size;
+
+	/* A queue handed to a bearer without grant */
+	if (!enable)
+		qmi_rmnet_wdog_arm(bearer->qos, bearer);
 
 	qmi_rmnet_flow_control(dev, mq_idx + ACK_MQ_OFFSET,
 			       enable || bearer->tcp_bidir);
@@ -323,6 +336,7 @@ __qmi_rmnet_bearer_get(struct qos_info *qos, u8 bearer_id)
 	bearer->flow_ref = 1;
 	bearer->grant_size = DEFAULT_CALL_GRANT;
 	bearer->grant_thresh = qmi_rmnet_grant_per(bearer->grant_size);
+	bearer->fc_ref = jiffies;
 	bearer->qos = qos;
 	list_add(&bearer->list, &qos->bearer_head);
 
@@ -561,6 +575,9 @@ void qmi_rmnet_update_dfc_active(struct rmnet_port *port)
 					bearer->tcp_bidir = false;
 					bearer->rat_switch = false;
 					bearer->tx_off = false;
+					bearer->fc_ref = jiffies;
+					bearer->wdog_query = 0;
+					bearer->wdog_wait = 0;
 				}
 			}
 
@@ -648,9 +665,11 @@ static bool __qmi_rmnet_delete_client(struct rmnet_port *port,
 		data = qmi->dfc_pending[idx];
 
 	if (data) {
-		qmi->dfc_clients[idx] = NULL;
+		WRITE_ONCE(qmi->dfc_clients[idx], NULL);
 		qmi->dfc_pending[idx] = NULL;
 		qmi->dfc_up[idx] = false;
+		/* The watchdog timer may be queueing a query on the client */
+		synchronize_rcu();
 		dfc_qmi_client_exit(data);
 		qmi_rmnet_update_dfc_active(port);
 	}
@@ -1097,6 +1116,129 @@ int qmi_rmnet_select_queue(struct net_device *dev, struct sk_buff *skb)
 
 /* Per device state */
 
+/* Reopen bearer queues the modem left stopped without a word. The modem
+ * refreshes a real flow off with every indication about the bearer;
+ * silence means a lost grant, RAT switch end or TX on (or a failed
+ * powersave exit), which would otherwise stall the bearer (a VoLTE call's
+ * audio, say) until it is torn down. After DFC_WDOG_TIMEOUT (or
+ * DFC_WDOG_HELD_TIMEOUT for a bearer the modem turned off) the grants are
+ * queried; only if the modem still says nothing about the bearer is it
+ * reopened. Worst case the modem gets traffic it didn't grant, as without
+ * DFC.
+ */
+/* Packets wait on one of the bearer's queues; timer (BH) context */
+static bool qmi_rmnet_bearer_backlog(struct qos_info *qos,
+				     struct rmnet_bearer_map *bearer)
+{
+	struct net_device *dev = qos->vnd_dev;
+	struct Qdisc *q;
+	int i, j;
+
+	for (i = DEFAULT_MQ_NUM + 1; i < MAX_MQ_NUM; i++) {
+		if (qos->mq[i].bearer != bearer)
+			continue;
+
+		for (j = i; j < dev->real_num_tx_queues;
+		     j += ACK_MQ_OFFSET) {
+			q = rcu_dereference_bh(netdev_get_tx_queue(dev, j)->qdisc);
+			if (q && qdisc_qlen_sum(q))
+				return true;
+			if (j != i)
+				break;
+		}
+	}
+
+	return false;
+}
+
+static void qmi_rmnet_wdog(struct timer_list *t)
+{
+	struct qos_info *qos = from_timer(qos, t, wdog);
+	struct rmnet_bearer_map *bearer;
+	struct rmnet_port *port = NULL;
+	unsigned long timeout;
+	bool rearm = false;
+
+	spin_lock(&qos->qos_lock);
+
+	if (qos->exiting || !qos->dfc_active)
+		goto out;
+
+	list_for_each_entry(bearer, &qos->bearer_head, list) {
+		if (bearer->grant_size ||
+		    !qmi_rmnet_bearer_has_mq(qos, bearer)) {
+			bearer->wdog_query = 0;
+			bearer->wdog_wait = 0;
+			continue;
+		}
+
+		timeout = bearer->tx_off || bearer->rat_switch ?
+			  DFC_WDOG_HELD_TIMEOUT : DFC_WDOG_TIMEOUT;
+
+		/* The modem answered the query and still holds the bearer:
+		 * ask again later and later
+		 */
+		if (bearer->wdog_query &&
+		    time_after(bearer->fc_ref, bearer->wdog_query)) {
+			bearer->wdog_query = 0;
+			bearer->wdog_wait = min(max(bearer->wdog_wait, timeout) * 2,
+						DFC_WDOG_MAX_WAIT);
+		}
+		timeout = max(timeout, bearer->wdog_wait);
+
+		if (time_before(jiffies, bearer->fc_ref + timeout)) {
+			rearm = true;
+			continue;
+		}
+
+		if (!bearer->wdog_query) {
+			/* Nothing waiting to be sent: nothing stalls */
+			if (!qmi_rmnet_bearer_backlog(qos, bearer)) {
+				rearm = true;
+				continue;
+			}
+
+			/* Ask the modem first */
+			bearer->wdog_query = jiffies | 1;
+			qos->wdog_query++;
+			port = rmnet_get_port_rcu(qos->real_dev);
+			rearm = true;
+			continue;
+		}
+
+		if (time_before(jiffies,
+				bearer->wdog_query + DFC_WDOG_QUERY_WAIT)) {
+			rearm = true;
+			continue;
+		}
+
+		net_warn_ratelimited("%s: DFC bearer %u stopped with no grant for %u ms, reopening\n",
+				     qos->vnd_dev->name, bearer->bearer_id,
+				     jiffies_to_msecs(jiffies - bearer->fc_ref));
+
+		bearer->rat_switch = false;
+		bearer->tx_off = false;
+		bearer->seq = 0;
+		bearer->ack_req = 0;
+		bearer->grant_size = DEFAULT_CALL_GRANT;
+		bearer->grant_thresh = qmi_rmnet_grant_per(DEFAULT_CALL_GRANT);
+		bearer->fc_ref = jiffies;
+		bearer->wdog_query = 0;
+		bearer->wdog_wait = 0;
+		qos->wdog_force++;
+		dfc_bearer_flow_ctl(qos->vnd_dev, bearer, qos);
+	}
+
+	if (rearm)
+		mod_timer(&qos->wdog, jiffies + DFC_WDOG_PERIOD);
+out:
+	spin_unlock(&qos->qos_lock);
+
+	/* The timer runs with BH disabled: an RCU reader for the port */
+	if (port)
+		dfc_qmi_request_query(port);
+}
+
 int qmi_rmnet_qos_init(struct net_device *dev)
 {
 	struct rmnet_priv *priv = netdev_priv(dev);
@@ -1112,6 +1254,8 @@ int qmi_rmnet_qos_init(struct net_device *dev)
 	INIT_LIST_HEAD(&qos->flow_head);
 	INIT_LIST_HEAD(&qos->bearer_head);
 	spin_lock_init(&qos->qos_lock);
+	/* An idle CPU needn't wake for it: a stall has packets waiting */
+	timer_setup(&qos->wdog, qmi_rmnet_wdog, TIMER_DEFERRABLE);
 
 	/* A device created after the DFC client bound */
 	port = priv->real_dev ? rmnet_get_port_rtnl(priv->real_dev) : NULL;
@@ -1135,6 +1279,9 @@ void qmi_rmnet_qos_exit(struct net_device *dev)
 		return;
 
 	RCU_INIT_POINTER(priv->qos_info, NULL);
+
+	/* Later mod_timer() calls (an indication still holding qos) are no-ops */
+	timer_shutdown_sync(&qos->wdog);
 
 	/* A DFC indication that looked the device up before it was unlinked
 	 * may still hold qos: empty the maps under its lock, keep it from
@@ -1181,10 +1328,11 @@ static void qmi_rmnet_show_dev(struct seq_file *s, struct net_device *dev)
 
 	spin_lock_bh(&qos->qos_lock);
 
-	seq_printf(s, "%s mux %u txq %u dfc_active %d: flow_ind %llu fc_disable %llu fc_enable %llu acks %llu\n",
+	seq_printf(s, "%s mux %u txq %u dfc_active %d: flow_ind %llu fc_disable %llu fc_enable %llu acks %llu wdog_query %llu wdog_force %llu\n",
 		   dev->name, priv->mux_id, dev->real_num_tx_queues,
 		   qos->dfc_active, qos->flow_ind, qos->fc_disable,
-		   qos->fc_enable, qos->acks);
+		   qos->fc_enable, qos->acks, qos->wdog_query,
+		   qos->wdog_force);
 
 	list_for_each_entry(bearer, &qos->bearer_head, list) {
 		seq_printf(s, "  bearer %3u: refs %d grant %u thresh %u seq %u ack_req %u last_grant %u tcp_bidir %d rat_switch %d tx_off %d mq",
