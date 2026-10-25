@@ -81,21 +81,25 @@ static int smp2p_sleepstate_probe(struct platform_device *pdev)
 	device_init_wakeup(dev, true);
 	ret = dev_pm_set_wake_irq(dev, irq);
 	if (ret)
-		return ret;
+		goto err_wakeup;
 
 	qcom_smem_state_update_bits(ss->state, AWAKE_BIT, AWAKE_BIT);
 
 	ss->pm_nb.notifier_call = smp2p_sleepstate_pm_notifier;
 	ss->pm_nb.priority = INT_MAX;
 	ret = register_pm_notifier(&ss->pm_nb);
-	if (ret) {
-		dev_pm_clear_wake_irq(dev);
-		return ret;
-	}
+	if (ret)
+		goto err_wake_irq;
 
 	platform_set_drvdata(pdev, ss);
 
 	return 0;
+
+err_wake_irq:
+	dev_pm_clear_wake_irq(dev);
+err_wakeup:
+	device_init_wakeup(dev, false);
+	return ret;
 }
 
 static void smp2p_sleepstate_remove(struct platform_device *pdev)
@@ -105,6 +109,8 @@ static void smp2p_sleepstate_remove(struct platform_device *pdev)
 	unregister_pm_notifier(&ss->pm_nb);
 	dev_pm_clear_wake_irq(&pdev->dev);
 	device_init_wakeup(&pdev->dev, false);
+	/* Without the driver nobody clears the bit on suspend: report awake */
+	qcom_smem_state_update_bits(ss->state, AWAKE_BIT, AWAKE_BIT);
 }
 
 static const struct of_device_id smp2p_sleepstate_match[] = {
