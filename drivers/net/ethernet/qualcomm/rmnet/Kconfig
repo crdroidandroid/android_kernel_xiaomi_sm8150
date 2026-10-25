@@ -12,3 +12,16 @@ menuconfig RMNET
 	  for handling data in the multiplexing and aggregation protocol (MAP)
 	  format in the embedded data path. RMNET devices can be attached to
 	  any IP mode physical device.
+
+config RMNET_QMI_DFC
+	bool "Modem data flow control (DFC) for Qualcomm netmgrd"
+	depends on RMNET && QRTR
+	select QCOM_QMI_HELPERS
+	help
+	  Per bearer uplink flow control, as configured by Qualcomm's netmgrd
+	  through the msm-5.4 datarmnet netlink ABI: the flows of each bearer
+	  get their own TX queue on the rmnet device, the modem grants bytes
+	  per bearer through its DFC QMI service, and a bearer's queues are
+	  stopped while it has no grant.
+
+	  It can be turned off at runtime with rmnet.dfc_enable=0.

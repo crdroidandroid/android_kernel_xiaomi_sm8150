@@ -13,6 +13,7 @@
 #include "rmnet_private.h"
 #include "rmnet_map.h"
 #include "rmnet_vnd.h"
+#include "qmi_rmnet.h"
 
 /* RX/TX Fixup */
 
@@ -56,7 +57,20 @@ static netdev_tx_t rmnet_vnd_start_xmit(struct sk_buff *skb,
 
 	priv = netdev_priv(dev);
 	if (priv->real_dev) {
+		int ip_type = skb->protocol == htons(ETH_P_IPV6) ?
+			      AF_INET6 : AF_INET;
+		unsigned int len = skb->len;
+		u32 mark = skb->mark;
+
+		/* The bearer of the queue is gone */
+		if (unlikely(qmi_rmnet_tx_drop(dev, skb))) {
+			this_cpu_inc(priv->pcpu_stats->stats.tx_drops);
+			kfree_skb(skb);
+			return NETDEV_TX_OK;
+		}
+
 		rmnet_egress_handler(skb);
+		qmi_rmnet_burst_fc_check(dev, ip_type, mark, len);
 	} else {
 		this_cpu_inc(priv->pcpu_stats->stats.tx_drops);
 		kfree_skb(skb);
@@ -111,18 +125,27 @@ static int rmnet_vnd_init(struct net_device *dev)
 		return -ENOMEM;
 
 	err = gro_cells_init(&priv->gro_cells, dev);
-	if (err) {
-		free_percpu(priv->pcpu_stats);
-		return err;
-	}
+	if (err)
+		goto err_free_stats;
+
+	err = qmi_rmnet_qos_init(dev);
+	if (err)
+		goto err_gro_cells;
 
 	return 0;
+
+err_gro_cells:
+	gro_cells_destroy(&priv->gro_cells);
+err_free_stats:
+	free_percpu(priv->pcpu_stats);
+	return err;
 }
 
 static void rmnet_vnd_uninit(struct net_device *dev)
 {
 	struct rmnet_priv *priv = netdev_priv(dev);
 
+	qmi_rmnet_qos_exit(dev);
 	gro_cells_destroy(&priv->gro_cells);
 	free_percpu(priv->pcpu_stats);
 }
@@ -158,6 +181,25 @@ static void rmnet_get_stats64(struct net_device *dev,
 	s->tx_dropped = total_stats.tx_drops;
 }
 
+#if IS_ENABLED(CONFIG_RMNET_QMI_DFC)
+/* netmgrd gives each DFC bearer a TX queue (and one for its TCP ACKs) */
+static u16 rmnet_vnd_select_queue(struct net_device *dev, struct sk_buff *skb,
+				  struct net_device *sb_dev)
+{
+	struct rmnet_priv *priv = netdev_priv(dev);
+	int txq = -1;
+
+	if (priv->real_dev)
+		txq = qmi_rmnet_select_queue(dev, skb);
+
+	/* DFC inactive: the stack's choice, as without DFC */
+	if (txq < 0)
+		return netdev_pick_tx(dev, skb, sb_dev);
+
+	return txq < dev->real_num_tx_queues ? txq : 0;
+}
+#endif
+
 static const struct net_device_ops rmnet_vnd_ops = {
 	.ndo_start_xmit = rmnet_vnd_start_xmit,
 	.ndo_change_mtu = rmnet_vnd_change_mtu,
@@ -167,6 +209,9 @@ static const struct net_device_ops rmnet_vnd_ops = {
 	.ndo_init       = rmnet_vnd_init,
 	.ndo_uninit     = rmnet_vnd_uninit,
 	.ndo_get_stats64 = rmnet_get_stats64,
+#if IS_ENABLED(CONFIG_RMNET_QMI_DFC)
+	.ndo_select_queue = rmnet_vnd_select_queue,
+#endif
 };
 
 static const char rmnet_gstrings_stats[][ETH_GSTRING_LEN] = {

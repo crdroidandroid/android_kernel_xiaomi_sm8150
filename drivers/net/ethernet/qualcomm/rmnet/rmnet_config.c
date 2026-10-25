@@ -15,6 +15,7 @@
 #include "rmnet_vnd.h"
 #include "rmnet_private.h"
 #include "rmnet_map.h"
+#include "qmi_rmnet.h"
 
 /* Local Definitions and Declarations */
 
@@ -57,6 +58,7 @@ static int rmnet_unregister_real_device(struct net_device *real_dev)
 	if (port->nr_rmnet_devs)
 		return -EINVAL;
 
+	qmi_rmnet_qmi_exit(port);
 	rmnet_map_tx_aggregate_exit(port);
 
 	netdev_rx_handler_unregister(real_dev);
@@ -407,7 +409,7 @@ static int rmnet_changelink(struct net_device *dev, struct nlattr *tb[],
 	if (data[IFLA_RMNET_DFC_QOS]) {
 		const struct tcmsg *tcm = nla_data(data[IFLA_RMNET_DFC_QOS]);
 
-		netdev_dbg(dev, "DFC command %u ignored\n", tcm->tcm_family);
+		qmi_rmnet_change_link(dev, port, tcm);
 	}
 
 	return 0;
@@ -566,11 +568,14 @@ static int __init rmnet_init(void)
 		unregister_netdevice_notifier(&rmnet_dev_notifier);
 		return rc;
 	}
+
+	qmi_rmnet_init();
 	return rc;
 }
 
 static void __exit rmnet_exit(void)
 {
+	qmi_rmnet_exit();
 	rtnl_link_unregister(&rmnet_link_ops);
 	unregister_netdevice_notifier(&rmnet_dev_notifier);
 }

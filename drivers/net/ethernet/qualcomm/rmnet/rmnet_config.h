@@ -14,6 +14,9 @@
 
 #define RMNET_MAX_LOGICAL_EP 255
 
+struct qmi_info;
+struct qos_info;
+
 struct rmnet_endpoint {
 	u8 mux_id;
 	struct net_device *egress_dev;
@@ -51,6 +54,11 @@ struct rmnet_port {
 	struct timespec64 agg_last;
 	struct hrtimer hrtimer;
 	struct work_struct agg_wq;
+
+#if IS_ENABLED(CONFIG_RMNET_QMI_DFC)
+	/* DFC/WDA clients, set by netmgrd's client setup */
+	struct qmi_info __rcu *qmi_info;
+#endif
 };
 
 extern struct rtnl_link_ops rmnet_link_ops;
@@ -88,6 +96,10 @@ struct rmnet_priv {
 	struct rmnet_pcpu_stats __percpu *pcpu_stats;
 	struct gro_cells gro_cells;
 	struct rmnet_priv_stats stats;
+#if IS_ENABLED(CONFIG_RMNET_QMI_DFC)
+	/* DFC flows, bearers and TX queue map */
+	struct qos_info __rcu *qos_info;
+#endif
 };
 
 struct rmnet_port *rmnet_get_port_rcu(struct net_device *real_dev);
