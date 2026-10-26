@@ -205,6 +205,12 @@ static void ipa_smp2p_irq_exit(struct ipa_smp2p *smp2p, u32 irq)
 	free_irq(irq, smp2p);
 }
 
+/* Whether the modem was told IPA power is on and still relies on it */
+bool ipa_smp2p_modem_power_held(struct ipa *ipa)
+{
+	return ipa->smp2p && ipa->smp2p->power_on;
+}
+
 /* Drop the power reference if it was taken in ipa_smp2p_notify() */
 static void ipa_smp2p_power_release(struct ipa *ipa)
 {

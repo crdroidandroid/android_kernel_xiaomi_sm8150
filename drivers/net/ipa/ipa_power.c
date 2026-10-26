@@ -18,6 +18,7 @@
 #include "ipa_interrupt.h"
 #include "ipa_modem.h"
 #include "ipa_power.h"
+#include "ipa_smp2p.h"
 
 /**
  * DOC: IPA Power Management
@@ -46,6 +47,7 @@ struct ipa_power {
 	struct device *dev;
 	struct clk *core;
 	struct qmp *qmp;
+	bool modem_held;
 	u32 interconnect_count;
 	struct icc_bulk_data interconnect[] __counted_by(interconnect_count);
 };
@@ -169,15 +171,38 @@ static int ipa_suspend(struct device *dev)
 	 */
 	ipa_interrupt_irq_disable(ipa);
 
+	/* The modem was told (over SMP2P) that IPA power is on and it
+	 * keeps using IPA while we sleep; msm-5.4 freezes that vote for
+	 * the modem's lifetime. Quiesce our own endpoints but keep the
+	 * clock and interconnect votes, instead of forcing them off
+	 * behind the modem's back.
+	 */
+	ipa->power->modem_held = ipa_smp2p_modem_power_held(ipa);
+	if (ipa->power->modem_held) {
+		dev_info_once(dev, "modem holds IPA power, keeping it on across suspend\n");
+		if (ipa->setup_complete) {
+			ipa_endpoint_suspend(ipa);
+			gsi_suspend(&ipa->gsi);
+		}
+		return 0;
+	}
+
 	return pm_runtime_force_suspend(dev);
 }
 
 static int ipa_resume(struct device *dev)
 {
 	struct ipa *ipa = dev_get_drvdata(dev);
-	int ret;
+	int ret = 0;
 
-	ret = pm_runtime_force_resume(dev);
+	if (ipa->power->modem_held) {
+		if (ipa->setup_complete) {
+			gsi_resume(&ipa->gsi);
+			ipa_endpoint_resume(ipa);
+		}
+	} else {
+		ret = pm_runtime_force_resume(dev);
+	}
 
 	/* Now that PM runtime is enabled again it's safe
 	 * to turn the IRQ back on and process any data

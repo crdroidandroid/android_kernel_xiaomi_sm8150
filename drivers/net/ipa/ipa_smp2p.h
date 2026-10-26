@@ -47,4 +47,14 @@ void ipa_smp2p_irq_disable_setup(struct ipa *ipa);
  */
 void ipa_smp2p_notify_reset(struct ipa *ipa);
 
+/**
+ * ipa_smp2p_modem_power_held() - Whether the modem relies on IPA power
+ * @ipa:	IPA pointer
+ *
+ * True once the modem's power query was answered "enabled": the AP then
+ * holds a power reference until the modem stops, and the modem assumes
+ * IPA stays powered.
+ */
+bool ipa_smp2p_modem_power_held(struct ipa *ipa);
+
 #endif /* _IPA_SMP2P_H_ */
