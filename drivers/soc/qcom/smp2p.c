@@ -661,6 +661,14 @@ static int qcom_smp2p_probe(struct platform_device *pdev)
 	if (ret)
 		goto set_wake_irq_fail;
 
+	/*
+	 * msm-5.4 enables irq wake on every edge unconditionally. Keep that:
+	 * a remote's message (the modem's IPA power query, a WLAN crash
+	 * indication, a sleep-state wake) must wake us, not wait for the
+	 * next unrelated wakeup. User space can still turn it off.
+	 */
+	device_wakeup_enable(&pdev->dev);
+
 	return 0;
 
 set_wake_irq_fail:
