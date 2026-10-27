@@ -10116,10 +10116,11 @@ irqreturn_t smb5_wdog_bark_irq_handler(int irq, void *data)
 	if (rc < 0)
 		smblib_err(chg, "Couldn't pet the dog rc=%d\n", rc);
 
-#ifdef CONFIG_MACH_XIAOMI_SM8150
-	if (chg->step_chg_enabled || chg->sw_jeita_enabled)
-		power_supply_changed(chg->batt_psy);
-#endif
+	/*
+	 * No batt_psy notification here: the snarl handler already sent one a
+	 * few hundred microseconds earlier (the bark always follows a snarl),
+	 * so this only doubled the uevent and the healthd log line.
+	 */
 
 	return IRQ_HANDLED;
 }
