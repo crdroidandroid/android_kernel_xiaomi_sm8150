@@ -266,3 +266,13 @@ CONFIG_CONNECTIVITY_PKTLOG := n
 # default_defconfig turns WDI events off together with the packet log only when
 # CONFIG_WLAN_ENH_CFR_ENABLE is explicitly n; ol_get_pldev() needs pktlog.
 CONFIG_WDI_EVENT_ENABLE := n
+
+# default_defconfig turns these debug options back on after the include (it keys them
+# on CONFIG_SLUB_DEBUG / TARGET_BUILD_VARIANT); a QDF_BUG must not panic the phone and
+# the crash-injection sysfs interface is not wanted. Also reset what it derived from
+# REMOVE_PKT_LOG being n at include time.
+PANIC_ON_BUG := n
+WLAN_WARN_ON_ASSERT := n
+CONFIG_WLAN_DEBUG_CRASH_INJECT := n
+CONFIG_PKTLOG_LEGACY := n
+CONFIG_PKTLOG_HAS_SPECIFIC_DATA := n
