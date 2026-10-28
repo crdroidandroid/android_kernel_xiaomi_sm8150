@@ -999,7 +999,20 @@ static int __gsi_channel_start(struct gsi_channel *channel, bool resume)
 
 	mutex_lock(&gsi->mutex);
 
-	ret = gsi_channel_start_command(channel);
+	/* A resume finding the channel still started means the matching
+	 * suspend never stopped it (its stop failed or timed out, for
+	 * example while the modem was crashing).  The channel is already
+	 * where resume wants it; failing here would leave the endpoint's
+	 * RX replenish disabled and, for the command channel, every later
+	 * command transaction stuck.
+	 */
+	if (resume && gsi_channel_state(channel) == GSI_CHANNEL_STATE_STARTED) {
+		dev_warn(gsi->dev, "channel %u already started on resume\n",
+			 gsi_channel_id(channel));
+		ret = 0;
+	} else {
+		ret = gsi_channel_start_command(channel);
+	}
 
 	mutex_unlock(&gsi->mutex);
 
