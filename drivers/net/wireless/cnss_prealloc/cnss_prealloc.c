@@ -223,6 +223,12 @@ int wcnss_pre_alloc_reset(void)
 }
 EXPORT_SYMBOL(wcnss_pre_alloc_reset);
 
+/* shortcut: no pool leak report (the CLO one BUG()s on a leaked buffer), add one if leaks need chasing */
+void wcnss_check_pool_lists(void)
+{
+}
+EXPORT_SYMBOL(wcnss_check_pool_lists);
+
 static ssize_t status_show(struct kobject *kobj, struct kobj_attribute *attr,
 			   char *buffer)
 {

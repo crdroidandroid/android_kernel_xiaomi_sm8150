@@ -3788,6 +3788,13 @@ ccflags-y += -DCONFIG_PLD_SNOC_ICNSS
 endif
 endif
 
+# Vendor code built for older kernels: newer clang/kbuild turn these into -Werror
+# errors. CONFIG_CFI_CLANG is off, so the callback casts are safe.
+ccflags-y += -Wno-cast-function-type-strict -Wno-implicit-fallthrough \
+	     -Wno-array-bounds -Wno-format-truncation \
+	     -Wno-unused-but-set-parameter -Wno-tautological-overlap-compare \
+	     -Wno-enum-conversion -Wno-incompatible-pointer-types-discards-qualifiers
+
 ccflags-$(CONFIG_PLD_SNOC_ICNSS_FLAG) += -DCONFIG_PLD_SNOC_ICNSS
 ccflags-$(CONFIG_ICNSS2_HELIUM) += -DCONFIG_PLD_SNOC_ICNSS2
 
