@@ -18,6 +18,9 @@
 #include "ipa_data.h"
 #include "ipa_gsi.h"
 
+/* Upper bound for a committed command transaction to complete */
+#define GSI_TRANS_WAIT_TIMEOUT		1000	/* milliseconds */
+
 /**
  * DOC: GSI Transactions
  *
@@ -615,8 +618,10 @@ void gsi_trans_commit(struct gsi_trans *trans, bool ring_db)
 }
 
 /* Commit a GSI transaction and wait for it to complete */
-void gsi_trans_commit_wait(struct gsi_trans *trans)
+int gsi_trans_commit_wait(struct gsi_trans *trans)
 {
+	int ret = 0;
+
 	if (!trans->used_count)
 		goto out_trans_free;
 
@@ -624,10 +629,25 @@ void gsi_trans_commit_wait(struct gsi_trans *trans)
 
 	__gsi_trans_commit(trans, true);
 
-	wait_for_completion(&trans->completion);
+	/* Command transactions complete in microseconds on a working
+	 * device.  Some are issued from the modem's SSR notifier while
+	 * the remoteproc core holds its lock; an unbounded wait there
+	 * wedges modem recovery for good if the transaction never
+	 * completes.  Our reference keeps the transaction alive until
+	 * the completion path (or a channel reset) drops its own.
+	 */
+	if (!wait_for_completion_timeout(&trans->completion,
+					 msecs_to_jiffies(GSI_TRANS_WAIT_TIMEOUT))) {
+		dev_err(trans->gsi->dev,
+			"channel %u: transaction did not complete in %u ms\n",
+			trans->channel_id, GSI_TRANS_WAIT_TIMEOUT);
+		ret = -ETIMEDOUT;
+	}
 
 out_trans_free:
 	gsi_trans_free(trans);
+
+	return ret;
 }
 
 /* Process the completion of a transaction; called while polling */
