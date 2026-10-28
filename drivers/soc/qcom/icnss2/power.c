@@ -54,8 +54,12 @@ static struct icnss_clk_cfg icnss_clk_list[] = {
 
 static struct icnss_clk_cfg icnss_adrestea_clk_list[] = {
 	{"cxo_ref_clk_pin", 0, 0},
-	/* the WLAN firmware unlocks QDSS CoreSight blocks during bring-up */
-	{"qdss", 0, 0},
+	/*
+	 * The WLAN firmware unlocks QDSS CoreSight blocks during bring-up and dies
+	 * without this clock; required, so a probe before the AOSS clock provider
+	 * is up defers instead of continuing without it.
+	 */
+	{"qdss", 0, 1},
 };
 
 #define ICNSS_VREG_LIST_SIZE		ARRAY_SIZE(icnss_wcn6750_vreg_list)
