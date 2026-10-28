@@ -263,3 +263,6 @@ CONFIG_WLAN_CHIPSET_LOG_MAX_SIZE=y
 CONFIG_REMOVE_PKT_LOG := y
 CONFIG_FEATURE_PKTLOG := n
 CONFIG_CONNECTIVITY_PKTLOG := n
+# default_defconfig turns WDI events off together with the packet log only when
+# CONFIG_WLAN_ENH_CFR_ENABLE is explicitly n; ol_get_pldev() needs pktlog.
+CONFIG_WDI_EVENT_ENABLE := n

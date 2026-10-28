@@ -20880,6 +20880,36 @@ static int hdd_disable_wifi(struct hdd_context *hdd_ctx)
 }
 #endif /* FEATURE_CNSS_HW_SECURE_DISABLE */
 
+#ifndef MODULE
+/*
+ * Built in, load the driver on the first /dev/wlan write (the Wi-Fi HAL), as
+ * the msm-5.4 driver did, so nothing has to write /sys/kernel/boot_wlan/boot_wlan
+ * and /vendor (the WCNSS ini) is mounted by then.
+ */
+static DEFINE_MUTEX(hdd_lazy_load_lock);
+static bool hdd_lazy_loaded;
+
+static int hdd_lazy_driver_load(void)
+{
+	int ret = 0;
+
+	mutex_lock(&hdd_lazy_load_lock);
+	if (!hdd_lazy_loaded) {
+		ret = hdd_driver_load();
+		if (!ret)
+			hdd_lazy_loaded = true;
+	}
+	mutex_unlock(&hdd_lazy_load_lock);
+
+	return ret;
+}
+#else
+static int hdd_lazy_driver_load(void)
+{
+	return 0;
+}
+#endif
+
 static ssize_t wlan_hdd_state_ctrl_param_write(struct file *filp,
 						const char __user *user_buf,
 						size_t count,
@@ -20894,6 +20924,15 @@ static ssize_t wlan_hdd_state_ctrl_param_write(struct file *filp,
 	hdd_enter();
 
 	id = hdd_validate_wlan_string(user_buf);
+
+	if (id != WLAN_OFF_STR && id != WLAN_DISABLE_STR &&
+	    id != WLAN_FORCE_DISABLE_STR) {
+		ret = hdd_lazy_driver_load();
+		if (ret) {
+			hdd_err("Failed to load driver; errno:%d", ret);
+			return ret;
+		}
+	}
 
 	switch (id) {
 	case WLAN_OFF_STR:
@@ -21032,12 +21071,18 @@ unsigned int wlan_hdd_number_of_devs(void)
 }
 #endif
 
+static bool wlan_hdd_state_ctrl_created;
+
 static int  wlan_hdd_state_ctrl_param_create(void)
 {
 	unsigned int wlan_hdd_state_major = 0;
 	int ret;
 	struct device *dev;
 	unsigned int minor;
+
+	/* built in, /dev/wlan is created at boot, before hdd_driver_load() */
+	if (wlan_hdd_state_ctrl_created)
+		return 0;
 
 	init_completion(&wlan_start_comp);
 	qdf_atomic_init(&wlan_hdd_state_fops_ref);
@@ -21076,6 +21121,7 @@ static int  wlan_hdd_state_ctrl_param_create(void)
 	pr_info("wlan_hdd_state %s major: %d minor: %d initialized",
 		WLAN_CTRL_NAME, wlan_hdd_state_major, minor);
 
+	wlan_hdd_state_ctrl_created = true;
 	return 0;
 
 cdev_add_err:
@@ -21114,6 +21160,7 @@ static void wlan_hdd_state_ctrl_param_destroy(void)
 	device_destroy(class, device);
 	class_destroy(class);
 	unregister_chrdev_region(device, dev_num);
+	wlan_hdd_state_ctrl_created = false;
 
 	pr_info("Device node unregistered");
 }
@@ -22436,7 +22483,7 @@ static ssize_t wlan_boot_cb(struct kobject *kobj,
 		return -EALREADY;
 	}
 
-	if (hdd_driver_load())
+	if (hdd_lazy_driver_load())
 		return -EIO;
 
 	wlan_loader->loaded_state = MODULE_INITIALIZED;
@@ -22568,6 +22615,10 @@ static int __init hdd_module_init(void)
 	ret = wlan_init_sysfs();
 	if (ret)
 		hdd_err("Failed to create sysfs entry");
+
+	/* the Wi-Fi HAL's first write to /dev/wlan loads the driver */
+	if (wlan_hdd_state_ctrl_param_create())
+		pr_err("wlan: failed to create /dev/wlan\n");
 
 	return ret;
 }
