@@ -1,6 +1,9 @@
 # raphael (SM8150, WCN3998 Adrastea over SNOC): canoe_gki_adrastea_defconfig built in.
 # Dropped from the canoe profile: the *_MODULE platform flags (the platform drivers are
 # built in and set by Kconfig) and the panic-on-BUG/assert/crash-injection debug options.
+# default_defconfig first (it derives CONFIG_REMOVE_PKT_LOG and friends, as adrastea_defconfig does).
+include $(WLAN_ROOT)/configs/default_defconfig
+
 CONFIG_HANDLE_RX_REROUTE_ERR=y
 CONFIG_ICNSS2_HELIUM=y
 CONFIG_PLD_SNOC_ICNSS_FLAG=y
