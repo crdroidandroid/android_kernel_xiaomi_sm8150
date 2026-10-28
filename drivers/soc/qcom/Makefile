@@ -47,5 +47,6 @@ obj-$(CONFIG_RAPHAEL_RQ_STATS) += raphael-rq-stats.o
 obj-$(CONFIG_RAPHAEL_DEVFREQ_FLOOR) += raphael-devfreq-floor.o
 obj-$(CONFIG_QCOM_CDSPRM)	+= cdsprm.o
 obj-$(CONFIG_ICNSS) += msm_icnss.o
+obj-$(CONFIG_ICNSS2) += icnss2/
 msm_icnss-y := icnss.o
 msm_icnss-$(CONFIG_ICNSS_QMI) += icnss_qmi.o wlan_firmware_service_v01.o

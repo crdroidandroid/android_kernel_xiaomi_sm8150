@@ -370,6 +370,28 @@ config ICNSS
 	  control messages to FW over QMI channel. It is also responsible for
 	  handling WLAN PD restart notifications.
 
+config ICNSS2
+	bool "icnss2 platform driver for Q6 integrated WLAN (WCN399x)"
+	depends on QCOM_SMEM && QCOM_RPROC_COMMON && !ICNSS
+	select CNSS_UTILS
+	select CNSS_QMI_SVC
+	select QCOM_PDR_HELPERS
+	select QCOM_QMI_HELPERS
+	select QCOM_SCM
+	help
+	  The newer Qualcomm WLAN platform driver (icnss2), as used for the
+	  WCN3998 on firebird11's raphael 6.1 port, where Wi-Fi works. It
+	  talks WLFW QMI to the WLAN firmware on the modem.
+
+config ICNSS2_QMI
+	bool "icnss2 QMI support"
+	depends on ICNSS2
+	default y
+
+config ICNSS2_DEBUG
+	bool "icnss2 debug support"
+	depends on ICNSS2
+
 config ICNSS_DEBUG
 	bool "ICNSS debug support"
 	depends on ICNSS

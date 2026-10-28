@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* Copyright (c) 2021, The Linux Foundation. All rights reserved. */
+/* Copyright (c) 2015-2021, The Linux Foundation. All rights reserved. */
+/* Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries. */
 
 #ifndef WLAN_FIRMWARE_SERVICE_V01_H
 #define WLAN_FIRMWARE_SERVICE_V01_H
@@ -13,17 +14,25 @@
 #define QMI_WLFW_SUBSYS_RESTART_LEVEL_REQ_V01 0x0055
 #define QMI_WLFW_POWER_SAVE_RESP_V01 0x0050
 #define QMI_WLFW_CAP_REQ_V01 0x0024
+#define QMI_WLFW_INI_FILE_DOWNLOAD_RESP_V01 0x0056
 #define QMI_WLFW_CAL_REPORT_REQ_V01 0x0026
 #define QMI_WLFW_M3_INFO_RESP_V01 0x003C
+#define QMI_WLFW_XO_TRIM_IND_V01 0x0064
 #define QMI_WLFW_CAL_REPORT_RESP_V01 0x0026
+#define QMI_WLFW_PCIE_LINK_CTRL_RESP_V01 0x0059
+#define QMI_WLFW_MISC_REQ_V01 0x0063
 #define QMI_WLFW_MAC_ADDR_RESP_V01 0x0033
 #define QMI_WLFW_DYNAMIC_FEATURE_MASK_RESP_V01 0x003B
 #define QMI_WLFW_IND_REGISTER_REQ_V01 0x0020
 #define QMI_WLFW_DYNAMIC_FEATURE_MASK_REQ_V01 0x003B
 #define QMI_WLFW_QDSS_TRACE_MODE_RESP_V01 0x0045
+#define QMI_WLFW_AUX_UC_INFO_REQ_V01 0x005A
 #define QMI_WLFW_FW_READY_IND_V01 0x0021
+#define QMI_WLFW_SOFT_SKU_INFO_RESP_V01 0x0060
 #define QMI_WLFW_QDSS_TRACE_MEM_INFO_RESP_V01 0x0040
+#define QMI_WLFW_PARTNER_CHIP_STATE_INFO_REQ_V01 0x0066
 #define QMI_WLFW_CAL_UPDATE_REQ_V01 0x0029
+#define QMI_WLFW_PHY_CAP_REQ_V01 0x0057
 #define QMI_WLFW_REQUEST_MEM_IND_V01 0x0035
 #define QMI_WLFW_QDSS_TRACE_DATA_RESP_V01 0x0042
 #define QMI_WLFW_RESPOND_MEM_RESP_V01 0x0036
@@ -32,9 +41,14 @@
 #define QMI_WLFW_CAL_DOWNLOAD_REQ_V01 0x0027
 #define QMI_WLFW_IND_REGISTER_RESP_V01 0x0020
 #define QMI_WLFW_CAL_UPDATE_RESP_V01 0x0029
+#define QMI_WLFW_BMPS_CTRL_RESP_V01 0x005D
+#define QMI_WLFW_LPASS_SSR_RESP_V01 0x005E
+#define QMI_WLFW_AUX_UC_INFO_RESP_V01 0x005A
+#define QMI_WLFW_DUMP_DDR_REGION_IND_V01 0x0062
 #define QMI_WLFW_M3_INFO_REQ_V01 0x003C
 #define QMI_WLFW_PCIE_GEN_SWITCH_REQ_V01 0x0053
 #define QMI_WLFW_ANTENNA_GRANT_RESP_V01 0x0048
+#define QMI_WLFW_MISC_RESP_V01 0x0063
 #define QMI_WLFW_INITIATE_CAL_UPDATE_IND_V01 0x002A
 #define QMI_WLFW_RESPOND_MEM_REQ_V01 0x0036
 #define QMI_WLFW_HOST_CAP_RESP_V01 0x0034
@@ -47,18 +61,26 @@
 #define QMI_WLFW_PIN_CONNECT_RESULT_IND_V01 0x002C
 #define QMI_WLFW_M3_DUMP_UPLOAD_DONE_RESP_V01 0x004E
 #define QMI_WLFW_QDSS_TRACE_SAVE_IND_V01 0x0041
+#define QMI_WLFW_DRIVER_ASYNC_DATA_IND_V01 0x0061
 #define QMI_WLFW_BDF_DOWNLOAD_RESP_V01 0x0025
 #define QMI_WLFW_REJUVENATE_ACK_RESP_V01 0x003A
 #define QMI_WLFW_MSA_INFO_RESP_V01 0x002D
+#define QMI_WLFW_TME_LITE_INFO_RESP_V01 0x005B
 #define QMI_WLFW_SHUTDOWN_REQ_V01 0x0043
 #define QMI_WLFW_VBATT_REQ_V01 0x0032
+#define QMI_WLFW_PCIE_LINK_CTRL_REQ_V01 0x0059
 #define QMI_WLFW_MAC_ADDR_REQ_V01 0x0033
 #define QMI_WLFW_WLAN_CFG_REQ_V01 0x0023
+#define QMI_WLFW_MLO_RECONFIG_INFO_REQ_V01 0x005F
 #define QMI_WLFW_ANTENNA_GRANT_REQ_V01 0x0048
 #define QMI_WLFW_BDF_DOWNLOAD_REQ_V01 0x0025
 #define QMI_WLFW_FW_MEM_READY_IND_V01 0x0037
+#define QMI_WLFW_PARTNER_CHIP_STATE_INFO_RESP_V01 0x0066
+#define QMI_WLFW_WLAN_HW_INIT_CFG_REQ_V01 0x0058
 #define QMI_WLFW_RESPOND_GET_INFO_IND_V01 0x004B
 #define QMI_WLFW_QDSS_TRACE_DATA_REQ_V01 0x0042
+#define QMI_WLFW_LPASS_SSR_REQ_V01 0x005E
+#define QMI_WLFW_MLO_RECONFIG_INFO_RESP_V01 0x005F
 #define QMI_WLFW_CAL_DOWNLOAD_RESP_V01 0x0027
 #define QMI_WLFW_INI_RESP_V01 0x002F
 #define QMI_WLFW_QDSS_TRACE_MEM_INFO_REQ_V01 0x0040
@@ -66,9 +88,12 @@
 #define QMI_WLFW_QDSS_TRACE_REQ_MEM_IND_V01 0x003F
 #define QMI_WLFW_INITIATE_CAL_DOWNLOAD_IND_V01 0x0028
 #define QMI_WLFW_ATHDIAG_WRITE_RESP_V01 0x0031
+#define QMI_WLFW_FW_SSR_IND_V01 0x005C
+#define QMI_WLFW_PHY_CAP_RESP_V01 0x0057
 #define QMI_WLFW_QDSS_TRACE_CONFIG_DOWNLOAD_RESP_V01 0x0044
 #define QMI_WLFW_SOC_WAKE_RESP_V01 0x004F
 #define QMI_WLFW_GET_INFO_RESP_V01 0x004A
+#define QMI_WLFW_BMPS_CTRL_REQ_V01 0x005D
 #define QMI_WLFW_PCIE_GEN_SWITCH_RESP_V01 0x0053
 #define QMI_WLFW_INI_REQ_V01 0x002F
 #define QMI_WLFW_M3_DUMP_UPLOAD_SEGMENTS_REQ_IND_V01 0x0054
@@ -80,9 +105,11 @@
 #define QMI_WLFW_ANTENNA_SWITCH_RESP_V01 0x0047
 #define QMI_WLFW_DEVICE_INFO_REQ_V01 0x004C
 #define QMI_WLFW_MSA_INFO_REQ_V01 0x002D
+#define QMI_WLFW_DDR_FILE_DOWNLOAD_REQ_V01 0x0065
 #define QMI_WLFW_HOST_CAP_REQ_V01 0x0034
 #define QMI_WLFW_QDSS_TRACE_CONFIG_DOWNLOAD_REQ_V01 0x0044
 #define QMI_WLFW_GET_INFO_REQ_V01 0x004A
+#define QMI_WLFW_SOFT_SKU_INFO_REQ_V01 0x0060
 #define QMI_WLFW_CAL_DONE_IND_V01 0x003E
 #define QMI_WLFW_M3_DUMP_UPLOAD_REQ_IND_V01 0x004D
 #define QMI_WLFW_WFC_CALL_STATUS_RESP_V01 0x0049
@@ -96,32 +123,65 @@
 #define QMI_WLFW_WFC_CALL_STATUS_REQ_V01 0x0049
 #define QMI_WLFW_DEVICE_INFO_RESP_V01 0x004C
 #define QMI_WLFW_MSA_READY_RESP_V01 0x002E
+#define QMI_WLFW_WLAN_HW_INIT_CFG_RESP_V01 0x0058
+#define QMI_WLFW_INI_FILE_DOWNLOAD_REQ_V01 0x0056
 #define QMI_WLFW_QDSS_TRACE_FREE_IND_V01 0x0046
+#define QMI_WLFW_TME_LITE_INFO_REQ_V01 0x005B
+#define QMI_WLFW_DDR_FILE_DOWNLOAD_RESP_V01 0x0065
 #define QMI_WLFW_QDSS_MEM_READY_IND_V01 0x0052
 
 #define QMI_WLFW_MAX_NUM_CAL_V01 5
 #define QMI_WLFW_MAX_PLATFORM_NAME_LEN_V01 64
 #define QMI_WLFW_MAX_HOST_DDR_RANGE_SIZE_V01 3
+#define QMI_WLFW_MAX_EXT_NUM_SVC_V01 32
+#define QMI_WLFW_MAX_MLO_CHIP_V01 3
+#define QMI_WLFW_MAX_EXT_NUM_CE_V01 32
+#define QMI_WLFW_TOTAL_GPIO_CONFIG_V01 15
+#define QMI_WLFW_GPIO_INVALID_V01 0xFFFF
 #define QMI_WLFW_MAX_NUM_SHADOW_REG_V01 24
 #define QMI_WLFW_MAX_BUILD_ID_LEN_V01 128
 #define QMI_WLFW_MAX_DEV_MEM_NUM_V01 4
+#define QMI_WLFW_MAX_NUM_SHARE_MEM_V01 8
 #define QMI_WLFW_MAX_NUM_MLO_LINKS_PER_CHIP_V01 2
 #define QMI_WLFW_MAX_NUM_SVC_V01 24
 #define QMI_WLFW_MAX_NUM_MEMORY_REGIONS_V01 2
 #define QMI_WLFW_MAC_ADDR_SIZE_V01 6
+#define QMI_WLFW_MAX_NUM_GPIO_INFO_V01 20
+#define QMI_WLFW_MLO_V2_CHP_V01 4
+#define QMI_WLFW_GPIO_OUTPUT_DEFAULT_MASK_V01 0x1
 #define QMI_WLFW_MAX_NUM_MEM_CFG_V01 2
+#define QMI_WLFW_MAX_NUM_DDR_FILE_DOWNLOAD_V01 32
+#define QMI_WLFW_CNSS_DAEMON_CLIENT_ID_V01 0x444d4f4e
+#define QMI_WLFW_MAX_NUM_CE_CMN_REG_V01 100
+#define QMI_WLFW_PMU_PARAMS_MAX_V01 16
+#define QMI_WLFW_GPIO_CONFIG_INVALID_V01 0xFF
 #define QMI_WLFW_MAX_NUM_MEM_SEG_V01 52
 #define QMI_WLFW_MAX_WFC_CALL_STATUS_DATA_SIZE_V01 256
 #define QMI_WLFW_MAX_DATA_SIZE_V01 6144
 #define QMI_WLFW_FUNCTION_NAME_LEN_V01 128
 #define QMI_WLFW_MAX_NUM_CE_V01 12
+#define QMI_WLFW_GPIO_OUTPUT_DISABLE_MASK_V01 0x4
 #define QMI_WLFW_MAX_TIMESTAMP_LEN_V01 32
+#define QMI_WLFW_GPIO_OUTPUT_DEFAULT_SHIFT_V01 0
 #define QMI_WLFW_MAX_M3_SEGMENTS_SIZE_V01 10
+#define QMI_WLFW_GPIO_PMIC_GROUP_MASK_V01 0xFFFF0000
+#define QMI_WLFW_PMU_PIN_NAME_MAX_LEN_V01 32
+#define QMI_WLFW_GPIO_OUTPUT_DISBALE_SHIFT_V01 2
 #define QMI_WLFW_MAX_STR_LEN_V01 16
+#define QMI_WLFW_GPIO_OUTPUT_ENABLE_SHIFT_V01 1
+#define QMI_WLFW_GPIO_PMIC_INDEX_MASK_V01 0x0000FFFF
+#define QMI_WLFW_MAX_NUM_SHADOW_REG_V3_V01 60
 #define QMI_WLFW_MAX_NUM_SHADOW_REG_V2_V01 36
+#define QMI_WLFW_LPASS_CLIENT_ID_V01 0x555e455c
+#define QMI_WLFW_GPIO_PMIC_INDEX_SHIFT_V01 0
+#define QMI_WLFW_MAX_ADJ_CHIP_V01 2
+#define QMI_WLFW_CNSS_PLATFORM_CLIENT_ID_V01 0x4b4e454c
+#define QMI_WLFW_GPIO_OUTPUT_ENABLE_MASK_V01 0x2
+#define QMI_WLFW_MAX_NUM_SHADOW_REG_V3_USAGE_V01 40
+#define QMI_WLFW_SHARED_MAX_CLIENT_SUPPORT_V01 5
 #define QMI_WLFW_MAX_ATHDIAG_DATA_SIZE_V01 6144
+#define QMI_WLFW_GPIO_PMIC_GROUP_SHIFT_V01 16
 #define QMI_WLFW_MAX_NUM_GPIO_V01 32
-#define QMI_WLFW_MAX_NUM_MLO_CHIPS_V01 3
 
 enum wlfw_driver_mode_enum_v01 {
 	WLFW_DRIVER_MODE_ENUM_MIN_VAL_V01 = INT_MIN,
@@ -169,7 +229,19 @@ enum wlfw_mem_type_enum_v01 {
 	QMI_WLFW_MLO_GLOBAL_MEM_V01 = 8,
 	QMI_WLFW_PAGEABLE_MEM_V01 = 9,
 	QMI_WLFW_AFC_MEM_V01 = 10,
+	QMI_WLFW_MEM_LPASS_SHARED_V01 = 11,
+	QMI_WLFW_MEM_CALDB_SEG_V01 = 12,
 	WLFW_MEM_TYPE_ENUM_MAX_VAL_V01 = INT_MAX,
+};
+
+enum wlfw_share_mem_type_enum_v01 {
+	WLFW_SHARE_MEM_TYPE_ENUM_MIN_VAL_V01 = INT_MIN,
+	QMI_WLFW_SHARE_MEM_CRASHDBG_V01 = 0,
+	QMI_WLFW_SHARE_MEM_TXSAR_V01 = 1,
+	QMI_WLFW_SHARE_MEM_AFC_V01 = 2,
+	QMI_WLFW_SHARE_MEM_REMOTE_COPY_V01 = 3,
+	QMI_WLFW_SHARE_MEM_MAX_V01 = 8,
+	WLFW_SHARE_MEM_TYPE_ENUM_MAX_VAL_V01 = INT_MAX,
 };
 
 enum wlfw_qdss_trace_mode_enum_v01 {
@@ -219,6 +291,22 @@ enum wlfw_rd_card_chain_cap_v01 {
 	WLFW_RD_CARD_CHAIN_CAP_MAX_VAL_V01 = INT_MAX,
 };
 
+enum wlfw_he_channel_width_cap_v01 {
+	WLFW_HE_CHANNEL_WIDTH_CAP_MIN_VAL_V01 = INT_MIN,
+	WLFW_PHY_HE_CHANNEL_WIDTH_CAP_UNSPECIFIED_V01 = 0,
+	WLFW_PHY_HE_CHANNEL_WIDTH_CAP_80MHZ_V01 = 1,
+	WLFW_PHY_HE_CHANNEL_WIDTH_CAP_160MHZ_V01 = 2,
+	WLFW_HE_CHANNEL_WIDTH_CAP_MAX_VAL_V01 = INT_MAX,
+};
+
+enum wlfw_phy_qam_cap_v01 {
+	WLFW_PHY_QAM_CAP_MIN_VAL_V01 = INT_MIN,
+	WLFW_PHY_QAM_CAP_UNSPECIFIED_V01 = 0,
+	WLFW_PHY_QAM_CAP_1K_V01 = 1,
+	WLFW_PHY_QAM_CAP_4K_V01 = 2,
+	WLFW_PHY_QAM_CAP_MAX_VAL_V01 = INT_MAX,
+};
+
 enum wlfw_pcie_gen_speed_v01 {
 	WLFW_PCIE_GEN_SPEED_MIN_VAL_V01 = INT_MIN,
 	QMI_PCIE_GEN_SPEED_INVALID_V01 = 0,
@@ -251,8 +339,183 @@ enum cnss_feature_v01 {
 	CNSS_FEATURE_MIN_VAL_V01 = INT_MIN,
 	BOOTSTRAP_CLOCK_SELECT_V01 = 0,
 	CNSS_DRV_SUPPORT_V01 = 1,
+	CNSS_WLAN_EN_SUPPORT_V01 = 2,
+	CNSS_QDSS_CFG_MISS_V01 = 3,
+	CNSS_PCIE_PERST_NO_PULL_V01 = 4,
+	CNSS_RC_EP_ULTRASHORT_CHANNEL_V01 = 5,
+	CNSS_AUX_UC_SUPPORT_V01 = 6,
+	CNSS_EXT_2P2RFA_SUPPORT_V01 = 7,
 	CNSS_MAX_FEATURE_V01 = 64,
 	CNSS_FEATURE_MAX_VAL_V01 = INT_MAX,
+};
+
+enum wlfw_bdf_dnld_method_v01 {
+	WLFW_BDF_DNLD_METHOD_MIN_VAL_V01 = INT_MIN,
+	WLFW_DIRECT_BDF_COPY_V01 = 0,
+	WLFW_SEND_BDF_OVER_QMI_V01 = 1,
+	WLFW_BDF_DNLD_METHOD_MAX_VAL_V01 = INT_MAX,
+};
+
+enum wlfw_gpio_info_type_v01 {
+	WLFW_GPIO_INFO_TYPE_MIN_VAL_V01 = INT_MIN,
+	WLAN_EN_GPIO_V01 = 0,
+	BT_EN_GPIO_V01 = 1,
+	HOST_SOL_GPIO_V01 = 2,
+	TARGET_SOL_GPIO_V01 = 3,
+	WLAN_SW_CTRL_GPIO_V01 = 4,
+	RESET_B_GPIO_V01 = 5,
+	GPIO_TYPE_MAX_V01 = 6,
+	WLFW_GPIO_INFO_TYPE_MAX_VAL_V01 = INT_MAX,
+};
+
+enum wlfw_ini_file_type_v01 {
+	WLFW_INI_FILE_TYPE_MIN_VAL_V01 = INT_MIN,
+	WLFW_INI_CFG_FILE_V01 = 0,
+	WLFW_CONN_ROAM_INI_V01 = 1,
+	WLFW_INI_FILE_TYPE_MAX_VAL_V01 = INT_MAX,
+};
+
+enum wlfw_wlan_rf_subtype_v01 {
+	WLFW_WLAN_RF_SUBTYPE_MIN_VAL_V01 = INT_MIN,
+	WLFW_WLAN_RF_SLATE_V01 = 0,
+	WLFW_WLAN_RF_APACHE_V01 = 1,
+	WLFW_WLAN_RF_SUBTYPE_MAX_VAL_V01 = INT_MAX,
+};
+
+enum wlfw_pcie_link_state_enum_v01 {
+	WLFW_PCIE_LINK_STATE_ENUM_MIN_VAL_V01 = INT_MIN,
+	QMI_WLFW_PCIE_ALLOW_LOW_PWR_V01 = 0,
+	QMI_WLFW_PCIE_PREVENT_LOW_PWR_V01 = 1,
+	WLFW_PCIE_LINK_STATE_ENUM_MAX_VAL_V01 = INT_MAX,
+};
+
+enum wlfw_tme_lite_file_type_v01 {
+	WLFW_TME_LITE_FILE_TYPE_MIN_VAL_V01 = INT_MIN,
+	WLFW_TME_LITE_PATCH_FILE_V01 = 0,
+	WLFW_TME_LITE_OEM_FUSE_FILE_V01 = 1,
+	WLFW_TME_LITE_RPR_FILE_V01 = 2,
+	WLFW_TME_LITE_DPR_FILE_V01 = 3,
+	WLFW_TME_LITE_FILE_TYPE_MAX_VAL_V01 = INT_MAX,
+};
+
+enum wlfw_bmps_state_enum_v01 {
+	WLFW_BMPS_STATE_ENUM_MIN_VAL_V01 = INT_MIN,
+	QMI_WLFW_BMPS_ENABLE_V01 = 0,
+	QMI_WLFW_BMPS_DISABLE_V01 = 1,
+	WLFW_BMPS_STATE_ENUM_MAX_VAL_V01 = INT_MAX,
+};
+
+enum wlfw_fw_ssr_reason_v01 {
+	WLFW_FW_SSR_REASON_MIN_VAL_V01 = INT_MIN,
+	WLFW_FW_SSR_REASON_DEFAULT_V01 = 0,
+	WLFW_FW_SSR_REASON_XPAN_V01 = 1,
+	WLFW_FW_SSR_REASON_MAX_VAL_V01 = INT_MAX,
+};
+
+enum wlfw_lpass_ssr_reason_v01 {
+	WLFW_LPASS_SSR_REASON_MIN_VAL_V01 = INT_MIN,
+	WLFW_LPASS_SSR_REASON_NON_CE_V01 = 0,
+	WLFW_LPASS_SSR_REASON_CE_V01 = 1,
+	WLFW_LPASS_SSR_REASON_MAX_VAL_V01 = INT_MAX,
+};
+
+enum wlfw_shared_mem_client_name_v01 {
+	WLFW_SHARED_MEM_CLIENT_NAME_MIN_VAL_V01 = INT_MIN,
+	WLFW_SHARED_MEM_CLIENT_XPAN_V01 = 0,
+	WLFW_SHARED_MEM_CLIENT_MAX_V01 = 1,
+	WLFW_SHARED_MEM_CLIENT_NAME_MAX_VAL_V01 = INT_MAX,
+};
+
+enum wlfw_gpio_type_v01 {
+	WLFW_GPIO_TYPE_MIN_VAL_V01 = INT_MIN,
+	WLFW_GPIO_TYPE_TLMM_V01 = 0,
+	WLFW_GPIO_TYPE_PMIC_V01 = 1,
+	WLFW_GPIO_TYPE_MAX_V01 = 2,
+	WLFW_GPIO_TYPE_MAX_VAL_V01 = INT_MAX,
+};
+
+enum wlfw_gpio_intr_trigger_type_v01 {
+	WLFW_GPIO_INTR_TRIGGER_TYPE_MIN_VAL_V01 = INT_MIN,
+	WLFW_GPIO_INTR_TRIGGER_HIGH_V01 = 0,
+	WLFW_GPIO_INTR_TRIGGER_LOW_V01 = 1,
+	WLFW_GPIO_INTR_TRIGGER_RISING_V01 = 2,
+	WLFW_GPIO_INTR_TRIGGER_FALLING_V01 = 3,
+	WLFW_GPIO_INTR_TRIGGER_DUAL_EDGE_V01 = 4,
+	WLFW_GPIO_INTR_TRIGGER_TYPE_MAX_VAL_V01 = INT_MAX,
+};
+
+enum wlfw_gpio_direction_type_v01 {
+	WLFW_GPIO_DIRECTION_TYPE_MIN_VAL_V01 = INT_MIN,
+	WLFW_GPIO_INPUT_V01 = 0,
+	WLFW_GPIO_OUTPUT_V01 = 1,
+	WLFW_GPIO_BI_DIRECTIONAL_V01 = 2,
+	WLFW_GPIO_DIRECTION_TYPE_MAX_VAL_V01 = INT_MAX,
+};
+
+enum wlfw_gpio_bias_type_v01 {
+	WLFW_GPIO_BIAS_TYPE_MIN_VAL_V01 = INT_MIN,
+	WLFW_GPIO_NO_PULL_V01 = 0,
+	WLFW_GPIO_PULL_DOWN_V01 = 1,
+	WLFW_GPIO_KEEPER_V01 = 2,
+	WLFW_GPIO_PULL_UP_V01 = 3,
+	WLFW_GPIO_BIAS_TYPE_MAX_VAL_V01 = INT_MAX,
+};
+
+enum wlfw_gpio_drive_strength_v01 {
+	WLFW_GPIO_DRIVE_STRENGTH_MIN_VAL_V01 = INT_MIN,
+	WLFW_GPIO_2MA_V01 = 0,
+	WLFW_GPIO_4MA_V01 = 1,
+	WLFW_GPIO_6MA_V01 = 2,
+	WLFW_GPIO_8MA_V01 = 3,
+	WLFW_GPIO_10MA_V01 = 4,
+	WLFW_GPIO_12MA_V01 = 5,
+	WLFW_GPIO_14MA_V01 = 6,
+	WLFW_GPIO_16MA_V01 = 7,
+	WLFW_GPIO_DRIVE_STRENGTH_MAX_VAL_V01 = INT_MAX,
+};
+
+enum wlfw_gpio_output_value_type_v01 {
+	WLFW_GPIO_OUTPUT_VALUE_TYPE_MIN_VAL_V01 = INT_MIN,
+	WLFW_GPIO_LOW_VALUE_V01 = 0,
+	WLFW_GPIO_HIGH_VALUE_V01 = 1,
+	WLFW_GPIO_OUTPUT_VALUE_TYPE_MAX_VAL_V01 = INT_MAX,
+};
+
+enum wlfw_misc_req_enum_v01 {
+	WLFW_MISC_REQ_ENUM_MIN_VAL_V01 = INT_MIN,
+	WLFW_REQ_BT_DUMP_V01 = 0,
+	WLFW_REQ_XO_TRIM_SUCCESS_V01 = 1,
+	WLFW_REQ_XO_TRIM_FAIL_V01 = 2,
+	WLFW_MISC_REQ_ENUM_MAX_VAL_V01 = INT_MAX,
+};
+
+enum wlfw_target_attachment_v01 {
+	WLFW_TARGET_ATTACHMENT_MIN_VAL_V01 = INT_MIN,
+	WLFW_THIRD_PARTY_V01 = 0,
+	WLFW_PDC_V01 = 1,
+	WLFW_PMIC_V01 = 2,
+	WLFW_TARGET_ATTACHMENT_MAX_VAL_V01 = INT_MAX,
+};
+
+enum wlfw_ddr_file_type_enum_v01 {
+	WLFW_DDR_FILE_TYPE_ENUM_MIN_VAL_V01 = INT_MIN,
+	WLFW_DDR_FILE_TYPE_BDF_REGDB_V01 = 0,
+	WLFW_DDR_FILE_TYPE_BDF_GOLDEN_V01 = 1,
+	WLFW_DDR_FILE_TYPE_BDF_RXGAIN_V01 = 2,
+	WLFW_DDR_FILE_TYPE_BDF_CALDATA_V01 = 3,
+	WLFW_DDR_FILE_TYPE_PCSS_V01 = 4,
+	WLFW_DDR_FILE_TYPE_AUX_V01 = 5,
+	WLFW_DDR_FILE_TYPE_MCSS_V01 = 6,
+	WLFW_DDR_FILE_TYPE_QDSS_CFG_V01 = 7,
+	WLFW_DDR_FILE_TYPE_ENUM_MAX_VAL_V01 = INT_MAX,
+};
+
+enum wlfw_partner_chip_state_v01 {
+	WLFW_PARTNER_CHIP_STATE_MIN_VAL_V01 = INT_MIN,
+	WLFW_PARTNER_CHIP_INVALID_V01 = 0,
+	WLFW_PARTNER_CHIP_ACTIVE_V01 = 1,
+	WLFW_PARTNER_CHIP_DEACTIVE_V01 = 2,
+	WLFW_PARTNER_CHIP_STATE_MAX_VAL_V01 = INT_MAX,
 };
 
 #define QMI_WLFW_CE_ATTR_FLAGS_V01 ((u32)0x00)
@@ -272,8 +535,18 @@ enum cnss_feature_v01 {
 
 #define QMI_WLFW_HW_XPA_V01 ((u64)0x01ULL)
 #define QMI_WLFW_CBC_FILE_DOWNLOAD_V01 ((u64)0x02ULL)
+#define QMI_WLFW_RADIO_OFF_V01 ((u64)0x04ULL)
 
 #define QMI_WLFW_HOST_PCIE_GEN_SWITCH_V01 ((u64)0x01ULL)
+#define QMI_WLFW_DIRECT_LINK_SUPPORT_V01 ((u64)0x02ULL)
+#define QMI_WLFW_AUX_UC_SUPPORT_V01 ((u64)0x04ULL)
+#define QMI_WLFW_CALDB_SEG_DDR_SUPPORT_V01 ((u64)0x08ULL)
+#define QMI_WLFW_CE_CMN_CFG_SUPPORT_V01 ((u64)0x10ULL)
+#define QMI_WLFW_WLAN_DUMP_OVER_BT_SUPPORT_V01 ((u64)0x20ULL)
+#define QMI_WLFW_BT_DUMP_OVER_WLAN_SUPPORT_V01 ((u64)0x40ULL)
+#define QMI_WLFW_DIRECT_REFILL_SUPPORT_V01 ((u64)0x80ULL)
+
+#define QMI_WLFW_DIRECT_LINK_SKU_SUPPORT_V01 ((u64)0x01ULL)
 
 struct wlfw_ce_tgt_pipe_cfg_s_v01 {
 	u32 pipe_num;
@@ -369,11 +642,106 @@ struct wlfw_dev_mem_info_s_v01 {
 	u64 size;
 };
 
-struct wlfw_host_mlo_chip_info_s_v01 {
+struct mlo_chip_info_s_v01 {
 	u8 chip_id;
 	u8 num_local_links;
 	u8 hw_link_id[QMI_WLFW_MAX_NUM_MLO_LINKS_PER_CHIP_V01];
 	u8 valid_mlo_link_id[QMI_WLFW_MAX_NUM_MLO_LINKS_PER_CHIP_V01];
+};
+
+struct mlo_chip_v2_info_s_v01 {
+	struct mlo_chip_info_s_v01 mlo_chip_info;
+	u8 adj_mlo_num_chips;
+	struct mlo_chip_info_s_v01 adj_mlo_chip_info[QMI_WLFW_MAX_ADJ_CHIP_V01];
+};
+
+struct wlfw_pmu_param_v01 {
+	u8 pin_name[QMI_WLFW_PMU_PIN_NAME_MAX_LEN_V01];
+	u32 wake_volt_valid;
+	u32 wake_volt;
+	u32 sleep_volt_valid;
+	u32 sleep_volt;
+};
+
+struct wlfw_pmu_param_ext_v01 {
+	u8 pin_name[QMI_WLFW_PMU_PIN_NAME_MAX_LEN_V01];
+	u8 wake_volt_valid;
+	u32 wake_volt;
+	u8 sleep_volt_valid;
+	u32 sleep_volt;
+	u8 svs_v_valid;
+	u32 svs_v;
+	u8 lsvs_valid;
+	u32 lsvs;
+	u8 svsL1_valid;
+	u32 svsL1_v;
+};
+
+struct wlfw_pmu_cfg_v01 {
+	u32 pmu_param_len;
+	struct wlfw_pmu_param_v01 pmu_param[QMI_WLFW_PMU_PARAMS_MAX_V01];
+};
+
+struct wlfw_pmu_cfg_ext_v01 {
+	u32 pmu_param_ext_len;
+	struct wlfw_pmu_param_ext_v01 pmu_param_ext[QMI_WLFW_PMU_PARAMS_MAX_V01];
+};
+
+struct wlfw_shadow_reg_v3_cfg_s_v01 {
+	u32 addr;
+};
+
+struct wlfw_ce_cmn_register_config_v01 {
+	u32 offset_addr;
+	u32 reg_mask;
+	u32 reg_value;
+};
+
+struct wlfw_share_mem_info_s_v01 {
+	enum wlfw_share_mem_type_enum_v01 type;
+	u64 start;
+	u64 size;
+};
+
+struct wlfw_host_pcie_link_info_s_v01 {
+	u32 pci_link_speed;
+	u32 pci_link_width;
+};
+
+struct wlchip_serial_id_v01 {
+	u32 serial_id_msb;
+	u32 serial_id_lsb;
+};
+
+struct wlfw_shared_mem_client_info_v01 {
+	u64 pa_addr;
+	u32 mem_client_id;
+	u32 size;
+};
+
+struct wlfw_gpio_config_v01 {
+	u32 gpio_num;
+	u32 gpio_name;
+	u32 pmic_index;
+	u8 gpio_type;
+	u8 output_value;
+	u8 func;
+	u8 direction;
+	u8 drive_strength;
+	u8 bias;
+	u8 is_clk;
+	u8 is_wake;
+	u8 intrpt_trigger_type;
+	u8 priority;
+	u32 gpio_bitreserved;
+};
+
+struct wlfw_ddr_file_mem_info_s_v01 {
+	enum wlfw_ddr_file_type_enum_v01 type;
+	u64 addr;
+	u32 size;
+	u32 reserved1;
+	u32 reserved2;
 };
 
 struct wlfw_ind_register_req_msg_v01 {
@@ -417,8 +785,16 @@ struct wlfw_ind_register_req_msg_v01 {
 	u8 qdss_mem_ready_enable;
 	u8 m3_dump_upload_segments_req_enable_valid;
 	u8 m3_dump_upload_segments_req_enable;
+	u8 fw_ssr_enable_valid;
+	u8 fw_ssr_enable;
+	u8 async_data_enable_valid;
+	u8 async_data_enable;
+	u8 dump_ddr_region_enable_valid;
+	u8 dump_ddr_region_enable;
+	u8 xo_trim_enable_valid;
+	u8 xo_trim_enable;
 };
-#define WLFW_IND_REGISTER_REQ_MSG_V01_MAX_MSG_LEN 86
+#define WLFW_IND_REGISTER_REQ_MSG_V01_MAX_MSG_LEN 102
 extern struct qmi_elem_info wlfw_ind_register_req_msg_v01_ei[];
 
 struct wlfw_ind_register_resp_msg_v01 {
@@ -459,8 +835,14 @@ struct wlfw_wlan_mode_req_msg_v01 {
 	enum wlfw_driver_mode_enum_v01 mode;
 	u8 hw_debug_valid;
 	u8 hw_debug;
+	u8 xo_cal_data_valid;
+	u8 xo_cal_data;
+	u8 wlan_en_delay_valid;
+	u32 wlan_en_delay;
+	u8 do_coldboot_cal_valid;
+	u8 do_coldboot_cal;
 };
-#define WLFW_WLAN_MODE_REQ_MSG_V01_MAX_MSG_LEN 11
+#define WLFW_WLAN_MODE_REQ_MSG_V01_MAX_MSG_LEN 26
 extern struct qmi_elem_info wlfw_wlan_mode_req_msg_v01_ei[];
 
 struct wlfw_wlan_mode_resp_msg_v01 {
@@ -489,8 +871,22 @@ struct wlfw_wlan_cfg_req_msg_v01 {
 	u8 msi_cfg_valid;
 	u32 msi_cfg_len;
 	struct wlfw_msi_cfg_s_v01 msi_cfg[QMI_WLFW_MAX_NUM_CE_V01];
+	u8 shadow_reg_v3_valid;
+	u32 shadow_reg_v3_len;
+	struct wlfw_shadow_reg_v3_cfg_s_v01 shadow_reg_v3[QMI_WLFW_MAX_NUM_SHADOW_REG_V3_V01];
+	u8 ce_cmn_reg_valid;
+	u32 ce_cmn_reg_len;
+	struct wlfw_ce_cmn_register_config_v01 ce_cmn_reg[QMI_WLFW_MAX_NUM_CE_CMN_REG_V01];
+	u8 chip_name_valid;
+	char chip_name[QMI_WLFW_MAX_STR_LEN_V01 + 1];
+	u8 ext_tgt_cfg_valid;
+	u32 ext_tgt_cfg_len;
+	struct wlfw_ce_tgt_pipe_cfg_s_v01 ext_tgt_cfg[QMI_WLFW_MAX_EXT_NUM_CE_V01];
+	u8 ext_svc_cfg_valid;
+	u32 ext_svc_cfg_len;
+	struct wlfw_ce_svc_pipe_cfg_s_v01 ext_svc_cfg[QMI_WLFW_MAX_EXT_NUM_SVC_V01];
 };
-#define WLFW_WLAN_CFG_REQ_MSG_V01_MAX_MSG_LEN 866
+#define WLFW_WLAN_CFG_REQ_MSG_V01_MAX_MSG_LEN 3365
 extern struct qmi_elem_info wlfw_wlan_cfg_req_msg_v01_ei[];
 
 struct wlfw_wlan_cfg_resp_msg_v01 {
@@ -535,9 +931,38 @@ struct wlfw_cap_resp_msg_v01 {
 	struct wlfw_dev_mem_info_s_v01 dev_mem_info[QMI_WLFW_MAX_DEV_MEM_NUM_V01];
 	u8 foundry_name_valid;
 	char foundry_name[QMI_WLFW_MAX_STR_LEN_V01 + 1];
+	u8 hang_data_addr_offset_valid;
+	u32 hang_data_addr_offset;
+	u8 hang_data_length_valid;
+	u16 hang_data_length;
+	u8 bdf_dnld_method_valid;
+	enum wlfw_bdf_dnld_method_v01 bdf_dnld_method;
+	u8 hwid_bitmap_valid;
+	u8 hwid_bitmap;
+	u8 ol_cpr_cfg_valid;
+	struct wlfw_pmu_cfg_v01 ol_cpr_cfg;
+	u8 regdb_mandatory_valid;
+	u8 regdb_mandatory;
+	u8 regdb_support_valid;
+	u8 regdb_support;
+	u8 rxgainlut_support_valid;
+	u8 rxgainlut_support;
+	u8 he_channel_width_cap_valid;
+	enum wlfw_he_channel_width_cap_v01 he_channel_width_cap;
+	u8 phy_qam_cap_valid;
+	enum wlfw_phy_qam_cap_v01 phy_qam_cap;
+	u8 serial_id_valid;
+	struct wlchip_serial_id_v01 serial_id;
+	u8 direct_cx_data_pin_mode_valid;
+	u8 direct_cx_data_pin_mode;
+	u8 ol_cpr_cfg_ext_valid;
+	struct wlfw_pmu_cfg_ext_v01 ol_cpr_cfg_ext;
+	u8 ddr_file_download_support_valid;
+	u8 ddr_file_download_support;
+	u8 ddr_file_download_bitmap_valid;
+	u32 ddr_file_download_bitmap;
 };
-
-#define WLFW_CAP_RESP_MSG_V01_MAX_MSG_LEN 339
+#define WLFW_CAP_RESP_MSG_V01_MAX_MSG_LEN 2102
 extern struct qmi_elem_info wlfw_cap_resp_msg_v01_ei[];
 
 struct wlfw_bdf_download_req_msg_v01 {
@@ -800,7 +1225,7 @@ struct wlfw_host_cap_req_msg_v01 {
 	u8 mlo_num_chips_valid;
 	u8 mlo_num_chips;
 	u8 mlo_chip_info_valid;
-	struct wlfw_host_mlo_chip_info_s_v01 mlo_chip_info[QMI_WLFW_MAX_NUM_MLO_CHIPS_V01];
+	struct mlo_chip_info_s_v01 mlo_chip_info[QMI_WLFW_MAX_MLO_CHIP_V01];
 	u8 feature_list_valid;
 	u64 feature_list;
 	u8 num_wlan_clients_valid;
@@ -811,8 +1236,24 @@ struct wlfw_host_cap_req_msg_v01 {
 	u32 wake_msi_addr;
 	u8 wlan_enable_delay_valid;
 	u32 wlan_enable_delay;
+	u8 ddr_type_valid;
+	u32 ddr_type;
+	u8 gpio_info_valid;
+	u32 gpio_info_len;
+	u32 gpio_info[QMI_WLFW_MAX_NUM_GPIO_INFO_V01];
+	u8 fw_ini_cfg_support_valid;
+	u8 fw_ini_cfg_support;
+	u8 mlo_chip_v2_info_valid;
+	struct mlo_chip_v2_info_s_v01 mlo_chip_v2_info[QMI_WLFW_MLO_V2_CHP_V01];
+	u8 pcie_link_info_valid;
+	struct wlfw_host_pcie_link_info_s_v01 pcie_link_info;
+	u8 gpio_config_valid;
+	u32 gpio_config_len;
+	struct wlfw_gpio_config_v01 gpio_config[QMI_WLFW_TOTAL_GPIO_CONFIG_V01];
+	u8 target_attachment_valid;
+	enum wlfw_target_attachment_v01 target_attachment;
 };
-#define WLFW_HOST_CAP_REQ_MSG_V01_MAX_MSG_LEN 396
+#define WLFW_HOST_CAP_REQ_MSG_V01_MAX_MSG_LEN 982
 extern struct qmi_elem_info wlfw_host_cap_req_msg_v01_ei[];
 
 struct wlfw_host_cap_resp_msg_v01 {
@@ -837,8 +1278,11 @@ extern struct qmi_elem_info wlfw_respond_mem_req_msg_v01_ei[];
 
 struct wlfw_respond_mem_resp_msg_v01 {
 	struct qmi_response_type_v01 resp;
+	u8 share_mem_valid;
+	u32 share_mem_len;
+	struct wlfw_share_mem_info_s_v01 share_mem[QMI_WLFW_MAX_NUM_SHARE_MEM_V01];
 };
-#define WLFW_RESPOND_MEM_RESP_MSG_V01_MAX_MSG_LEN 7
+#define WLFW_RESPOND_MEM_RESP_MSG_V01_MAX_MSG_LEN 171
 extern struct qmi_elem_info wlfw_respond_mem_resp_msg_v01_ei[];
 
 struct wlfw_fw_mem_ready_ind_msg_v01 {
@@ -852,8 +1296,10 @@ struct wlfw_fw_init_done_ind_msg_v01 {
 	u32 hang_data_addr_offset;
 	u8 hang_data_length_valid;
 	u16 hang_data_length;
+	u8 soft_sku_features_valid;
+	u64 soft_sku_features;
 };
-#define WLFW_FW_INIT_DONE_IND_MSG_V01_MAX_MSG_LEN 12
+#define WLFW_FW_INIT_DONE_IND_MSG_V01_MAX_MSG_LEN 23
 extern struct qmi_elem_info wlfw_fw_init_done_ind_msg_v01_ei[];
 
 struct wlfw_rejuvenate_ind_msg_v01 {
@@ -934,8 +1380,10 @@ extern struct qmi_elem_info wlfw_qdss_trace_req_mem_ind_msg_v01_ei[];
 struct wlfw_qdss_trace_mem_info_req_msg_v01 {
 	u32 mem_seg_len;
 	struct wlfw_mem_seg_resp_s_v01 mem_seg[QMI_WLFW_MAX_NUM_MEM_SEG_V01];
+	u8 end_valid;
+	u8 end;
 };
-#define WLFW_QDSS_TRACE_MEM_INFO_REQ_MSG_V01_MAX_MSG_LEN 888
+#define WLFW_QDSS_TRACE_MEM_INFO_REQ_MSG_V01_MAX_MSG_LEN 892
 extern struct qmi_elem_info wlfw_qdss_trace_mem_info_req_msg_v01_ei[];
 
 struct wlfw_qdss_trace_mem_info_resp_msg_v01 {
@@ -1130,8 +1578,11 @@ struct wlfw_device_info_resp_msg_v01 {
 	u64 mhi_state_info_addr;
 	u8 mhi_state_info_size_valid;
 	u32 mhi_state_info_size;
+	u8 shared_mem_valid;
+	u32 shared_mem_len;
+	struct wlfw_shared_mem_client_info_v01 shared_mem[QMI_WLFW_SHARED_MAX_CLIENT_SUPPORT_V01];
 };
-#define WLFW_DEVICE_INFO_RESP_MSG_V01_MAX_MSG_LEN 43
+#define WLFW_DEVICE_INFO_RESP_MSG_V01_MAX_MSG_LEN 127
 extern struct qmi_elem_info wlfw_device_info_resp_msg_v01_ei[];
 
 struct wlfw_m3_dump_upload_req_ind_msg_v01 {
@@ -1228,15 +1679,242 @@ struct wlfw_subsys_restart_level_req_msg_v01 {
 	u8 restart_level_type_valid;
 	u8 restart_level_type;
 };
-
 #define WLFW_SUBSYS_RESTART_LEVEL_REQ_MSG_V01_MAX_MSG_LEN 4
 extern struct qmi_elem_info wlfw_subsys_restart_level_req_msg_v01_ei[];
 
 struct wlfw_subsys_restart_level_resp_msg_v01 {
 	struct qmi_response_type_v01 resp;
 };
-
 #define WLFW_SUBSYS_RESTART_LEVEL_RESP_MSG_V01_MAX_MSG_LEN 7
 extern struct qmi_elem_info wlfw_subsys_restart_level_resp_msg_v01_ei[];
+
+struct wlfw_ini_file_download_req_msg_v01 {
+	u8 file_type_valid;
+	enum wlfw_ini_file_type_v01 file_type;
+	u8 total_size_valid;
+	u32 total_size;
+	u8 seg_id_valid;
+	u32 seg_id;
+	u8 data_valid;
+	u32 data_len;
+	u8 data[QMI_WLFW_MAX_DATA_SIZE_V01];
+	u8 end_valid;
+	u8 end;
+};
+#define WLFW_INI_FILE_DOWNLOAD_REQ_MSG_V01_MAX_MSG_LEN 6174
+extern struct qmi_elem_info wlfw_ini_file_download_req_msg_v01_ei[];
+
+struct wlfw_ini_file_download_resp_msg_v01 {
+	struct qmi_response_type_v01 resp;
+};
+#define WLFW_INI_FILE_DOWNLOAD_RESP_MSG_V01_MAX_MSG_LEN 7
+extern struct qmi_elem_info wlfw_ini_file_download_resp_msg_v01_ei[];
+
+struct wlfw_phy_cap_req_msg_v01 {
+	char placeholder;
+};
+#define WLFW_PHY_CAP_REQ_MSG_V01_MAX_MSG_LEN 0
+extern struct qmi_elem_info wlfw_phy_cap_req_msg_v01_ei[];
+
+struct wlfw_phy_cap_resp_msg_v01 {
+	struct qmi_response_type_v01 resp;
+	u8 num_phy_valid;
+	u8 num_phy;
+	u8 board_id_valid;
+	u32 board_id;
+	u8 mlo_cap_v2_support_valid;
+	u32 mlo_cap_v2_support;
+	u8 single_chip_mlo_support_valid;
+	u8 single_chip_mlo_support;
+	u8 mm_coldboot_cal_valid;
+	u8 mm_coldboot_cal;
+	u8 aux_support_valid;
+	u8 aux_support;
+	u8 mcss_support_valid;
+	u8 mcss_support;
+};
+#define WLFW_PHY_CAP_RESP_MSG_V01_MAX_MSG_LEN 41
+extern struct qmi_elem_info wlfw_phy_cap_resp_msg_v01_ei[];
+
+struct wlfw_wlan_hw_init_cfg_req_msg_v01 {
+	u8 rf_subtype_valid;
+	enum wlfw_wlan_rf_subtype_v01 rf_subtype;
+};
+#define WLFW_WLAN_HW_INIT_CFG_REQ_MSG_V01_MAX_MSG_LEN 7
+extern struct qmi_elem_info wlfw_wlan_hw_init_cfg_req_msg_v01_ei[];
+
+struct wlfw_wlan_hw_init_cfg_resp_msg_v01 {
+	struct qmi_response_type_v01 resp;
+};
+#define WLFW_WLAN_HW_INIT_CFG_RESP_MSG_V01_MAX_MSG_LEN 7
+extern struct qmi_elem_info wlfw_wlan_hw_init_cfg_resp_msg_v01_ei[];
+
+struct wlfw_pcie_link_ctrl_req_msg_v01 {
+	enum wlfw_pcie_link_state_enum_v01 link_state_req;
+};
+#define WLFW_PCIE_LINK_CTRL_REQ_MSG_V01_MAX_MSG_LEN 7
+extern struct qmi_elem_info wlfw_pcie_link_ctrl_req_msg_v01_ei[];
+
+struct wlfw_pcie_link_ctrl_resp_msg_v01 {
+	struct qmi_response_type_v01 resp;
+};
+#define WLFW_PCIE_LINK_CTRL_RESP_MSG_V01_MAX_MSG_LEN 7
+extern struct qmi_elem_info wlfw_pcie_link_ctrl_resp_msg_v01_ei[];
+
+struct wlfw_aux_uc_info_req_msg_v01 {
+	u64 addr;
+	u32 size;
+};
+#define WLFW_AUX_UC_INFO_REQ_MSG_V01_MAX_MSG_LEN 18
+extern struct qmi_elem_info wlfw_aux_uc_info_req_msg_v01_ei[];
+
+struct wlfw_aux_uc_info_resp_msg_v01 {
+	struct qmi_response_type_v01 resp;
+};
+#define WLFW_AUX_UC_INFO_RESP_MSG_V01_MAX_MSG_LEN 7
+extern struct qmi_elem_info wlfw_aux_uc_info_resp_msg_v01_ei[];
+
+struct wlfw_tme_lite_info_req_msg_v01 {
+	enum wlfw_tme_lite_file_type_v01 tme_file;
+	u64 addr;
+	u32 size;
+};
+#define WLFW_TME_LITE_INFO_REQ_MSG_V01_MAX_MSG_LEN 25
+extern struct qmi_elem_info wlfw_tme_lite_info_req_msg_v01_ei[];
+
+struct wlfw_tme_lite_info_resp_msg_v01 {
+	struct qmi_response_type_v01 resp;
+};
+#define WLFW_TME_LITE_INFO_RESP_MSG_V01_MAX_MSG_LEN 7
+extern struct qmi_elem_info wlfw_tme_lite_info_resp_msg_v01_ei[];
+
+struct wlfw_soft_sku_info_req_msg_v01 {
+	u64 addr;
+	u32 size;
+};
+#define WLFW_SOFT_SKU_INFO_REQ_MSG_V01_MAX_MSG_LEN 18
+extern struct qmi_elem_info wlfw_soft_sku_info_req_msg_v01_ei[];
+
+struct wlfw_soft_sku_info_resp_msg_v01 {
+	struct qmi_response_type_v01 resp;
+};
+#define WLFW_SOFT_SKU_INFO_RESP_MSG_V01_MAX_MSG_LEN 7
+extern struct qmi_elem_info wlfw_soft_sku_info_resp_msg_v01_ei[];
+
+struct wlfw_fw_ssr_ind_msg_v01 {
+	enum wlfw_fw_ssr_reason_v01 reason_code;
+};
+#define WLFW_FW_SSR_IND_MSG_V01_MAX_MSG_LEN 7
+extern struct qmi_elem_info wlfw_fw_ssr_ind_msg_v01_ei[];
+
+struct wlfw_bmps_ctrl_req_msg_v01 {
+	enum wlfw_bmps_state_enum_v01 bmps_state;
+};
+#define WLFW_BMPS_CTRL_REQ_MSG_V01_MAX_MSG_LEN 7
+extern struct qmi_elem_info wlfw_bmps_ctrl_req_msg_v01_ei[];
+
+struct wlfw_bmps_ctrl_resp_msg_v01 {
+	struct qmi_response_type_v01 resp;
+};
+#define WLFW_BMPS_CTRL_RESP_MSG_V01_MAX_MSG_LEN 7
+extern struct qmi_elem_info wlfw_bmps_ctrl_resp_msg_v01_ei[];
+
+struct wlfw_lpass_ssr_req_msg_v01 {
+	enum wlfw_lpass_ssr_reason_v01 reason_code;
+};
+#define WLFW_LPASS_SSR_REQ_MSG_V01_MAX_MSG_LEN 7
+extern struct qmi_elem_info wlfw_lpass_ssr_req_msg_v01_ei[];
+
+struct wlfw_lpass_ssr_resp_msg_v01 {
+	struct qmi_response_type_v01 resp;
+};
+#define WLFW_LPASS_SSR_RESP_MSG_V01_MAX_MSG_LEN 7
+extern struct qmi_elem_info wlfw_lpass_ssr_resp_msg_v01_ei[];
+
+struct wlfw_mlo_reconfig_info_req_msg_v01 {
+	u8 mlo_capable_valid;
+	u8 mlo_capable;
+	u8 mlo_chip_id_valid;
+	u16 mlo_chip_id;
+	u8 mlo_group_id_valid;
+	u8 mlo_group_id;
+	u8 max_mlo_peer_valid;
+	u16 max_mlo_peer;
+	u8 mlo_num_chips_valid;
+	u8 mlo_num_chips;
+	u8 mlo_chip_info_valid;
+	struct mlo_chip_info_s_v01 mlo_chip_info[QMI_WLFW_MAX_MLO_CHIP_V01];
+	u8 mlo_chip_v2_info_valid;
+	struct mlo_chip_v2_info_s_v01 mlo_chip_v2_info[QMI_WLFW_MLO_V2_CHP_V01];
+};
+#define WLFW_MLO_RECONFIG_INFO_REQ_MSG_V01_MAX_MSG_LEN 122
+extern struct qmi_elem_info wlfw_mlo_reconfig_info_req_msg_v01_ei[];
+
+struct wlfw_mlo_reconfig_info_resp_msg_v01 {
+	struct qmi_response_type_v01 resp;
+};
+#define WLFW_MLO_RECONFIG_INFO_RESP_MSG_V01_MAX_MSG_LEN 7
+extern struct qmi_elem_info wlfw_mlo_reconfig_info_resp_msg_v01_ei[];
+
+struct wlfw_driver_async_data_ind_msg_v01 {
+	u32 data_len;
+	u8 data[QMI_WLFW_MAX_DATA_SIZE_V01];
+	u16 type;
+};
+#define WLFW_DRIVER_ASYNC_DATA_IND_MSG_V01_MAX_MSG_LEN 6154
+extern struct qmi_elem_info wlfw_driver_async_data_ind_msg_v01_ei[];
+
+struct wlfw_dump_ddr_region_ind_msg_v01 {
+	u32 mem_seg_len;
+	struct wlfw_mem_seg_resp_s_v01 mem_seg[QMI_WLFW_MAX_NUM_MEM_SEG_V01];
+	u8 file_name_valid;
+	char file_name[QMI_WLFW_MAX_STR_LEN_V01 + 1];
+};
+#define WLFW_DUMP_DDR_REGION_IND_MSG_V01_MAX_MSG_LEN 907
+extern struct qmi_elem_info wlfw_dump_ddr_region_ind_msg_v01_ei[];
+
+struct wlfw_misc_req_msg_v01 {
+	enum wlfw_misc_req_enum_v01 type;
+};
+#define WLFW_MISC_REQ_MSG_V01_MAX_MSG_LEN 7
+extern struct qmi_elem_info wlfw_misc_req_msg_v01_ei[];
+
+struct wlfw_misc_resp_msg_v01 {
+	struct qmi_response_type_v01 resp;
+};
+#define WLFW_MISC_RESP_MSG_V01_MAX_MSG_LEN 7
+extern struct qmi_elem_info wlfw_misc_resp_msg_v01_ei[];
+
+struct wlfw_xo_trim_ind_msg_v01 {
+	u8 trim_val;
+};
+#define WLFW_XO_TRIM_IND_MSG_V01_MAX_MSG_LEN 4
+extern struct qmi_elem_info wlfw_xo_trim_ind_msg_v01_ei[];
+
+struct wlfw_ddr_file_download_req_msg_v01 {
+	u32 file_mem_info_len;
+	struct wlfw_ddr_file_mem_info_s_v01 file_mem_info[QMI_WLFW_MAX_NUM_DDR_FILE_DOWNLOAD_V01];
+};
+#define WLFW_DDR_FILE_DOWNLOAD_REQ_MSG_V01_MAX_MSG_LEN 772
+extern struct qmi_elem_info wlfw_ddr_file_download_req_msg_v01_ei[];
+
+struct wlfw_ddr_file_download_resp_msg_v01 {
+	struct qmi_response_type_v01 resp;
+};
+#define WLFW_DDR_FILE_DOWNLOAD_RESP_MSG_V01_MAX_MSG_LEN 7
+extern struct qmi_elem_info wlfw_ddr_file_download_resp_msg_v01_ei[];
+
+struct wlfw_partner_chip_state_info_req_msg_v01 {
+	u8 partner_chip_state_valid;
+	u8 partner_chip_state;
+};
+#define WLFW_PARTNER_CHIP_STATE_INFO_REQ_MSG_V01_MAX_MSG_LEN 4
+extern struct qmi_elem_info wlfw_partner_chip_state_info_req_msg_v01_ei[];
+
+struct wlfw_partner_chip_state_info_resp_msg_v01 {
+	struct qmi_response_type_v01 resp;
+};
+#define WLFW_PARTNER_CHIP_STATE_INFO_RESP_MSG_V01_MAX_MSG_LEN 7
+extern struct qmi_elem_info wlfw_partner_chip_state_info_resp_msg_v01_ei[];
 
 #endif
