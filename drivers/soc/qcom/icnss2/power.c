@@ -54,6 +54,8 @@ static struct icnss_clk_cfg icnss_clk_list[] = {
 
 static struct icnss_clk_cfg icnss_adrestea_clk_list[] = {
 	{"cxo_ref_clk_pin", 0, 0},
+	/* the WLAN firmware unlocks QDSS CoreSight blocks during bring-up */
+	{"qdss", 0, 0},
 };
 
 #define ICNSS_VREG_LIST_SIZE		ARRAY_SIZE(icnss_wcn6750_vreg_list)
