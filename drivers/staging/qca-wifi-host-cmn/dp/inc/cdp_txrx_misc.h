@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2016-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -17,14 +18,16 @@
  */
 
 /**
- * @file cdp_txrx_misc.h
- * @brief Define the host data path miscellaneous API functions
+ * DOC: cdp_txrx_misc.h
+ * Define the host data path miscellaneous API functions
  * called by the host control SW and the OS interface module
  */
 #ifndef _CDP_TXRX_MISC_H_
 #define _CDP_TXRX_MISC_H_
 
 #include "cdp_txrx_handle.h"
+#include <cdp_txrx_cmn.h>
+
 /**
  * cdp_tx_non_std() - Allow the control-path SW to send data frames
  * @soc: data path soc handle
@@ -52,8 +55,7 @@ cdp_tx_non_std(ol_txrx_soc_handle soc, uint8_t vdev_id,
 	       enum ol_tx_spec tx_spec, qdf_nbuf_t msdu_list)
 {
 	if (!soc || !soc->ops || !soc->ops->misc_ops) {
-		QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_DEBUG,
-			"%s invalid instance", __func__);
+		dp_cdp_debug("invalid instance");
 		return NULL;
 	}
 
@@ -139,7 +141,7 @@ static inline QDF_STATUS cdp_data_stall_cb_register(ol_txrx_soc_handle soc,
  * cdp_data_stall_cb_deregister() - de-register data stall callback
  * @soc: data path soc handle
  * @pdev_id: id of data path pdev handle
- * @cb - callback function
+ * @cb: callback function
  *
  * Return: QDF_STATUS_SUCCESS de-register success
  */
@@ -291,15 +293,13 @@ cdp_hl_tdls_flag_reset(ol_txrx_soc_handle soc, uint8_t vdev_id, bool flag)
  * @soc: data path soc handle
  * @vdev_id: id of vdev
  *
- * Return virtual device operational mode
+ * Return: virtual device operational mode
  *      op_mode_ap,
  *      op_mode_ibss,
  *      op_mode_sta,
  *      op_mode_monitor,
  *      op_mode_ocb,
- *
- * return interface id
- *        0 unknown interface
+ *	etc.
  */
 static inline int
 cdp_get_opmode(ol_txrx_soc_handle soc, uint8_t vdev_id)
@@ -318,12 +318,12 @@ cdp_get_opmode(ol_txrx_soc_handle soc, uint8_t vdev_id)
 
 /**
  * cdp_get_vdev_id() - get vdev id
- * @soc - data path soc handle
- * @vdev - virtual interface instance
+ * @soc: data path soc handle
+ * @vdev: virtual interface instance
  *
  * get virtual interface id
  *
- * return interface id
+ * Return: interface id
  *        0 unknown interface
  */
 static inline uint16_t
@@ -342,10 +342,10 @@ cdp_get_vdev_id(ol_txrx_soc_handle soc, struct cdp_vdev *vdev)
 
 /**
  * cdp_get_tx_ack_stats() - get tx ack count for vdev
- * @soc - data path soc handle
- * @vdev_id - vdev id
+ * @soc: data path soc handle
+ * @vdev_id: vdev id
  *
- * return tx ack count
+ * Return: tx ack count
  *          0 invalid count
  */
 static inline uint32_t
@@ -445,7 +445,7 @@ static inline void cdp_mark_first_wakeup_packet(ol_txrx_soc_handle soc,
 
 
 /**
- * cds_update_mac_id() - update mac_id for vdev
+ * cdp_update_mac_id() - update mac_id for vdev
  * @psoc: data path soc handle
  * @vdev_id: vdev id
  * @mac_id: mac id
@@ -492,7 +492,7 @@ static inline void cdp_flush_rx_frames(ol_txrx_soc_handle soc, uint8_t pdev_id,
 	return;
 }
 
-/*
+/**
  * cdp_get_intra_bss_fwd_pkts_count() - to get the total tx and rx packets
  *   that has been forwarded from txrx layer without going to upper layers.
  * @soc: Datapath soc handle
@@ -690,8 +690,8 @@ typedef void (*rx_refill_thread_sched_cb)(ol_txrx_soc_handle soc);
 /**
  * cdp_register_rx_refill_thread_sched_handler() - API to register RX refill
  *                                                 thread schedule handler
- *
  * @soc: soc handle
+ * @rx_sched_cb: Rx refill thread scheduler callback function
  *
  * Return: void
  */
@@ -710,7 +710,7 @@ cdp_register_rx_refill_thread_sched_handler(ol_txrx_soc_handle soc,
 
 /**
  * cdp_pdev_reset_driver_del_ack() - reset driver TCP delayed ack flag
- * @soc: data path soc handle
+ * @psoc: data path soc handle
  * @pdev_id: pdev id
  *
  * Return: none
@@ -731,7 +731,7 @@ static inline void cdp_pdev_reset_driver_del_ack(void *psoc,
 								     pdev_id);
 }
 
-/*
+/**
  * cdp_vdev_set_driver_del_ack_enable() - set driver delayed ack enabled flag
  * @soc: data path soc handle
  * @vdev_id: vdev id
@@ -793,20 +793,19 @@ static inline void cdp_pdev_reset_bundle_require_flag(ol_txrx_soc_handle soc,
 }
 
 /**
- * cdp_txrx_ext_stats_request(): request dp tx and rx extended stats
+ * cdp_txrx_ext_stats_request() - request dp tx and rx extended stats
  * @soc: soc handle
  * @pdev_id: pdev id
  * @req: stats request structure to fill
  *
- * return: status
+ * Return: QDF_STATUS
  */
 static inline QDF_STATUS
 cdp_txrx_ext_stats_request(ol_txrx_soc_handle soc, uint8_t pdev_id,
 			   struct cdp_txrx_ext_stats *req)
 {
 	if (!soc || !soc->ops || !soc->ops->misc_ops || !req) {
-		QDF_TRACE(QDF_MODULE_ID_CDP, QDF_TRACE_LEVEL_DEBUG,
-			  "%s: Invalid Instance:", __func__);
+		dp_cdp_debug("Invalid Instance:");
 		return QDF_STATUS_E_INVAL;
 	}
 
@@ -818,18 +817,17 @@ cdp_txrx_ext_stats_request(ol_txrx_soc_handle soc, uint8_t pdev_id,
 }
 
 /**
- * cdp_request_rx_hw_stats(): request rx hw stats
+ * cdp_request_rx_hw_stats() - request rx hw stats
  * @soc: soc handle
  * @vdev_id: vdev id
  *
- * return: none
+ * Return: QDF_STATUS
  */
 static inline QDF_STATUS
 cdp_request_rx_hw_stats(ol_txrx_soc_handle soc, uint8_t vdev_id)
 {
 	if (!soc || !soc->ops || !soc->ops->misc_ops) {
-		QDF_TRACE(QDF_MODULE_ID_CDP, QDF_TRACE_LEVEL_DEBUG,
-			  "%s: Invalid Instance:", __func__);
+		dp_cdp_debug("Invalid Instance:");
 		return QDF_STATUS_E_INVAL;
 	}
 
@@ -840,7 +838,7 @@ cdp_request_rx_hw_stats(ol_txrx_soc_handle soc, uint8_t vdev_id)
 }
 
 /**
- * cdp_reset_rx_hw_ext_stats(): reset rx hw ext stats
+ * cdp_reset_rx_hw_ext_stats() - reset rx hw ext stats
  * @soc: soc handle
  *
  * Return: none
@@ -849,8 +847,7 @@ static inline void
 cdp_reset_rx_hw_ext_stats(ol_txrx_soc_handle soc)
 {
 	if (!soc || !soc->ops || !soc->ops->misc_ops) {
-		QDF_TRACE(QDF_MODULE_ID_CDP, QDF_TRACE_LEVEL_DEBUG,
-			  "%s: Invalid Instance:", __func__);
+		dp_cdp_debug("Invalid Instance");
 		return;
 	}
 
@@ -864,15 +861,14 @@ cdp_reset_rx_hw_ext_stats(ol_txrx_soc_handle soc)
  * @vdev_id: vdev id
  * @action: Action to be performed (Add/Delete)
  *
- * Returns: QDF_STATUS
+ * Return: QDF_STATUS
  */
 static inline QDF_STATUS
 cdp_vdev_inform_ll_conn(ol_txrx_soc_handle soc, uint8_t vdev_id,
 			enum vdev_ll_conn_actions action)
 {
 	if (!soc || !soc->ops || !soc->ops->misc_ops) {
-		QDF_TRACE(QDF_MODULE_ID_CDP, QDF_TRACE_LEVEL_DEBUG,
-			  "%s: Invalid Instance:", __func__);
+		dp_cdp_debug("Invalid Instance:");
 		return QDF_STATUS_E_INVAL;
 	}
 
@@ -888,14 +884,13 @@ cdp_vdev_inform_ll_conn(ol_txrx_soc_handle soc, uint8_t vdev_id,
  * @soc: soc handle
  * @value: value (enable/disable)
  *
- * Returns: QDF_STATUS
+ * Return: QDF_STATUS
  */
 static inline QDF_STATUS
 cdp_soc_set_swlm_enable(ol_txrx_soc_handle soc, uint8_t value)
 {
 	if (!soc || !soc->ops || !soc->ops->misc_ops) {
-		QDF_TRACE(QDF_MODULE_ID_CDP, QDF_TRACE_LEVEL_DEBUG,
-			  "%s: Invalid Instance:", __func__);
+		dp_cdp_debug("Invalid Instance:");
 		return QDF_STATUS_E_INVAL;
 	}
 
@@ -910,14 +905,13 @@ cdp_soc_set_swlm_enable(ol_txrx_soc_handle soc, uint8_t value)
  *			       enabled or not
  * @soc: soc handle
  *
- * Returns: 1 if enabled, 0 if disabled
+ * Return: 1 if enabled, 0 if disabled
  */
 static inline uint8_t
 cdp_soc_is_swlm_enabled(ol_txrx_soc_handle soc)
 {
 	if (!soc || !soc->ops || !soc->ops->misc_ops) {
-		QDF_TRACE(QDF_MODULE_ID_CDP, QDF_TRACE_LEVEL_DEBUG,
-			  "%s: Invalid Instance:", __func__);
+		dp_cdp_debug("Invalid Instance:");
 		return 0;
 	}
 
@@ -931,18 +925,153 @@ cdp_soc_is_swlm_enabled(ol_txrx_soc_handle soc)
  * cdp_display_txrx_hw_info() - Dump the DP rings info
  * @soc: soc handle
  *
- * Return: none
+ * Return: rings are empty
  */
-static inline void
+static inline bool
 cdp_display_txrx_hw_info(ol_txrx_soc_handle soc)
 {
 	if (!soc || !soc->ops || !soc->ops->misc_ops) {
-		QDF_TRACE(QDF_MODULE_ID_CDP, QDF_TRACE_LEVEL_DEBUG,
-			  "%s: Invalid Instance:", __func__);
-		return;
+		dp_cdp_debug("Invalid Instance:");
+		return true;
 	}
 
 	if (soc->ops->misc_ops->display_txrx_hw_info)
 		return soc->ops->misc_ops->display_txrx_hw_info(soc);
+
+	return true;
 }
+
+/**
+ * cdp_get_tx_rings_grp_bitmap() - Get tx rings grp bitmap
+ * @soc: soc handle
+ *
+ * Return: tx rings bitmap
+ */
+static inline uint32_t
+cdp_get_tx_rings_grp_bitmap(ol_txrx_soc_handle soc)
+{
+	if (!soc || !soc->ops || !soc->ops->misc_ops) {
+		dp_cdp_debug("Invalid Instance:");
+		return 0;
+	}
+
+	if (soc->ops->misc_ops->get_tx_rings_grp_bitmap)
+		return soc->ops->misc_ops->get_tx_rings_grp_bitmap(soc);
+
+	return 0;
+}
+
+#ifdef WLAN_FEATURE_PEER_TXQ_FLUSH_CONF
+/**
+ * cdp_set_peer_txq_flush_config() - Set the peer txq flush configuration
+ * @soc: Opaque handle to the DP soc object
+ * @vdev_id: VDEV identifier
+ * @mac: MAC address of the peer
+ * @ac: access category mask
+ * @tid: TID mask
+ * @policy: Flush policy
+ *
+ * Return: 0 on success, errno on failure
+ */
+static inline int
+cdp_set_peer_txq_flush_config(ol_txrx_soc_handle soc, uint8_t vdev_id,
+			      uint8_t *mac, uint8_t ac, uint32_t tid,
+			      enum cdp_peer_txq_flush_policy policy)
+{
+	if (!soc || !soc->ops || !soc->ops->misc_ops || !mac) {
+		dp_cdp_debug("Invalid parameters");
+		return 0;
+	}
+
+	if (soc->ops->misc_ops->set_peer_txq_flush_config) {
+		return soc->ops->misc_ops->set_peer_txq_flush_config(soc,
+								     vdev_id,
+								     mac, ac,
+								     tid,
+								     policy);
+	}
+
+	return 0;
+}
+#endif /* WLAN_FEATURE_PEER_TXQ_FLUSH_CONF */
+#ifdef FEATURE_RX_LINKSPEED_ROAM_TRIGGER
+/**
+ * cdp_set_bus_vote_lvl_high() - have a vote on bus bandwidth lvl
+ * @soc: datapath soc handle
+ * @high: whether TPUT level is high or not
+ *
+ * Return: void
+ */
+static inline void
+cdp_set_bus_vote_lvl_high(ol_txrx_soc_handle soc, bool high)
+{
+	if (!soc || !soc->ops || !soc->ops->misc_ops ||
+	    !soc->ops->misc_ops->set_bus_vote_lvl_high) {
+		dp_cdp_debug("Invalid Instance:");
+		return;
+	}
+
+	soc->ops->misc_ops->set_bus_vote_lvl_high(soc, high);
+}
+
+/**
+ * cdp_get_bus_lvl_high() - get high bus bandwidth lvl from dp
+ * @soc: datapath soc handle
+ *
+ * Return: bool, whether TPUT level is high or not
+ */
+static inline bool
+cdp_get_bus_lvl_high(ol_txrx_soc_handle soc)
+{
+	if (!soc || !soc->ops || !soc->ops->misc_ops ||
+	    !soc->ops->misc_ops->get_bus_vote_lvl_high) {
+		dp_cdp_debug("Invalid Instance:");
+		return false;
+	}
+
+	return soc->ops->misc_ops->get_bus_vote_lvl_high(soc);
+}
+#else
+static inline void
+cdp_set_bus_vote_lvl_high(ol_txrx_soc_handle soc, bool high)
+{
+}
+
+static inline bool
+cdp_get_bus_lvl_high(ol_txrx_soc_handle soc)
+{
+	/*
+	 * default bus lvl is high to
+	 * make sure not affect tput
+	 */
+	return true;
+}
+#endif
+
+#ifdef DP_TX_PACKET_INSPECT_FOR_ILP
+/**
+ * cdp_evaluate_update_tx_ilp_cfg() - Evaluate and update DP TX
+ *                                    ILP configuration
+ * @soc: DP SOC handle
+ * @num_msdu_idx_map: Number of HTT msdu index to qtype map in array
+ * @msdu_idx_map_arr: Pointer to HTT msdu index to qtype map array
+ *
+ * Return: Final updated TX ILP enable result, true - enabled, false - not
+ */
+static inline bool
+cdp_evaluate_update_tx_ilp_cfg(ol_txrx_soc_handle soc,
+			       uint8_t num_msdu_idx_map,
+			       uint8_t *msdu_idx_map_arr)
+{
+	if (!soc || !soc->ops || !soc->ops->misc_ops ||
+	    !soc->ops->misc_ops->evaluate_update_tx_ilp_cfg) {
+		dp_cdp_debug("Invalid Instance:");
+		return false;
+	}
+
+	return soc->ops->misc_ops->evaluate_update_tx_ilp_cfg(
+						soc, num_msdu_idx_map,
+						msdu_idx_map_arr);
+}
+#endif /* DP_TX_PACKET_INSPECT_FOR_ILP */
 #endif /* _CDP_TXRX_MISC_H_ */

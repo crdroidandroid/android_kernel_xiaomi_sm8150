@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2011-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -95,6 +96,13 @@ const struct ol_rx_defrag_cipher f_wep = {
 	0,
 };
 
+const struct ol_rx_defrag_cipher f_gcmp = {
+	"AES-GCMP",
+	WLAN_IEEE80211_GCMP_HEADERLEN,
+	WLAN_IEEE80211_GCMP_MICLEN,
+	WLAN_IEEE80211_GCMP_MICLEN,
+};
+
 #if defined(CONFIG_HL_SUPPORT)
 
 /**
@@ -140,7 +148,7 @@ static void ol_rx_frag_pull_hdr(htt_pdev_handle htt_pdev,
  * @msdu: msdu
  * @rx_desc_old_position: rx descriptor old position
  * @ind_old_position:index of old position
- * @rx_desc_len: rx desciptor length
+ * @rx_desc_len: rx descriptor length
  *
  * Return: None
  */
@@ -178,7 +186,7 @@ ol_rx_frag_restructure(
 	int rx_desc_len)
 {
 	if ((!ind_old_position) || (!rx_desc_old_position)) {
-		ol_txrx_err("ind_old_position,rx_desc_old_position is NULL\n");
+		ol_txrx_err("ind_old_position,rx_desc_old_position is NULL");
 		ASSERT(0);
 		return;
 	}
@@ -310,7 +318,7 @@ ol_rx_frag_indication_handler(ol_txrx_pdev_handle pdev,
 	void *rx_desc;
 
 	if (tid >= OL_TXRX_NUM_EXT_TIDS) {
-		ol_txrx_err("%s:  invalid tid, %u\n", __FUNCTION__, tid);
+		ol_txrx_err("Invalid tid: %u", tid);
 		return;
 	}
 
@@ -394,6 +402,7 @@ ol_rx_reorder_flush_frag(htt_pdev_handle htt_pdev,
 	struct ol_rx_reorder_array_elem_t *rx_reorder_array_elem;
 	int seq;
 
+	qdf_spin_lock_bh(&peer->tids_rx_reorder[tid].defrag_tid_lock);
 	seq = seq_num & peer->tids_rx_reorder[tid].win_sz_mask;
 	rx_reorder_array_elem = &peer->tids_rx_reorder[tid].array[seq];
 	if (rx_reorder_array_elem->head) {
@@ -401,6 +410,7 @@ ol_rx_reorder_flush_frag(htt_pdev_handle htt_pdev,
 		rx_reorder_array_elem->head = NULL;
 		rx_reorder_array_elem->tail = NULL;
 	}
+	qdf_spin_unlock_bh(&peer->tids_rx_reorder[tid].defrag_tid_lock);
 }
 
 /*
@@ -453,6 +463,8 @@ ol_rx_reorder_store_frag(ol_txrx_pdev_handle pdev,
 		return;
 	}
 
+	qdf_spin_lock_bh(&peer->tids_rx_reorder[tid].defrag_tid_lock);
+
 	if ((!more_frag) && (!fragno) && (!rx_reorder_array_elem->head)) {
 		rx_reorder_array_elem->head = frag;
 		rx_reorder_array_elem->tail = frag;
@@ -460,6 +472,7 @@ ol_rx_reorder_store_frag(ol_txrx_pdev_handle pdev,
 		ol_rx_defrag(pdev, peer, tid, rx_reorder_array_elem->head);
 		rx_reorder_array_elem->head = NULL;
 		rx_reorder_array_elem->tail = NULL;
+		qdf_spin_unlock_bh(&peer->tids_rx_reorder[tid].defrag_tid_lock);
 		return;
 	}
 	if (rx_reorder_array_elem->head) {
@@ -477,10 +490,10 @@ ol_rx_reorder_store_frag(ol_txrx_pdev_handle pdev,
 					  rx_reorder_array_elem->head);
 			rx_reorder_array_elem->head = NULL;
 			rx_reorder_array_elem->tail = NULL;
-			ol_txrx_err("\n ol_rx_reorder_store:%s mismatch\n",
-				   (rxseq == frxseq)
-				   ? "address"
-				   : "seq number");
+			ol_txrx_err_rl("ol_rx_reorder_store:%s mismatch",
+				       (rxseq == frxseq)
+				       ? "address"
+				       : "seq number");
 		}
 	}
 
@@ -504,6 +517,8 @@ ol_rx_reorder_store_frag(ol_txrx_pdev_handle pdev,
 			now_ms + pdev->rx.defrag.timeout_ms;
 		ol_rx_defrag_waitlist_add(peer, tid);
 	}
+
+	qdf_spin_unlock_bh(&peer->tids_rx_reorder[tid].defrag_tid_lock);
 }
 
 /*
@@ -617,7 +632,7 @@ void ol_rx_defrag_waitlist_remove(struct ol_txrx_peer_t *peer, unsigned int tid)
 		rx_reorder->defrag_waitlist_elem.tqe_next = NULL;
 		rx_reorder->defrag_waitlist_elem.tqe_prev = NULL;
 	} else if (rx_reorder->defrag_waitlist_elem.tqe_next) {
-		ol_txrx_alert("waitlist->tqe_prv = NULL\n");
+		ol_txrx_alert("waitlist->tqe_prv = NULL");
 		QDF_ASSERT(0);
 		rx_reorder->defrag_waitlist_elem.tqe_next = NULL;
 	}
@@ -647,7 +662,7 @@ void ol_rx_defrag_waitlist_flush(struct ol_txrx_pdev_t *pdev)
 
 		tid = rx_reorder->tid;
 		if (tid >= OL_TXRX_NUM_EXT_TIDS) {
-			ol_txrx_err("%s:  invalid tid, %u\n", __FUNCTION__, tid);
+			ol_txrx_err("Invalid tid: %u", tid);
 			WARN_ON(1);
 			continue;
 		}
@@ -661,6 +676,79 @@ void ol_rx_defrag_waitlist_flush(struct ol_txrx_pdev_t *pdev)
 		ol_rx_reorder_flush_frag(pdev->htt_pdev, peer, tid,
 					 0 /* frags always stored at seq 0 */);
 	}
+}
+
+/**
+ * ol_rx_frag_gcmp_decap() - Remove GCMP header from fragment
+ * @pdev : data path pdev handle
+ * @nbuf : network buffer
+ * @hdrlen : MAC header len
+ *
+ * Return: OL_RX_DEFRAG_OK on success else failure code
+ */
+static int
+ol_rx_frag_gcmp_decap(ol_txrx_pdev_handle pdev,
+		      qdf_nbuf_t nbuf, uint16_t hdrlen)
+{
+	uint8_t *ivp, *orig_hdr;
+	void *rx_desc_old_position = NULL;
+	void *ind_old_position = NULL;
+	int rx_desc_len = 0;
+
+	ol_rx_frag_desc_adjust(pdev,
+			       nbuf,
+			       &rx_desc_old_position,
+			       &ind_old_position, &rx_desc_len);
+
+	orig_hdr = (uint8_t *)(qdf_nbuf_data(nbuf) + rx_desc_len);
+	ivp = orig_hdr + hdrlen;
+	if (!(ivp[IEEE80211_WEP_IVLEN] & IEEE80211_WEP_EXTIV))
+		return OL_RX_DEFRAG_ERR;
+
+	qdf_mem_move(orig_hdr + f_gcmp.ic_header, orig_hdr, hdrlen);
+	ol_rx_frag_restructure(
+			pdev,
+			nbuf,
+			rx_desc_old_position,
+			ind_old_position,
+			&f_gcmp,
+			rx_desc_len);
+	qdf_nbuf_pull_head(nbuf, f_gcmp.ic_header);
+
+	return OL_RX_DEFRAG_OK;
+}
+
+/**
+ * ol_rx_frag_gcmp_demic() - Remove MIC info from GCMP fragment
+ * @pdev : data path pdev handle
+ * @nbuf : network buffer
+ * @hdrlen : MAC header len
+ *
+ * Return: OL_RX_DEFRAG_OK on success else failure code
+ */
+static int
+ol_rx_frag_gcmp_demic(ol_txrx_pdev_handle pdev,
+		      qdf_nbuf_t wbuf, uint16_t hdrlen)
+{
+	uint8_t *ivp, *orig_hdr;
+	void *rx_desc_old_position = NULL;
+	void *ind_old_position = NULL;
+	int rx_desc_len = 0;
+
+	ol_rx_frag_desc_adjust(pdev,
+			       wbuf,
+			       &rx_desc_old_position,
+			       &ind_old_position, &rx_desc_len);
+
+	orig_hdr = (uint8_t *)(qdf_nbuf_data(wbuf) + rx_desc_len);
+
+	ivp = orig_hdr + hdrlen;
+	if (!(ivp[IEEE80211_WEP_IVLEN] & IEEE80211_WEP_EXTIV))
+		return OL_RX_DEFRAG_ERR;
+
+	qdf_nbuf_trim_tail(wbuf, f_gcmp.ic_trailer);
+
+	return OL_RX_DEFRAG_OK;
 }
 
 /*
@@ -683,10 +771,9 @@ ol_rx_defrag(ol_txrx_pdev_handle pdev,
 	uint8_t bssid[QDF_MAC_ADDR_SIZE];
 	struct ol_txrx_soc_t *soc = cds_get_context(QDF_MODULE_ID_SOC);
 
-	if (qdf_unlikely(!soc)) {
-		ol_txrx_err("soc is NULL");
+	if (qdf_unlikely(!soc))
 		return;
-	}
+
 	vdev = peer->vdev;
 
 	/* bypass defrag for safe mode */
@@ -734,6 +821,7 @@ ol_rx_defrag(ol_txrx_pdev_handle pdev,
 	switch (peer->security[index].sec_type) {
 	case htt_sec_type_tkip:
 		tkip_demic = 1;
+		fallthrough;
 	/* fall-through to rest of tkip ops */
 	case htt_sec_type_tkip_nomic:
 		while (cur) {
@@ -781,7 +869,24 @@ ol_rx_defrag(ol_txrx_pdev_handle pdev,
 			cur = tmp_next;
 		}
 		break;
+	case htt_sec_type_aes_gcmp:
+	case htt_sec_type_aes_gcmp_256:
+		while (cur) {
+			tmp_next = qdf_nbuf_next(cur);
+			if (!ol_rx_frag_gcmp_demic(pdev, cur, hdr_space)) {
+				ol_rx_frames_free(htt_pdev, frag_list);
+				ol_txrx_err("GCMP demic failed");
+				return;
+			}
+			if (!ol_rx_frag_gcmp_decap(pdev, cur, hdr_space)) {
+				ol_rx_frames_free(htt_pdev, frag_list);
+				ol_txrx_err("GCMP decap failed");
+				return;
+			}
+			cur = tmp_next;
+		}
 
+		break;
 	default:
 		break;
 	}
@@ -795,10 +900,11 @@ ol_rx_defrag(ol_txrx_pdev_handle pdev,
 			     peer->security[index].michael_key,
 			     sizeof(peer->security[index].michael_key));
 		if (!ol_rx_frag_tkip_demic(pdev, key, msdu, hdr_space)) {
-			htt_rx_desc_frame_free(htt_pdev, msdu);
+			uint64_t pn = 0;
 			ol_rx_err(pdev->ctrl_pdev,
 				  vdev->vdev_id, peer->mac_addr.raw, tid, 0,
-				  OL_RX_DEFRAG_ERR, msdu, NULL, 0);
+				  OL_RX_ERR_TKIP_MIC, msdu, &pn, 0);
+			htt_rx_desc_frame_free(htt_pdev, msdu);
 			ol_txrx_err("TKIP demic failed");
 			return;
 		}

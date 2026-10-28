@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2020-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -29,6 +29,7 @@
 #include <cds_ieee80211_common.h>
 #include <ol_txrx_htt_api.h>
 #include "wlan_policy_mgr_ucfg.h"
+#include "hal_rx.h"
 #ifdef WLAN_FEATURE_PKT_CAPTURE_V2
 #include "dp_internal.h"
 #include "cds_utils.h"
@@ -230,7 +231,7 @@ static void pkt_capture_tx_get_phy_info(
  * pkt capture mode(normal tx + offloaded tx) to prepare radiotap header
  * @pdev: device handler
  * @tx_status: tx status to be updated
- * @mon_hdr: tx data header
+ * @pktcapture_hdr: tx data header
  *
  * Return: none
  */
@@ -287,13 +288,13 @@ pkt_capture_update_tx_status(
 		return;
 	}
 
-	if (!cdp_txrx_get_pdev_param(soc, wlan_objmgr_pdev_get_pdev_id(pdev),
+	if (!cdp_txrx_get_vdev_param(soc, wlan_vdev_get_id(vdev),
 				     CDP_MONITOR_CHANNEL, &val))
-		tx_status->chan_num = val.cdp_pdev_param_monitor_chan;
+		tx_status->chan_num = val.cdp_vdev_param_monitor_chan;
 
-	if (!cdp_txrx_get_pdev_param(soc, wlan_objmgr_pdev_get_pdev_id(pdev),
+	if (!cdp_txrx_get_vdev_param(soc, wlan_vdev_get_id(vdev),
 				     CDP_MONITOR_FREQUENCY, &val))
-		tx_status->chan_freq = val.cdp_pdev_param_mon_freq;
+		tx_status->chan_freq = val.cdp_vdev_param_mon_freq;
 
 	vdev_priv = pkt_capture_vdev_get_priv(vdev);
 	if (qdf_unlikely(!vdev_priv))
@@ -484,7 +485,7 @@ pkt_capture_rx_convert8023to80211(hal_soc_handle_t hal_soc_hdl,
 	 * single mpdu from first msdu.
 	 */
 	if (qdf_nbuf_is_rx_chfrag_start(msdu)) {
-		pwh = HAL_RX_DESC_GET_80211_HDR(desc);
+		pwh = hal_rx_desc_get_80211_hdr(hal_soc_hdl, desc);
 		qdf_mem_copy(first_msdu_hdr, pwh,
 			     sizeof(struct ieee80211_frame));
 	}
@@ -655,15 +656,17 @@ void pkt_capture_msdu_process_pkts(
 #ifdef WLAN_FEATURE_PKT_CAPTURE_V2
 /**
  * pkt_capture_dp_rx_skip_tlvs() - Skip TLVs len + L2 hdr_offset, save in nbuf
+ * @soc: DP soc context
  * @nbuf: nbuf to be updated
  * @l3_padding: l3_padding
  *
  * Return: None
  */
-static void pkt_capture_dp_rx_skip_tlvs(qdf_nbuf_t nbuf, uint32_t l3_padding)
+static void pkt_capture_dp_rx_skip_tlvs(struct dp_soc *soc, qdf_nbuf_t nbuf,
+					uint32_t l3_padding)
 {
 	QDF_NBUF_CB_RX_PACKET_L3_HDR_PAD(nbuf) = l3_padding;
-	qdf_nbuf_pull_head(nbuf, l3_padding + RX_PKT_TLVS_LEN);
+	qdf_nbuf_pull_head(nbuf, l3_padding + soc->rx_pkt_tlv_size);
 }
 
 /**
@@ -690,11 +693,11 @@ static void pkt_capture_rx_get_phy_info(void *context, void *psoc,
 	struct pkt_capture_vdev_priv *vdev_priv;
 
 	hal_soc = soc->hal_soc;
-	preamble_type = hal_rx_msdu_start_get_pkt_type(rx_tlv_hdr);
+	preamble_type = hal_rx_tlv_get_pkt_type(hal_soc, rx_tlv_hdr);
 	nss = hal_rx_msdu_start_nss_get(hal_soc, rx_tlv_hdr); /* NSS */
-	bw = hal_rx_msdu_start_bw_get(rx_tlv_hdr);
-	mcs = hal_rx_msdu_start_rate_mcs_get(rx_tlv_hdr);
-	sgi = hal_rx_msdu_start_sgi_get(rx_tlv_hdr);
+	bw = hal_rx_tlv_bw_get(hal_soc, rx_tlv_hdr);
+	mcs = hal_rx_tlv_rate_mcs_get(hal_soc, rx_tlv_hdr);
+	sgi = hal_rx_tlv_sgi_get(hal_soc, rx_tlv_hdr);
 	vdev_priv = pkt_capture_vdev_get_priv(vdev);
 
 	switch (preamble_type) {
@@ -727,6 +730,26 @@ static void pkt_capture_rx_get_phy_info(void *context, void *psoc,
 			IEEE80211_RADIOTAP_HE_DATA1_BW_RU_ALLOC_KNOWN;
 		rx_status->he_data2 |= IEEE80211_RADIOTAP_HE_DATA2_GI_KNOWN;
 		rx_status->he_data3 |= mcs << 0x8;
+
+		/* Map uCode SGI values to Radiotap header
+		 * as per Radiotap header expectation.
+		 *
+		 * uCode has:
+		 *	enum 0     0_8_us_sgi
+		 *	enum 1     0_4_us_sgi
+		 *	enum 2     1_6_us_sgi
+		 *	enum 3     3_2_us_sgi
+		 *
+		 * Radiotap header expectation:
+		 *	enum 0     0_8_us_sgi
+		 *	enum 1     1_6_us_sgi
+		 *	enum 2     3_2_us_sgi
+		 */
+		if (sgi == HE_GI_1_6)
+			sgi = HE_GI_RADIOTAP_1_6;
+		else if (sgi == HE_GI_3_2)
+			sgi = HE_GI_RADIOTAP_3_2;
+
 		rx_status->he_data5 |= (bw | (sgi << 0x4));
 		rx_status->he_data6 |= nss;
 	default:
@@ -753,34 +776,30 @@ static void pkt_capture_rx_get_phy_info(void *context, void *psoc,
 
 /**
  * pkt_capture_get_rx_rtap_flags() - Get radiotap flags
- * @ptr_rx_tlv_hdr: Pointer to struct rx_pkt_tlvs
+ * @flags: Pointer to struct hal_rx_pkt_capture_flags
  *
  * Return: Bitmapped radiotap flags.
  */
-static uint8_t pkt_capture_get_rx_rtap_flags(void *ptr_rx_tlv_hdr)
+static
+uint8_t pkt_capture_get_rx_rtap_flags(struct hal_rx_pkt_capture_flags *flags)
 {
-	struct rx_pkt_tlvs *rx_tlv_hdr = (struct rx_pkt_tlvs *)ptr_rx_tlv_hdr;
-	struct rx_attention *rx_attn = &rx_tlv_hdr->attn_tlv.rx_attn;
-	struct rx_mpdu_start *mpdu_start =
-				&rx_tlv_hdr->mpdu_start_tlv.rx_mpdu_start;
-	struct rx_mpdu_end *mpdu_end = &rx_tlv_hdr->mpdu_end_tlv.rx_mpdu_end;
 	uint8_t rtap_flags = 0;
 
 	/* WEP40 || WEP104 || WEP128 */
-	if (mpdu_start->rx_mpdu_info_details.encrypt_type == 0 ||
-	    mpdu_start->rx_mpdu_info_details.encrypt_type == 1 ||
-	    mpdu_start->rx_mpdu_info_details.encrypt_type == 3)
+	if (flags->encrypt_type == 0 ||
+	    flags->encrypt_type == 1 ||
+	    flags->encrypt_type == 3)
 		rtap_flags |= BIT(2);
 
 	/* IEEE80211_RADIOTAP_F_FRAG */
-	if (rx_attn->fragment_flag)
+	if (flags->fragment_flag)
 		rtap_flags |= BIT(3);
 
 	/* IEEE80211_RADIOTAP_F_FCS */
 	rtap_flags |= BIT(4);
 
 	/* IEEE80211_RADIOTAP_F_BADFCS */
-	if (mpdu_end->fcs_err)
+	if (flags->fcs_err)
 		rtap_flags |= BIT(6);
 
 	return rtap_flags;
@@ -789,7 +808,7 @@ static uint8_t pkt_capture_get_rx_rtap_flags(void *ptr_rx_tlv_hdr)
 /**
  * pkt_capture_rx_mon_get_rx_status() - Get rx status
  * @context: objmgr vdev
- * @psoc: dp_soc handle
+ * @dp_soc: dp_soc handle
  * @desc: Pointer to struct rx_pkt_tlvs
  * @rx_status: Pointer to struct mon_rx_status
  *
@@ -800,9 +819,8 @@ static void pkt_capture_rx_mon_get_rx_status(void *context, void *dp_soc,
 					     struct mon_rx_status *rx_status)
 {
 	uint8_t *rx_tlv_hdr = desc;
-	struct rx_pkt_tlvs *pkt_tlvs = (struct rx_pkt_tlvs *)desc;
-	struct rx_msdu_start *msdu_start =
-					&pkt_tlvs->msdu_start_tlv.rx_msdu_start;
+	struct dp_soc *soc = dp_soc;
+	struct hal_rx_pkt_capture_flags flags = {0};
 	struct wlan_objmgr_vdev *vdev = context;
 	uint8_t primary_chan_num;
 	uint32_t center_chan_freq;
@@ -816,12 +834,15 @@ static void pkt_capture_rx_mon_get_rx_status(void *context, void *dp_soc,
 		return;
 	}
 
-	rx_status->rtap_flags |= pkt_capture_get_rx_rtap_flags(rx_tlv_hdr);
-	rx_status->ant_signal_db = hal_rx_msdu_start_get_rssi(rx_tlv_hdr);
-	rx_status->rssi_comb = hal_rx_msdu_start_get_rssi(rx_tlv_hdr);
-	rx_status->tsft = msdu_start->ppdu_start_timestamp;
-	primary_chan_num = hal_rx_msdu_start_get_freq(rx_tlv_hdr);
-	center_chan_freq = hal_rx_msdu_start_get_freq(rx_tlv_hdr) >> 16;
+	hal_rx_tlv_get_pkt_capture_flags(soc->hal_soc, (uint8_t *)rx_tlv_hdr,
+					 &flags);
+
+	rx_status->rtap_flags |= pkt_capture_get_rx_rtap_flags(&flags);
+	rx_status->ant_signal_db = flags.rssi_comb;
+	rx_status->rssi_comb = flags.rssi_comb;
+	rx_status->tsft = flags.tsft;
+	primary_chan_num = flags.chan_freq;
+	center_chan_freq = flags.chan_freq >> 16;
 	rx_status->chan_num = primary_chan_num;
 	band = wlan_reg_freq_to_band(center_chan_freq);
 
@@ -872,7 +893,7 @@ pkt_capture_rx_data_cb(
 	struct htt_host_rx_desc_base *rx_desc;
 	struct mon_rx_status rx_status = {0};
 	uint32_t headroom;
-	static uint8_t preamble_type;
+	static uint8_t preamble_type, rssi_comb;
 	static uint32_t vht_sig_a_1;
 	static uint32_t vht_sig_a_2;
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
@@ -903,6 +924,7 @@ pkt_capture_rx_data_cb(
 		 * till the last mpdu is reached
 		 */
 		if (rx_desc->attention.first_mpdu) {
+			rssi_comb = rx_desc->ppdu_start.rssi_comb;
 			preamble_type = rx_desc->ppdu_start.preamble_type;
 			if (preamble_type == 8 || preamble_type == 9 ||
 			    preamble_type == 0x0c || preamble_type == 0x0d) {
@@ -910,6 +932,7 @@ pkt_capture_rx_data_cb(
 				vht_sig_a_2 = VHT_SIG_A_2(rx_desc);
 			}
 		} else {
+			rx_desc->ppdu_start.rssi_comb = rssi_comb;
 			rx_desc->ppdu_start.preamble_type = preamble_type;
 			if (preamble_type == 8 || preamble_type == 9 ||
 			    preamble_type == 0x0c || preamble_type == 0x0d) {
@@ -919,6 +942,7 @@ pkt_capture_rx_data_cb(
 		}
 
 		if (rx_desc->attention.last_mpdu) {
+			rssi_comb = 0;
 			preamble_type = 0;
 			vht_sig_a_1 = 0;
 			vht_sig_a_2 = 0;
@@ -933,9 +957,6 @@ pkt_capture_rx_data_cb(
 		/* need to update this to fill rx_status*/
 		htt_rx_mon_get_rx_status(pdev, rx_desc, &rx_status);
 		rx_status.chan_noise_floor = NORMALIZED_TO_NOISE_FLOOR;
-		rx_status.tx_status = status;
-		rx_status.tx_retry_cnt = tx_retry_cnt;
-		rx_status.add_rtap_ext = true;
 
 		/* clear IEEE80211_RADIOTAP_F_FCS flag*/
 		rx_status.rtap_flags &= ~(BIT(4));
@@ -1023,13 +1044,14 @@ pkt_capture_rx_data_cb(
 		struct ethernet_hdr_t *eth_hdr;
 
 		/* push the tlvs to get rx_tlv_hdr pointer */
-		qdf_nbuf_push_head(msdu, RX_PKT_TLVS_LEN +
+		qdf_nbuf_push_head(msdu, soc->rx_pkt_tlv_size +
 				QDF_NBUF_CB_RX_PACKET_L3_HDR_PAD(msdu));
 
 		rx_tlv_hdr = qdf_nbuf_data(msdu);
 		hal_rx_msdu_metadata_get(hal_soc, rx_tlv_hdr, &msdu_metadata);
 		/* Pull rx_tlv_hdr */
-		pkt_capture_dp_rx_skip_tlvs(msdu, msdu_metadata.l3_hdr_pad);
+		pkt_capture_dp_rx_skip_tlvs(soc, msdu,
+					    msdu_metadata.l3_hdr_pad);
 
 		next_buf = qdf_nbuf_queue_next(msdu);
 		qdf_nbuf_set_next(msdu, NULL);   /* Add NULL terminator */
@@ -1041,9 +1063,6 @@ pkt_capture_rx_data_cb(
 		/* need to update this to fill rx_status*/
 		pkt_capture_rx_mon_get_rx_status(vdev, psoc,
 						 rx_tlv_hdr, &rx_status);
-		rx_status.tx_status = status;
-		rx_status.tx_retry_cnt = tx_retry_cnt;
-		rx_status.add_rtap_ext = true;
 
 		/* clear IEEE80211_RADIOTAP_F_FCS flag*/
 		rx_status.rtap_flags &= ~(BIT(4));
@@ -1083,14 +1102,14 @@ free_buf:
 /**
  * pkt_capture_tx_data_cb() - process data tx and rx packets
  * for pkt capture mode. (normal tx/rx + offloaded tx/rx)
+ * @context: capture context (unused)
+ * @ppdev: pdev handle
+ * @nbuf_list: netbuf list
  * @vdev_id: vdev id for which packet is captured
- * @mon_buf_list: netbuf list
- * @type: data process type
  * @tid:  tid number
  * @status: Tx status
- * @pktformat: Frame format
+ * @pkt_format: Frame format
  * @bssid: bssid
- * @pdev: pdev handle
  * @tx_retry_cnt: tx retry count
  *
  * Return: none

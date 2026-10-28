@@ -88,7 +88,7 @@ struct pkt_capture_vdev_priv {
  * struct pkt_psoc_priv - Private object to be stored in psoc
  * @psoc: pointer to psoc object
  * @cfg_param: INI config params for packet capture
- * @cb_obj: struct contaning callback pointers
+ * @cb_obj: struct containing callback pointers
  * @rx_ops: rx ops
  * @tx_ops: tx ops
  */

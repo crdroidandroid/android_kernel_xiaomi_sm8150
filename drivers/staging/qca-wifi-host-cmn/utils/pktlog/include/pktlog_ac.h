@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2012-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -20,7 +21,7 @@
 #define _PKTLOG_AC_H_
 
 #include "hif.h"
-#ifndef REMOVE_PKT_LOG
+#if defined(CONNECTIVITY_PKTLOG) || !defined(REMOVE_PKT_LOG)
 #include "ol_if_athvar.h"
 #include "osdep.h"
 #include <wmi_unified.h>
@@ -114,7 +115,12 @@ struct pktlog_dev_t {
 	uint32_t invalid_packets;
 };
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0))
+#define PKTLOG_SYSCTL_SIZE	10
+#else
 #define PKTLOG_SYSCTL_SIZE      14
+#endif
+
 #define PKTLOG_MAX_SEND_QUEUE_DEPTH 64
 
 /*
@@ -128,8 +134,6 @@ struct ath_pktlog_info_lnx {
 };
 
 #define PL_INFO_LNX(_pl_info)   ((struct ath_pktlog_info_lnx *)(_pl_info))
-
-extern struct ol_pktlog_dev_t ol_pl_dev;
 
 /*
  * WDI related data and functions

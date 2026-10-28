@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2011-2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2011-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -37,6 +37,10 @@
 #include "lim_utils.h"
 #include "wma.h"
 #include "../../core/src/vdev_mgr_ops.h"
+#include "wlan_scan_api.h"
+
+/* Max debug string size in bytes  */
+#define LIM_DEBUG_STRING_SIZE    512
 
 /**
  * lim_send_beacon_params() - updates bcn params to WMA
@@ -97,10 +101,9 @@ QDF_STATUS lim_send_switch_chnl_params(struct mac_context *mac,
 	struct vdev_start_response rsp = {0};
 	tp_wma_handle wma = cds_get_context(QDF_MODULE_ID_WMA);
 
-	if (!wma) {
-		pe_err("Invalid wma handle");
+	if (!wma)
 		return QDF_STATUS_E_FAILURE;
-	}
+
 	if (!session) {
 		pe_err("session is NULL");
 		return QDF_STATUS_E_FAILURE;
@@ -114,11 +117,14 @@ QDF_STATUS lim_send_switch_chnl_params(struct mac_context *mac,
 		pe_err("vdev component object is NULL");
 		return QDF_STATUS_E_FAILURE;
 	}
+
+	session->ch_switch_in_progress = true;
+
+	/* Clean post csa ocv sa query state */
+	lim_post_csa_ocv_sa_query_check(mac, session, false);
 	status = lim_pre_vdev_start(mac, mlme_obj, session);
 	if (QDF_IS_STATUS_ERROR(status))
 		goto send_resp;
-
-	session->ch_switch_in_progress = true;
 
 	/* we need to defer the message until we
 	 * get the response back from WMA
@@ -189,6 +195,9 @@ void lim_set_active_edca_params(struct mac_context *mac_ctx,
 #ifdef FEATURE_WLAN_DIAG_SUPPORT_LIM    /* FEATURE_WLAN_DIAG_SUPPORT */
 	host_log_qos_edca_pkt_type *log_ptr = NULL;
 #endif /* FEATURE_WLAN_DIAG_SUPPORT */
+	uint8_t *debug_str;
+	uint32_t len = 0;
+
 	/* Initialize gLimEdcaParamsActive[] to be same as localEdcaParams */
 	pe_session->gLimEdcaParamsActive[QCA_WLAN_AC_BE] = edca_params[QCA_WLAN_AC_BE];
 	pe_session->gLimEdcaParamsActive[QCA_WLAN_AC_BK] = edca_params[QCA_WLAN_AC_BK];
@@ -203,7 +212,6 @@ void lim_set_active_edca_params(struct mac_context *mac_ctx,
 					mac_ctx->no_ack_policy_cfg[QCA_WLAN_AC_VI];
 	pe_session->gLimEdcaParamsActive[QCA_WLAN_AC_VO].no_ack =
 					mac_ctx->no_ack_policy_cfg[QCA_WLAN_AC_VO];
-
 	/* An AC requires downgrade if the ACM bit is set, and the AC has not
 	 * yet been admitted in uplink or bi-directions.
 	 * If an AC requires downgrade, it will downgrade to the next beset AC
@@ -217,19 +225,21 @@ void lim_set_active_edca_params(struct mac_context *mac_ctx,
 	 *   such that: BE_ACM=1, BK_ACM=1, VI_ACM=1, VO_ACM=0
 	 *   then all AC will be downgraded to AC_BE.
 	 */
-	pe_debug("adAdmitMask[UPLINK] = 0x%x ",
-		pe_session->gAcAdmitMask[SIR_MAC_DIRECTION_UPLINK]);
-	pe_debug("adAdmitMask[DOWNLINK] = 0x%x ",
-		pe_session->gAcAdmitMask[SIR_MAC_DIRECTION_DNLINK]);
+
+	debug_str = qdf_mem_malloc(LIM_DEBUG_STRING_SIZE);
+	if (!debug_str)
+		return;
+
 	for (ac = QCA_WLAN_AC_BK; ac <= QCA_WLAN_AC_VO; ac++) {
 		ac_admitted =
 			((pe_session->gAcAdmitMask[SIR_MAC_DIRECTION_UPLINK] &
 			 (1 << ac)) >> ac);
 
-		pe_debug("For AC[%d]: acm=%d,  ac_admitted=%d ",
-			ac, edca_params[ac].aci.acm, ac_admitted);
+		len += qdf_scnprintf(debug_str + len,
+				     LIM_DEBUG_STRING_SIZE - len,
+				     "AC[%d]:acm=%d ac_admitted=%d,", ac,
+				     edca_params[ac].aci.acm, ac_admitted);
 		if ((edca_params[ac].aci.acm == 1) && (ac_admitted == 0)) {
-			pe_debug("We need to downgrade AC %d!!", ac);
 			/* Loop backwards through AC values until it finds
 			 * acm == 0 or reaches QCA_WLAN_AC_BE.
 			 * Note that for block has no executable statements.
@@ -240,11 +250,19 @@ void lim_set_active_edca_params(struct mac_context *mac_ctx,
 			     i--)
 				;
 			new_ac = i;
-			pe_debug("Downgrading AC %d ---> AC %d ", ac, new_ac);
+			len += qdf_scnprintf(debug_str + len,
+					     LIM_DEBUG_STRING_SIZE - len,
+					     "AC %d ---> AC %d, ", ac, new_ac);
 			pe_session->gLimEdcaParamsActive[ac] =
 				edca_params[new_ac];
 		}
 	}
+
+	pe_debug("Vdev_id: %d adAdmitMask: uplink 0x%x downlink 0x%x,  %s",
+		 pe_session->vdev_id,
+		 pe_session->gAcAdmitMask[SIR_MAC_DIRECTION_UPLINK],
+		 pe_session->gAcAdmitMask[SIR_MAC_DIRECTION_DNLINK], debug_str);
+	qdf_mem_free(debug_str);
 /* log: LOG_WLAN_QOS_EDCA_C */
 #ifdef FEATURE_WLAN_DIAG_SUPPORT_LIM    /* FEATURE_WLAN_DIAG_SUPPORT */
 	WLAN_HOST_DIAG_LOG_ALLOC(log_ptr, host_log_qos_edca_pkt_type,
@@ -283,8 +301,10 @@ QDF_STATUS lim_send_mode_update(struct mac_context *mac,
 				   struct pe_session *pe_session)
 {
 	tUpdateVHTOpMode *pVhtOpMode = NULL;
-	QDF_STATUS retCode = QDF_STATUS_SUCCESS;
+	QDF_STATUS retCode = QDF_STATUS_SUCCESS, status;
 	struct scheduler_msg msgQ = {0};
+	enum QDF_OPMODE op_mode;
+
 
 	pVhtOpMode = qdf_mem_malloc(sizeof(tUpdateVHTOpMode));
 	if (!pVhtOpMode)
@@ -295,8 +315,8 @@ QDF_STATUS lim_send_mode_update(struct mac_context *mac,
 	msgQ.reserved = 0;
 	msgQ.bodyptr = pVhtOpMode;
 	msgQ.bodyval = 0;
-	pe_debug("Sending WMA_UPDATE_OP_MODE, op_mode %d",
-			pVhtOpMode->opMode);
+	pe_debug("Sending WMA_UPDATE_OP_MODE, op_mode chwidth %d",
+			pVhtOpMode->chwidth);
 	if (!pe_session)
 		MTRACE(mac_trace_msg_tx(mac, NO_SESSION, msgQ.type));
 	else
@@ -308,6 +328,19 @@ QDF_STATUS lim_send_mode_update(struct mac_context *mac,
 		qdf_mem_free(pVhtOpMode);
 		pe_err("Posting WMA_UPDATE_OP_MODE failed, reason=%X",
 			retCode);
+	}
+
+	// Update channel width to mlme priv obj
+	if (pe_session) {
+		op_mode = wlan_vdev_mlme_get_opmode(pe_session->vdev);
+		if (op_mode == QDF_STA_MODE) {
+			status = wlan_mlme_update_cur_ch_width(pe_session->vdev,
+							       pTempParam->chwidth,
+							       true);
+			if (status != QDF_STATUS_SUCCESS)
+				pe_err("Failed to update chwidth %d",
+				       pTempParam->chwidth);
+		}
 	}
 
 	return retCode;
@@ -415,52 +448,6 @@ QDF_STATUS lim_set_user_pos(struct mac_context *mac,
 	return retCode;
 }
 
-#ifdef WLAN_FEATURE_11W
-/**
- * lim_send_exclude_unencrypt_ind() - sends WMA_EXCLUDE_UNENCRYPTED_IND to HAL
- * @mac:          mac global context
- * @excludeUnenc:  true: ignore, false: indicate
- * @pe_session: session context
- *
- * LIM sends a message to HAL to indicate whether to ignore or indicate the
- * unprotected packet error.
- *
- * Return: status of operation
- */
-QDF_STATUS lim_send_exclude_unencrypt_ind(struct mac_context *mac,
-					     bool excludeUnenc,
-					     struct pe_session *pe_session)
-{
-	QDF_STATUS retCode = QDF_STATUS_SUCCESS;
-	struct scheduler_msg msgQ = {0};
-	tSirWlanExcludeUnencryptParam *pExcludeUnencryptParam;
-
-	pExcludeUnencryptParam =
-		qdf_mem_malloc(sizeof(tSirWlanExcludeUnencryptParam));
-	if (!pExcludeUnencryptParam)
-		return QDF_STATUS_E_NOMEM;
-
-	pExcludeUnencryptParam->excludeUnencrypt = excludeUnenc;
-	qdf_mem_copy(pExcludeUnencryptParam->bssid.bytes, pe_session->bssId,
-			QDF_MAC_ADDR_SIZE);
-
-	msgQ.type = WMA_EXCLUDE_UNENCRYPTED_IND;
-	msgQ.reserved = 0;
-	msgQ.bodyptr = pExcludeUnencryptParam;
-	msgQ.bodyval = 0;
-	pe_debug("Sending WMA_EXCLUDE_UNENCRYPTED_IND");
-	MTRACE(mac_trace_msg_tx(mac, pe_session->peSessionId, msgQ.type));
-	retCode = wma_post_ctrl_msg(mac, &msgQ);
-	if (QDF_STATUS_SUCCESS != retCode) {
-		qdf_mem_free(pExcludeUnencryptParam);
-		pe_err("Posting WMA_EXCLUDE_UNENCRYPTED_IND failed, reason=%X",
-			retCode);
-	}
-
-	return retCode;
-}
-#endif
-
 /**
  * lim_send_ht40_obss_scanind() - send ht40 obss start scan request
  * mac: mac context
@@ -471,7 +458,7 @@ QDF_STATUS lim_send_exclude_unencrypt_ind(struct mac_context *mac,
  * Return: status of operation
  */
 QDF_STATUS lim_send_ht40_obss_scanind(struct mac_context *mac_ctx,
-						struct pe_session *session)
+				      struct pe_session *session)
 {
 	QDF_STATUS ret = QDF_STATUS_SUCCESS;
 	struct obss_ht40_scanind *ht40_obss_scanind;
@@ -483,9 +470,6 @@ QDF_STATUS lim_send_ht40_obss_scanind(struct mac_context *mac_ctx,
 	ht40_obss_scanind = qdf_mem_malloc(sizeof(struct obss_ht40_scanind));
 	if (!ht40_obss_scanind)
 		return QDF_STATUS_E_FAILURE;
-	QDF_TRACE(QDF_MODULE_ID_PE, QDF_TRACE_LEVEL_ERROR,
-		  "OBSS Scan Indication bssid " QDF_MAC_ADDR_FMT,
-		  QDF_MAC_ADDR_REF(session->bssId));
 
 	wlan_reg_read_current_country(mac_ctx->psoc, reg_cc);
 	ht40_obss_scanind->cmd = HT40_OBSS_SCAN_PARAM_START;
@@ -515,7 +499,7 @@ QDF_STATUS lim_send_ht40_obss_scanind(struct mac_context *mac_ctx,
 	/* Extract 24G channel list */
 	channel24gnum = 0;
 	for (count = 0; count < channelnum &&
-		(channel24gnum < SIR_ROAM_MAX_CHANNELS); count++) {
+		(channel24gnum < CFG_VALID_CHANNEL_LIST_LEN); count++) {
 		chan_freq =
 			mac_ctx->mlme_cfg->reg.valid_channel_freq_list[count];
 		if (wlan_reg_is_24ghz_ch_freq(chan_freq)) {
@@ -533,15 +517,49 @@ QDF_STATUS lim_send_ht40_obss_scanind(struct mac_context *mac_ctx,
 	msg.reserved = 0;
 	msg.bodyptr = (void *)ht40_obss_scanind;
 	msg.bodyval = 0;
-	pe_debug("Sending WDA_HT40_OBSS_SCAN_IND to WDA"
-		"Obss Scan trigger width: %d, delay factor: %d",
-		ht40_obss_scanind->obss_width_trigger_interval,
-		ht40_obss_scanind->bsswidth_ch_trans_delay);
+	pe_debug("Obss Scan trigger width: %d, delay factor: %d bssid " QDF_MAC_ADDR_FMT,
+		 ht40_obss_scanind->obss_width_trigger_interval,
+		 ht40_obss_scanind->bsswidth_ch_trans_delay,
+		 QDF_MAC_ADDR_REF(session->bssId));
 	ret = wma_post_ctrl_msg(mac_ctx, &msg);
 	if (QDF_STATUS_SUCCESS != ret) {
 		pe_err("WDA_HT40_OBSS_SCAN_IND msg failed, reason=%X",
 			ret);
 		qdf_mem_free(ht40_obss_scanind);
+	}
+
+	wlan_scan_set_obss_scan_enable(session->vdev);
+	return ret;
+}
+
+QDF_STATUS
+lim_send_edca_pifs_param(struct mac_context *mac,
+			 struct wlan_edca_pifs_param_ie *param,
+			 uint8_t vdev_id)
+{
+	struct edca_pifs_vparam *edca_pifs = NULL;
+	QDF_STATUS ret = QDF_STATUS_SUCCESS;
+	struct scheduler_msg msgQ = {0};
+
+	edca_pifs = qdf_mem_malloc(sizeof(*edca_pifs));
+	if (!edca_pifs)
+		return QDF_STATUS_E_NOMEM;
+
+	edca_pifs->vdev_id = vdev_id;
+	qdf_mem_copy(&edca_pifs->param, param,
+		     sizeof(struct wlan_edca_pifs_param_ie));
+
+	msgQ.type = WMA_UPDATE_EDCA_PIFS_PARAM_IND;
+	msgQ.reserved = 0;
+	msgQ.bodyptr = edca_pifs;
+	msgQ.bodyval = 0;
+	pe_debug("Sending WMA_UPDATE_EDCA_PIFS_PARAM_IND");
+	MTRACE(mac_trace_msg_tx(mac, NO_SESSION, msgQ.type));
+	ret = wma_post_ctrl_msg(mac, &msgQ);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		qdf_mem_free(edca_pifs);
+		pe_err("Posting WMA_UPDATE_EDCA_PIFS_PARAM_IND failed, reason=%X",
+		       ret);
 	}
 	return ret;
 }

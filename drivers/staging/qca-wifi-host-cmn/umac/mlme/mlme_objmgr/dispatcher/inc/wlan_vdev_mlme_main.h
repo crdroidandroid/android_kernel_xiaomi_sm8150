@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2018-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2018-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -65,6 +66,10 @@ wlan_mlme_get_lmac_tx_ops(struct wlan_objmgr_psoc *psoc)
  * @WLAN_VDEV_SS_STOP_DOWN_PROGRESS:      Stop down progress sub state
  * @WLAN_VDEV_SS_IDLE:                    Idle sub state (used, only if a state
  *                                        does not have substate)
+ * @WLAN_VDEV_SS_MLO_SYNC_WAIT:           Sync wait sub state for MLO SAP
+ * @WLAN_VDEV_SS_UP_ACTIVE:               Up active sub state
+ * @WLAN_VDEV_SS_UP_REMOVAL:              Up active sub state for MLO SAP which
+ *                                        is going to remove the link
  * @WLAN_VDEV_SS_MAX:                     Max substate
  */
 enum wlan_vdev_state {
@@ -86,7 +91,10 @@ enum wlan_vdev_state {
 	WLAN_VDEV_SS_STOP_STOP_PROGRESS = 15,
 	WLAN_VDEV_SS_STOP_DOWN_PROGRESS = 16,
 	WLAN_VDEV_SS_IDLE = 17,
-	WLAN_VDEV_SS_MAX = 18,
+	WLAN_VDEV_SS_MLO_SYNC_WAIT = 18,
+	WLAN_VDEV_SS_UP_ACTIVE = 19,
+	WLAN_VDEV_SS_UP_REMOVAL = 20,
+	WLAN_VDEV_SS_MAX = 21,
 };
 
 /**
@@ -105,7 +113,7 @@ enum wlan_vdev_state {
  * @WLAN_VDEV_SM_EV_DFS_CAC_COMPLETED:   Notifies on CAC completion
  * @WLAN_VDEV_SM_EV_DOWN:                Invokes VDEV DOWN operation
  * @WLAN_VDEV_SM_EV_CONNECTION_FAIL:     Notifications for UP/connection failure
- * @WLAN_VDEV_SM_EV_STOP_RESP:           Notifcation of stop response
+ * @WLAN_VDEV_SM_EV_STOP_RESP:           Notification of stop response
  * @WLAN_VDEV_SM_EV_STOP_FAIL:           Notification of stop req failure
  * @WLAN_VDEV_SM_EV_DOWN_FAIL:           Notification of down failure
  * @WLAN_VDEV_SM_EV_DISCONNECT_COMPLETE: Notification of Peer cleanup complete
@@ -126,6 +134,13 @@ enum wlan_vdev_state {
  * @WLAN_VDEV_SM_EV_STOP_REQ:            Invoke API to initiate STOP handshake
  * @WLAN_VDEV_SM_EV_CHAN_SWITCH_DISABLED:Test only, CSA completes without
  *					 change in channel
+ * @WLAN_VDEV_SM_EV_MLO_SYNC_COMPLETE:   MLO mgr triggers this event for the mlo
+ *                                       sap in vdev wait up state, if all the
+ *                                       links finish vdev start rsp.
+ * @WLAN_VDEV_SM_EV_SUSPEND_CSA_RESTART: Invoke peer deletion for only legacy
+ *					 peers
+ * @WLAN_VDEV_SM_EV_REMOVAL:             User space send link removal request, and
+ *					 triggers this event in up state
  */
 enum wlan_vdev_sm_evt {
 	WLAN_VDEV_SM_EV_START = 0,
@@ -159,10 +174,13 @@ enum wlan_vdev_sm_evt {
 	WLAN_VDEV_SM_EV_ROAM = 28,
 	WLAN_VDEV_SM_EV_STOP_REQ = 29,
 	WLAN_VDEV_SM_EV_CHAN_SWITCH_DISABLED = 30,
+	WLAN_VDEV_SM_EV_MLO_SYNC_COMPLETE = 31,
+	WLAN_VDEV_SM_EV_SUSPEND_CSA_RESTART = 32,
+	WLAN_VDEV_SM_EV_REMOVAL = 33,
 };
 
 /**
- * wlan_vdev_mlme_init - Initializes VDEV MLME component
+ * wlan_vdev_mlme_init() - Initializes VDEV MLME component
  *
  * Registers callbacks with object manager for create/destroy
  *
@@ -172,7 +190,7 @@ enum wlan_vdev_sm_evt {
 QDF_STATUS wlan_vdev_mlme_init(void);
 
 /**
- * wlan_vdev_mlme_deinit - Uninitializes VDEV MLME component
+ * wlan_vdev_mlme_deinit() - Uninitializes VDEV MLME component
  *
  * Unregisters callbacks with object manager for create/destroy
  *
@@ -182,9 +200,10 @@ QDF_STATUS wlan_vdev_mlme_init(void);
 QDF_STATUS wlan_vdev_mlme_deinit(void);
 
 /**
- * wlan_mlme_psoc_enable - MLME initializations on PSOC enable
+ * wlan_mlme_psoc_enable() - MLME initializations on PSOC enable
+ * @psoc: pointer to psoc object
  *
- * Initializes MLME params on PSOC eable
+ * Initializes MLME params on PSOC enable
  *
  * Return: SUCCESS on successful initialization
  *         FAILURE, if initialization fails
@@ -192,12 +211,87 @@ QDF_STATUS wlan_vdev_mlme_deinit(void);
 QDF_STATUS wlan_mlme_psoc_enable(struct wlan_objmgr_psoc *psoc);
 
 /**
- * wlan_mlme_psoc_disable - MLME clean up on PSOC disable
+ * wlan_mlme_psoc_disable() - MLME clean up on PSOC disable
+ * @psoc: pointer to psoc object
  *
- * cleanup MLME params on PSOC eable
+ * cleanup MLME params on PSOC disable
  *
  * Return: SUCCESS on successful cleanup
  *         FAILURE, if cleanup fails
  */
 QDF_STATUS wlan_mlme_psoc_disable(struct wlan_objmgr_psoc *psoc);
+
+#ifdef WLAN_FEATURE_DYNAMIC_MAC_ADDR_UPDATE
+/**
+ * wlan_vdev_mlme_send_set_mac_addr() - Send set MAC address command to FW
+ * @mac_addr: VDEV MAC address
+ * @mld_addr: VDEV MLD address
+ * @vdev: Pointer to object manager VDEV
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlan_vdev_mlme_send_set_mac_addr(struct qdf_mac_addr mac_addr,
+					    struct qdf_mac_addr mld_addr,
+					    struct wlan_objmgr_vdev *vdev);
+
+/**
+ * wlan_vdev_mlme_notify_set_mac_addr_response() - Notify FW set mac address
+ * response.
+ * @vdev: VDEV object manager.
+ * @resp_status: FW response status.
+ *
+ * Return: void
+ */
+void wlan_vdev_mlme_notify_set_mac_addr_response(struct wlan_objmgr_vdev *vdev,
+						 uint8_t resp_status);
+#else
+static inline
+void wlan_vdev_mlme_notify_set_mac_addr_response(struct wlan_objmgr_vdev *vdev,
+						 uint8_t resp_status)
+{
+}
+#endif
+#ifdef WLAN_FEATURE_11BE_MLO
+/**
+ * mlme_cm_send_link_reconfig_status() - Send link recfg done to os if
+ * @ctx: link recfg done ctx
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS mlme_cm_send_link_reconfig_status(void *ctx);
+
+/**
+ * mlme_cm_populate_link_recfg_done_data() - populate link recfg done ctx from
+ * os if
+ * @vdev: vdev object
+ *
+ * Return: link recfg done data
+ */
+void *
+mlme_cm_populate_link_recfg_done_data(struct wlan_objmgr_vdev *vdev);
+
+/**
+ * mlme_cm_free_link_reconfig_done_data() - free link recfg done ctx
+ * @ctx: link recfg done data
+ *
+ * Return: void
+ */
+void mlme_cm_free_link_reconfig_done_data(void *ctx);
+#else
+static inline
+QDF_STATUS mlme_cm_send_link_reconfig_status(void *ctx)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline void *
+mlme_cm_populate_link_recfg_done_data(struct wlan_objmgr_vdev *vdev)
+{
+	return NULL;
+}
+
+static inline void mlme_cm_free_link_reconfig_done_data(void *ctx)
+{
+}
+#endif
 #endif

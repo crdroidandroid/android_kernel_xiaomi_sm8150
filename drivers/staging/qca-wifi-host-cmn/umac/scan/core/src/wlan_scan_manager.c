@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -26,16 +26,15 @@
 #include <wlan_scan_tgt_api.h>
 #include "wlan_scan_main.h"
 #include "wlan_scan_manager.h"
+#include "wlan_scan_manager_6ghz.h"
 #include "wlan_utility.h"
 #include <wlan_reg_services_api.h>
 #ifdef FEATURE_WLAN_SCAN_PNO
 #include <host_diag_core_event.h>
 #endif
-#ifdef WLAN_POLICY_MGR_ENABLE
 #include <wlan_policy_mgr_api.h>
-#endif
 #include <wlan_dfs_utils_api.h>
-#include <wlan_scan_cfg.h>
+#include <cfg_scan.h>
 
 QDF_STATUS
 scm_scan_free_scan_request_mem(struct scan_start_request *req)
@@ -84,13 +83,19 @@ scm_scan_get_pdev_global_event_handlers(struct scan_event_listeners *listeners,
 	struct cb_handler *cb_handlers  = &(pdev_ev_handler->cb_handlers[0]);
 
 	for (i = 0; i < MAX_SCAN_EVENT_HANDLERS_PER_PDEV; i++, cb_handlers++) {
+		/* Allocate one callback at a time when cb_handlers->func is not null */
 		if ((cb_handlers->func) &&
 		    (listeners->count < MAX_SCAN_EVENT_LISTENERS)) {
-			listeners->cb[listeners->count].func =
-				cb_handlers->func;
-			listeners->cb[listeners->count].arg =
-				cb_handlers->arg;
-			listeners->count++;
+			listeners->cb[listeners->count] = qdf_mem_malloc_atomic(sizeof(struct cb_handler));
+			if (listeners->cb[listeners->count]) {
+				listeners->cb[listeners->count]->func =
+					cb_handlers->func;
+				listeners->cb[listeners->count]->arg =
+					cb_handlers->arg;
+				listeners->count++;
+			} else {
+				scm_err_rl("Failed to allocate memory for pdev global event handler %d", i);
+			}
 		}
 	}
 
@@ -112,13 +117,19 @@ scm_scan_get_requester_event_handler(struct scan_event_listeners *listeners,
 	idx = requester_id & WLAN_SCAN_REQUESTER_ID_MASK;
 	if (idx < WLAN_MAX_REQUESTORS) {
 		ev_handler = &(requesters[idx].ev_handler);
+		/* Allocate one callback at a time when ev_handler->func is not null */
 		if (ev_handler->func) {
 			if (listeners->count < MAX_SCAN_EVENT_LISTENERS) {
-				listeners->cb[listeners->count].func =
-							     ev_handler->func;
-				listeners->cb[listeners->count].arg =
-							     ev_handler->arg;
-				listeners->count++;
+				listeners->cb[listeners->count] = qdf_mem_malloc_atomic(sizeof(struct cb_handler));
+				if (listeners->cb[listeners->count]) {
+					listeners->cb[listeners->count]->func =
+								     ev_handler->func;
+					listeners->cb[listeners->count]->arg =
+								     ev_handler->arg;
+					listeners->count++;
+				} else {
+					scm_err_rl("Failed to allocate memory for requester event handler %d", idx);
+				}
 			}
 		}
 		return QDF_STATUS_SUCCESS;
@@ -127,6 +138,42 @@ scm_scan_get_requester_event_handler(struct scan_event_listeners *listeners,
 		return QDF_STATUS_E_INVAL;
 	}
 
+}
+
+static void
+scm_scan_invoke_requester_ev_handler(
+		struct wlan_objmgr_vdev *vdev,
+		struct scan_event *event,
+		struct wlan_scan_obj *scan,
+		struct scan_requester_info *requesters,
+		wlan_scan_requester requester_id)
+{
+	uint32_t idx;
+	struct cb_handler cb;
+	struct cb_handler *ev_handler;
+
+	idx = requester_id & WLAN_SCAN_REQUESTER_ID_PREFIX;
+	if (idx != WLAN_SCAN_REQUESTER_ID_PREFIX)
+		return;
+
+	idx = requester_id & WLAN_SCAN_REQUESTER_ID_MASK;
+	if (idx < WLAN_MAX_REQUESTORS) {
+		qdf_mem_zero(&cb, sizeof(cb));
+		qdf_spin_lock_bh(&scan->lock);
+		/* find owner who triggered this scan request */
+		ev_handler = &(requesters[idx].ev_handler);
+		if (ev_handler->func) {
+			cb.func = ev_handler->func;
+			cb.arg = ev_handler->arg;
+		}
+		qdf_spin_unlock_bh(&scan->lock);
+		/* notify requester handler */
+		if (cb.func)
+			cb.func(vdev, event, cb.arg);
+	} else {
+		scm_err("invalid requester id %d",
+			requester_id);
+	}
 }
 
 static void scm_scan_post_event(struct wlan_objmgr_vdev *vdev,
@@ -156,8 +203,21 @@ static void scm_scan_post_event(struct wlan_objmgr_vdev *vdev,
 
 	listeners = qdf_mem_malloc_atomic(sizeof(*listeners));
 	if (!listeners) {
-		scm_warn("couldn't allocate listeners list");
-		return;
+		/* In lower memory case, atomic allocation may be failed.
+		 * To avoid app layer stuck for waiting scan completion,
+		 * try normal allocation and invoke requester handler only.
+		 */
+		scm_warn("couldn't allocate listeners list by atomic way");
+		listeners = qdf_mem_malloc(sizeof(*listeners));
+		if (!listeners) {
+			scm_warn("couldn't allocate listeners list by normal way");
+			scm_scan_invoke_requester_ev_handler(
+				vdev, event, scan, requesters,
+				event->requester);
+			scm_debug("requester id %d handler invoked",
+				  event->requester);
+			return;
+		}
 	}
 
 	/* initialize number of listeners */
@@ -183,9 +243,13 @@ static void scm_scan_post_event(struct wlan_objmgr_vdev *vdev,
 
 	/* notify all interested handlers */
 	for (i = 0; i < listeners->count; i++) {
-		scm_listener_cb_exe_dur_start(scan, i);
-		listeners->cb[i].func(vdev, event, listeners->cb[i].arg);
-		scm_listener_cb_exe_dur_end(scan, i);
+		if (listeners->cb[i] && listeners->cb[i]->func) {
+			scm_listener_cb_exe_dur_start(scan, i);
+			listeners->cb[i]->func(vdev, event, listeners->cb[i]->arg);
+			scm_listener_cb_exe_dur_end(scan, i);
+			qdf_mem_free(listeners->cb[i]);
+			listeners->cb[i] = NULL;
+		}
 	}
 	qdf_mem_free(listeners);
 }
@@ -328,7 +392,7 @@ scm_scan_serialize_callback(struct wlan_serialization_command *cmd,
 	switch (reason) {
 	case WLAN_SER_CB_ACTIVATE_CMD:
 		/* command moved to active list
-		 * modify the params if required for concurency case.
+		 * modify the params if required for concurrency case.
 		 */
 		status = scm_activate_scan_request(req);
 		break;
@@ -406,7 +470,6 @@ bool scm_is_scan_allowed(struct wlan_objmgr_vdev *vdev)
 	return true;
 }
 
-#ifdef WLAN_POLICY_MGR_ENABLE
 /**
  * scm_update_dbs_scan_ctrl_ext_flag() - update dbs scan ctrl flags
  * @req: pointer to scan request
@@ -469,6 +532,7 @@ end:
 		((scan_dbs_policy << SCAN_FLAG_EXT_DBS_SCAN_POLICY_BIT)
 		 & SCAN_FLAG_EXT_DBS_SCAN_POLICY_MASK);
 }
+
 
 /**
  * scm_update_passive_dwell_time() - update dwell passive time
@@ -576,6 +640,7 @@ static void scm_req_update_concurrency_params(struct wlan_objmgr_vdev *vdev,
 	uint16_t sap_peer_count = 0;
 	uint16_t go_peer_count = 0;
 	struct wlan_objmgr_pdev *pdev;
+	uint32_t dwell_active_2g_frm_req;
 
 	psoc = wlan_vdev_get_psoc(vdev);
 	pdev = wlan_vdev_get_pdev(vdev);
@@ -603,13 +668,24 @@ static void scm_req_update_concurrency_params(struct wlan_objmgr_vdev *vdev,
 	if (!req->scan_req.scan_f_passive)
 		scm_update_passive_dwell_time(vdev, req);
 
+	dwell_active_2g_frm_req = req->scan_req.dwell_time_active_2g;
+
 	if (policy_mgr_get_connection_count(psoc)) {
-		if (req->scan_req.scan_f_passive)
-			req->scan_req.dwell_time_passive =
-				scan_obj->scan_def.conc_passive_dwell;
-		else
+		if (!req->scan_req.scan_f_passive) {
 			req->scan_req.dwell_time_active =
 				scan_obj->scan_def.conc_active_dwell;
+			req->scan_req.dwell_time_active_2g =
+				scan_obj->scan_def.conc_active_dwell;
+		}
+		/*
+		 * Irrespective of any concurrency, if a scan request is
+		 * triggered to get channel utilization for the current
+		 * connected channel, passive scan dwell time should be
+		 * MLME_GET_CHAN_STATS_PASSIVE_SCAN_TIME
+		 */
+		if (!req->scan_req.scan_f_pause_home_channel)
+			req->scan_req.dwell_time_passive =
+				scan_obj->scan_def.conc_passive_dwell;
 		req->scan_req.max_rest_time =
 				scan_obj->scan_def.conc_max_rest_time;
 		req->scan_req.min_rest_time =
@@ -636,17 +712,39 @@ static void scm_req_update_concurrency_params(struct wlan_objmgr_vdev *vdev,
 	 */
 	if ((ap_present && sap_peer_count) ||
 	    (go_present && go_peer_count)) {
-		if ((policy_mgr_is_hw_dbs_capable(psoc) &&
-		     policy_mgr_is_sap_go_on_2g(psoc)) ||
-		     !policy_mgr_is_hw_dbs_capable(psoc)) {
-			if (ap_present)
+		uint32_t sta_max_dwell_time;
+
+		sta_max_dwell_time = SCAN_CTS_DURATION_MS_MAX -
+			SCAN_ROAM_SCAN_CHANNEL_SWITCH_TIME;
+
+		if (ap_present) {
+			if (!policy_mgr_is_hw_dbs_capable(psoc)) {
 				req->scan_req.dwell_time_active_2g =
 					QDF_MIN(req->scan_req.dwell_time_active,
-						(SCAN_CTS_DURATION_MS_MAX -
-						SCAN_ROAM_SCAN_CHANNEL_SWITCH_TIME));
-			else
-				req->scan_req.dwell_time_active_2g = 0;
+						sta_max_dwell_time);
+
+				req->scan_req.dwell_time_active =
+					QDF_MIN(req->scan_req.dwell_time_active,
+						sta_max_dwell_time);
+				req->scan_req.dwell_time_passive =
+					QDF_MIN(req->scan_req.dwell_time_passive,
+						sta_max_dwell_time);
+
+				req->scan_req.dwell_time_active_6g =
+					QDF_MIN(req->scan_req.dwell_time_active_6g,
+						sta_max_dwell_time);
+				req->scan_req.dwell_time_passive_6g =
+					QDF_MIN(req->scan_req.dwell_time_passive_6g,
+						sta_max_dwell_time);
+			} else if (policy_mgr_is_sap_go_on_2g(psoc)) {
+				req->scan_req.dwell_time_active_2g =
+					QDF_MIN(req->scan_req.dwell_time_active,
+						sta_max_dwell_time);
+			}
+		} else {
+			req->scan_req.dwell_time_active_2g = 0;
 		}
+
 		req->scan_req.min_rest_time = req->scan_req.max_rest_time;
 	}
 
@@ -696,6 +794,8 @@ static void scm_req_update_concurrency_params(struct wlan_objmgr_vdev *vdev,
 					req->scan_req.burst_duration =
 						scan_obj->
 						scan_def.go_scan_burst_duration;
+				else if (sta_active && scan_obj->miracast_enabled)
+					req->scan_req.burst_duration = 0;
 				else
 					req->scan_req.burst_duration =
 						scm_scan_get_burst_duration(
@@ -705,22 +805,17 @@ static void scm_req_update_concurrency_params(struct wlan_objmgr_vdev *vdev,
 							miracast_enabled);
 				break;
 			}
+
+			if (ndi_present || (p2p_cli_present && sta_active)) {
+				req->scan_req.burst_duration = 0;
+				break;
+			}
+
 			if ((sta_active || p2p_cli_present)) {
 				if (scan_obj->scan_def.sta_scan_burst_duration)
 					req->scan_req.burst_duration =
 						scan_obj->scan_def.
 						sta_scan_burst_duration;
-				break;
-			}
-
-			if (go_present && sta_active) {
-				req->scan_req.burst_duration =
-					req->scan_req.dwell_time_active;
-				break;
-			}
-
-			if (ndi_present || (p2p_cli_present && sta_active)) {
-				req->scan_req.burst_duration = 0;
 				break;
 			}
 		} while (0);
@@ -789,8 +884,8 @@ static void scm_req_update_concurrency_params(struct wlan_objmgr_vdev *vdev,
 		req->scan_req.dwell_time_active =
 						SCM_ACTIVE_DWELL_TIME_NAN;
 		req->scan_req.dwell_time_active_2g =
-			QDF_MIN(req->scan_req.dwell_time_active_2g,
-			SCM_ACTIVE_DWELL_TIME_NAN);
+			QDF_MIN(dwell_active_2g_frm_req,
+				SCM_ACTIVE_DWELL_TIME_NAN);
 		scm_debug("NDP active modify dwell time 2ghz %d",
 			req->scan_req.dwell_time_active_2g);
 	}
@@ -798,33 +893,78 @@ static void scm_req_update_concurrency_params(struct wlan_objmgr_vdev *vdev,
 	if (sta_active) {
 		req->scan_req.dwell_time_active_6g =
 				scan_obj->scan_def.active_dwell_time_6g_conc;
-		req->scan_req.dwell_time_passive_6g =
+		/*
+		 * Irrespective of any concurrency, if a scan request is
+		 * triggered to get channel utilization for the current
+		 * connected channel, 6g passive scan dwell time should be
+		 * MLME_GET_CHAN_STATS_WIDE_BAND_PASSIVE_SCAN_TIME
+		 */
+		if (!req->scan_req.scan_f_pause_home_channel)
+			req->scan_req.dwell_time_passive_6g =
 				scan_obj->scan_def.passive_dwell_time_6g_conc;
 	}
 }
 
-/**
- *scm_update_5g_chlist() - Modify channel list to skip 5Ghz channel
- * @req: scan request
- *
- * Return: None
- */
-static inline void scm_update_5g_chlist(struct scan_start_request *req)
+static inline void scm_update_5ghz_6ghz_chlist(struct scan_start_request *req,
+					       qdf_freq_t intf_freq)
 {
+	struct wlan_objmgr_psoc *psoc;
+	struct wlan_objmgr_pdev *pdev;
 	uint32_t i;
-	uint32_t num_scan_channels = 0;
-	qdf_freq_t freq;
+	uint32_t num_scan_channels;
 
+	pdev = wlan_vdev_get_pdev(req->vdev);
+	if (!pdev)
+		return;
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc)
+		return;
+
+	num_scan_channels = 0;
 	for (i = 0; i < req->scan_req.chan_list.num_chan; i++) {
-		freq = req->scan_req.chan_list.chan[i].freq;
-		if (WLAN_REG_IS_5GHZ_CH_FREQ(freq))
+		if (!WLAN_REG_IS_24GHZ_CH_FREQ(
+		    req->scan_req.chan_list.chan[i].freq)) {
+			/*
+			 * If no intf_freq, skip all 5 + 6 GHz freq
+			 * else, skip only freq on same mac as intf_freq
+			 */
+			if (!intf_freq ||
+			    (policy_mgr_2_freq_always_on_same_mac(psoc,
+								  intf_freq,
+								  req->scan_req.chan_list.chan[i].freq) &&
+			     (req->scan_req.chan_list.chan[i].freq != intf_freq)))
+				continue;
+		}
+		if (wlan_reg_is_dfs_for_freq(pdev, intf_freq) &&
+		    !policy_mgr_is_sta_sap_scc_allowed_on_dfs_chan(psoc))
 			continue;
 
 		req->scan_req.chan_list.chan[num_scan_channels++] =
-				req->scan_req.chan_list.chan[i];
+			req->scan_req.chan_list.chan[i];
 	}
 	if (num_scan_channels < req->scan_req.chan_list.num_chan)
 		scm_debug("5g chan skipped (%d, %d)",
+			  req->scan_req.chan_list.num_chan, num_scan_channels);
+	req->scan_req.chan_list.num_chan = num_scan_channels;
+}
+
+static inline void scm_update_24g_chlist(struct scan_start_request *req)
+{
+	uint32_t i;
+	uint32_t num_scan_channels;
+
+	num_scan_channels = 0;
+	for (i = 0; i < req->scan_req.chan_list.num_chan; i++) {
+		if (WLAN_REG_IS_24GHZ_CH_FREQ(
+			req->scan_req.chan_list.chan[i].freq))
+			continue;
+
+		req->scan_req.chan_list.chan[num_scan_channels++] =
+			req->scan_req.chan_list.chan[i];
+	}
+	if (num_scan_channels < req->scan_req.chan_list.num_chan)
+		scm_debug("2g chan skipped (%d, %d)",
 			  req->scan_req.chan_list.num_chan, num_scan_channels);
 	req->scan_req.chan_list.num_chan = num_scan_channels;
 }
@@ -878,16 +1018,18 @@ static inline void scm_scan_chlist_concurrency_modify(
 	struct wlan_objmgr_psoc *psoc;
 	struct wlan_objmgr_pdev *pdev;
 	struct wlan_scan_obj *scan_obj;
+	uint16_t trim;
+	qdf_freq_t dfs_ap_freq;
 
 	pdev = wlan_vdev_get_pdev(vdev);
 	if (!pdev)
 		return;
 
-	psoc = wlan_vdev_get_psoc(vdev);
+	psoc = wlan_pdev_get_psoc(pdev);
 	if (!psoc)
 		return;
 
-	scan_obj = wlan_psoc_get_scan_obj(psoc);
+	scan_obj = wlan_vdev_get_scan_obj(req->vdev);
 	if (!scan_obj)
 		return;
 
@@ -895,8 +1037,17 @@ static inline void scm_scan_chlist_concurrency_modify(
 	if (!(wlan_vdev_mlme_get_opmode(req->vdev) == QDF_STA_MODE) &&
 	    !(wlan_vdev_mlme_get_opmode(req->vdev) == QDF_P2P_CLIENT_MODE))
 		return;
-	if (policy_mgr_scan_trim_5g_chnls_for_dfs_ap(psoc))
-		scm_update_5g_chlist(req);
+
+	if (policy_mgr_scan_trim_5g_chnls_for_dfs_ap(psoc, &dfs_ap_freq))
+		scm_update_5ghz_6ghz_chlist(req, dfs_ap_freq);
+
+	if (scan_obj->scan_def.conc_chlist_trim) {
+		trim = policy_mgr_scan_trim_chnls_for_connected_ap(pdev);
+		if (trim & TRIM_CHANNEL_LIST_5G)
+			scm_update_5ghz_6ghz_chlist(req, 0);
+		if (trim & TRIM_CHANNEL_LIST_24G)
+			scm_update_24g_chlist(req);
+	}
 
 	/*
 	 * Do not allow STA to scan on 6Ghz or indoor channel for non dbs
@@ -904,28 +1055,11 @@ static inline void scm_scan_chlist_concurrency_modify(
 	 */
 	if (scan_obj->scan_def.skip_6g_and_indoor_freq &&
 	    !policy_mgr_is_hw_dbs_capable(psoc) &&
-	    (wlan_vdev_mlme_get_opmode(vdev) == QDF_STA_MODE) &&
+	    (wlan_vdev_mlme_get_opmode(req->vdev) == QDF_STA_MODE) &&
 	    policy_mgr_mode_specific_connection_count(psoc, PM_SAP_MODE, NULL))
 		scm_filter_6g_and_indoor_freq(pdev, req);
-}
-#else
-static inline
-void scm_req_update_concurrency_params(struct wlan_objmgr_vdev *vdev,
-				       struct scan_start_request *req,
-				       struct wlan_scan_obj *scan_obj)
-{
-}
 
-static inline void
-scm_update_dbs_scan_ctrl_ext_flag(struct scan_start_request *req)
-{
 }
-
-static inline void scm_scan_chlist_concurrency_modify(
-	struct wlan_objmgr_vdev *vdev, struct scan_start_request *req)
-{
-}
-#endif
 
 /**
  * scm_update_channel_list() - update scan req params depending on dfs inis
@@ -971,8 +1105,19 @@ scm_update_channel_list(struct scan_start_request *req,
 	 */
 	first_freq = req->scan_req.chan_list.chan[0].freq;
 	if ((req->scan_req.chan_list.num_chan == 1) &&
-	    (!utils_dfs_is_freq_in_nol(pdev, first_freq)))
+	    (!utils_dfs_is_freq_in_nol(pdev, first_freq))) {
+		/*
+		 * Exception: For single-channel 6 GHz connect scans,
+		 * attach cached RNR hints so FW gets S_SSID/H_BSSID.
+		 */
+		if (wlan_reg_is_6ghz_chan_freq(first_freq) &&
+		    wlan_reg_is_6ghz_band_set(pdev) &&
+		    (req->scan_req.scan_type == SCAN_TYPE_SCAN_FOR_CONNECT ||
+		     req->scan_req.scan_type == SCAN_TYPE_DEFAULT)) {
+			scm_add_rnr_info(pdev, req);
+		}
 		return;
+	}
 
 	/* do this only for STA and P2P-CLI mode */
 	if ((!(wlan_vdev_mlme_get_opmode(req->vdev) == QDF_STA_MODE) &&
@@ -991,6 +1136,11 @@ scm_update_channel_list(struct scan_start_request *req,
 		uint32_t freq;
 
 		freq = req->scan_req.chan_list.chan[i].freq;
+		if ((wlan_reg_is_6ghz_chan_freq(freq) &&
+		     !wlan_reg_is_6ghz_band_set(pdev))) {
+			scm_nofl_debug("Skip 6 GHz freq = %d", freq);
+			continue;
+		}
 		if (skip_dfs_ch &&
 		    wlan_reg_chan_has_dfs_attribute_for_freq(pdev, freq)) {
 			scm_nofl_debug("Skip DFS freq %d", freq);
@@ -1007,13 +1157,16 @@ scm_update_channel_list(struct scan_start_request *req,
 
 	req->scan_req.chan_list.num_chan = num_scan_channels;
 
-	scm_update_6ghz_channel_list(req, scan_obj);
+	if (!req->scan_req.scan_f_skip_6ghz)
+		scm_update_6ghz_channel_list(req, scan_obj);
+
 	scm_scan_chlist_concurrency_modify(req->vdev, req);
 }
 
 /**
  * scm_req_update_dwell_time_as_per_scan_mode() - update scan req params
  * dwell time as per scan mode.
+ * @vdev: vdev to update
  * @req: scan request
  *
  * Return: void
@@ -1044,6 +1197,27 @@ scm_req_update_dwell_time_as_per_scan_mode(
 }
 
 /**
+ * scm_update_aux_scan_ctrl_ext_flag() - update aux scan policy
+ * @req: pointer to scan request
+ *
+ * Set aux scan bits in scan_ctrl_ext_flag value depending on scan type.
+ *
+ * Return: None
+ */
+
+static void
+scm_update_aux_scan_ctrl_ext_flag(struct scan_start_request  *req)
+{
+	if (req->scan_req.scan_policy_low_span)
+		req->scan_req.scan_ctrl_flags_ext |= SCAN_FLAG_EXT_AUX_FAST_SCAN;
+	else if (req->scan_req.scan_policy_low_power)
+		req->scan_req.scan_ctrl_flags_ext |= SCAN_FLAG_EXT_AUX_FAST_SCAN;
+	else if (req->scan_req.scan_policy_high_accuracy)
+		req->scan_req.scan_ctrl_flags_ext |=
+					SCAN_FLAG_EXT_AUX_RELIABLE_SCAN;
+}
+
+/**
  * scm_scan_req_update_params() - update scan req params depending on modes
  * and scan type.
  * @vdev: vdev object pointer
@@ -1060,6 +1234,7 @@ scm_scan_req_update_params(struct wlan_objmgr_vdev *vdev,
 	struct chan_list *custom_chan_list;
 	struct wlan_objmgr_pdev *pdev;
 	uint8_t pdev_id;
+	struct wlan_objmgr_psoc *psoc;
 
 	/* Ensure correct number of probes are sent on active channel */
 	if (!req->scan_req.repeat_probe_time)
@@ -1138,6 +1313,10 @@ scm_scan_req_update_params(struct wlan_objmgr_vdev *vdev,
 
 	scm_update_dbs_scan_ctrl_ext_flag(req);
 
+	psoc = wlan_vdev_get_psoc(vdev);
+	if (wlan_scan_get_aux_support(psoc))
+		scm_update_aux_scan_ctrl_ext_flag(req);
+
 	/*
 	 * No need to update conncurrency parmas if req is passive scan on
 	 * single channel ie ROC, Preauth etc
@@ -1150,21 +1329,54 @@ scm_scan_req_update_params(struct wlan_objmgr_vdev *vdev,
 	if (req->scan_req.scan_type == SCAN_TYPE_RRM)
 		req->scan_req.scan_ctrl_flags_ext |= SCAN_FLAG_EXT_RRM_SCAN_IND;
 
+	if ((wlan_vdev_mlme_get_opmode(vdev) == QDF_P2P_DEVICE_MODE ||
+	     wlan_vdev_mlme_get_opmode(vdev) == QDF_P2P_CLIENT_MODE) &&
+	    !qdf_is_macaddr_zero(&req->scan_req.bssid_list[0]) &&
+	    !qdf_is_macaddr_broadcast(&req->scan_req.bssid_list[0])) {
+		req->scan_req.scan_ctrl_flags_ext |=
+			SCAN_FLAG_EXT_STOP_IF_BSSID_FOUND;
+		if (req->scan_req.chan_list.num_chan == 1) {
+			req->scan_req.dwell_time_active =
+					P2P_ACTIVE_DWELL_TIME_WITH_BSSID;
+			req->scan_req.dwell_time_active_2g =
+					P2P_ACTIVE_DWELL_TIME_WITH_BSSID;
+			req->scan_req.dwell_time_active_6g =
+					P2P_ACTIVE_DWELL_TIME_WITH_BSSID;
+			req->scan_req.burst_duration =
+					P2P_ACTIVE_DWELL_TIME_WITH_BSSID;
+			req->scan_req.repeat_probe_time =
+					P2P_REPEAT_PROBE_TIME_WITH_BSSID;
+			req->scan_req.n_probes =
+				req->scan_req.dwell_time_active /
+				P2P_REPEAT_PROBE_TIME_WITH_BSSID;
+
+			scm_debug("p2p scan with bssid dwell and busrt time %d, probe time %d",
+				  req->scan_req.adaptive_dwell_time_mode,
+				  req->scan_req.repeat_probe_time);
+		}
+	}
+
 	scm_req_update_dwell_time_as_per_scan_mode(vdev, req);
 
+	scm_debug("scan_ctrl_flags_ext %0x", req->scan_req.scan_ctrl_flags_ext);
 	/*
 	 * Set wide band flag if enabled. This will cause
 	 * phymode TLV being sent to FW.
 	 */
 	pdev = wlan_vdev_get_pdev(vdev);
 	pdev_id = wlan_objmgr_pdev_get_pdev_id(pdev);
-	if (ucfg_scan_get_wide_band_scan(pdev))
+	/*
+	 * Trigger wide band scan also if
+	 * scan_f_report_cca_busy_for_each_20mhz flag is set
+	 */
+	if (ucfg_scan_get_wide_band_scan(pdev) ||
+	    req->scan_req.scan_f_report_cca_busy_for_each_20mhz)
 		req->scan_req.scan_f_wide_band = true;
 	else
 		req->scan_req.scan_f_wide_band = false;
 
 	/*
-	 * Overwrite scan channles with custom scan channel
+	 * Overwrite scan channels with custom scan channel
 	 * list if configured.
 	 */
 	custom_chan_list = &scan_obj->pdev_info[pdev_id].custom_chan_list;
@@ -1175,6 +1387,77 @@ scm_scan_req_update_params(struct wlan_objmgr_vdev *vdev,
 		ucfg_scan_init_chanlist_params(req, 0, NULL, NULL);
 
 	scm_update_channel_list(req, scan_obj);
+
+	wlan_scan_update_low_latency_profile_chnlist(vdev, req);
+}
+
+static inline void scm_dump_ssid_bssid_info(struct scan_req_params *req)
+{
+	uint32_t buff_len;
+	char *buff;
+	uint32_t len;
+	uint8_t idx;
+#define MAX_STRING_TO_PRINT 150
+
+	buff_len = MAX_STRING_TO_PRINT + 1;
+
+	buff = qdf_mem_malloc(buff_len);
+	if (!buff)
+		return;
+
+	len = 0;
+	for (idx = 0; idx < req->num_ssids; idx++) {
+		len += qdf_scnprintf(buff + len, buff_len - len,
+				     " " QDF_SSID_FMT,
+				     QDF_SSID_REF(req->ssid[idx].length,
+						  req->ssid[idx].ssid));
+		/* Print if we cannot add next SSID */
+		if (len + WLAN_SSID_MAX_LEN + 10 >= MAX_STRING_TO_PRINT) {
+			scm_nofl_debug("SSID :%s", buff);
+			len = 0;
+		}
+	}
+	if (len)
+		scm_nofl_debug("SSID :%s", buff);
+
+	len = 0;
+	for (idx = 0; idx < req->num_hint_s_ssid; idx++) {
+		len += qdf_scnprintf(buff + len, buff_len - len,
+				     " 0x%x[%d,0x%x]",
+				     req->hint_s_ssid[idx].short_ssid,
+				     WLAN_SCM_GET_FREQ_FROM_FREQ_FLAG(
+					     req->hint_s_ssid[idx].freq_flags),
+				     WLAN_SCM_GET_FLAG_FROM_FREQ_FLAG(
+					     req->hint_s_ssid[idx].freq_flags));
+		/* Print if we cannot add next S_SSID */
+		if (len + 30 >= MAX_STRING_TO_PRINT) {
+			scm_nofl_debug("S_SSID (s_ssid[freq,flag]):%s", buff);
+			len = 0;
+		}
+	}
+	if (len)
+		scm_nofl_debug("S_SSID (s_ssid[freq, flag]):%s", buff);
+
+	len = 0;
+	for (idx = 0; idx < req->num_hint_bssid; idx++) {
+		len += qdf_scnprintf(buff + len, buff_len - len,
+				     " " QDF_MAC_ADDR_FMT "[%d,0x%x]",
+				     QDF_MAC_ADDR_REF(
+					     req->hint_bssid[idx].bssid.bytes),
+				     WLAN_SCM_GET_FREQ_FROM_FREQ_FLAG(
+					     req->hint_bssid[idx].freq_flags),
+				     WLAN_SCM_GET_FLAG_FROM_FREQ_FLAG(
+					     req->hint_bssid[idx].freq_flags));
+		/* Print if we cannot add next H_BSSID */
+		if (len + 40 >= MAX_STRING_TO_PRINT) {
+			scm_nofl_debug("H_BSSID (bssid[freq,flag]):%s", buff);
+			len = 0;
+		}
+	}
+	if (len)
+		scm_nofl_debug("H_BSSID (bssid[freq,flag]):%s", buff);
+
+	qdf_mem_free(buff);
 }
 
 static inline void scm_print_scan_req_info(struct scan_req_params *req)
@@ -1182,11 +1465,12 @@ static inline void scm_print_scan_req_info(struct scan_req_params *req)
 	uint32_t buff_len;
 	char *chan_buff;
 	uint32_t len = 0;
-	uint8_t idx, count = 0;
+	uint8_t buff_size, idx, count = 0;
 	struct chan_list *chan_lst;
 #define MAX_SCAN_FREQ_TO_PRINT 25
 
-	scm_nofl_debug("Scan start: scan id %d vdev %d Dwell time: act %d pass %d act_2G %d act_6G %d pass_6G %d, probe time %d n_probes %d flags %x ext_flag %x events %x policy %d wide_bw %d pri %d",
+
+	scm_nofl_debug("Scan start: scan id %d vdev %d Dwell time: act %d pass %d act_2G %d act_6G %d pass_6G %d, probe time %d n_probes %d flags %x ext_flag %x events %x policy %d is_wb: %d pri %d",
 		       req->scan_id, req->vdev_id, req->dwell_time_active,
 		       req->dwell_time_passive, req->dwell_time_active_2g,
 		       req->dwell_time_active_6g, req->dwell_time_passive_6g,
@@ -1194,30 +1478,53 @@ static inline void scm_print_scan_req_info(struct scan_req_params *req)
 		       req->scan_ctrl_flags_ext, req->scan_events,
 		       req->scan_policy_type, req->scan_f_wide_band,
 		       req->scan_priority);
+	scm_nofl_debug("Scan Type %d rest time: min %d max %d probe spacing %d idle %d probe delay %d scan offset %d burst duration %d adaptive dwell mode %d SSID %d S_SSID %d H_BSSID %d",
+		       req->scan_type, req->min_rest_time, req->max_rest_time,
+		       req->probe_spacing_time, req->idle_time,
+		       req->probe_delay, req->scan_offset_time,
+		       req->burst_duration, req->adaptive_dwell_time_mode,
+		       req->num_ssids, req->num_hint_s_ssid,
+		       req->num_hint_bssid);
 
-	for (idx = 0; idx < req->num_ssids; idx++)
-		scm_nofl_debug("SSID[%d]: %.*s", idx, req->ssid[idx].length,
-			       req->ssid[idx].ssid);
+	scm_dump_ssid_bssid_info(req);
 
 	chan_lst  = &req->chan_list;
 
 	if (!chan_lst->num_chan)
 		return;
+
 	/*
-	 * Buffer of (num channl * 11) + 1  to consider the 4 char freq, 6 char
-	 * flags and 1 space after it for each channel and 1 to end the string
-	 * with NULL.
+	 * Buffer of (num channel * buff_size) + 1  to consider the 4 char freq,
+	 * 6 char flags and 1 space after it for each channel and 1 to end the
+	 * string with NULL.
+	 * In case of wide band scan extra 4 char for phymode.
 	 */
-	buff_len =
-		(QDF_MIN(MAX_SCAN_FREQ_TO_PRINT, chan_lst->num_chan) * 11) + 1;
+	if (req->scan_f_wide_band)
+		buff_size = 15;
+	else
+		buff_size = 11;
+
+	buff_len = (QDF_MIN(MAX_SCAN_FREQ_TO_PRINT,
+			    chan_lst->num_chan) * buff_size) + 1;
+
 	chan_buff = qdf_mem_malloc(buff_len);
 	if (!chan_buff)
 		return;
+
 	scm_nofl_debug("Total freq %d", chan_lst->num_chan);
 	for (idx = 0; idx < chan_lst->num_chan; idx++) {
-		len += qdf_scnprintf(chan_buff + len, buff_len - len,
-				     "%d(0x%02x) ", chan_lst->chan[idx].freq,
-				     chan_lst->chan[idx].flags);
+		if (req->scan_f_wide_band)
+			len += qdf_scnprintf(chan_buff + len, buff_len - len,
+					     "%d(0x%02x)[%d] ",
+					     chan_lst->chan[idx].freq,
+					     chan_lst->chan[idx].flags,
+					     chan_lst->chan[idx].phymode);
+		else
+			len += qdf_scnprintf(chan_buff + len, buff_len - len,
+					     "%d(0x%02x) ",
+					     chan_lst->chan[idx].freq,
+					     chan_lst->chan[idx].flags);
+
 		count++;
 		if (count >= MAX_SCAN_FREQ_TO_PRINT) {
 			/* Print the MAX_SCAN_FREQ_TO_PRINT channels */
@@ -1444,6 +1751,7 @@ scm_scan_cancel_req(struct scheduler_msg *msg)
 }
 
 #ifdef FEATURE_WLAN_SCAN_PNO
+#define NLO_COMPLETE_MATCH_TIME_DIFF 1000
 static QDF_STATUS
 scm_pno_event_handler(struct wlan_objmgr_vdev *vdev,
 	struct scan_event *event)
@@ -1452,6 +1760,7 @@ scm_pno_event_handler(struct wlan_objmgr_vdev *vdev,
 	struct wlan_scan_obj *scan_psoc_obj;
 	scan_event_handler pno_cb;
 	void *cb_arg;
+	qdf_time_t cur_time = qdf_get_time_of_the_day_ms();
 
 	scan_vdev_obj = wlan_get_vdev_scan_obj(vdev);
 	scan_psoc_obj = wlan_vdev_get_scan_obj(vdev);
@@ -1463,6 +1772,7 @@ scm_pno_event_handler(struct wlan_objmgr_vdev *vdev,
 
 	switch (event->type) {
 	case SCAN_EVENT_TYPE_NLO_COMPLETE:
+		scan_vdev_obj->nlo_complete_time = cur_time;
 		if (!scan_vdev_obj->pno_match_evt_received)
 			return QDF_STATUS_SUCCESS;
 		qdf_wake_lock_release(&scan_psoc_obj->pno_cfg.pno_wake_lock,
@@ -1470,13 +1780,27 @@ scm_pno_event_handler(struct wlan_objmgr_vdev *vdev,
 		qdf_wake_lock_timeout_acquire(
 			&scan_psoc_obj->pno_cfg.pno_wake_lock,
 			SCAN_PNO_SCAN_COMPLETE_WAKE_LOCK_TIMEOUT);
+		qdf_runtime_pm_allow_suspend(
+			&scan_psoc_obj->pno_cfg.pno_runtime_pm_lock);
 		scan_vdev_obj->pno_match_evt_received = false;
 		break;
 	case SCAN_EVENT_TYPE_NLO_MATCH:
+		if (qdf_system_time_before(cur_time,
+					   scan_vdev_obj->nlo_complete_time +
+					   NLO_COMPLETE_MATCH_TIME_DIFF) &&
+		    qdf_system_time_after(cur_time,
+					  scan_vdev_obj->nlo_complete_time)) {
+			scm_debug("Drop duplicate NLO_MATCH current time = %ld, pno complete time = %ld",
+				  cur_time, scan_vdev_obj->nlo_complete_time);
+			return QDF_STATUS_SUCCESS;
+		}
+
 		scan_vdev_obj->pno_match_evt_received = true;
 		qdf_wake_lock_timeout_acquire(
 			&scan_psoc_obj->pno_cfg.pno_wake_lock,
 			SCAN_PNO_MATCH_WAKE_LOCK_TIMEOUT);
+		qdf_runtime_pm_prevent_suspend(
+			&scan_psoc_obj->pno_cfg.pno_runtime_pm_lock);
 		return QDF_STATUS_SUCCESS;
 	default:
 		return QDF_STATUS_E_INVAL;
@@ -1539,6 +1863,39 @@ scm_scan_update_scan_event(struct wlan_scan_obj *scan,
 	return QDF_STATUS_SUCCESS;
 }
 
+static
+void scm_update_last_scan_time_per_channel(struct wlan_objmgr_vdev *vdev,
+					   uint32_t chan_freq, uint32_t time)
+{
+	struct wlan_scan_obj *scan_obj;
+	struct chan_list_scan_info *chan_info;
+	bool chan_found = false;
+	uint8_t pdev_id;
+	int i;
+
+	scan_obj = wlan_vdev_get_scan_obj(vdev);
+	if (!scan_obj)
+		return;
+
+	pdev_id = wlan_scan_vdev_get_pdev_id(vdev);
+	chan_info = &scan_obj->pdev_info[pdev_id].chan_scan_info;
+
+	for (i = 0; i < chan_info->num_chan ; i++) {
+		if (chan_info->ch_scan_info[i].freq == chan_freq) {
+			chan_info->ch_scan_info[i].last_scan_time = time;
+			chan_found = true;
+			break;
+		}
+	}
+
+	if (!chan_found) {
+		chan_info->ch_scan_info[chan_info->num_chan].freq = chan_freq;
+		chan_info->ch_scan_info[chan_info->num_chan].last_scan_time =
+									time;
+		chan_info->num_chan++;
+	}
+}
+
 QDF_STATUS
 scm_scan_event_handler(struct scheduler_msg *msg)
 {
@@ -1576,6 +1933,11 @@ scm_scan_event_handler(struct scheduler_msg *msg)
 		  event->type, event->reason, event->chan_freq,
 		  event->requester, event->scan_id, event->scan_id,
 		  event->timestamp);
+
+	if (event->type == SCAN_EVENT_TYPE_FOREIGN_CHANNEL)
+		scm_update_last_scan_time_per_channel(
+			vdev, event->chan_freq, qdf_get_time_of_the_day_ms());
+
 	/*
 	 * NLO requests are never queued, so post NLO events
 	 * without checking for their presence in active queue.
@@ -1633,7 +1995,8 @@ scm_scan_event_handler(struct scheduler_msg *msg)
 	case SCAN_EVENT_TYPE_COMPLETED:
 		if (event->reason == SCAN_REASON_COMPLETED)
 			scm_11d_decide_country_code(vdev);
-		/* fall through to release the command */
+		/* release the command */
+		fallthrough;
 	case SCAN_EVENT_TYPE_START_FAILED:
 	case SCAN_EVENT_TYPE_DEQUEUED:
 		scm_release_serialization_command(vdev, event->scan_id);
@@ -1736,4 +2099,72 @@ QDF_STATUS scm_scan_cancel_flush_callback(struct scheduler_msg *msg)
 	qdf_mem_free(req);
 
 	return QDF_STATUS_SUCCESS;
+}
+
+void scm_disable_obss_pdev_scan(struct wlan_objmgr_psoc *psoc,
+				struct wlan_objmgr_pdev *pdev)
+{
+	struct wlan_objmgr_vdev *vdev;
+	struct wlan_scan_obj *scan_obj;
+	struct scan_vdev_obj *scan_vdev_obj;
+	QDF_STATUS status;
+	struct wlan_objmgr_pdev_objmgr *pdev_objmgr;
+	qdf_list_t *vdev_list;
+	uint16_t index = 0;
+
+	scan_obj = wlan_psoc_get_scan_obj(psoc);
+	if (!scan_obj) {
+		scm_err("scan object null");
+		return;
+	}
+
+	if (scan_obj->obss_scan_offload) {
+		pdev_objmgr = &pdev->pdev_objmgr;
+
+		wlan_pdev_obj_lock(pdev);
+		vdev_list = &pdev_objmgr->wlan_vdev_list;
+		/* Get first vdev */
+		vdev = wlan_pdev_vdev_list_peek_head(vdev_list);
+
+		while (vdev) {
+			scm_debug("wlan_vdev_list[%d]: %pK", index, vdev);
+
+			scan_vdev_obj = wlan_get_vdev_scan_obj(vdev);
+			if (!scan_vdev_obj) {
+				scm_err("null scan_vdev_obj");
+				goto next;
+			}
+
+			if (!scan_vdev_obj->is_obbs_scan_enabled) {
+				scm_nofl_debug("OBSS scan is not enabled for vdev id: %d",
+					       vdev->vdev_objmgr.vdev_id);
+				goto next;
+			}
+
+			status = tgt_scan_obss_disable(vdev);
+			if (QDF_IS_STATUS_ERROR(status))
+				scm_err("disable obss scan failed");
+
+			scan_vdev_obj->is_obbs_scan_enabled = false;
+next:
+			index++;
+			/* get next vdev */
+			vdev = wlan_vdev_get_next_vdev_of_pdev(vdev_list,
+							       vdev);
+		}
+		wlan_pdev_obj_unlock(pdev);
+	}
+}
+
+void scm_set_obss_scan_enable(struct wlan_objmgr_vdev *vdev)
+{
+	struct scan_vdev_obj *scan_vdev_obj;
+
+	scan_vdev_obj = wlan_get_vdev_scan_obj(vdev);
+	if (!scan_vdev_obj) {
+		scm_err("null scan_vdev_obj");
+		return;
+	}
+
+	scan_vdev_obj->is_obbs_scan_enabled = true;
 }

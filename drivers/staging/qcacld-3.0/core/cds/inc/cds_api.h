@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2014-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -47,6 +47,11 @@
 #include <wlan_objmgr_psoc_obj.h>
 #include <cdp_txrx_handle.h>
 
+/* The ini gReorderOffloadSupported is deprecated. So, defining a new macro
+ * DP_REORDER_OFFLOAD_SUPPORT with the ini's default value.
+ */
+#define DP_REORDER_OFFLOAD_SUPPORT (1)
+
 /* Amount of time to wait for WMA to perform an asynchronous activity.
  * This value should be larger than the timeout used by WMI to wait for
  * a response from target
@@ -56,13 +61,15 @@
 /**
  * enum cds_driver_state - Driver state
  * @CDS_DRIVER_STATE_UNINITIALIZED: Driver is in uninitialized state.
- * CDS_DRIVER_STATE_LOADED: Driver is loaded and functional.
- * CDS_DRIVER_STATE_LOADING: Driver probe is in progress.
- * CDS_DRIVER_STATE_UNLOADING: Driver remove is in progress.
- * CDS_DRIVER_STATE_RECOVERING: Recovery in progress.
- * CDS_DRIVER_STATE_BAD: Driver in bad state.
- * CDS_DRIVER_STATE_MODULE_STOP: Module stop in progress or done.
- * CDS_DRIVER_STATE_ASSERTING_TARGET: Driver assert target in progress.
+ * @CDS_DRIVER_STATE_LOADED: Driver is loaded and functional.
+ * @CDS_DRIVER_STATE_LOADING: Driver probe is in progress.
+ * @CDS_DRIVER_STATE_UNLOADING: Driver remove is in progress.
+ * @CDS_DRIVER_STATE_RECOVERING: Recovery in progress.
+ * @CDS_DRIVER_STATE_BAD: Driver in bad state.
+ * @CDS_DRIVER_STATE_FW_READY: Driver Firmware ready
+ * @CDS_DRIVER_STATE_MODULE_STOP: Module stop in progress or done.
+ * @CDS_DRIVER_STATE_ASSERTING_TARGET: Driver assert target in progress.
+ * @CDS_DRIVER_STATE_PCIE_LINK_RESUME_FAIL: system in PCIe resume failed state.
  */
 enum cds_driver_state {
 	CDS_DRIVER_STATE_UNINITIALIZED          = 0,
@@ -74,21 +81,24 @@ enum cds_driver_state {
 	CDS_DRIVER_STATE_FW_READY               = BIT(5),
 	CDS_DRIVER_STATE_MODULE_STOP            = BIT(6),
 	CDS_DRIVER_STATE_ASSERTING_TARGET       = BIT(7),
+	CDS_DRIVER_STATE_PCIE_LINK_RESUME_FAIL  = BIT(9),
 };
 
 /**
- * struce cds_vdev_dp_stats - vdev stats populated from DP
+ * struct cds_vdev_dp_stats - vdev stats populated from DP
  * @tx_retries: packet number of successfully transmitted after more
  *              than one retransmission attempt
  * @tx_retries_mpdu: mpdu number of successfully transmitted after more
  *              than one retransmission attempt
  * @tx_mpdu_success_with_retries: Number of MPDU transmission retries done
  *				  in case of successful transmission.
+ * @tx_dropped: HOST internal dropped packet number
  */
 struct cds_vdev_dp_stats {
 	uint32_t tx_retries;
 	uint32_t tx_retries_mpdu;
 	uint32_t tx_mpdu_success_with_retries;
+	uint32_t tx_dropped;
 };
 
 #define __CDS_IS_DRIVER_STATE(_state, _mask) (((_state) & (_mask)) == (_mask))
@@ -180,6 +190,19 @@ static inline bool cds_is_driver_state_module_stop(void)
 	enum cds_driver_state state = cds_get_driver_state();
 
 	return __CDS_IS_DRIVER_STATE(state, CDS_DRIVER_STATE_MODULE_STOP);
+}
+
+/**
+ * cds_is_pcie_link_resume_fail() - Is PCIe link in resume fail state
+ *
+ * Return: true if PCIe link is in resume fail state and false otherwise.
+ */
+static inline bool cds_is_pcie_link_resume_fail(void)
+{
+	enum cds_driver_state state = cds_get_driver_state();
+
+	return __CDS_IS_DRIVER_STATE(state,
+				     CDS_DRIVER_STATE_PCIE_LINK_RESUME_FAIL);
 }
 
 /**
@@ -339,7 +362,7 @@ QDF_STATUS cds_open(struct wlan_objmgr_psoc *psoc);
 
 /**
  * cds_dp_open() - Open datapath module
- * @psoc - object manager soc handle
+ * @psoc: object manager soc handle
  *
  * API to map the datapath rings to interrupts
  * and also open the datapath pdev module.
@@ -373,7 +396,21 @@ QDF_STATUS cds_close(struct wlan_objmgr_psoc *psoc);
  */
 QDF_STATUS cds_dp_close(struct wlan_objmgr_psoc *psoc);
 
-void *cds_get_context(QDF_MODULE_ID module_id);
+/**
+ * cds_get_context() - get context data area
+ * @module_id: ID of the module who's context data is being retrieved.
+ *
+ * Each module in the system has a context/data area that is allocated
+ * and managed by CDS.  This API allows any user to get a pointer to its
+ * allocated context data area from the CDS global context.
+ *
+ * Return: pointer to the context data area of the module ID
+ *	   specified, or NULL if the context data is not allocated for
+ *	   the module ID specified.
+ */
+#define cds_get_context(module_id) \
+	__cds_get_context(module_id, __func__)
+void *__cds_get_context(QDF_MODULE_ID module_id, const char *func);
 
 void *cds_get_global_context(void);
 
@@ -444,7 +481,7 @@ void cds_get_and_reset_log_completion(uint32_t *is_fatal,
 bool cds_is_log_report_in_progress(void);
 bool cds_is_fatal_event_enabled(void);
 
-#ifdef WLAN_FEATURE_TSF_PLUS
+#ifdef WLAN_FEATURE_TSF_PLUS_SOCK_TS
 bool cds_is_ptp_rx_opt_enabled(void);
 bool cds_is_ptp_tx_opt_enabled(void);
 #else
@@ -492,6 +529,10 @@ struct cds_config_info *cds_get_ini_config(void);
 bool cds_is_5_mhz_enabled(void);
 bool cds_is_10_mhz_enabled(void);
 bool cds_is_sub_20_mhz_enabled(void);
+QDF_STATUS cds_set_sub_20_support(bool enable);
+QDF_STATUS
+cds_set_sub_20_channel_width(enum cfg_sub_20_channel_width sub_20_ch_width);
+
 bool cds_is_self_recovery_enabled(void);
 bool cds_is_fw_down(void);
 enum QDF_GLOBAL_MODE cds_get_conparam(void);
@@ -512,6 +553,7 @@ void cds_pkt_stats_to_logger_thread(void *pl_hdr, void *pkt_dump, void *data)
  *
  * @count:	Number of lines to be copied
  * @print:	Print callback to print in the buffer
+ * @print_priv:	Print callback private data
  *
  * Return:	none
  */
@@ -543,14 +585,6 @@ bool cds_is_group_addr(uint8_t *mac_addr)
 	else
 		return false;
 }
-
-/**
- * cds_get_connectivity_stats_pkt_bitmap() - get pkt-type bitmap
- * @context: osif dev context
- *
- * Return: pkt bitmap to track
- */
-uint32_t cds_get_connectivity_stats_pkt_bitmap(void *context);
 
 #ifdef FEATURE_ALIGN_STATS_FROM_DP
 /**
@@ -594,4 +628,53 @@ QDF_STATUS cds_smmu_mem_map_setup(qdf_device_t osdev, bool ipa_present);
  * Return: Status of map operation
  */
 int cds_smmu_map_unmap(bool map, uint32_t num_buf, qdf_mem_info_t *buf_arr);
+
+/**
+ * cds_is_driver_transitioning() - Is driver transitioning
+ *
+ * Return: true if driver is loading/unloading/recovering and false otherwise.
+ */
+static inline bool cds_is_driver_transitioning(void)
+{
+	enum cds_driver_state state = cds_get_driver_state();
+
+	return __CDS_IS_DRIVER_STATE(state, CDS_DRIVER_STATE_LOADING) ||
+		__CDS_IS_DRIVER_STATE(state, CDS_DRIVER_STATE_UNLOADING) ||
+		__CDS_IS_DRIVER_STATE(state, CDS_DRIVER_STATE_RECOVERING) ||
+		__CDS_IS_DRIVER_STATE(state, CDS_DRIVER_STATE_BAD);
+}
+
+/**
+ * cds_is_pm_fw_debug_enable() - This API provides PMO FW debug enable check.
+ *
+ * Return: true if PMO FW debug is enable and otherwise  false
+ */
+bool cds_is_pm_fw_debug_enable(void);
+
+typedef void (*scan_flush_recovery_callback)(void);
+
+/**
+ * cds_register_scan_flush_recovery_callback() - This API to register scan
+ * flush callback to cds
+ * @cb: scan flush callback
+ *
+ * Return: void
+ */
+void
+cds_register_scan_flush_recovery_callback(scan_flush_recovery_callback cb);
+
+/**
+ * cds_unregister_scan_flush_recovery_callback() - This API to unregister scan
+ * flush callback from cds
+ * Return: void
+ */
+void cds_unregister_scan_flush_recovery_callback(void);
+
+/**
+ * cds_scan_flush_on_recovery() - This API flush scan request when recovery
+ * start
+ *
+ * Return: void
+ */
+void cds_scan_flush_on_recovery(void);
 #endif /* if !defined __CDS_API_H */

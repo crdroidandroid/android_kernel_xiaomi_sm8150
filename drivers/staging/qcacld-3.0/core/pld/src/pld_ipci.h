@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -20,7 +21,11 @@
 #define __PLD_IPCI_H__
 
 #ifdef CONFIG_PLD_IPCI_ICNSS
+#ifdef CONFIG_CNSS_OUT_OF_TREE
+#include "icnss2.h"
+#else
 #include <soc/qcom/icnss2.h>
+#endif
 #endif
 #include "pld_internal.h"
 
@@ -163,6 +168,20 @@ pld_ipci_qmi_send(struct device *dev, int type, void *cmd,
 	return 0;
 }
 
+static inline int
+pld_ipci_register_qmi_ind(struct device *dev, void *cb_ctx,
+			  int (*cb)(void *ctx, uint16_t type,
+				    void *event, int event_len))
+{
+	return -EINVAL;
+}
+
+static inline int
+pld_ipci_get_dump_inprogress(struct device *dev, uint8_t *val)
+{
+	return -EINVAL;
+}
+
 static inline int pld_ipci_thermal_register(struct device *dev,
 					    unsigned long max_state,
 					    int mon_id)
@@ -180,6 +199,11 @@ static inline int pld_ipci_get_thermal_state(struct device *dev,
 					     int mon_id)
 {
 	return 0;
+}
+
+static inline bool pld_ipci_ce_cmn_cfg_supported(struct device *dev)
+{
+	return false;
 }
 
 static inline int pld_ipci_exit_power_save(struct device *dev)
@@ -205,14 +229,131 @@ static inline int pld_ipci_is_pci_ep_awake(struct device *dev)
 {
 	return 0;
 }
+
+static inline int pld_ipci_get_irq(struct device *dev, int ce_id)
+{
+	return 0;
+}
+
+static inline void
+pld_ipci_get_cpumask_for_wlan_rx_interrupts(struct device *dev,
+					    unsigned int *cpumask)
+{
+}
+
+static inline void
+pld_ipci_get_cpumask_for_wlan_tx_comp_interrupts(struct device *dev,
+						 unsigned int *cpumask)
+{
+}
+
+static inline
+int pld_ipci_request_bus_bandwidth(struct device *dev, int bandwidth)
+{
+	return 0;
+}
+
+static inline bool pld_ipci_is_direct_link_supported(struct device *dev)
+{
+	return false;
+}
+
+static inline bool pld_ipci_audio_is_direct_link_supported(struct device *dev)
+{
+	return false;
+}
+
+static inline int pld_ipci_get_direct_link_sid(struct device *dev,
+					       uint16_t *sid)
+{
+	return -EINVAL;
+}
+
+static inline bool pld_ipci_is_audio_shared_iommu_group(struct device *dev)
+{
+	return false;
+}
+
+static inline
+int pld_ipci_audio_smmu_map(struct device *dev, phys_addr_t paddr,
+			    dma_addr_t iova, size_t size)
+{
+	return 0;
+}
+
+static inline
+void pld_ipci_audio_smmu_unmap(struct device *dev, dma_addr_t iova, size_t size)
+{
+}
+
+static inline
+int pld_ipci_get_fw_lpass_shared_mem(struct device *dev, dma_addr_t *iova,
+				     size_t *size)
+{
+	return -EINVAL;
+}
+
+static inline int
+pld_ipci_get_iova_info(struct device *dev, uint64_t *addr, uint64_t *size)
+{
+	return -EINVAL;
+}
 #else
+/**
+ * pld_ipci_register_driver() - Register platform device callback functions
+ *
+ * Return: int
+ */
 int pld_ipci_register_driver(void);
+
+/**
+ * pld_ipci_unregister_driver() - Unregister platform device callback functions
+ *
+ * Return: void
+ */
 void pld_ipci_unregister_driver(void);
+
+/**
+ * pld_ipci_wlan_enable() - Enable WLAN
+ * @dev: device
+ * @config: WLAN configuration data
+ * @mode: WLAN mode
+ * @host_version: host software version
+ *
+ * This function enables WLAN FW. It passed WLAN configuration data,
+ * WLAN mode and host software version to FW.
+ *
+ * Return: 0 for success
+ *         Non zero failure code for errors
+ */
 int pld_ipci_wlan_enable(struct device *dev,
 			 struct pld_wlan_enable_cfg *config,
 			 enum pld_driver_mode mode, const char *host_version);
+
+/**
+ * pld_ipci_wlan_disable() - Disable WLAN
+ * @dev: device
+ * @mode: WLAN mode
+ *
+ * This function disables WLAN FW. It passes WLAN mode to FW.
+ *
+ * Return: 0 for success
+ *         Non zero failure code for errors
+ */
 int pld_ipci_wlan_disable(struct device *dev, enum pld_driver_mode mode);
+
+/**
+ * pld_ipci_get_soc_info() - Get SOC information
+ * @dev: device
+ * @info: buffer to SOC information
+ *
+ * Return SOC info to the buffer.
+ *
+ * Return: 0 for success
+ *         Non zero failure code for errors
+ */
 int pld_ipci_get_soc_info(struct device *dev, struct pld_soc_info *info);
+int pld_ipci_get_irq(struct device *dev, int ce_id);
 
 static inline int pld_ipci_power_on(struct device *dev)
 {
@@ -334,6 +475,44 @@ pld_ipci_qmi_send(struct device *dev, int type, void *cmd,
 	return icnss_qmi_send(dev, type, cmd, cmd_len, cb_ctx, cb);
 }
 
+#if defined(WLAN_CHIPSET_STATS) && defined(CNSS_QMI_ASYNC_EVENT_SUPPORT)
+static inline int
+pld_ipci_register_qmi_ind(struct device *dev, void *cb_ctx,
+			  int (*cb)(void *ctx, uint16_t type,
+				    void *event, int event_len))
+{
+	return icnss_register_driver_async_data_cb(dev, cb_ctx, cb);
+}
+
+#if defined(CONFIG_SEC_SS_CNSS_FEATURE_SYSFS)
+static inline int
+pld_ipci_get_dump_inprogress(struct device *dev, uint8_t *val)
+{
+	return icnss_get_dump_inprogress(dev, val);
+}
+#else
+static inline int
+pld_ipci_get_dump_inprogress(struct device *dev, uint8_t *val)
+{
+	return -EPERM;
+}
+#endif
+#else
+static inline int
+pld_ipci_register_qmi_ind(struct device *dev, void *cb_ctx,
+			  int (*cb)(void *ctx, uint16_t type,
+				    void *event, int event_len))
+{
+	return 0;
+}
+
+static inline int
+pld_ipci_get_dump_inprogress(struct device *dev, uint8_t *val)
+{
+	return -EINVAL;
+}
+#endif
+
 static inline int pld_ipci_thermal_register(struct device *dev,
 					    unsigned long max_state,
 					    int mon_id)
@@ -353,6 +532,18 @@ static inline int pld_ipci_get_thermal_state(struct device *dev,
 {
 	return icnss_get_curr_therm_cdev_state(dev, thermal_state, mon_id);
 }
+
+#ifdef CE_CMN_REG_CFG_QMI
+static inline bool pld_ipci_ce_cmn_cfg_supported(struct device *dev)
+{
+	return icnss_get_fw_cap(dev, ICNSS_FW_CAP_CE_CMN_CFG_SUPPORT);
+}
+#else
+static inline bool pld_ipci_ce_cmn_cfg_supported(struct device *dev)
+{
+	return false;
+}
+#endif
 
 static inline int pld_ipci_exit_power_save(struct device *dev)
 {
@@ -377,6 +568,131 @@ static inline int pld_ipci_is_pci_ep_awake(struct device *dev)
 static inline int pld_ipci_mhi_state(struct device *dev)
 {
 	return icnss_get_mhi_state(dev);
+}
+
+#ifdef FEATURE_DT_CPU_MASK_DP_INTR
+static inline void
+pld_ipci_get_cpumask_for_wlan_rx_interrupts(struct device *dev,
+					    unsigned int *cpumask)
+{
+	icnss_get_cpumask_for_wlan_rx_interrupts(dev, cpumask);
+}
+
+static inline void
+pld_ipci_get_cpumask_for_wlan_tx_comp_interrupts(struct device *dev,
+						 unsigned int *cpumask)
+{
+	icnss_get_cpumask_for_wlan_tx_comp_interrupts(dev, cpumask);
+}
+#else
+static inline void
+pld_ipci_get_cpumask_for_wlan_rx_interrupts(struct device *dev,
+					    unsigned int *cpumask)
+{
+}
+
+static inline void
+pld_ipci_get_cpumask_for_wlan_tx_comp_interrupts(struct device *dev,
+						 unsigned int *cpumask)
+{
+}
+#endif /* FEATURE_DT_CPU_MASK_DP_INTR */
+
+static inline
+int pld_ipci_request_bus_bandwidth(struct device *dev, int bandwidth)
+{
+	return icnss_request_bus_bandwidth(dev, bandwidth);
+}
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
+static inline bool pld_ipci_is_direct_link_supported(struct device *dev)
+{
+	return icnss_get_fw_direct_link_cap(dev);
+}
+
+static inline bool pld_ipci_audio_is_direct_link_supported(struct device *dev)
+{
+	return icnss_audio_is_direct_link_supported(dev);
+}
+
+static inline bool pld_ipci_is_audio_shared_iommu_group(struct device *dev)
+{
+	return icnss_get_audio_shared_iommu_group_cap(dev);
+}
+
+static inline
+int pld_ipci_audio_smmu_map(struct device *dev, phys_addr_t paddr,
+			    dma_addr_t iova, size_t size)
+{
+	return icnss_audio_smmu_map(dev, paddr, iova, size);
+}
+
+static inline
+void pld_ipci_audio_smmu_unmap(struct device *dev, dma_addr_t iova, size_t size)
+{
+	icnss_audio_smmu_unmap(dev, iova, size);
+}
+
+static inline
+int pld_ipci_get_fw_lpass_shared_mem(struct device *dev, dma_addr_t *iova,
+				     size_t *size)
+{
+	return icnss_get_fw_lpass_shared_mem(dev, iova, size);
+}
+#else
+static inline bool pld_ipci_is_direct_link_supported(struct device *dev)
+{
+	return false;
+}
+
+static inline bool pld_ipci_audio_is_direct_link_supported(struct device *dev)
+{
+	return false;
+}
+
+static inline bool pld_ipci_is_audio_shared_iommu_group(struct device *dev)
+{
+	return false;
+}
+
+static inline
+int pld_ipci_audio_smmu_map(struct device *dev, phys_addr_t paddr,
+			    dma_addr_t iova, size_t size)
+{
+	return 0;
+}
+
+static inline
+void pld_ipci_audio_smmu_unmap(struct device *dev, dma_addr_t iova, size_t size)
+{
+}
+
+static inline
+int pld_ipci_get_fw_lpass_shared_mem(struct device *dev, dma_addr_t *iova,
+				     size_t *size)
+{
+	return -EINVAL;
+}
+#endif
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0))
+static inline int pld_ipci_get_direct_link_sid(struct device *dev,
+					       uint16_t *sid)
+{
+	return icnss_get_direct_link_sid(dev, sid);
+}
+#else
+static inline int pld_ipci_get_direct_link_sid(struct device *dev,
+					       uint16_t *sid)
+{
+	return -EINVAL;
+}
+#endif
+
+static inline int
+pld_ipci_get_iova_info(struct device *dev, uint64_t *addr, uint64_t *size)
+{
+	return icnss_get_iova_info(dev, addr, size);
 }
 #endif
 #endif

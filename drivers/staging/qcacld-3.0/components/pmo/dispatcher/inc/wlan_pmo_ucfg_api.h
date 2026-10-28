@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -47,7 +47,7 @@
 QDF_STATUS ucfg_pmo_psoc_open(struct wlan_objmgr_psoc *psoc);
 
 /**
- * ucfg_pmo_psoc_open() - pmo psoc object close
+ * ucfg_pmo_psoc_close() - pmo psoc object close
  * @psoc: objmgr vdev
  *.
  * This function used to close pmo psoc object by user space
@@ -63,6 +63,36 @@ QDF_STATUS ucfg_pmo_psoc_close(struct wlan_objmgr_psoc *psoc);
  * Return: APF instruction size
  */
 uint32_t ucfg_pmo_get_apf_instruction_size(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * ucfg_pmo_store_apf_mode() - store the APF mode
+ * @psoc: pointer to psoc object
+ * @apf_mode: apf mode
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS ucfg_pmo_store_apf_mode(struct wlan_objmgr_psoc *psoc,
+				   uint32_t apf_mode);
+
+/**
+ * ucfg_pmo_set_apf_mode() - set the APF mode
+ * @psoc: pointer to psoc object
+ * @apf_mode: apf mode
+ * @vdev_id: vdev id
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS ucfg_pmo_set_apf_mode(struct wlan_objmgr_psoc *psoc,
+				 uint32_t apf_mode,
+				 uint32_t vdev_id);
+
+/**
+ * ucfg_pmo_get_apf_mode() - get the APF mode
+ * @psoc: pointer to psoc object
+ *
+ * Return: QDF_STATUS
+ */
+uint32_t ucfg_pmo_get_apf_mode(struct wlan_objmgr_psoc *psoc);
 
 /**
  * ucfg_pmo_get_num_wow_filters() - get the supported number of WoW filters
@@ -103,7 +133,7 @@ bool ucfg_pmo_is_vdev_supports_offload(struct wlan_objmgr_vdev *vdev);
  * @psoc: objmgr psoc handle
  * @psoc_cfg: fill the current psoc user configurations.
  *
- * Return pmo psoc configurations
+ * Return: pmo psoc configurations
  */
 QDF_STATUS ucfg_pmo_get_psoc_config(struct wlan_objmgr_psoc *psoc,
 		struct pmo_psoc_cfg *psoc_cfg);
@@ -117,7 +147,7 @@ QDF_STATUS ucfg_pmo_get_psoc_config(struct wlan_objmgr_psoc *psoc,
  * In case of update caller must first call pmo_get_psoc_cfg to get
  * current config and then apply changes on top of current config.
  *
- * Return QDF_STATUS -in case of success else return error
+ * Return: QDF_STATUS -in case of success else return error
  */
 QDF_STATUS ucfg_pmo_update_psoc_config(struct wlan_objmgr_psoc *psoc,
 		struct pmo_psoc_cfg *psoc_cfg);
@@ -125,7 +155,7 @@ QDF_STATUS ucfg_pmo_update_psoc_config(struct wlan_objmgr_psoc *psoc,
 /**
  * ucfg_pmo_psoc_set_caps() - overwrite configured device capability flags
  * @psoc: the psoc for which the capabilities apply
- * @caps: the cabability information to configure
+ * @caps: the capability information to configure
  *
  * Return: QDF_STATUS
  */
@@ -175,15 +205,6 @@ ucfg_pmo_set_arp_offload_enabled(struct wlan_objmgr_psoc *psoc,
 				 bool val);
 
 /**
- * ucfg_pmo_is_ssdp_enabled() - Get ssdp enable or not
- * @psoc: pointer to psoc object
- *
- * Return: enable/disable ssdp
- */
-bool
-ucfg_pmo_is_ssdp_enabled(struct wlan_objmgr_psoc *psoc);
-
-/**
  * ucfg_pmo_is_ns_offloaded() - Get ns offload support or not
  * @psoc: pointer to psoc object
  *
@@ -200,6 +221,46 @@ ucfg_pmo_is_ns_offloaded(struct wlan_objmgr_psoc *psoc);
  */
 uint8_t
 ucfg_pmo_get_sta_dynamic_dtim(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * ucfg_pmo_get_sta_teles_dtim() - Get telescopic dtim
+ * @psoc: pointer to psoc object
+ *
+ * Return: telescopic dtim
+ */
+uint8_t
+ucfg_pmo_get_sta_teles_dtim(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * ucfg_pmo_set_sta_teles_dtim() - Set telescopic dtim
+ * @psoc: pointer to psoc object
+ * @val:  telescopic dtim
+ *
+ * Return: None
+ */
+void
+ucfg_pmo_set_sta_teles_dtim(struct wlan_objmgr_psoc *psoc,
+			    uint8_t val);
+
+/**
+ * ucfg_pmo_get_sta_min_teles_dtim() - Get minimum telescopic dtim level
+ * @psoc: pointer to psoc object
+ *
+ * Return: minimum telescopic dtim level
+ */
+uint8_t
+ucfg_pmo_get_sta_min_teles_dtim(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * ucfg_pmo_set_sta_min_teles_dtim() - Set minimum telescopic dtim level
+ * @psoc: pointer to psoc object
+ * @val:  minimum telescopic dtim level
+ *
+ * Return: None
+ */
+void
+ucfg_pmo_set_sta_min_teles_dtim(struct wlan_objmgr_psoc *psoc,
+				uint8_t val);
 
 /**
  * ucfg_pmo_get_sta_mod_dtim() - Get modulated dtim
@@ -319,7 +380,7 @@ void ucfg_pmo_disable_wakeup_event(struct wlan_objmgr_psoc *psoc,
  * ucfg_pmo_cache_arp_offload_req(): API to cache arp req in pmo vdev priv ctx
  * @arp_req: pmo arp req param
  *
- * Return QDF_STATUS -in case of success else return error
+ * Return: QDF_STATUS -in case of success else return error
  */
 QDF_STATUS ucfg_pmo_cache_arp_offload_req(struct pmo_arp_req *arp_req);
 
@@ -329,7 +390,7 @@ QDF_STATUS ucfg_pmo_cache_arp_offload_req(struct pmo_arp_req *arp_req);
  * @trigger: trigger reason
  * @vdev_id: vdev_id
  *
- * Return QDF_STATUS -in case of success else return error
+ * Return: QDF_STATUS -in case of success else return error
  */
 QDF_STATUS ucfg_pmo_check_arp_offload(struct wlan_objmgr_psoc *psoc,
 				      enum pmo_offload_trigger trigger,
@@ -339,18 +400,18 @@ QDF_STATUS ucfg_pmo_check_arp_offload(struct wlan_objmgr_psoc *psoc,
  * ucfg_pmo_flush_arp_offload_req(): API to flush arp req from pmo vdev priv ctx
  * @vdev: objmgr vdev param
  *
- * Return QDF_STATUS -in case of success else return error
+ * Return: QDF_STATUS -in case of success else return error
  */
 QDF_STATUS ucfg_pmo_flush_arp_offload_req(struct wlan_objmgr_vdev *vdev);
 
 /**
  * ucfg_pmo_enable_arp_offload_in_fwr(): API to enable arp req in fwr
  * @vdev: objmgr vdev param
- * @trigger: triger reason for enable arp offload
+ * @trigger: trigger reason for enable arp offload
  *
  *  API to enable cache arp req in fwr from pmo vdev priv ctx
  *
- * Return QDF_STATUS -in case of success else return error
+ * Return: QDF_STATUS -in case of success else return error
  */
 QDF_STATUS
 ucfg_pmo_enable_arp_offload_in_fwr(struct wlan_objmgr_vdev *vdev,
@@ -359,10 +420,10 @@ ucfg_pmo_enable_arp_offload_in_fwr(struct wlan_objmgr_vdev *vdev,
 /**
  * ucfg_pmo_disable_arp_offload_in_fwr(): API to disable arp req in fwr
  * @vdev: objmgr vdev param
- * @trigger: triger reason  for disable arp offload
+ * @trigger: trigger reason  for disable arp offload
  *  API to disable cache arp req in fwr
  *
- * Return QDF_STATUS -in case of success else return error
+ * Return: QDF_STATUS -in case of success else return error
  */
 QDF_STATUS
 ucfg_pmo_disable_arp_offload_in_fwr(struct wlan_objmgr_vdev *vdev,
@@ -383,7 +444,7 @@ ucfg_pmo_get_arp_offload_params(struct wlan_objmgr_vdev *vdev,
  * ucfg_pmo_cache_ns_offload_req(): API to cache ns req in pmo vdev priv ctx
  * @ns_req: pmo ns req param
  *
- * Return QDF_STATUS -in case of success else return error
+ * Return: QDF_STATUS -in case of success else return error
  */
 QDF_STATUS ucfg_pmo_cache_ns_offload_req(struct pmo_ns_req *ns_req);
 
@@ -393,7 +454,7 @@ QDF_STATUS ucfg_pmo_cache_ns_offload_req(struct pmo_ns_req *ns_req);
  * @trigger: trigger reason to enable ns offload
  * @vdev_id: vdev id
  *
- * Return QDF_STATUS -in case of success else return error
+ * Return: QDF_STATUS -in case of success else return error
  */
 QDF_STATUS ucfg_pmo_ns_offload_check(struct wlan_objmgr_psoc *psoc,
 				     enum pmo_offload_trigger trigger,
@@ -403,18 +464,18 @@ QDF_STATUS ucfg_pmo_ns_offload_check(struct wlan_objmgr_psoc *psoc,
  * ucfg_pmo_flush_ns_offload_req(): API to flush ns req from pmo vdev priv ctx
  * @vdev: vdev ojbmgr handle
  *
- * Return QDF_STATUS -in case of success else return error
+ * Return: QDF_STATUS -in case of success else return error
  */
 QDF_STATUS ucfg_pmo_flush_ns_offload_req(struct wlan_objmgr_vdev *vdev);
 
 /**
  * ucfg_pmo_enable_ns_offload_in_fwr(): API to enable ns req in fwr
- * @arp_req: pmo arp req param
+ * @vdev: objmgr vdev
  * @trigger: trigger reason to enable ns offload
  *
  *  API to enable cache ns req in fwr from pmo vdev priv ctx
  *
- * Return QDF_STATUS -in case of success else return error
+ * Return: QDF_STATUS -in case of success else return error
  */
 QDF_STATUS
 ucfg_pmo_enable_ns_offload_in_fwr(struct wlan_objmgr_vdev *vdev,
@@ -422,12 +483,12 @@ ucfg_pmo_enable_ns_offload_in_fwr(struct wlan_objmgr_vdev *vdev,
 
 /**
  * ucfg_pmo_disable_ns_offload_in_fwr(): API to disable ns req in fwr
- * @arp_req: pmo arp req param
+ * @vdev: objmgr vdev
  * @trigger: trigger reason to disable ns offload
  *
  *  API to disable ns req in fwr
  *
- * Return QDF_STATUS -in case of success else return error
+ * Return: QDF_STATUS -in case of success else return error
  */
 QDF_STATUS
 ucfg_pmo_disable_ns_offload_in_fwr(struct wlan_objmgr_vdev *vdev,
@@ -447,7 +508,7 @@ ucfg_pmo_get_ns_offload_params(struct wlan_objmgr_vdev *vdev,
 /**
  * ucfg_pmo_ns_addr_scope() - Convert linux specific IPv6 addr scope to
  *			      WLAN driver specific value
- * @scope: linux specific IPv6 addr scope
+ * @ipv6_scope: linux specific IPv6 addr scope
  *
  * Return: PMO identifier of linux IPv6 addr scope
  */
@@ -502,11 +563,9 @@ uint8_t ucfg_pmo_max_mc_addr_supported(struct wlan_objmgr_psoc *psoc);
 
 /**
  * ucfg_pmo_cache_mc_addr_list(): API to cache mc addr list in pmo vdev priv obj
- * @psoc: objmgr psoc handle
- * @vdev_id: vdev id
- * @gtk_req: pmo gtk req param
+ * @mc_list_config: list configuration
  *
- * Return QDF_STATUS_SUCCESS -in case of success else return error
+ * Return: QDF_STATUS_SUCCESS -in case of success else return error
  */
 QDF_STATUS ucfg_pmo_cache_mc_addr_list(
 		struct pmo_mc_addr_list_params *mc_list_config);
@@ -516,13 +575,13 @@ QDF_STATUS ucfg_pmo_cache_mc_addr_list(
  * @psoc: objmgr psoc handle
  * @vdev_id: vdev id
  *
- * Return QDF_STATUS_SUCCESS -in case of success else return error
+ * Return: QDF_STATUS_SUCCESS -in case of success else return error
  */
 QDF_STATUS ucfg_pmo_flush_mc_addr_list(struct wlan_objmgr_psoc *psoc,
 				       uint8_t vdev_id);
 
 /**
- * ucfg_pmo_enhance_mc_filter_enable() - enable enhanced multicast filtering
+ * ucfg_pmo_enhanced_mc_filter_enable() - enable enhanced multicast filtering
  * @vdev: the vdev to enable enhanced multicast filtering for
  *
  * Return: QDF_STATUS
@@ -534,7 +593,7 @@ ucfg_pmo_enhanced_mc_filter_enable(struct wlan_objmgr_vdev *vdev)
 }
 
 /**
- * ucfg_pmo_enhance_mc_filter_disable() - disable enhanced multicast filtering
+ * ucfg_pmo_enhanced_mc_filter_disable() - disable enhanced multicast filtering
  * @vdev: the vdev to disable enhanced multicast filtering for
  *
  * Return: QDF_STATUS
@@ -544,6 +603,15 @@ ucfg_pmo_enhanced_mc_filter_disable(struct wlan_objmgr_vdev *vdev)
 {
 	return pmo_core_enhanced_mc_filter_disable(vdev);
 }
+
+/**
+ * ucfg_pmo_tgt_psoc_get_runtime_pm_in_progress() - get runtime status
+ * @psoc: objmgr psoc
+ *
+ * Return: true if runtime pm is in progress else false
+ */
+bool
+ucfg_pmo_tgt_psoc_get_runtime_pm_in_progress(struct wlan_objmgr_psoc *psoc);
 
 #ifdef FEATURE_WLAN_DYNAMIC_ARP_NS_OFFLOAD
 /**
@@ -622,12 +690,11 @@ ucfg_pmo_dynamic_arp_ns_offload_runtime_allow(struct wlan_objmgr_vdev *vdev) {}
  * ucfg_pmo_enable_mc_addr_filtering_in_fwr(): Enable cached mc add list in fwr
  * @psoc: objmgr psoc handle
  * @vdev_id: vdev id
- * @gtk_req: pmo gtk req param
- * @action: true for enable els false
+ * @trigger: reason for trigger
  *
  * API to enable cached mc add list in fwr
  *
- * Return QDF_STATUS_SUCCESS -in case of success else return error
+ * Return: QDF_STATUS_SUCCESS -in case of success else return error
  */
 QDF_STATUS ucfg_pmo_enable_mc_addr_filtering_in_fwr(
 		struct wlan_objmgr_psoc *psoc,
@@ -638,12 +705,11 @@ QDF_STATUS ucfg_pmo_enable_mc_addr_filtering_in_fwr(
  * ucfg_pmo_disable_mc_addr_filtering_in_fwr(): Disable cached mc addr list
  * @psoc: objmgr psoc handle
  * @vdev_id: vdev id
- * @gtk_req: pmo gtk req param
- * @action: true for enable els false
+ * @trigger: reason for trigger
  *
  * API to disable cached mc add list in fwr
  *
- * Return QDF_STATUS_SUCCESS -in case of success else return error
+ * Return: QDF_STATUS_SUCCESS -in case of success else return error
  */
 QDF_STATUS ucfg_pmo_disable_mc_addr_filtering_in_fwr(
 		struct wlan_objmgr_psoc *psoc,
@@ -668,7 +734,7 @@ ucfg_pmo_get_mc_addr_list(struct wlan_objmgr_psoc *psoc,
  * @vdev: objmgr vdev handle
  * @gtk_req: pmo gtk req param
  *
- * Return QDF_STATUS_SUCCESS -in case of success else return error
+ * Return: QDF_STATUS_SUCCESS -in case of success else return error
  */
 QDF_STATUS ucfg_pmo_cache_gtk_offload_req(struct wlan_objmgr_vdev *vdev,
 					  struct pmo_gtk_req *gtk_req);
@@ -677,7 +743,7 @@ QDF_STATUS ucfg_pmo_cache_gtk_offload_req(struct wlan_objmgr_vdev *vdev,
  * ucfg_pmo_flush_gtk_offload_req(): Flush saved gtk req from pmo vdev priv obj
  * @vdev: objmgr vdev handle
  *
- * Return QDF_STATUS_SUCCESS -in case of success else return error
+ * Return: QDF_STATUS_SUCCESS -in case of success else return error
  */
 QDF_STATUS ucfg_pmo_flush_gtk_offload_req(struct wlan_objmgr_vdev *vdev);
 
@@ -685,17 +751,17 @@ QDF_STATUS ucfg_pmo_flush_gtk_offload_req(struct wlan_objmgr_vdev *vdev);
  * ucfg_pmo_enable_gtk_offload_in_fwr(): enable cached gtk request in fwr
  * @vdev: objmgr vdev handle
  *
- * Return QDF_STATUS_SUCCESS -in case of success else return error
+ * Return: QDF_STATUS_SUCCESS -in case of success else return error
  */
 QDF_STATUS ucfg_pmo_enable_gtk_offload_in_fwr(struct wlan_objmgr_vdev *vdev);
 
-#ifdef WLAN_FEATURE_BIG_DATA_STATS
+#ifdef WLAN_FEATURE_IGMP_OFFLOAD
 /**
  * ucfg_pmo_enable_igmp_offload(): enable igmp request in fwr
  * @vdev: objmgr vdev handle
  * @pmo_igmp_req: struct pmo_igmp_offload_req
  *
- * Return QDF_STATUS_SUCCESS -in case of success else return error
+ * Return: QDF_STATUS_SUCCESS -in case of success else return error
  */
 QDF_STATUS ucfg_pmo_enable_igmp_offload(
 				struct wlan_objmgr_vdev *vdev,
@@ -714,7 +780,7 @@ QDF_STATUS ucfg_pmo_enable_igmp_offload(
  * ucfg_pmo_disable_gtk_offload_in_fwr(): disable cached gtk request in fwr
  * @vdev: objmgr vdev handle
  *
- * Return QDF_STATUS_SUCCESS -in case of success else return error
+ * Return: QDF_STATUS_SUCCESS -in case of success else return error
  */
 QDF_STATUS ucfg_pmo_disable_gtk_offload_in_fwr(struct wlan_objmgr_vdev *vdev);
 
@@ -741,7 +807,7 @@ uint32_t ucfg_pmo_get_num_packet_filters(struct wlan_objmgr_psoc *psoc);
  * @pmo_set_pkt_fltr_req: packet filter set param
  * @vdev_id: vdev id
  *
- * Return QDF_STATUS_SUCCESS -in case of success else return error
+ * Return: QDF_STATUS_SUCCESS -in case of success else return error
  */
 QDF_STATUS
 ucfg_pmo_set_pkt_filter(struct wlan_objmgr_psoc *psoc,
@@ -754,7 +820,7 @@ ucfg_pmo_set_pkt_filter(struct wlan_objmgr_psoc *psoc,
  * @pmo_clr_pkt_fltr_param: packet filter clear param
  * @vdev_id: vdev id
  *
- * Return QDF_STATUS_SUCCESS -in case of success else return error
+ * Return: QDF_STATUS_SUCCESS -in case of success else return error
  */
 QDF_STATUS ucfg_pmo_clear_pkt_filter(
 	struct wlan_objmgr_psoc *psoc,
@@ -804,7 +870,7 @@ ucfg_pmo_get_wow_enable(struct wlan_objmgr_psoc *psoc);
 /**
  * ucfg_pmo_set_wow_enable() - Set wow enable type
  * @psoc: pointer to psoc object
- * @val: wow enalbe value
+ * @val: wow enable value
  *
  * Return: None
  */
@@ -813,13 +879,54 @@ ucfg_pmo_set_wow_enable(struct wlan_objmgr_psoc *psoc,
 			enum pmo_wow_enable_type val);
 
 /**
+ * ucfg_pmo_set_ps_params() - Set vdev OPM params
+ * @vdev: pointer to vdev object
+ * @ps_params: pointer to OPM params
+ *
+ * Return: None
+ */
+void
+ucfg_pmo_set_ps_params(struct wlan_objmgr_vdev *vdev,
+		       struct pmo_ps_params *ps_params);
+
+/**
+ * ucfg_pmo_get_ps_params() - Get vdev OPM params
+ * @vdev: pointer to vdev object
+ * @ps_params: Pointer to get OPM params
+ *
+ * Return: QDF Status
+ */
+QDF_STATUS ucfg_pmo_get_ps_params(struct wlan_objmgr_vdev *vdev,
+				  struct pmo_ps_params *ps_params);
+
+/**
+ * ucfg_pmo_core_vdev_set_ps_opm_mode() - Set OPM mode
+ * @vdev: pointer to vdev object
+ * @opm_mode: OPM mode
+ *
+ * Return: QDF Status
+ */
+QDF_STATUS ucfg_pmo_core_vdev_set_ps_opm_mode(struct wlan_objmgr_vdev *vdev,
+					      enum powersave_mode opm_mode);
+
+/**
+ * ucfg_pmo_core_vdev_get_ps_opm_mode() - Get OPM mode
+ * @vdev: pointer to vdev object
+ * @opm_mode: OPM mode
+ *
+ * Return: QDF Status
+ */
+QDF_STATUS ucfg_pmo_core_vdev_get_ps_opm_mode(struct wlan_objmgr_vdev *vdev,
+					      enum powersave_mode *opm_mode);
+
+/**
  * ucfg_pmo_get_gtk_rsp(): API to send gtk response request to fwr
  * @vdev: objmgr vdev handle
- * @gtk_rsp: pmo gtk response request
+ * @gtk_rsp_req: pmo gtk response request
  *
  * This api will send gtk response request to fwr
  *
- * Return QDF_STATUS_SUCCESS -in case of success else return error
+ * Return: QDF_STATUS_SUCCESS -in case of success else return error
  */
 QDF_STATUS
 ucfg_pmo_get_gtk_rsp(struct wlan_objmgr_vdev *vdev,
@@ -861,8 +968,8 @@ QDF_STATUS ucfg_pmo_lphb_config_req(struct wlan_objmgr_psoc *psoc,
 
 /**
  * ucfg_pmo_psoc_update_power_save_mode() - update power save mode
- * @vdev: objmgr vdev handle
- * @value:vdev power save mode
+ * @psoc: objmgr psoc handle
+ * @value: power save mode
  *
  * Return: None
  */
@@ -1011,6 +1118,15 @@ ucfg_pmo_add_wow_user_pattern(struct wlan_objmgr_vdev *vdev,
 			      struct pmo_wow_add_pattern *ptrn);
 
 /**
+ * ucfg_pmo_register_wow_default_patterns() - register default wow patterns
+ *                                            with fw
+ * @vdev: Pointer to object manager vdev
+ *
+ * Return: none
+ */
+void ucfg_pmo_register_wow_default_patterns(struct wlan_objmgr_vdev *vdev);
+
+/**
  * ucfg_pmo_del_wow_pattern() - Delete WoWl patterns
  * @vdev: objmgr vdev
  *
@@ -1024,7 +1140,7 @@ ucfg_pmo_del_wow_user_pattern(struct wlan_objmgr_vdev *vdev,
 			      uint8_t pattern_id);
 
 /**
- * ucfg_pmo_psoc_bus_resume() -handle bus resume request for psoc
+ * ucfg_pmo_psoc_bus_resume_req() - handle bus resume request for psoc
  * @psoc: objmgr psoc handle
  * @type: is this suspend part of runtime suspend or system suspend?
  *
@@ -1058,7 +1174,7 @@ void ucfg_pmo_psoc_handle_initial_wake_up(void *cb_ctx);
 int ucfg_pmo_psoc_is_target_wake_up_received(struct wlan_objmgr_psoc *psoc);
 
 /**
- * ucfg_pmo_psoc_is_target_wake_up_received() - Clear initial wake up status
+ * ucfg_pmo_psoc_clear_target_wake_up() - Clear initial wake up status
  * @psoc: objmgr psoc handle
  *
  * Return: 0 on success else error code
@@ -1097,9 +1213,21 @@ QDF_STATUS ucfg_pmo_config_listen_interval(struct wlan_objmgr_vdev *vdev,
 					   uint32_t listen_interval);
 
 /**
+ * ucfg_pmo_get_listen_interval() - function to get listen interval
+ * @vdev: objmgr vdev
+ * @listen_interval: pointer to store listen interval
+ *
+ * This function allows user to get listen interval dynamically
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS ucfg_pmo_get_listen_interval(struct wlan_objmgr_vdev *vdev,
+					uint32_t *listen_interval);
+
+/**
  * ucfg_pmo_config_modulated_dtim() - function to configure modulated dtim
  * @vdev: objmgr vdev handle
- * @param_value: New modulated dtim value passed by user
+ * @mod_dtim: New modulated dtim value passed by user
  *
  * This function configures the modulated dtim in firmware
  *
@@ -1251,10 +1379,98 @@ ucfg_pmo_get_active_mc_bc_apf_mode(struct wlan_objmgr_psoc *psoc);
  * Return: true if enabled, it is intersection of ini and target cap
  */
 bool ucfg_pmo_is_apf_enabled(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * ucfg_pmo_is_configure_apf_per_screen_state() - To get enable active mode apf
+ * configuration
+ * @psoc: objmgr psoc handle
+ *
+ * Return: true if enabled, else false
+ */
+bool ucfg_pmo_is_configure_apf_per_screen_state(
+					struct wlan_objmgr_psoc *psoc);
+
+/**
+ * ucfg_pmo_get_apfv6_offload_bitmap() - to get APFv6 offload bitmap
+ * @psoc: objmgr psoc handle
+ *
+ * Return: Offload bitmap in APFv6 mode
+ */
+uint32_t ucfg_pmo_get_apfv6_offload_bitmap(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * ucfg_pmo_is_apf_mode_enabled() - to get apf mode configuration
+ * @psoc: objmgr psoc handle
+ *
+ * Return: true if enabled in ini
+ */
+bool ucfg_pmo_is_apf_mode_enabled(struct wlan_objmgr_psoc *psoc);
 #else
 static inline bool ucfg_pmo_is_apf_enabled(struct wlan_objmgr_psoc *psoc)
 {
 	return false;
+}
+
+static inline bool ucfg_pmo_is_configure_apf_per_screen_state(
+					struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+
+static inline uint32_t ucfg_pmo_get_apfv6_offload_bitmap(
+					struct wlan_objmgr_psoc *psoc)
+{
+	return 0;
+}
+
+static inline bool ucfg_pmo_is_apf_mode_enabled(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+#endif
+
+#ifdef WLAN_ENABLE_GPIO_WAKEUP
+/**
+ * ucfg_pmo_is_gpio_wakeup_enabled() - to get gpio wakeup enable configuration
+ * @psoc: objmgr psoc handle
+ *
+ * Return: gpio wakeup enable configuration
+ */
+bool ucfg_pmo_is_gpio_wakeup_enabled(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * ucfg_pmo_get_gpio_wakeup_pin() - to get gpio wakeup pin number
+ * @psoc: objmgr psoc handle
+ *
+ * Return: gpio wakeup pin number
+ */
+uint32_t ucfg_pmo_get_gpio_wakeup_pin(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * ucfg_pmo_get_gpio_wakeup_mode() - to get gpio wakeup interrupt mode
+ * @psoc: objmgr psoc handle
+ *
+ * Return: gpio wakeup mode
+ */
+enum pmo_gpio_wakeup_mode
+ucfg_pmo_get_gpio_wakeup_mode(struct wlan_objmgr_psoc *psoc);
+#else
+static inline bool
+ucfg_pmo_is_gpio_wakeup_enabled(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+
+static inline uint32_t
+ucfg_pmo_get_gpio_wakeup_pin(struct wlan_objmgr_psoc *psoc)
+{
+	return 0;
+}
+
+static inline enum pmo_gpio_wakeup_mode
+ucfg_pmo_get_gpio_wakeup_mode(struct wlan_objmgr_psoc *psoc)
+{
+	return PMO_GPIO_WAKEUP_MODE_INVALID;
 }
 #endif
 
@@ -1273,6 +1489,89 @@ QDF_STATUS ucfg_pmo_core_txrx_suspend(struct wlan_objmgr_psoc *psoc);
  * Return: QDF_STATUS_SUCCESS for success or error code
  */
 QDF_STATUS ucfg_pmo_core_txrx_resume(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * ucfg_pmo_get_moddtim_user_enable() - Get moddtim user enable
+ * @vdev: objmgr vdev handle
+ *
+ * Return: moddtim user enabled or not
+ */
+bool ucfg_pmo_get_moddtim_user_enable(struct wlan_objmgr_vdev *vdev);
+
+/**
+ * ucfg_pmo_set_moddtim_user_enable() - Set moddtim user enable
+ * @vdev: objmgr vdev handle
+ * @value: moddtim user enable or not
+ *
+ * Return: none
+ */
+void ucfg_pmo_set_moddtim_user_enable(struct wlan_objmgr_vdev *vdev,
+				      bool value);
+/**
+ * ucfg_pmo_get_moddtim_user_active() - Get moddtim user active
+ * @vdev: objmgr vdev handle
+ *
+ * Return: moddtim user active
+ */
+bool ucfg_pmo_get_moddtim_user_active(struct wlan_objmgr_vdev *vdev);
+
+/**
+ * ucfg_pmo_get_moddtim_user() - Get moddtim user value
+ * @vdev: objmgr vdev handle
+ *
+ * Return: moddtim user value
+ */
+uint32_t ucfg_pmo_get_moddtim_user(struct wlan_objmgr_vdev *vdev);
+
+/*
+ * ucfg_pmo_get_ssr_frequency_on_pagefault: get ssr frequency on pagefault
+ * @psoc: objmgr psoc
+ *
+ * Return: SSR frequency on pagefault
+ */
+uint32_t ucfg_pmo_get_ssr_frequency_on_pagefault(struct wlan_objmgr_psoc *psoc);
+
+/*
+ * ucfg_pmo_get_disconnect_sap_tdls_in_wow: get if disconnect sap/p2p_go
+ * or tdls in wow
+ * @psoc: objmgr psoc
+ *
+ * Return: true in case support else false
+ */
+bool
+ucfg_pmo_get_disconnect_sap_tdls_in_wow(struct wlan_objmgr_psoc *psoc);
+
+#ifdef WLAN_FEATURE_ICMP_OFFLOAD
+/**
+ * ucfg_pmo_check_icmp_offload() - API to check if icmp offload is enabled
+ * @psoc: objmgr psoc handle
+ * @vdev_id: vdev_id
+ *
+ * Return: QDF_STATUS_SUCCESS for success or error code
+ */
+QDF_STATUS ucfg_pmo_check_icmp_offload(struct wlan_objmgr_psoc *psoc,
+				       uint8_t vdev_id);
+
+/**
+ * ucfg_pmo_is_icmp_offload_enabled() - Get icmp offload enable or not
+ * @psoc: pointer to psoc object
+ *
+ * Return: icmp offload enable or not
+ */
+bool
+ucfg_pmo_is_icmp_offload_enabled(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * ucfg_pmo_config_icmp_offload() - API to enable icmp offload request
+ * @psoc: pointer to psoc object
+ * @pmo_icmp_req: ICMP offload parameters
+ *
+ * Return: QDF_STATUS_SUCCESS for success or error code
+ */
+QDF_STATUS
+ucfg_pmo_config_icmp_offload(struct wlan_objmgr_psoc *psoc,
+			     struct pmo_icmp_offload *pmo_icmp_req);
+#endif
 #else /* WLAN_POWER_MANAGEMENT_OFFLOAD */
 static inline QDF_STATUS
 ucfg_pmo_psoc_open(struct wlan_objmgr_psoc *psoc)
@@ -1290,6 +1589,27 @@ static inline uint32_t
 ucfg_pmo_get_apf_instruction_size(struct wlan_objmgr_psoc *psoc)
 {
 	return 0;
+}
+
+static inline uint32_t
+ucfg_pmo_get_apf_mode(struct wlan_objmgr_psoc *psoc)
+{
+	return 0;
+}
+
+static inline QDF_STATUS
+ucfg_pmo_set_apf_mode(struct wlan_objmgr_psoc *psoc,
+		      uint32_t apf_mode,
+		      uint32_t vdev_id)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+ucfg_pmo_store_apf_mode(struct wlan_objmgr_psoc *psoc,
+			uint32_t apf_mode)
+{
+	return QDF_STATUS_SUCCESS;
 }
 
 static inline uint8_t
@@ -1709,6 +2029,11 @@ ucfg_pmo_del_wow_user_pattern(
 	return QDF_STATUS_SUCCESS;
 }
 
+static inline void
+ucfg_pmo_register_wow_default_patterns(struct wlan_objmgr_vdev *vdev)
+{
+}
+
 QDF_STATUS
 ucfg_pmo_del_wow_pattern(struct wlan_objmgr_vdev *vdev)
 {
@@ -1855,11 +2180,6 @@ static inline bool ucfg_pmo_is_apf_enabled(struct wlan_objmgr_psoc *psoc)
 	return false;
 }
 
-static inline bool ucfg_pmo_is_ssdp_enabled(struct wlan_objmgr_psoc *psoc)
-{
-	return false;
-}
-
 static inline bool ucfg_pmo_is_ns_offloaded(struct wlan_objmgr_psoc *psoc)
 {
 	return false;
@@ -1867,6 +2187,30 @@ static inline bool ucfg_pmo_is_ns_offloaded(struct wlan_objmgr_psoc *psoc)
 
 static inline uint8_t
 ucfg_pmo_get_sta_dynamic_dtim(struct wlan_objmgr_psoc *psoc)
+{
+	return 0;
+}
+
+static inline uint8_t
+ucfg_pmo_get_sta_teles_dtim(struct wlan_objmgr_psoc *psoc)
+{
+	return 0;
+}
+
+static inline uint8_t
+ucfg_pmo_set_sta_teles_dtim(struct wlan_objmgr_psoc *psoc, uint8_t val)
+{
+	return 0;
+}
+
+static inline uint8_t
+ucfg_pmo_get_sta_min_teles_dtim(struct wlan_objmgr_psoc *psoc)
+{
+	return 0;
+}
+
+static inline uint8_t
+ucfg_pmo_set_sta_min_teles_dtim(struct wlan_objmgr_psoc *psoc, uint8_t val)
 {
 	return 0;
 }
@@ -1949,6 +2293,62 @@ QDF_STATUS ucfg_pmo_core_txrx_suspend(struct wlan_objmgr_psoc *psoc)
 }
 
 QDF_STATUS ucfg_pmo_core_txrx_resume(struct wlan_objmgr_psoc *psoc)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline bool
+ucfg_pmo_get_moddtim_user_enable(struct wlan_objmgr_vdev *vdev)
+{
+	return false;
+}
+
+static inline void
+ucfg_pmo_set_moddtim_user_enable(struct wlan_objmgr_vdev *vdev,
+				 bool value)
+{
+}
+
+static inline bool
+ucfg_pmo_get_moddtim_user_active(struct wlan_objmgr_vdev *vdev)
+{
+	return false;
+}
+
+static inline uint32_t
+ucfg_pmo_get_moddtim_user(struct wlan_objmgr_vdev *vdev)
+{
+	return 0;
+}
+
+static inline uint32_t
+ucfg_pmo_get_ssr_frequency_on_pagefault(struct wlan_objmgr_psoc *psoc)
+{
+	return 0;
+}
+
+static inline bool
+ucfg_pmo_get_disconnect_sap_tdls_in_wow(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+
+static inline
+QDF_STATUS ucfg_pmo_check_icmp_offload(struct wlan_objmgr_psoc *psoc,
+				       uint8_t vdev_id)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline bool
+ucfg_pmo_is_icmp_offload_enabled(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+
+QDF_STATUS
+ucfg_pmo_config_icmp_offload(struct wlan_objmgr_psoc *psoc,
+			     struct pmo_icmp_offload *pmo_icmp_req)
 {
 	return QDF_STATUS_SUCCESS;
 }
@@ -2168,6 +2568,15 @@ ucfg_pmo_get_sap_mode_bus_suspend(struct wlan_objmgr_psoc *psoc);
 bool
 ucfg_pmo_get_go_mode_bus_suspend(struct wlan_objmgr_psoc *psoc);
 
+/**
+ * ucfg_pmo_get_suspend_mode - Return pmo_suspend_mode value to caller
+ * @psoc: Pointer to psoc object
+ *
+ * Return: The value of suspend_mode as stored in CFG
+ */
+enum pmo_suspend_mode
+ucfg_pmo_get_suspend_mode(struct wlan_objmgr_psoc *psoc);
+
 #ifdef SYSTEM_PM_CHECK
 /**
  * ucfg_pmo_notify_system_resume() - system resume notification to pmo
@@ -2183,4 +2592,55 @@ void ucfg_pmo_notify_system_resume(struct wlan_objmgr_psoc *psoc)
 {
 }
 #endif
+
+/**
+ * ucfg_pmo_set_vdev_bridge_addr() - API to set Bridge mac address
+ * @vdev: objmgr vdev
+ * @bridgeaddr: Bridge mac address
+ *
+ * Return: if success pmo vdev ctx else NULL
+ */
+QDF_STATUS ucfg_pmo_set_vdev_bridge_addr(struct wlan_objmgr_vdev *vdev,
+					 struct qdf_mac_addr *bridgeaddr);
+
+/**
+ * ucfg_pmo_get_vdev_bridge_addr() - API to get Bridge mac address
+ * @vdev: objmgr vdev
+ * @bridgeaddr: Bridge mac address
+ *
+ * Return: if success pmo vdev ctx else NULL
+ */
+QDF_STATUS ucfg_pmo_get_vdev_bridge_addr(struct wlan_objmgr_vdev *vdev,
+					 struct qdf_mac_addr *bridgeaddr);
+
+/**
+ * ucfg_pmo_is_fw_debug_enable() - This function tells if FW logging debug
+ * is enable or not.
+ * @psoc: pointer to psoc object
+ *
+ * Return: true if FW debug is enable otherwise false
+ */
+bool ucfg_pmo_is_fw_debug_enable(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * ucfg_pmo_get_ns_offload_enable_dynamic() - get NS offload dynamic enable
+ * @vdev: vdev objmgr handle
+ *
+ * Return: true is NS offload is dynamically disabled else false
+ */
+bool
+ucfg_pmo_get_ns_offload_enable_dynamic(struct wlan_objmgr_vdev *vdev);
+
+/**
+ * ucfg_pmo_set_ns_offload_enable_dynamic() - Set NS offload dynamic enable
+ * @vdev: vdev objmgr handle
+ * @trigger: pmo trigger
+ * @ns_offload_enable_dyn: NS offload enable dynamic
+ *
+ * Return: None
+ */
+void
+ucfg_pmo_set_ns_offload_enable_dynamic(struct wlan_objmgr_vdev *vdev,
+				       enum pmo_offload_trigger trigger,
+				       bool ns_offload_enable_dyn);
 #endif /* end  of _WLAN_PMO_UCFG_API_H_ */

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2018 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -22,10 +23,13 @@
  * This file provide public API definitions for other accessing other UMAC
  * components
  */
+#include <cfg_ucfg_api.h>
 #include "../../core/src/wlan_cp_stats_defs.h"
 #include "../../core/src/wlan_cp_stats_obj_mgr_handler.h"
+#include "../../core/src/wlan_cp_stats_comp_handler.h"
 #include <wlan_cp_stats_utils_api.h>
 #include <wlan_cp_stats_ucfg_api.h>
+#include <wlan_cp_stats_chipset_stats.h>
 
 QDF_STATUS wlan_cp_stats_init(void)
 {
@@ -348,4 +352,46 @@ wlan_cp_stats_comp_obj_cfg(enum wlan_objmgr_obj_type obj_type,
 							cmn_obj, data);
 
 	return status;
+}
+
+void wlan_cp_stats_vdev_mcast_rx_pnerr(struct wlan_objmgr_vdev *vdev)
+{
+	struct vdev_cp_stats *vdev_cs = wlan_cp_stats_get_vdev_stats_obj(vdev);
+
+	if (vdev_cs && vdev_cs->mcast_rx_pnerr_stats_inc)
+		vdev_cs->mcast_rx_pnerr_stats_inc(vdev, 1);
+}
+
+void wlan_cp_stats_peer_rx_pnerr(struct wlan_objmgr_peer *peer)
+{
+	struct peer_cp_stats *peer_cs = wlan_cp_stats_get_peer_stats_obj(peer);
+
+	if (peer_cs && peer_cs->rx_pnerr_stats_inc)
+		peer_cs->rx_pnerr_stats_inc(peer, 1);
+}
+
+#if defined(WLAN_SUPPORT_TWT) && defined(WLAN_TWT_CONV_SUPPORTED)
+QDF_STATUS
+tgt_cp_stats_twt_get_session_evt_handler(
+				struct wlan_objmgr_psoc *psoc,
+				struct twt_session_stats_info *twt_params)
+{
+	return wlan_cp_stats_twt_get_session_evt_handler(psoc, twt_params);
+}
+#endif
+
+bool wlan_cp_stats_is_bcn_rssi_history_report_cfg_enable(
+				struct wlan_objmgr_psoc *psoc)
+{
+	struct cp_stats_context *cp_stats;
+
+	cp_stats = wlan_objmgr_psoc_get_comp_private_obj(
+						psoc,
+						WLAN_UMAC_COMP_CP_STATS);
+	if (!cp_stats) {
+		cp_stats_err("CP Stats Context is NULL");
+		return false;
+	}
+
+	return cp_stats->host_params.bcn_rssi_history_report_enable;
 }

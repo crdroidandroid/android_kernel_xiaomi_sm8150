@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2013-2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2013-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -27,7 +27,7 @@
  * QoS (QoS here refers to a TSPEC). The setup QoS comes in two flavors: an
  * explicit application invoked and an internal HDD invoked.  The implicit QoS
  * is for applications that do NOT call the custom QCT WLAN OIDs for QoS but
- * which DO mark their traffic for priortization. It also has logic to start,
+ * which DO mark their traffic for prioritization. It also has logic to start,
  * update and stop the U-APSD trigger frame generation. It also has logic to
  * read WMM related config parameters from the registry.
  *
@@ -59,9 +59,13 @@
 #include "wlan_mlme_ucfg_api.h"
 #include "cfg_ucfg_api.h"
 #include "wlan_hdd_object_manager.h"
+#include "wlan_hdd_cm_api.h"
+#include "wlan_dp_ucfg_api.h"
 
 #define HDD_WMM_UP_TO_AC_MAP_SIZE 8
 #define DSCP(x)	x
+#define MIN_HANDLE_VALUE 5000
+#define MAX_HANDLE_VALUE 6000
 
 const uint8_t hdd_wmm_up_to_ac_map[] = {
 	SME_AC_BE,
@@ -133,20 +137,23 @@ config_tspec_policy[QCA_WLAN_VENDOR_ATTR_CONFIG_TSPEC_MAX + 1] = {
 	[CONFIG_TSPEC_SURPLUS_BANDWIDTH_ALLOWANCE] = {.type = NLA_U16},
 };
 
-/**
- * enum hdd_wmm_linuxac: AC/Queue Index values for Linux Qdisc to
- * operate on different traffic.
- */
 #ifdef QCA_LL_TX_FLOW_CONTROL_V2
 void wlan_hdd_process_peer_unauthorised_pause(struct hdd_adapter *adapter)
 {
-	/* Enable HI_PRIO queue */
-	netif_stop_subqueue(adapter->dev, HDD_LINUX_AC_VO);
-	netif_stop_subqueue(adapter->dev, HDD_LINUX_AC_VI);
-	netif_stop_subqueue(adapter->dev, HDD_LINUX_AC_BE);
-	netif_stop_subqueue(adapter->dev, HDD_LINUX_AC_BK);
-	netif_wake_subqueue(adapter->dev, HDD_LINUX_AC_HI_PRIO);
+	enum hdd_wmm_linuxac ac;
+	uint8_t num_queues_for_ac;
+	uint8_t ac_txq_idx;
+	uint8_t i;
 
+	netif_wake_subqueue(adapter->dev, TX_HI_PRIO_QUEUE_IDX);
+
+	for (ac = HDD_LINUX_AC_VO; ac < HDD_LINUX_AC_MAX; ac++) {
+		wlan_hdd_get_txq_info_for_ac(adapter, ac,
+					     &ac_txq_idx, &num_queues_for_ac);
+
+		for (i = 0; i < num_queues_for_ac; i++)
+			netif_stop_subqueue(adapter->dev, ac_txq_idx++);
+	}
 }
 #else
 void wlan_hdd_process_peer_unauthorised_pause(struct hdd_adapter *adapter)
@@ -227,7 +234,8 @@ static void hdd_wmm_enable_tl_uapsd(struct hdd_wmm_qos_context *qos_context)
 		sme_enable_uapsd_for_ac(ac_type, ac->tspec.ts_info.tid,
 					ac->tspec.ts_info.up,
 					service_interval, suspension_interval,
-					direction, psb, adapter->vdev_id,
+					direction, psb,
+					adapter->deflink->vdev_id,
 					delayed_trgr_frm_int);
 
 	if (!QDF_IS_STATUS_SUCCESS(status)) {
@@ -263,7 +271,8 @@ static void hdd_wmm_disable_tl_uapsd(struct hdd_wmm_qos_context *qos_context)
 
 	/* have we previously enabled UAPSD? */
 	if (ac->is_uapsd_info_valid == true) {
-		status = sme_disable_uapsd_for_ac(ac_type, adapter->vdev_id);
+		status = sme_disable_uapsd_for_ac(ac_type,
+						  adapter->deflink->vdev_id);
 
 		if (!QDF_IS_STATUS_SUCCESS(status)) {
 			hdd_err("Failed to disable U-APSD for AC=%d", ac_type);
@@ -324,9 +333,9 @@ static void hdd_wmm_free_context(struct hdd_wmm_qos_context *qos_context)
  *
  * Return: None
  */
-#define MAX_NOTIFY_LEN 50
 static void hdd_wmm_notify_app(struct hdd_wmm_qos_context *qos_context)
 {
+#define MAX_NOTIFY_LEN 50
 	struct hdd_adapter *adapter;
 	union iwreq_data wrqu;
 	char buf[MAX_NOTIFY_LEN + 1];
@@ -382,6 +391,8 @@ static void hdd_wmm_inactivity_timer_cb(void *user_data)
 	QDF_STATUS qdf_status;
 	uint32_t traffic_count = 0;
 	sme_ac_enum_type ac_type;
+	unsigned int cpu;
+	struct hdd_tx_rx_stats *tx_rx_stats;
 
 	if (!qos_context) {
 		hdd_err("invalid user data");
@@ -397,11 +408,11 @@ static void hdd_wmm_inactivity_timer_cb(void *user_data)
 	}
 
 	ac = &adapter->hdd_wmm_status.ac_status[ac_type];
-
+	tx_rx_stats = &adapter->deflink->hdd_stats.tx_rx_stats;
 	/* Get the Tx stats for this AC. */
-	traffic_count =
-		adapter->hdd_stats.tx_rx_stats.tx_classified_ac[qos_context->
-								    ac_type];
+	for (cpu = 0; cpu < NUM_CPUS; cpu++)
+		traffic_count +=
+		tx_rx_stats->per_cpu[cpu].tx_classified_ac[qos_context->ac_type];
 
 	hdd_warn("WMM inactivity check for AC=%d, count=%u, last=%u",
 		 ac_type, traffic_count, ac->last_traffic_count);
@@ -450,6 +461,8 @@ hdd_wmm_enable_inactivity_timer(struct hdd_wmm_qos_context *qos_context,
 	struct hdd_adapter *adapter = qos_context->adapter;
 	sme_ac_enum_type ac_type = qos_context->ac_type;
 	struct hdd_wmm_ac_status *ac;
+	unsigned int cpu;
+	struct hdd_tx_rx_stats *tx_rx_stats;
 
 	adapter = qos_context->adapter;
 	ac = &adapter->hdd_wmm_status.ac_status[ac_type];
@@ -476,10 +489,14 @@ hdd_wmm_enable_inactivity_timer(struct hdd_wmm_qos_context *qos_context,
 		return qdf_status;
 	}
 	ac->inactivity_time = inactivity_time;
+
+	ac->last_traffic_count = 0;
 	/* Initialize the current tx traffic count on this AC */
-	ac->last_traffic_count =
-		adapter->hdd_stats.tx_rx_stats.tx_classified_ac[qos_context->
-								    ac_type];
+	tx_rx_stats = &adapter->deflink->hdd_stats.tx_rx_stats;
+	for (cpu = 0; cpu < NUM_CPUS; cpu++) {
+		ac->last_traffic_count +=
+		tx_rx_stats->per_cpu[cpu].tx_classified_ac[qos_context->ac_type];
+	}
 	qos_context->is_inactivity_timer_running = true;
 	return qdf_status;
 }
@@ -1423,8 +1440,9 @@ static void __hdd_wmm_do_implicit_qos(struct hdd_wmm_qos_context *qos_context)
 
 	if (tspec.ts_info.ack_policy ==
 	    SME_QOS_WMM_TS_ACK_POLICY_HT_IMMEDIATE_BLOCK_ACK) {
-		if (!sme_qos_is_ts_info_ack_policy_valid(mac_handle, &tspec,
-							 adapter->vdev_id)) {
+		if (!sme_qos_is_ts_info_ack_policy_valid(
+					mac_handle, &tspec,
+					adapter->deflink->vdev_id)) {
 			tspec.ts_info.ack_policy =
 				SME_QOS_WMM_TS_ACK_POLICY_NORMAL_ACK;
 		}
@@ -1436,7 +1454,7 @@ static void __hdd_wmm_do_implicit_qos(struct hdd_wmm_qos_context *qos_context)
 
 #ifndef WLAN_MDM_CODE_REDUCTION_OPT
 	sme_status = sme_qos_setup_req(mac_handle,
-				       adapter->vdev_id,
+				       adapter->deflink->vdev_id,
 				       &tspec,
 				       hdd_wmm_sme_callback,
 				       qos_context,
@@ -1469,7 +1487,7 @@ static void __hdd_wmm_do_implicit_qos(struct hdd_wmm_qos_context *qos_context)
 		 */
 		hdd_wmm_free_context(qos_context);
 		/* start packets flowing */
-		/* fallthrough */
+		fallthrough;
 	case SME_QOS_STATUS_SETUP_SUCCESS_NO_ACM_NO_APSD_RSP:
 		/* no ACM in effect, no need to setup U-APSD */
 	case SME_QOS_STATUS_SETUP_SUCCESS_APSD_SET_ALREADY:
@@ -1495,7 +1513,7 @@ static void __hdd_wmm_do_implicit_qos(struct hdd_wmm_qos_context *qos_context)
 }
 
 /**
- * hdd_wmm_do_implicit_qos() - SSR wraper function for hdd_wmm_do_implicit_qos
+ * hdd_wmm_do_implicit_qos() - SSR wrapper function for hdd_wmm_do_implicit_qos
  * @work: pointer to work_struct
  *
  * Return: none
@@ -1526,12 +1544,12 @@ QDF_STATUS hdd_send_dscp_up_map_to_fw(struct hdd_adapter *adapter)
 	struct wlan_objmgr_vdev *vdev;
 	int ret;
 
-	vdev = hdd_objmgr_get_vdev(adapter);
+	vdev = hdd_objmgr_get_vdev_by_user(adapter->deflink, WLAN_FWOL_NB_ID);
 
 	if (vdev) {
 		/* Send DSCP to TID map table to FW */
 		ret = os_if_fwol_send_dscp_up_map_to_fw(vdev, dscp_to_up_map);
-		hdd_objmgr_put_vdev(vdev);
+		hdd_objmgr_put_vdev_by_user(vdev, WLAN_FWOL_NB_ID);
 		if (ret && ret != -EOPNOTSUPP)
 			return QDF_STATUS_E_FAILURE;
 	}
@@ -1615,7 +1633,7 @@ static inline QDF_STATUS hdd_custom_dscp_up_map(
  * hdd_wmm_dscp_initial_state() - initialize the WMM DSCP configuration
  * @adapter : [in]  pointer to Adapter context
  *
- * This function will initialize the WMM DSCP configuation of an
+ * This function will initialize the WMM DSCP configuration of an
  * adapter to an initial state.  The configuration can later be
  * overwritten via application APIs or via QoS Map sent OTA.
  *
@@ -1646,7 +1664,7 @@ QDF_STATUS hdd_wmm_dscp_initial_state(struct hdd_adapter *adapter)
  * hdd_wmm_adapter_init() - initialize the WMM configuration of an adapter
  * @adapter: [in]  pointer to Adapter context
  *
- * This function will initialize the WMM configuation and status of an
+ * This function will initialize the WMM configuration and status of an
  * adapter to an initial state.  The configuration can later be
  * overwritten via application APIs
  *
@@ -1713,7 +1731,7 @@ QDF_STATUS hdd_wmm_adapter_clear(struct hdd_adapter *adapter)
 }
 
 /**
- * hdd_wmm_close() - WMM close function
+ * hdd_wmm_adapter_close() - WMM close function
  * @adapter: [in]  pointer to adapter context
  *
  * Function which will perform any necessary work to to clean up the
@@ -1743,6 +1761,41 @@ QDF_STATUS hdd_wmm_adapter_close(struct hdd_adapter *adapter)
 	}
 
 	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * hdd_check_upgrade_vo_vi_qos() - Check and upgrade QOS for UDP packets
+ *				   based on request type received
+ * @adapter: [in] pointer to the adapter context (Should not be invalid)
+ * @user_pri: [out] priority set for this packet
+ *
+ * This function checks for the request type and upgrade based on request type
+ *
+ * UDP_QOS_UPGRADE_ALL: Upgrade QoS of all UDP packets if the current set
+ *	priority is below the pre-configured threshold for upgrade.
+ *
+ * UDP_QOS_UPGRADE_BK_BE: Upgrade QoS of all UDP packets if the current set
+ *	priority is below the AC VI.
+ */
+static inline void
+hdd_check_upgrade_vo_vi_qos(struct hdd_adapter *adapter,
+			    enum sme_qos_wmmuptype *user_pri)
+{
+	switch (adapter->udp_qos_upgrade_type) {
+	case UDP_QOS_UPGRADE_ALL:
+		if (*user_pri <
+		    qca_wlan_ac_to_sme_qos(adapter->upgrade_udp_qos_threshold))
+			*user_pri = qca_wlan_ac_to_sme_qos(
+					adapter->upgrade_udp_qos_threshold);
+		break;
+	case UDP_QOS_UPGRADE_BK_BE:
+		if (*user_pri < qca_wlan_ac_to_sme_qos(QCA_WLAN_AC_VI))
+			*user_pri = qca_wlan_ac_to_sme_qos(
+					adapter->upgrade_udp_qos_threshold);
+		break;
+	default:
+		break;
+	}
 }
 
 /**
@@ -1779,11 +1832,7 @@ hdd_check_and_upgrade_udp_qos(struct hdd_adapter *adapter,
 		break;
 	case QCA_WLAN_AC_VI:
 	case QCA_WLAN_AC_VO:
-		if (*user_pri <
-		    qca_wlan_ac_to_sme_qos(adapter->upgrade_udp_qos_threshold))
-			*user_pri = qca_wlan_ac_to_sme_qos(
-					adapter->upgrade_udp_qos_threshold);
-
+		hdd_check_upgrade_vo_vi_qos(adapter, user_pri);
 		break;
 	default:
 		break;
@@ -1791,21 +1840,82 @@ hdd_check_and_upgrade_udp_qos(struct hdd_adapter *adapter,
 }
 
 /**
- * hdd_wmm_classify_pkt() - Function which will classify an OS packet
- * into a WMM AC based on DSCP
- *
- * @adapter: adapter upon which the packet is being transmitted
+ * hdd_wmm_classify_critical_pkt() - Function checks and classifies critical skb
  * @skb: pointer to network buffer
- * @user_pri: user priority of the OS packet
- * @is_eapol: eapol packet flag
+ * @user_pri: user priority of the OS packet to be determined
+ * @is_critical: pointer to be marked true for a critical packet
+ *
+ * Function checks if the packet is one of the critical packets and determines
+ * 'user_pri' for it. EAPOL, ARP, DHCP(v4,v6), NS, NA are considered critical.
+ *
+ * Note that wlan_hdd_mark_critical_pkt is used to mark packet type in CB for
+ * these critical packets. This is done as skb->cb amay be overwritten between
+ * _select_queue and_hard_start_xmit functions. hdd_wmm_classify_critical_pkt
+ * and wlan_hdd_mark_critical_pkt should be in sync w.r.t packet types.
  *
  * Return: None
  */
 static
-void hdd_wmm_classify_pkt(struct hdd_adapter *adapter,
-			  struct sk_buff *skb,
-			  enum sme_qos_wmmuptype *user_pri,
-			  bool *is_eapol)
+void hdd_wmm_classify_critical_pkt(struct sk_buff *skb,
+				   enum sme_qos_wmmuptype *user_pri,
+				   bool *is_critical)
+{
+	enum qdf_proto_subtype proto_subtype;
+
+	 /* Send EAPOL on TID 6(VO). Rest are sent on TID 0(BE). */
+
+	if (qdf_nbuf_is_ipv4_eapol_pkt(skb)) {
+		*is_critical = true;
+		*user_pri = SME_QOS_WMM_UP_VO;
+	} else if (qdf_nbuf_is_ipv4_arp_pkt(skb)) {
+		*is_critical = true;
+		*user_pri = SME_QOS_WMM_UP_BE;
+	} else if (qdf_nbuf_is_ipv4_dhcp_pkt(skb)) {
+		*is_critical = true;
+		*user_pri = SME_QOS_WMM_UP_BE;
+	} else if (qdf_nbuf_is_ipv6_dhcp_pkt(skb)) {
+		*is_critical = true;
+		*user_pri = SME_QOS_WMM_UP_BE;
+	} else if (qdf_nbuf_is_icmpv6_pkt(skb)) {
+		proto_subtype = qdf_nbuf_get_icmpv6_subtype(skb);
+		switch (proto_subtype) {
+		case QDF_PROTO_ICMPV6_NA:
+		case QDF_PROTO_ICMPV6_NS:
+			*is_critical = true;
+			*user_pri = SME_QOS_WMM_UP_BE;
+			break;
+		default:
+			break;
+		}
+	}
+}
+
+#ifdef DP_TRAFFIC_END_INDICATION
+/**
+ * hdd_wmm_traffic_end_indication_is_enable() - Get feature enable/disable
+ *                                              status
+ * @adapter: hdd adapter handle
+ *
+ * Return: true if feature is enable else false
+ */
+static inline bool
+hdd_wmm_traffic_end_indication_is_enable(struct hdd_adapter *adapter)
+{
+	return qdf_unlikely(adapter->traffic_end_ind_en);
+}
+#else
+static inline bool
+hdd_wmm_traffic_end_indication_is_enable(struct hdd_adapter *adapter)
+{
+	return false;
+}
+#endif
+
+static
+void hdd_wmm_get_user_priority_from_ip_tos(struct hdd_adapter *adapter,
+					   struct sk_buff *skb,
+					   enum sme_qos_wmmuptype *user_pri)
+
 {
 	unsigned char dscp;
 	unsigned char tos;
@@ -1813,6 +1923,7 @@ void hdd_wmm_classify_pkt(struct hdd_adapter *adapter,
 	struct iphdr *ip_hdr;
 	struct ipv6hdr *ipv6hdr;
 	unsigned char *pkt;
+	struct wlan_objmgr_psoc *psoc;
 
 	/* this code is executed for every packet therefore
 	 * all debug code is kept conditional
@@ -1903,24 +2014,221 @@ void hdd_wmm_classify_pkt(struct hdd_adapter *adapter,
 		if (eth_hdr->eth_II.h_proto ==
 			htons(HDD_ETHERTYPE_802_1_X)) {
 			tos = 0xC0;
-			*is_eapol = true;
 		} else
 			tos = 0;
 	}
 
 	dscp = (tos >> 2) & 0x3f;
+	if (hdd_wmm_traffic_end_indication_is_enable(adapter)) {
+		psoc = adapter->hdd_ctx->psoc;
+		ucfg_dp_traffic_end_indication_update_dscp(
+				psoc, adapter->deflink->vdev_id, &dscp);
+	}
 	*user_pri = adapter->dscp_to_up_map[dscp];
-
-	/*
-	 * Upgrade the priority, if the user priority of this packet is
-	 * less than the configured threshold.
-	 */
-	hdd_check_and_upgrade_udp_qos(adapter, skb, user_pri);
 
 #ifdef HDD_WMM_DEBUG
 	hdd_debug("tos is %d, dscp is %d, up is %d", tos, dscp, *user_pri);
 #endif /* HDD_WMM_DEBUG */
 }
+
+/**
+ * hdd_wmm_classify_pkt() - Function to classify skb into WMM AC based on DSCP
+ *
+ * @adapter: adapter upon which the packet is being transmitted
+ * @skb: pointer to network buffer
+ * @user_pri: user priority of the OS packet
+ * @is_critical: pointer to be marked true for a critical packet
+ *
+ * Function checks if the packet is one of the critical packets and determines
+ * 'user_pri' for it. Else it uses IP TOS value to determine 'user_pri'.
+ * It is the responsibility of caller to set the user_pri to skb->priority.
+ * Return: None
+ */
+static
+void hdd_wmm_classify_pkt(struct hdd_adapter *adapter,
+			  struct sk_buff *skb,
+			  enum sme_qos_wmmuptype *user_pri,
+			  bool *is_critical)
+{
+
+	hdd_wmm_classify_critical_pkt(skb, user_pri, is_critical);
+
+	if (false == *is_critical) {
+		ucfg_dp_fim_update_metadata((qdf_nbuf_t)skb,
+					    adapter->deflink->vdev);
+
+		if ((skb->mark & WLAN_DP_STC_CLASSIFIED_TAG) ==
+		    WLAN_DP_STC_CLASSIFIED_TAG) {
+			*user_pri = skb->mark & WLAN_DP_STC_UL_TID_MASK;
+			return;
+		}
+
+		if (!ucfg_dp_fpm_check_tid_override_tagged((qdf_nbuf_t)skb)) {
+			hdd_wmm_get_user_priority_from_ip_tos(adapter, skb,
+							      user_pri);
+			hdd_check_and_upgrade_udp_qos(adapter, skb, user_pri);
+		}
+	}
+}
+
+#ifdef QCA_SUPPORT_TX_MIN_RATES_FOR_SPECIAL_FRAMES
+void hdd_wmm_classify_pkt_cb(void *adapter,
+			     struct sk_buff *skb)
+{
+	enum sme_qos_wmmuptype user_pri = SME_QOS_WMM_UP_BE;
+	bool is_critical = false;
+
+	hdd_wmm_classify_critical_pkt(skb, &user_pri, &is_critical);
+
+	if (is_critical) {
+		skb->priority = user_pri;
+		QDF_NBUF_CB_TX_EXTRA_IS_CRITICAL(skb) = true;
+	}
+}
+#endif
+
+#ifdef TX_MULTIQ_PER_AC
+/**
+ * hdd_get_tx_queue_for_ac() - Get the netdev tx queue index
+ *  based on access category
+ * @adapter: adapter upon which the packet is being transmitted
+ * @skb: pointer to network buffer
+ * @ac: access category
+ *
+ * Return: tx queue index
+ */
+static
+uint16_t hdd_get_tx_queue_for_ac(struct hdd_adapter *adapter,
+				 struct sk_buff *skb, uint16_t ac)
+{
+	struct sock *sk = skb->sk;
+	int new_index;
+	int cpu = qdf_get_smp_processor_id();
+	struct hdd_tx_rx_stats *stats =
+				&adapter->deflink->hdd_stats.tx_rx_stats;
+
+	if (!sk) {
+		/*
+		 * Neither valid socket nor skb_hash so default to the
+		 * first queue for the access category.
+		 */
+		if (qdf_unlikely(!skb->sw_hash && !skb->l4_hash)) {
+			++stats->per_cpu[cpu].inv_sk_and_skb_hash;
+			return TX_GET_NON_HI_PRIO_QUEUE_IDX(ac, 0);
+		}
+
+		++stats->per_cpu[cpu].qselect_existing_skb_hash;
+
+		return TX_GET_NON_HI_PRIO_QUEUE_IDX(ac,
+					    reciprocal_scale(skb->hash,
+							     TX_QUEUES_PER_AC));
+	}
+
+	if (sk->sk_tx_queue_mapping != NO_QUEUE_MAPPING &&
+	    sk->sk_tx_queue_mapping < adapter->dev->real_num_tx_queues) {
+		++stats->per_cpu[cpu].qselect_sk_tx_map;
+		return sk->sk_tx_queue_mapping;
+	}
+
+	++stats->per_cpu[cpu].qselect_skb_hash_calc;
+	new_index = TX_GET_NON_HI_PRIO_QUEUE_IDX(ac,
+					 reciprocal_scale(skb_get_hash(skb),
+							  TX_QUEUES_PER_AC));
+	if (sk_fullsock(sk) && rcu_access_pointer(sk->sk_dst_cache))
+		sk_tx_queue_set(sk, new_index);
+
+	return new_index;
+}
+#else
+static inline
+uint16_t hdd_get_tx_queue_for_ac(struct hdd_adapter *adapter,
+				 struct sk_buff *skb, uint16_t ac)
+{
+	return ac - !(NUM_HI_PRIO_TX_QUEUES);
+}
+#endif
+
+#ifdef NDP_TX_BW_FLOW_CTRL
+/**
+ * hdd_ndp_get_tx_queue_for_ac() - Get the netdev tx queue index
+ *  based on access category for NDP interface
+ * @adapter: adapter upon which the packet is being transmitted
+ * @skb: pointer to network buffer
+ * @ac: access category
+ *
+ * Return: tx queue index
+ */
+static
+uint16_t hdd_ndp_get_tx_queue_for_ac(struct hdd_adapter *adapter,
+				     struct sk_buff *skb, uint16_t ac)
+{
+	struct sock *sk = skb->sk;
+	int tx_queue_index;
+	uint16_t flowq_idx;
+	int cpu = qdf_get_smp_processor_id();
+	struct hdd_tx_rx_stats *stats =
+			&adapter->deflink->hdd_stats.tx_rx_stats;
+	int sk_queue_index;
+	int new_sk_queue_index;
+	uint8_t peer_bw;
+	uint8_t peer_idx = NDP_MAX_NUM_PEERS;
+
+	if (qdf_unlikely(!sk || !sk_fullsock(sk))) {
+		/*
+		 * We do not expect any forwarding traffic on NDP interface
+		 * so queue any skb without a socket to the default queues.
+		 */
+		++stats->per_cpu[cpu].inv_sk_and_skb_hash;
+		if (ac == HDD_LINUX_AC_BE)
+			return TX_BE_BASE_QUEUE_IDX;
+		else
+			return TX_GET_NON_HI_PRIO_QUEUE_IDX(ac, 0);
+	}
+
+	peer_bw = hdd_ndp_get_peer_bw(adapter, skb->data, &peer_idx);
+
+	sk_queue_index = sk_tx_queue_get(sk);
+	if (sk_queue_index == -1) {
+		++stats->per_cpu[cpu].qselect_skb_hash_calc;
+		flowq_idx = reciprocal_scale(skb_get_hash(skb), TX_QUEUES_PER_AC);
+
+		if (ac == HDD_LINUX_AC_BE) {
+			if (peer_idx >= NDP_MAX_NUM_PEERS)
+				tx_queue_index = TX_BE_BASE_QUEUE_IDX;
+			else
+				tx_queue_index =
+					NDP_TX_GET_BE_QUEUE_IDX(ac, flowq_idx,
+								peer_idx);
+		} else {
+			tx_queue_index =
+				TX_GET_NON_HI_PRIO_QUEUE_IDX(ac, flowq_idx);
+		}
+	} else {
+		tx_queue_index = sk_queue_index & NDP_TX_QUEUE_INDEX_MASK;
+	}
+
+	/*
+	 * Save the peer bandwidth in the higher bits of socket tx queue
+	 * to be reused for bandwidth based flow control in DP.
+	 */
+	new_sk_queue_index = tx_queue_index |
+			(peer_bw << NDP_TX_QUEUE_INDEX_PEER_BW_SHIFT);
+
+	if (new_sk_queue_index != sk_queue_index &&
+	    rcu_access_pointer(sk->sk_dst_cache))
+		sk_tx_queue_set(sk, new_sk_queue_index);
+
+	return tx_queue_index;
+}
+
+#else
+static inline
+uint16_t hdd_ndp_get_tx_queue_for_ac(struct hdd_adapter *adapter,
+				     struct sk_buff *skb, uint16_t ac)
+{
+	return hdd_get_tx_queue_for_ac(adapter, skb, ac);
+}
+#endif
 
 /**
  * __hdd_get_queue_index() - get queue index
@@ -1941,75 +2249,121 @@ static uint16_t __hdd_get_queue_index(uint16_t up)
 /**
  * hdd_get_queue_index() - get queue index
  * @up: user priority
- * @is_eapol: is_eapol flag
+ * @is_critical: is_critical flag
  *
  * Return: queue_index
  */
 static
-uint16_t hdd_get_queue_index(uint16_t up, bool is_eapol)
+uint16_t hdd_get_queue_index(uint16_t up, bool is_critical)
 {
-	if (qdf_unlikely(is_eapol == true))
+	if (qdf_unlikely(is_critical))
 		return HDD_LINUX_AC_HI_PRIO;
 	return __hdd_get_queue_index(up);
 }
 #else
 static
-uint16_t hdd_get_queue_index(uint16_t up, bool is_eapol)
+uint16_t hdd_get_queue_index(uint16_t up, bool is_critical)
 {
 	return __hdd_get_queue_index(up);
 }
 #endif
 
+#if defined(DP_TX_PACKET_INSPECT_FOR_ILP) || defined(WLAN_DP_FEATURE_STC)
 /**
- * hdd_wmm_select_queue() - Function which will classify the packet
- *       according to linux qdisc expectation.
+ * hdd_update_pkt_pure_ack_info() - update TX packets CB with pure TCP ack info
+ * @skb: network buffer
  *
- * @dev: [in] pointer to net_device structure
- * @skb: [in] pointer to os packet
+ * Update TX packets CB with TCP pure ack info, this info is used later.
  *
- * Return: Qdisc queue index
+ * Return: None
  */
-static uint16_t hdd_wmm_select_queue(struct net_device *dev,
-				     struct sk_buff *skb)
+static inline
+void hdd_update_pkt_pure_ack_info(struct sk_buff *skb)
+{
+	if (qdf_unlikely(qdf_nbuf_is_ipv4_v6_pure_tcp_ack(skb)))
+		QDF_NBUF_CB_GET_PACKET_TYPE(skb) =
+					QDF_NBUF_CB_PACKET_TYPE_TCP_ACK;
+}
+#else
+static inline
+void hdd_update_pkt_pure_ack_info(struct sk_buff *skb)
+{
+}
+#endif
+#ifdef DP_TX_PACKET_INSPECT_FOR_ILP
+/**
+ * hdd_update_pkt_priority_with_inspection() - update TX packets priority
+ * @skb: network buffer
+ * @up: user priority
+ *
+ * Update TX packets priority, if some special TX packets like TCP ack,
+ * reuse skb->priority upper 8 bits(bit24 ~ 31) to mark them.
+ *
+ * Return: None
+ */
+static inline
+void hdd_update_pkt_priority_with_inspection(struct sk_buff *skb,
+					     enum sme_qos_wmmuptype up)
+{
+	skb->priority = up;
+
+	if (qdf_unlikely(QDF_NBUF_CB_GET_PACKET_TYPE(skb) ==
+					QDF_NBUF_CB_PACKET_TYPE_TCP_ACK))
+		qdf_nbuf_set_priority_pkt_type(skb,
+					       QDF_NBUF_PRIORITY_PKT_TCP_ACK);
+}
+#else
+static inline
+void hdd_update_pkt_priority_with_inspection(struct sk_buff *skb,
+					     enum sme_qos_wmmuptype up)
+{
+	skb->priority = up;
+}
+#endif
+
+static uint16_t __hdd_wmm_select_queue(struct net_device *dev,
+				       struct sk_buff *skb)
 {
 	enum sme_qos_wmmuptype up = SME_QOS_WMM_UP_BE;
 	uint16_t index;
 	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
-	bool is_crtical = false;
+	bool is_critical = false;
 	struct hdd_context *hdd_ctx = WLAN_HDD_GET_CTX(adapter);
-	int status;
-	enum qdf_proto_subtype proto_subtype;
 
-	status = wlan_hdd_validate_context(hdd_ctx);
-	if (status != 0) {
+	if (qdf_unlikely(!hdd_ctx || cds_is_driver_transitioning())) {
+		hdd_debug_rl("driver is transitioning! Using default(BE) queue.");
 		skb->priority = SME_QOS_WMM_UP_BE;
-		return HDD_LINUX_AC_BE;
+
+		return TX_BE_BASE_QUEUE_IDX;
 	}
+
+	hdd_update_pkt_pure_ack_info(skb);
 
 	/* Get the user priority from IP header */
-	hdd_wmm_classify_pkt(adapter, skb, &up, &is_crtical);
-	spin_lock_bh(&adapter->pause_map_lock);
-	if ((adapter->pause_map & (1 <<  WLAN_DATA_FLOW_CONTROL)) &&
-	   !(adapter->pause_map & (1 <<  WLAN_DATA_FLOW_CONTROL_PRIORITY))) {
-		if (qdf_nbuf_is_ipv4_arp_pkt(skb))
-			is_crtical = true;
-		else if (qdf_nbuf_is_icmpv6_pkt(skb)) {
-			proto_subtype = qdf_nbuf_get_icmpv6_subtype(skb);
-			switch (proto_subtype) {
-			case QDF_PROTO_ICMPV6_NA:
-			case QDF_PROTO_ICMPV6_NS:
-				is_crtical = true;
-				break;
-			default:
-				break;
-			}
-		}
-	}
-	spin_unlock_bh(&adapter->pause_map_lock);
-	skb->priority = up;
-	index = hdd_get_queue_index(skb->priority, is_crtical);
+	hdd_wmm_classify_pkt(adapter, skb, &up, &is_critical);
 
-	return index;
+	hdd_update_pkt_priority_with_inspection(skb, up);
+
+	index = hdd_get_queue_index(up, is_critical);
+
+	if (qdf_unlikely(index == HDD_LINUX_AC_HI_PRIO))
+		return TX_HI_PRIO_QUEUE_IDX;
+
+	if (adapter->device_mode == QDF_NDI_MODE &&
+	    ucfg_dp_is_ndp_bw_flow_ctrl_enabled(hdd_ctx->psoc))
+		return hdd_ndp_get_tx_queue_for_ac(adapter, skb, index);
+	else
+		return hdd_get_tx_queue_for_ac(adapter, skb, index);
+}
+
+uint16_t hdd_wmm_select_queue(struct net_device *dev,
+			      struct sk_buff *skb)
+{
+	uint16_t q_index;
+
+	q_index = __hdd_wmm_select_queue(dev, skb);
+
+	return q_index;
 }
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0))
@@ -2101,19 +2455,18 @@ QDF_STATUS hdd_wmm_acquire_access(struct hdd_adapter *adapter,
 {
 	struct hdd_wmm_qos_context *qos_context;
 	struct hdd_context *hdd_ctx;
-	bool enable;
-	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	/* The ini ImplicitQosIsEnabled is deprecated. By default, the ini
+	 * value is disabled. So, setting the variable is_implicit_qos_enabled
+	 * value to false.
+	 */
+	bool is_implicit_qos_enabled = false;
 
 	hdd_ctx = WLAN_HDD_GET_CTX(adapter);
 
 	QDF_TRACE(QDF_MODULE_ID_HDD_DATA, QDF_TRACE_LEVEL_DEBUG,
 		  "%s: Entered for AC %d", __func__, ac_type);
 
-	status = ucfg_mlme_get_implicit_qos_is_enabled(hdd_ctx->psoc, &enable);
-		if (!QDF_IS_STATUS_SUCCESS(status)) {
-			hdd_err("Get implicit_qos_is_enabled failed");
-		}
-	if (!hdd_wmm_is_active(adapter) || !(enable) ||
+	if (!hdd_wmm_is_active(adapter) || !(is_implicit_qos_enabled) ||
 	    !adapter->hdd_wmm_status.ac_status[ac_type].is_access_required) {
 		/* either we don't want QoS or the AP doesn't support
 		 * QoS or we don't want to do implicit QoS
@@ -2205,21 +2558,9 @@ QDF_STATUS hdd_wmm_acquire_access(struct hdd_adapter *adapter,
 	return QDF_STATUS_SUCCESS;
 }
 
-/**
- * hdd_wmm_assoc() - Function which will handle the housekeeping
- * required by WMM when association takes place
- *
- * @adapter: [in]  pointer to adapter context
- * @roam_info: [in]  pointer to roam information
- * @bss_type: [in]  type of BSS
- *
- * Return: QDF_STATUS enumeration
- */
 QDF_STATUS hdd_wmm_assoc(struct hdd_adapter *adapter,
-			 struct csr_roam_info *roam_info,
-			 eCsrRoamBssType bss_type)
+			 bool is_reassoc, uint8_t uapsd_mask)
 {
-	uint8_t uapsd_mask;
 	QDF_STATUS status;
 	uint32_t srv_value = 0;
 	uint32_t sus_value = 0;
@@ -2232,7 +2573,7 @@ QDF_STATUS hdd_wmm_assoc(struct hdd_adapter *adapter,
 
 	hdd_enter();
 
-	if (roam_info->fReassocReq) {
+	if (is_reassoc) {
 		/* when we reassociate we should continue to use
 		 * whatever parameters were previously established.
 		 * if we are reassociating due to a U-APSD change for
@@ -2246,9 +2587,6 @@ QDF_STATUS hdd_wmm_assoc(struct hdd_adapter *adapter,
 
 		return QDF_STATUS_SUCCESS;
 	}
-	/* get the negotiated UAPSD Mask */
-	uapsd_mask =
-		roam_info->u.pConnectedProfile->modifyProfileFields.uapsd_mask;
 
 	hdd_debug("U-APSD mask is 0x%02x", (int)uapsd_mask);
 
@@ -2272,7 +2610,7 @@ QDF_STATUS hdd_wmm_assoc(struct hdd_adapter *adapter,
 		status = sme_enable_uapsd_for_ac(
 				SME_AC_VO, 7, 7, srv_value, sus_value,
 				SME_QOS_WMM_TS_DIR_BOTH, 1,
-				adapter->vdev_id,
+				adapter->deflink->vdev_id,
 				delayed_trgr_frm_int);
 
 		QDF_ASSERT(QDF_IS_STATUS_SUCCESS(status));
@@ -2295,7 +2633,7 @@ QDF_STATUS hdd_wmm_assoc(struct hdd_adapter *adapter,
 		status = sme_enable_uapsd_for_ac(
 				SME_AC_VI, 5, 5, srv_value, sus_value,
 				SME_QOS_WMM_TS_DIR_BOTH, 1,
-				adapter->vdev_id,
+				adapter->deflink->vdev_id,
 				delayed_trgr_frm_int);
 
 		QDF_ASSERT(QDF_IS_STATUS_SUCCESS(status));
@@ -2318,7 +2656,7 @@ QDF_STATUS hdd_wmm_assoc(struct hdd_adapter *adapter,
 		status = sme_enable_uapsd_for_ac(
 				SME_AC_BK, 2, 2, srv_value, sus_value,
 				SME_QOS_WMM_TS_DIR_BOTH, 1,
-				adapter->vdev_id,
+				adapter->deflink->vdev_id,
 				delayed_trgr_frm_int);
 
 		QDF_ASSERT(QDF_IS_STATUS_SUCCESS(status));
@@ -2341,7 +2679,7 @@ QDF_STATUS hdd_wmm_assoc(struct hdd_adapter *adapter,
 		status = sme_enable_uapsd_for_ac(
 				SME_AC_BE, 3, 3, srv_value, sus_value,
 				SME_QOS_WMM_TS_DIR_BOTH, 1,
-				adapter->vdev_id,
+				adapter->deflink->vdev_id,
 				delayed_trgr_frm_int);
 
 		QDF_ASSERT(QDF_IS_STATUS_SUCCESS(status));
@@ -2349,7 +2687,7 @@ QDF_STATUS hdd_wmm_assoc(struct hdd_adapter *adapter,
 
 	status = sme_update_dsc_pto_up_mapping(hdd_ctx->mac_handle,
 					       adapter->dscp_to_up_map,
-					       adapter->vdev_id);
+					       adapter->deflink->vdev_id);
 
 	if (!QDF_IS_STATUS_SUCCESS(status))
 		hdd_wmm_dscp_initial_state(adapter);
@@ -2358,13 +2696,6 @@ QDF_STATUS hdd_wmm_assoc(struct hdd_adapter *adapter,
 
 	return QDF_STATUS_SUCCESS;
 }
-
-static const uint8_t acm_mask_bit[WLAN_MAX_AC] = {
-	0x4,                    /* SME_AC_BK */
-	0x8,                    /* SME_AC_BE */
-	0x2,                    /* SME_AC_VI */
-	0x1                     /* SME_AC_VO */
-};
 
 /**
  * hdd_wmm_connect() - Function which will handle the housekeeping
@@ -2381,68 +2712,20 @@ QDF_STATUS hdd_wmm_connect(struct hdd_adapter *adapter,
 			   eCsrRoamBssType bss_type)
 {
 	int ac;
-	bool qap;
-	bool qos_connection;
-	uint8_t acm_mask;
-	mac_handle_t mac_handle;
-
-	if ((eCSR_BSS_TYPE_INFRASTRUCTURE == bss_type) &&
-	    roam_info && roam_info->u.pConnectedProfile) {
-		qap = roam_info->u.pConnectedProfile->qap;
-		qos_connection = roam_info->u.pConnectedProfile->qosConnection;
-		acm_mask = roam_info->u.pConnectedProfile->acm_mask;
-	} else {
-		qap = true;
-		qos_connection = true;
-		acm_mask = 0x0;
-	}
+	bool qap = true;
+	bool qos_connection = true;
+	uint8_t acm_mask = 0x0;
 
 	hdd_debug("qap is %d, qos_connection is %d, acm_mask is 0x%x",
 		 qap, qos_connection, acm_mask);
 
 	adapter->hdd_wmm_status.qap = qap;
 	adapter->hdd_wmm_status.qos_connection = qos_connection;
-	mac_handle = hdd_adapter_get_mac_handle(adapter);
 
 	for (ac = 0; ac < WLAN_MAX_AC; ac++) {
-		if (qap && qos_connection && (acm_mask & acm_mask_bit[ac])) {
-			hdd_debug("ac %d on", ac);
-
-			/* admission is required */
-			adapter->hdd_wmm_status.ac_status[ac].
-			is_access_required = true;
-			adapter->hdd_wmm_status.ac_status[ac].
-			is_access_allowed = false;
-			adapter->hdd_wmm_status.ac_status[ac].
-			was_access_granted = false;
-			/* after reassoc if we have valid tspec, allow access */
-			if (adapter->hdd_wmm_status.ac_status[ac].
-			    is_tspec_valid
-			    && (adapter->hdd_wmm_status.ac_status[ac].
-				tspec.ts_info.direction !=
-				SME_QOS_WMM_TS_DIR_DOWNLINK)) {
-				adapter->hdd_wmm_status.ac_status[ac].
-				is_access_allowed = true;
-			}
-			if (!roam_info->fReassocReq &&
-			    !sme_neighbor_roam_is11r_assoc(
-						mac_handle,
-						adapter->vdev_id) &&
-			    !sme_roam_is_ese_assoc(roam_info)) {
-				adapter->hdd_wmm_status.ac_status[ac].
-					is_tspec_valid = false;
-				adapter->hdd_wmm_status.ac_status[ac].
-					is_access_allowed = false;
-			}
-		} else {
-			hdd_debug("ac %d off", ac);
-			/* admission is not required so access is allowed */
-			adapter->hdd_wmm_status.ac_status[ac].
-			is_access_required = false;
-			adapter->hdd_wmm_status.ac_status[ac].
-			is_access_allowed = true;
-		}
-
+		/* admission is not required so access is allowed */
+		adapter->hdd_wmm_status.ac_status[ac].is_access_required = false;
+		adapter->hdd_wmm_status.ac_status[ac].is_access_allowed = true;
 	}
 
 	return QDF_STATUS_SUCCESS;
@@ -2471,17 +2754,17 @@ bool hdd_wmm_is_acm_allowed(uint8_t vdev_id)
 	struct hdd_adapter *adapter;
 	struct hdd_wmm_ac_status *wmm_ac_status;
 	struct hdd_context *hdd_ctx;
+	struct wlan_hdd_link_info *link_info;
 
 	hdd_ctx = cds_get_context(QDF_MODULE_ID_HDD);
-	if (!hdd_ctx) {
-		hdd_err("Unable to fetch the hdd context");
-		return false;
-	}
-
-	adapter = hdd_get_adapter_by_vdev(hdd_ctx, vdev_id);
-	if (hdd_validate_adapter(adapter))
+	if (!hdd_ctx)
 		return false;
 
+	link_info = hdd_get_link_info_by_vdev(hdd_ctx, vdev_id);
+	if (!link_info || hdd_validate_adapter(link_info->adapter))
+		return false;
+
+	adapter = link_info->adapter;
 	wmm_ac_status = adapter->hdd_wmm_status.ac_status;
 
 	if (hdd_wmm_is_active(adapter) &&
@@ -2490,41 +2773,31 @@ bool hdd_wmm_is_acm_allowed(uint8_t vdev_id)
 	return true;
 }
 
-/**
- * hdd_wmm_addts() - Function which will add a traffic spec at the
- * request of an application
- *
- * @adapter  : [in]  pointer to adapter context
- * @handle    : [in]  handle to uniquely identify a TS
- * @tspec    : [in]  pointer to the traffic spec
- *
- * Return: HDD_WLAN_WMM_STATUS_*
- */
 hdd_wlan_wmm_status_e hdd_wmm_addts(struct hdd_adapter *adapter,
 				    uint32_t handle,
 				    struct sme_qos_wmmtspecinfo *tspec)
 {
-	struct hdd_wmm_qos_context *qos_context;
+	struct hdd_wmm_qos_context *qos_context = NULL;
+	struct hdd_wmm_qos_context *cur_entry;
 	hdd_wlan_wmm_status_e status = HDD_WLAN_WMM_STATUS_SETUP_SUCCESS;
 #ifndef WLAN_MDM_CODE_REDUCTION_OPT
 	enum sme_qos_statustype sme_status;
 #endif
-	bool found = false;
 	mac_handle_t mac_handle = hdd_adapter_get_mac_handle(adapter);
 
 	hdd_debug("Entered with handle 0x%x", handle);
 
 	/* see if a context already exists with the given handle */
 	mutex_lock(&adapter->hdd_wmm_status.mutex);
-	list_for_each_entry(qos_context,
+	list_for_each_entry(cur_entry,
 			    &adapter->hdd_wmm_status.context_list, node) {
-		if (qos_context->handle == handle) {
-			found = true;
+		if (cur_entry->handle == handle) {
+			qos_context = cur_entry;
 			break;
 		}
 	}
 	mutex_unlock(&adapter->hdd_wmm_status.mutex);
-	if (found) {
+	if (qos_context) {
 		/* record with that handle already exists */
 		hdd_err("Record already exists with handle 0x%x", handle);
 
@@ -2593,6 +2866,7 @@ hdd_wlan_wmm_status_e hdd_wmm_addts(struct hdd_adapter *adapter,
 	}
 	qos_context->adapter = adapter;
 	qos_context->flow_id = 0;
+	qos_context->ts_id = tspec->ts_info.tid;
 	qos_context->magic = HDD_WMM_CTX_MAGIC;
 	qos_context->is_inactivity_timer_running = false;
 
@@ -2604,7 +2878,7 @@ hdd_wlan_wmm_status_e hdd_wmm_addts(struct hdd_adapter *adapter,
 
 #ifndef WLAN_MDM_CODE_REDUCTION_OPT
 	sme_status = sme_qos_setup_req(mac_handle,
-				       adapter->vdev_id,
+				       adapter->deflink->vdev_id,
 				       tspec,
 				       hdd_wmm_sme_callback,
 				       qos_context,
@@ -2639,7 +2913,7 @@ hdd_wlan_wmm_status_e hdd_wmm_addts(struct hdd_adapter *adapter,
 		hdd_wmm_disable_inactivity_timer(qos_context);
 		/* we can't tell the difference between when a request
 		 * fails because AP rejected it versus when SME
-		 * encounterd an internal error
+		 * encountered an internal error
 		 */
 		hdd_wmm_free_context(qos_context);
 		return HDD_WLAN_WMM_STATUS_SETUP_FAILED;
@@ -2682,8 +2956,8 @@ hdd_wlan_wmm_status_e hdd_wmm_addts(struct hdd_adapter *adapter,
 hdd_wlan_wmm_status_e hdd_wmm_delts(struct hdd_adapter *adapter,
 				    uint32_t handle)
 {
-	struct hdd_wmm_qos_context *qos_context;
-	bool found = false;
+	struct hdd_wmm_qos_context *qos_context = NULL;
+	struct hdd_wmm_qos_context *cur_entry;
 	sme_ac_enum_type ac_type = 0;
 	uint32_t flow_id = 0;
 	hdd_wlan_wmm_status_e status = HDD_WLAN_WMM_STATUS_SETUP_SUCCESS;
@@ -2696,28 +2970,29 @@ hdd_wlan_wmm_status_e hdd_wmm_delts(struct hdd_adapter *adapter,
 
 	/* locate the context with the given handle */
 	mutex_lock(&adapter->hdd_wmm_status.mutex);
-	list_for_each_entry(qos_context,
+	list_for_each_entry(cur_entry,
 			    &adapter->hdd_wmm_status.context_list, node) {
-		if (qos_context->handle == handle) {
-			found = true;
-			ac_type = qos_context->ac_type;
-			flow_id = qos_context->flow_id;
+		if (cur_entry->handle == handle) {
+			qos_context = cur_entry;
 			break;
 		}
 	}
 	mutex_unlock(&adapter->hdd_wmm_status.mutex);
 
-	if (false == found) {
-		/* we didn't find the handle */
-		hdd_info("handle 0x%x not found", handle);
-		return HDD_WLAN_WMM_STATUS_RELEASE_FAILED_BAD_PARAM;
+	if (!qos_context) {
+		/* we didn't find the handle, tid is already freed */
+		hdd_info("tid already freed for handle 0x%x", handle);
+		return HDD_WLAN_WMM_STATUS_RELEASE_SUCCESS;
 	}
 
-	hdd_debug("found handle 0x%x, flow %d, AC %d, context %pK",
-		 handle, flow_id, ac_type, qos_context);
+	ac_type = qos_context->ac_type;
+	flow_id = qos_context->flow_id;
+
+	hdd_debug("found handle 0x%x, flow %d, AC %d",
+		 handle, flow_id, ac_type);
 
 #ifndef WLAN_MDM_CODE_REDUCTION_OPT
-	sme_status = sme_qos_release_req(mac_handle, adapter->vdev_id,
+	sme_status = sme_qos_release_req(mac_handle, adapter->deflink->vdev_id,
 					 flow_id);
 
 	hdd_debug("SME flow %d released, SME status %d", flow_id, sme_status);
@@ -2813,6 +3088,33 @@ hdd_wlan_wmm_status_e hdd_wmm_checkts(struct hdd_adapter *adapter, uint32_t hand
 }
 
 /**
+ * hdd_get_handle_from_ts_id() - get handle from ts id
+ * @adapter : hdd adapter
+ * @ts_id: ts_id
+ * @del_tspec_handle: handle to delete the request
+ *
+ * Return: None
+ */
+static void
+hdd_get_handle_from_ts_id(struct hdd_adapter *adapter, uint8_t ts_id,
+			  uint32_t *del_tspec_handle)
+{
+	struct hdd_wmm_qos_context *cur_entry;
+
+	hdd_debug("Entered with ts_id 0x%x", ts_id);
+
+	mutex_lock(&adapter->hdd_wmm_status.mutex);
+	list_for_each_entry(cur_entry,
+			    &adapter->hdd_wmm_status.context_list, node) {
+		if (cur_entry->ts_id == ts_id) {
+			*del_tspec_handle = cur_entry->handle;
+			break;
+		}
+	}
+	mutex_unlock(&adapter->hdd_wmm_status.mutex);
+}
+
+/**
  * __wlan_hdd_cfg80211_config_tspec() - config tspec
  * @wiphy: pointer to wireless wiphy structure.
  * @wdev: pointer to wireless_dev structure.
@@ -2831,6 +3133,8 @@ static int __wlan_hdd_cfg80211_config_tspec(struct wiphy *wiphy,
 	struct sme_qos_wmmtspecinfo tspec;
 	struct nlattr *tb[QCA_WLAN_VENDOR_ATTR_CONFIG_TSPEC_MAX + 1];
 	uint8_t oper, ts_id;
+	static uint32_t add_tspec_handle = MIN_HANDLE_VALUE;
+	uint32_t del_tspec_handle = 0;
 	hdd_wlan_wmm_status_e status;
 	int ret;
 
@@ -3002,8 +3306,12 @@ static int __wlan_hdd_cfg80211_config_tspec(struct wiphy *wiphy,
 		if (tb[CONFIG_TSPEC_MINIMUM_PHY_RATE])
 			tspec.min_phy_rate = nla_get_u32(
 					     tb[CONFIG_TSPEC_MINIMUM_PHY_RATE]);
-
-		status = hdd_wmm_addts(adapter, ts_id, &tspec);
+		/*
+		 * ts_id send by upper layer is always same as handle and host
+		 * doesn't add new TS entry for same handle. To avoid this
+		 * issue host modifies handle internally.
+		 */
+		status = hdd_wmm_addts(adapter, add_tspec_handle, &tspec);
 		if (status == HDD_WLAN_WMM_STATUS_SETUP_FAILED ||
 		    status == HDD_WLAN_WMM_STATUS_SETUP_FAILED_BAD_PARAM ||
 		    status == HDD_WLAN_WMM_STATUS_SETUP_FAILED_NO_WMM ||
@@ -3015,11 +3323,23 @@ static int __wlan_hdd_cfg80211_config_tspec(struct wiphy *wiphy,
 			hdd_err_rl("hdd_wmm_addts failed %d", status);
 			return -EINVAL;
 		}
+
+		add_tspec_handle++;
+		if (add_tspec_handle >= MAX_HANDLE_VALUE)
+			add_tspec_handle = MIN_HANDLE_VALUE;
 		break;
 
 	case QCA_WLAN_TSPEC_DEL:
-
-		status = hdd_wmm_delts(adapter, ts_id);
+		/*
+		 * Host modifies handle internally. So, always
+		 * delete the entry for provided ts_id.
+		 */
+		hdd_get_handle_from_ts_id(adapter, ts_id, &del_tspec_handle);
+		if (!del_tspec_handle) {
+			hdd_err_rl("ts_id is already freed %d", ts_id);
+			break;
+		}
+		status = hdd_wmm_delts(adapter, del_tspec_handle);
 		if (status == HDD_WLAN_WMM_STATUS_RELEASE_FAILED ||
 		    status == HDD_WLAN_WMM_STATUS_RELEASE_FAILED_BAD_PARAM ||
 		    status == HDD_WLAN_WMM_STATUS_INTERNAL_FAILURE) {

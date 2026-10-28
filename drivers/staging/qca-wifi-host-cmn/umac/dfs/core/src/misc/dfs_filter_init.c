@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2016-2019 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  * Copyright (c) 2002-2006, Atheros Communications Inc.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
@@ -103,8 +104,11 @@ static inline void dfs_free_dfs_pulseline(struct dfs_pulseline *pulses)
  * usenol=2, no CSA and stay on the same channel on radar detect
  */
 
-/**
+/*
  * dfs_task() - The timer function to process the radar pulses.
+ *
+ * NB: not using kernel-doc format since the kernel-doc script doesn't
+ *     handle the os_timer_func() macro
  */
 static os_timer_func(dfs_task)
 {
@@ -117,13 +121,7 @@ static os_timer_func(dfs_task)
 		return;
 	}
 
-	/* Need to take a lock here since dfs filtering data structures are
-	 * freed and re-allocated in dfs_init_radar_filters() during channel
-	 * change which may happen in the middle of dfs pulse processing.
-	 */
-	WLAN_DFS_DATA_STRUCT_LOCK(dfs);
 	dfs_process_radarevent(dfs, dfs->dfs_curchan);
-	WLAN_DFS_DATA_STRUCT_UNLOCK(dfs);
 
 	dfs->wlan_radar_tasksched = 0;
 }
@@ -292,7 +290,7 @@ int dfs_main_attach(struct wlan_dfs *dfs)
 	 * is available.
 	 */
 	if (dfs_init_radar_filters(dfs, &radar_info)) {
-		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,  "Radar Filter Intialization Failed");
+		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,  "Radar Filter Initialization Failed");
 		return 1;
 	}
 
@@ -412,12 +410,4 @@ void dfs_main_detach(struct wlan_dfs *dfs)
 	WLAN_DFSQ_LOCK_DESTROY(dfs);
 	WLAN_ARQ_LOCK_DESTROY(dfs);
 	WLAN_DFSEVENTQ_LOCK_DESTROY(dfs);
-}
-
-int dfs_start_host_based_bangradar(struct wlan_dfs *dfs)
-{
-	dfs->wlan_radar_tasksched = 1;
-	qdf_timer_mod(&dfs->wlan_dfs_task_timer, 0);
-
-	return 0;
 }

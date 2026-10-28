@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2013-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -73,10 +74,9 @@ extract_per_chain_rssi_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 
 /**
  * extract_peer_adv_stats_tlv() - extract adv peer stats from event
- * @param wmi_handle: wmi handle
- * @param evt_buf: pointer to event buffer
- * @param index: Index into extended peer stats
- * @param peer_adv_stats: Pointer to hold adv peer stats
+ * @wmi_handle: wmi handle
+ * @evt_buf: pointer to event buffer
+ * @peer_adv_stats: Pointer to hold adv peer stats
  *
  * Return: QDF_STATUS_SUCCESS for success or error code
  */
@@ -115,8 +115,8 @@ static QDF_STATUS extract_peer_adv_stats_tlv(wmi_unified_t wmi_handle,
 /**
  * extract_mib_stats_tlv() - extract mib stats from event
  * @wmi_handle: wmi handle
- * @param evt_buf: pointer to event buffer
- * @param mib_stats: pointer to hold mib stats
+ * @evt_buf: pointer to event buffer
+ * @mib_stats: pointer to hold mib stats
  *
  * Return: QDF_STATUS_SUCCESS for success or error code
  */
@@ -367,7 +367,92 @@ static void dump_peer_stats_info(wmi_peer_stats_info *stats)
 		 stats->last_rx_bitrate_kbps,
 		 stats->peer_rssi, stats->tx_succeed);
 	for (i = 0; i < WMI_MAX_CHAINS; i++)
-		wmi_debug("chain%d_rssi %d", i, stats->peer_rssi_per_chain[i]);
+		if (stats->peer_rssi_per_chain[i])
+			wmi_debug("chain%d_rssi %d", i, stats->peer_rssi_per_chain[i]);
+}
+
+/**
+ * extract_peer_tx_pkt_per_mcs_tlv() - extract peer tx packets per MCS
+ * from event
+ * @wmi_handle: wmi handle
+ * @evt_buf: pointer to event buffer
+ * @index: Index into vdev stats
+ * @peer_stats_info: Pointer to hold peer stats info
+ *
+ * Return: QDF_STATUS_SUCCESS for success or error code
+ */
+static QDF_STATUS
+extract_peer_tx_pkt_per_mcs_tlv(wmi_unified_t wmi_handle, void *evt_buf,
+				uint32_t index,
+				wmi_host_peer_stats_info *peer_stats_info)
+{
+	WMI_PEER_STATS_INFO_EVENTID_param_tlvs *param_buf;
+	int i, j;
+
+	param_buf = (WMI_PEER_STATS_INFO_EVENTID_param_tlvs *)evt_buf;
+
+	if (index + peer_stats_info->num_tx_rate_counts <=
+					param_buf->num_tx_rate_counts) {
+		peer_stats_info->tx_pkt_per_mcs =
+			qdf_mem_malloc(
+			peer_stats_info->num_tx_rate_counts * sizeof(uint32_t));
+
+		if (!peer_stats_info->tx_pkt_per_mcs)
+			return QDF_STATUS_E_NOMEM;
+		for (j = 0, i = index; j < peer_stats_info->num_tx_rate_counts;
+		     j++, i++) {
+			peer_stats_info->tx_pkt_per_mcs[j] =
+						param_buf->tx_rate_counts[i];
+		}
+	} else {
+		wmi_err("invalid idx %d curr peer tx_rate_counts %d total tx_rate_count %d",
+			index, peer_stats_info->num_tx_rate_counts,
+			param_buf->num_tx_rate_counts);
+		return QDF_STATUS_E_INVAL;
+	}
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * extract_peer_rx_pkt_per_mcs_tlv() - extract peer rx rpackets per MCS
+ * from event
+ * @wmi_handle: wmi handle
+ * @evt_buf: pointer to event buffer
+ * @index: Index into vdev stats
+ * @peer_stats_info: Pointer to hold peer stats info
+ *
+ * Return: QDF_STATUS_SUCCESS for success or error code
+ */
+static QDF_STATUS
+extract_peer_rx_pkt_per_mcs_tlv(wmi_unified_t wmi_handle, void *evt_buf,
+				uint32_t index,
+				wmi_host_peer_stats_info *peer_stats_info)
+{
+	WMI_PEER_STATS_INFO_EVENTID_param_tlvs *param_buf;
+	int i, j;
+
+	param_buf = (WMI_PEER_STATS_INFO_EVENTID_param_tlvs *)evt_buf;
+
+	if (index + peer_stats_info->num_rx_rate_counts <=
+					param_buf->num_rx_rate_counts) {
+		peer_stats_info->rx_pkt_per_mcs =
+			qdf_mem_malloc(
+			peer_stats_info->num_rx_rate_counts * sizeof(uint32_t));
+
+		if (!peer_stats_info->rx_pkt_per_mcs)
+			return QDF_STATUS_E_NOMEM;
+		for (j = 0, i = index; j < peer_stats_info->num_rx_rate_counts;
+		     j++, i++) {
+			peer_stats_info->rx_pkt_per_mcs[j] =
+						param_buf->rx_rate_counts[i];
+		}
+	} else {
+		wmi_err("invalid idx %d curr peer rx_rate_counts %d total rx_rate_count %d",
+			index, peer_stats_info->num_rx_rate_counts,
+			param_buf->num_rx_rate_counts);
+		return QDF_STATUS_E_INVAL;
+	}
+	return QDF_STATUS_SUCCESS;
 }
 
 /**
@@ -384,6 +469,10 @@ extract_peer_stats_info_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 			    uint32_t index,
 			    wmi_host_peer_stats_info *peer_stats_info)
 {
+	uint32_t tx_packets;
+	uint64_t tx_retries;
+	int i;
+
 	WMI_PEER_STATS_INFO_EVENTID_param_tlvs *param_buf;
 	wmi_peer_stats_info_event_fixed_param *ev_param;
 
@@ -392,10 +481,7 @@ extract_peer_stats_info_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 
 	if (index < ev_param->num_peers) {
 		wmi_peer_stats_info *ev = &param_buf->peer_stats_info[index];
-		int i;
-
 		dump_peer_stats_info(ev);
-
 		WMI_MAC_ADDR_TO_CHAR_ARRAY(&ev->peer_macaddr,
 					   peer_stats_info->peer_macaddr.bytes);
 		peer_stats_info->tx_packets = ev->tx_packets.low_32;
@@ -408,6 +494,25 @@ extract_peer_stats_info_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 		peer_stats_info->rx_bytes += ev->rx_bytes.low_32;
 		peer_stats_info->tx_retries = ev->tx_retries;
 		peer_stats_info->tx_failed = ev->tx_failed;
+
+		/* calculate the ratio and round the result */
+		tx_packets = peer_stats_info->tx_packets;
+		wmi_debug("tx_packets %d, tx_retries %d",
+			  tx_packets, peer_stats_info->tx_retries);
+		if (tx_packets && peer_stats_info->tx_retries) {
+			tx_retries =
+				100 * (uint64_t)peer_stats_info->tx_retries +
+				(uint64_t)(tx_packets >> 1);
+			peer_stats_info->tx_retries_ratio =
+				(uint32_t)qdf_do_div(tx_retries, tx_packets);
+		} else {
+			peer_stats_info->tx_retries_ratio = 0;
+		}
+
+		/* Hard code to 0 for now,
+		 * it can be extended once firmware supports.
+		 */
+		peer_stats_info->tx_failed_retrylimit = 0;
 		peer_stats_info->tx_succeed = ev->tx_succeed;
 		peer_stats_info->peer_rssi = ev->peer_rssi;
 		peer_stats_info->last_tx_bitrate_kbps =
@@ -419,6 +524,8 @@ extract_peer_stats_info_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 		for (i = 0; i < WMI_MAX_CHAINS; i++)
 			peer_stats_info->peer_rssi_per_chain[i] =
 						     ev->peer_rssi_per_chain[i];
+		peer_stats_info->num_tx_rate_counts = ev->num_tx_rate_counts;
+		peer_stats_info->num_rx_rate_counts = ev->num_rx_rate_counts;
 	}
 
 	return QDF_STATUS_SUCCESS;
@@ -427,9 +534,9 @@ extract_peer_stats_info_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 #ifdef WLAN_FEATURE_BIG_DATA_STATS
 /**
  * extract_big_data_stats_tlv() - extract big data from event
- * @param wmi_handle: wmi handle
- * @param evt_buf: pointer to event buffer
- * @param stats_param: Pointer to hold big data stats
+ * @wmi_handle: wmi handle
+ * @evt_buf: pointer to event buffer
+ * @stats: Pointer to hold big data stats
  *
  * Return: QDF_STATUS_SUCCESS for success or error code
  */
@@ -474,6 +581,40 @@ extract_big_data_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 }
 #endif
 
+/**
+ * extract_recv_bcn_stats_tlv() - extract receive beacon stats from event
+ * @wmi_handle: wmi handle
+ * @evt_buf: pointer to event buffer
+ * @index: index into recv bcn stats
+ * @recv_bcn_stats: Pointer to hold recv bcn stats
+ *
+ * Return: QDF_STATUS_SUCCESS for success or error code
+ */
+
+static QDF_STATUS
+extract_recv_bcn_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf,
+			   uint32_t index,
+			   struct wmi_host_recv_bcn_stats *recv_bcn_stats)
+{
+	WMI_UPDATE_STATS_EVENTID_param_tlvs *param_buf;
+	wmi_recv_bcn_stats *ev;
+
+	param_buf = (WMI_UPDATE_STATS_EVENTID_param_tlvs *)evt_buf;
+	if (!param_buf)
+		return QDF_STATUS_E_FAILURE;
+
+	if (!param_buf->recv_bcn_stats)
+		return QDF_STATUS_E_FAILURE;
+
+	ev = param_buf->recv_bcn_stats + index;
+
+	recv_bcn_stats->vdev_id = ev->vdev_id;
+	qdf_mem_copy(recv_bcn_stats->bcn_history, ev->bcn_history,
+		     sizeof(struct wmi_bcn_his_info) * WMI_MAX_BCN_HISTORY);
+
+	return QDF_STATUS_SUCCESS;
+}
+
 #ifdef WLAN_FEATURE_BIG_DATA_STATS
 static void
 wmi_attach_big_data_stats_handler(struct wmi_ops *ops)
@@ -497,5 +638,10 @@ void wmi_mc_cp_stats_attach_tlv(wmi_unified_t wmi_handle)
 		send_request_peer_stats_info_cmd_tlv;
 	ops->extract_peer_stats_count = extract_peer_stats_count_tlv;
 	ops->extract_peer_stats_info = extract_peer_stats_info_tlv;
+	ops->extract_recv_bcn_stats = extract_recv_bcn_stats_tlv;
+	wmi_handle->ops->extract_peer_tx_pkt_per_mcs =
+					extract_peer_tx_pkt_per_mcs_tlv;
+	wmi_handle->ops->extract_peer_rx_pkt_per_mcs =
+					extract_peer_rx_pkt_per_mcs_tlv;
 	wmi_attach_big_data_stats_handler(ops);
 }

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021,2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -48,6 +49,33 @@ void hif_dummy_grp_irq_deconfigure(struct hif_softc *hif_sc);
 int hif_dummy_dump_registers(struct hif_softc *hif_sc);
 void hif_dummy_dump_target_memory(struct hif_softc *hif_sc, void *ramdump_base,
 				  uint32_t address, uint32_t size);
+
+/**
+ * hif_dummy_bus_reg_read32() - Read register in 32bits
+ * @hif_sc: PCIe control struct
+ * @offset: The register offset
+ *
+ * This function will read register in 32bits
+ *
+ * Return: return value for register with specified offset
+ */
+uint32_t hif_dummy_bus_reg_read32(struct hif_softc *hif_sc,
+				  uint32_t offset);
+
+/**
+ * hif_dummy_bus_reg_write32() - Write register in 32bits
+ * @hif_sc: PCIe control struct
+ * @offset: The register offset
+ * @value: The value need to be written
+ *
+ * This function will write register in 32bits
+ *
+ * Return: None
+ */
+void hif_dummy_bus_reg_write32(struct hif_softc *hif_sc,
+			       uint32_t offset,
+			       uint32_t value);
+
 void hif_dummy_ipa_get_ce_resource(struct hif_softc *hif_sc,
 				   qdf_shared_mem_t **ce_sr,
 				   uint32_t *sr_ring_size,
@@ -61,7 +89,18 @@ int hif_dummy_bus_reset_resume(struct hif_softc *hif_ctx);
 int hif_dummy_map_ce_to_irq(struct hif_softc *scn, int ce_id);
 int hif_dummy_addr_in_boundary(struct hif_softc *scn, uint32_t offset);
 void hif_dummy_config_irq_affinity(struct hif_softc *scn);
-void hif_dummy_log_bus_info(struct hif_softc *scn, uint8_t *data,
+int hif_dummy_config_irq_by_ceid(struct hif_softc *scn, int ce_id);
+bool hif_dummy_log_bus_info(struct hif_softc *scn, uint8_t *data,
 			    unsigned int *offset);
 int hif_dummy_enable_grp_irqs(struct hif_softc *scn);
 int hif_dummy_disable_grp_irqs(struct hif_softc *scn);
+void hif_dummy_config_irq_clear_cpu_affinity(struct hif_softc *scn,
+					     int intr_ctxt_id, int cpu);
+#ifdef FEATURE_IRQ_AFFINITY
+void hif_dummy_set_grp_intr_affinity(struct hif_softc *scn,
+				     uint32_t grp_intr_bitmask,
+				     uint32_t cpumask, bool perf);
+#endif
+void hif_dummy_affinity_mgr_set_affinity(struct hif_softc *scn);
+QDF_STATUS hif_dummy_bus_get_device_handle(struct hif_softc *hif_ctx,
+					   void **handle);

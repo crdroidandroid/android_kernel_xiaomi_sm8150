@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2018, 2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -139,6 +140,17 @@ wlan_cp_stats_infra_cp_register_resp_cb(struct wlan_objmgr_psoc *psoc,
 					struct infra_cp_stats_cmd_info *req);
 
 /**
+ * wlan_cp_stats_infra_cp_deregister_resp_cb() - Deregister the response callback
+ * and cookie in the psoc mc_stats object
+ * @psoc: pointer to psoc object
+ *
+ * Return: QDF_STATUS_SUCCESS on Success, other QDF_STATUS error codes on
+ * failure
+ */
+QDF_STATUS
+wlan_cp_stats_infra_cp_deregister_resp_cb(struct wlan_objmgr_psoc *psoc);
+
+/**
  * wlan_cp_stats_infra_cp_get_context() - get the context and callback
  * for sending response
  * @psoc: pointer to psoc object
@@ -164,7 +176,156 @@ wlan_cp_stats_infra_cp_get_context(struct wlan_objmgr_psoc *psoc,
 QDF_STATUS
 wlan_cp_stats_send_infra_cp_req(struct wlan_objmgr_psoc *psoc,
 				struct infra_cp_stats_cmd_info *req);
-
 #endif /* WLAN_SUPPORT_INFRA_CTRL_PATH_STATS */
+
+#ifdef WLAN_CONFIG_TELEMETRY_AGENT
+/**
+ * wlan_cp_stats_send_telemetry_cp_req() - API to send telemetry cp stats
+ * request to lmac
+ * @pdev: pointer to pdev object
+ * @req: pointer to telemetry cp stats request
+ *
+ * Return: QDF_STATUS_SUCCESS on Success, other QDF_STATUS error codes on
+ * failure
+ */
+QDF_STATUS
+wlan_cp_stats_send_telemetry_cp_req(struct wlan_objmgr_pdev *pdev,
+				    struct infra_cp_stats_cmd_info *req);
+#endif
+
+#if defined(WLAN_SUPPORT_TWT) && defined (WLAN_TWT_CONV_SUPPORTED)
+/**
+ * wlan_cp_stats_twt_get_peer_session_params() - Retrieve peer twt session
+ * parameters
+ * @psoc: psoc object
+ * @params: array of pointer to store peer twt session parameters
+ *
+ * Return: total number of valid TWT sessions
+ */
+int wlan_cp_stats_twt_get_peer_session_params(
+					struct wlan_objmgr_psoc *psoc,
+					struct twt_session_stats_info *params);
+#endif
+#ifdef WLAN_CHIPSET_STATS
+/**
+ * wlan_cp_stats_get_chipset_stats_enable() - Returns INI
+ * CHIPSET_STATS_ENABLE
+ *
+ * @psoc: psoc object
+ *
+ * Return: True if Chipset Stats is enabled
+ *	   False if Chipset Stats is not supported or disabled
+ */
+bool wlan_cp_stats_get_chipset_stats_enable(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * wlan_cp_stats_is_debug_logging_enabled() - Checks whether debug logging for
+ * chipset statistics is enabled via the INI chipset_stats_debug_log_enable.
+ *
+ * @psoc: psoc object
+ *
+ * Return: True if INI chipset_stats_debug_log_enable is enabled
+ * False if INI chipset_stats_debug_log_enable disabled
+ */
+bool wlan_cp_stats_is_debug_logging_enabled(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * wlan_cp_stats_get_user_delay_value_ms() - Returns INI
+ * USER_DELAY_VALUE_MS
+ *
+ * @psoc: psoc object
+ *
+ * Return: user_delay_value_ms ini value
+ */
+size_t wlan_cp_stats_get_user_delay_value_ms(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * wlan_cp_stats_get_user_delay_interval() - Returns INI
+ * USER_DELAY_INTERVAL
+ *
+ * @psoc: psoc object
+ *
+ * Return: user_delay_interval ini value
+ */
+size_t wlan_cp_stats_get_user_delay_interval(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * wlan_cp_stats_cstats_qmi_event_handler() - chipset stats QMI event handler
+ *
+ * @cb_ctx: callback context
+ * @type : Type of stats
+ * @event: event data
+ * @event_len: event data length
+ *
+ * Return : 0 on success and -ve value on error
+ */
+int wlan_cp_stats_cstats_qmi_event_handler(void *cb_ctx, uint16_t type,
+					   void *event, int event_len);
+
+/**
+ * wlan_cp_stats_init_cfg() - update cp_stats_context with ini value
+ *
+ * @psoc: pointer to psoc
+ * @csc: pointer to cp_stats_context
+ *
+ * Return : void
+ */
+void wlan_cp_stats_init_cfg(struct wlan_objmgr_psoc *psoc,
+			    struct cp_stats_context *csc);
+
+/**
+ * wlan_cp_stats_init_user_delay_value_ms_cfg() - update cp_stats_context with
+ * ini value
+ *
+ * @psoc: pointer to psoc
+ * @csc: pointer to cp_stats_context
+ *
+ * Return : void
+ */
+void wlan_cp_stats_init_user_delay_value_ms_cfg(struct wlan_objmgr_psoc *psoc,
+						struct cp_stats_context *csc);
+
+/**
+ * wlan_cp_stats_init_user_delay_interval_cfg() - update cp_stats_context with
+ * ini value
+ *
+ * @psoc: pointer to psoc
+ * @csc: pointer to cp_stats_context
+ *
+ * Return : void
+ */
+void wlan_cp_stats_init_user_delay_interval_cfg(struct wlan_objmgr_psoc *psoc,
+						struct cp_stats_context *csc);
+#else
+static inline void wlan_cp_stats_init_cfg(struct wlan_objmgr_psoc *psoc,
+					  struct cp_stats_context *csc)
+{
+}
+
+static inline void
+wlan_cp_stats_init_user_delay_value_ms_cfg(struct wlan_objmgr_psoc *psoc,
+					   struct cp_stats_context *csc)
+{
+}
+
+static inline void
+wlan_cp_stats_init_user_delay_interval_cfg(struct wlan_objmgr_psoc *psoc,
+					   struct cp_stats_context *csc)
+{
+}
+
+static inline size_t
+wlan_cp_stats_get_user_delay_value_ms(struct wlan_objmgr_psoc *psoc)
+{
+	return 0;
+}
+
+static inline size_t
+wlan_cp_stats_get_user_delay_interval(struct wlan_objmgr_psoc *psoc)
+{
+	return 0;
+}
+#endif /* WLAN_CHIPSET_STATS */
+
 #endif /* QCA_SUPPORT_CP_STATS */
 #endif /* __WLAN_CP_STATS_OBJ_MGR_HANDLER_H__ */

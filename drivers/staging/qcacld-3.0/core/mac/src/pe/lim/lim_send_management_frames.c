@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2011-2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2011-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -18,11 +18,10 @@
  */
 
 /**
- * \file lim_send_management_frames.c
+ * DOC: lim_send_management_frames.c
  *
- * \brief Code for preparing and sending 802.11 Management frames
- *
- *
+ * WLAN Host Device Driver file for preparing and sending 802.11 Management
+ * frames
  */
 
 #include "sir_api.h"
@@ -38,9 +37,7 @@
 #include "lim_send_messages.h"
 #include "lim_assoc_utils.h"
 #include "lim_ft.h"
-#ifdef WLAN_FEATURE_11W
 #include "wni_cfg.h"
-#endif
 
 #include "lim_ft_defs.h"
 #include "lim_session.h"
@@ -60,6 +57,14 @@
 #include <wlan_mlme_api.h>
 #include <wlan_mlme_main.h>
 #include "wlan_crypto_global_api.h"
+#include "wlan_connectivity_logging.h"
+#include "lim_mlo.h"
+#include "wlan_mlo_mgr_sta.h"
+#include "wlan_t2lm_api.h"
+#include "wlan_connectivity_logging.h"
+#include "wlan_mlo_mgr_ap.h"
+#include "wlan_scan_api.h"
+#include "wlan_action_oui_main.h"
 
 /**
  *
@@ -89,6 +94,7 @@ static void lim_add_mgmt_seq_num(struct mac_context *mac, tpSirMacMgmtHdr pMacHd
 	pMacHdr->seqControl.seqNumLo = (mac->mgmtSeqNum & LOW_SEQ_NUM_MASK);
 	pMacHdr->seqControl.seqNumHi =
 		((mac->mgmtSeqNum & HIGH_SEQ_NUM_MASK) >> HIGH_SEQ_NUM_OFFSET);
+	pMacHdr->seqControl.fragNum = 0;
 }
 
 /**
@@ -112,9 +118,10 @@ static void lim_add_mgmt_seq_num(struct mac_context *mac, tpSirMacMgmtHdr pMacHd
  * Return: None
  */
 
-void lim_populate_mac_header(struct mac_context *mac_ctx, uint8_t *buf,
-		uint8_t type, uint8_t sub_type, tSirMacAddr peer_addr,
-		tSirMacAddr self_mac_addr)
+void
+lim_populate_mac_header(struct mac_context *mac_ctx, uint8_t *buf,
+			uint8_t type, uint8_t sub_type, tSirMacAddr peer_addr,
+			tSirMacAddr self_mac_addr)
 {
 	tpSirMacMgmtHdr mac_hdr;
 
@@ -139,52 +146,26 @@ void lim_populate_mac_header(struct mac_context *mac_ctx, uint8_t *buf,
 
 	/* Prepare sequence number */
 	lim_add_mgmt_seq_num(mac_ctx, mac_hdr);
-	pe_debug("seqNumLo=%d, seqNumHi=%d, mgmtSeqNum=%d",
-		mac_hdr->seqControl.seqNumLo,
-		mac_hdr->seqControl.seqNumHi, mac_ctx->mgmtSeqNum);
+	pe_debug("seqNumLo=%d, seqNumHi=%d, mgmtSeqNum=%d, fragNum=%d",
+		 mac_hdr->seqControl.seqNumLo, mac_hdr->seqControl.seqNumHi,
+		 mac_ctx->mgmtSeqNum, mac_hdr->seqControl.fragNum);
 }
 
-/**
- * lim_send_probe_req_mgmt_frame() - send probe request management frame
- * @mac_ctx: Pointer to Global MAC structure
- * @ssid: SSID to be sent in Probe Request frame
- * @bssid: BSSID to be sent in Probe Request frame
- * @chan_freq: Channel frequency on which the Probe Request is going out
- * @self_macaddr: self MAC address
- * @dot11mode: self dotllmode
- * @additional_ielen: if non-zero, include additional_ie in the Probe Request
- *                   frame
- * @additional_ie: if additional_ielen is non zero, include this field in the
- *                Probe Request frame
- *
- * This function is called by various LIM modules to send Probe Request frame
- * during active scan/learn phase.
- * Probe request is sent out in the following scenarios:
- * --heartbeat failure:  session needed
- * --join req:           session needed
- * --foreground scan:    no session
- * --background scan:    no session
- * --sch_beacon_processing:  to get EDCA parameters:  session needed
- *
- * Return: QDF_STATUS (QDF_STATUS_SUCCESS on success and error codes otherwise)
- */
-QDF_STATUS
-lim_send_probe_req_mgmt_frame(struct mac_context *mac_ctx,
-			      tSirMacSSid *ssid,
-			      tSirMacAddr bssid,
-			      qdf_freq_t chan_freq,
-			      tSirMacAddr self_macaddr,
-			      uint32_t dot11mode,
-			      uint16_t *additional_ielen,
-			      uint8_t *additional_ie)
+QDF_STATUS lim_send_probe_req_mgmt_frame(struct mac_context *mac_ctx,
+					 struct pe_session *pesession,
+					 uint16_t *additional_ielen,
+					 uint8_t *additional_ie)
 {
 	tDot11fProbeRequest *pr;
 	uint32_t status, bytes, payload;
 	uint8_t *frame;
 	void *packet;
 	QDF_STATUS qdf_status;
-	struct pe_session *pesession;
-	uint8_t sessionid;
+	tSirMacSSid *ssid;
+	tSirMacAddr bssid;
+	qdf_freq_t chan_freq;
+	tSirMacAddr *self_macaddr;
+	uint32_t dot11mode;
 	const uint8_t *p2pie = NULL;
 	uint8_t txflag = 0;
 	uint8_t vdev_id = 0;
@@ -196,9 +177,23 @@ lim_send_probe_req_mgmt_frame(struct mac_context *mac_ctx,
 	QDF_STATUS sir_status;
 	const uint8_t *qcn_ie = NULL;
 	uint8_t channel;
+	uint8_t *eht_cap_ie = NULL, eht_cap_ie_len = 0;
+	bool is_band_2g;
+	uint16_t mlo_ie_len = 0;
+	tSirMacAddr bcast_mac = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+	enum rateid min_rid;
+
+	if (!pesession)
+		return QDF_STATUS_E_NULL_VALUE;
 
 	if (additional_ielen)
 		addn_ielen = *additional_ielen;
+
+	ssid = &pesession->ssId;
+	sir_copy_mac_addr(bssid, pesession->bssId);
+	chan_freq = pesession->curr_op_freq;
+	self_macaddr = &pesession->self_mac_addr;
+	dot11mode = pesession->dot11mode;
 
 	channel = wlan_reg_freq_to_chan(mac_ctx->pdev, chan_freq);
 	/*
@@ -223,14 +218,23 @@ lim_send_probe_req_mgmt_frame(struct mac_context *mac_ctx,
 	 * If session context does not exist, some IEs will be populated from
 	 * CFGs, e.g. Supported and Extended rate set IEs
 	 */
-	pesession = pe_find_session_by_bssid(mac_ctx, bssid, &sessionid);
-
-	if (pesession)
-		vdev_id = pesession->vdev_id;
+	vdev_id = pesession->vdev_id;
 
 	pr = qdf_mem_malloc(sizeof(*pr));
-	if (!pr)
+	if (!pr) {
+		pe_err("memory alloc failed for probe request");
 		return QDF_STATUS_E_NOMEM;
+	}
+
+	/*
+	 * Some IOT APs doesn't respond to unicast probe requests,
+	 * however those APs respond to broadcast probe requests.
+	 * Therefore for hidden ssid connections, after 3 unicast probe
+	 * requests, try the pending probes with broadcast mac.
+	 */
+	if (!WLAN_REG_IS_6GHZ_CHAN_FREQ(chan_freq) &&
+	    pesession->join_probe_cnt > 2)
+		sir_copy_mac_addr(bssid, bcast_mac);
 
 	/* The scheme here is to fill out a 'tDot11fProbeRequest' structure */
 	/* and then hand it off to 'dot11f_pack_probe_request' (for */
@@ -243,11 +247,11 @@ lim_send_probe_req_mgmt_frame(struct mac_context *mac_ctx,
 		p2pie = limGetP2pIEPtr(mac_ctx, additional_ie, addn_ielen);
 
 	/*
-	 * Don't include 11b rate if it is a P2P serach or probe request is
+	 * Don't include 11b rate if it is a P2P search or probe request is
 	 * sent by P2P Client
 	 */
-	if ((MLME_DOT11_MODE_11B != dot11mode) && (p2pie) &&
-	    ((pesession) && (QDF_P2P_CLIENT_MODE == pesession->opmode))) {
+	if ((MLME_DOT11_MODE_11B != dot11mode) && p2pie &&
+	    (QDF_P2P_CLIENT_MODE == pesession->opmode)) {
 		/*
 		 * In the below API pass channel number > 14, do that it fills
 		 * only 11a rates in supported rates
@@ -270,26 +274,17 @@ lim_send_probe_req_mgmt_frame(struct mac_context *mac_ctx,
 	 * RRM is enabled. It should be ok even if we add it into probe req when
 	 * RRM is not enabled.
 	 */
-	populate_dot11f_ds_params(mac_ctx, &pr->DSParams,
-				  chan_freq);
+	populate_dot11f_ds_params(mac_ctx, &pr->DSParams, chan_freq);
 	/* Call RRM module to get the tx power for management used. */
 	txPower = (uint8_t) rrm_get_mgmt_tx_power(mac_ctx, pesession);
 	populate_dot11f_wfatpc(mac_ctx, &pr->WFATPC, txPower, 0);
 
-	if (pesession) {
-		/* Include HT Capability IE */
-		if (pesession->htCapability &&
-		    !(WLAN_REG_IS_6GHZ_CHAN_FREQ(chan_freq)))
-			populate_dot11f_ht_caps(mac_ctx, pesession,
-						&pr->HTCaps);
-	} else {                /* !pesession */
-		if (IS_DOT11_MODE_HT(dot11mode) &&
-		    !(WLAN_REG_IS_6GHZ_CHAN_FREQ(chan_freq)))
-			populate_dot11f_ht_caps(mac_ctx, NULL, &pr->HTCaps);
-	}
+	/* Include HT Capability IE */
+	if (pesession->htCapability && !(WLAN_REG_IS_6GHZ_CHAN_FREQ(chan_freq)))
+		populate_dot11f_ht_caps(mac_ctx, pesession, &pr->HTCaps);
 
 	/*
-	 * Set channelbonding information as "disabled" when tunned to a
+	 * Set channelbonding information as "disabled" when tuned to a
 	 * 2.4 GHz channel
 	 */
 	if (wlan_reg_is_24ghz_ch_freq(chan_freq)) {
@@ -303,32 +298,38 @@ lim_send_probe_req_mgmt_frame(struct mac_context *mac_ctx,
 				eHT_CHANNEL_WIDTH_40MHZ;
 		}
 	}
-	if (pesession) {
-		/* Include VHT Capability IE */
-		if (pesession->vhtCapability &&
-		    !(WLAN_REG_IS_6GHZ_CHAN_FREQ(chan_freq))) {
-			populate_dot11f_vht_caps(mac_ctx, pesession,
-						 &pr->VHTCaps);
-			is_vht_enabled = true;
-		}
-	} else {
-		if (IS_DOT11_MODE_VHT(dot11mode) &&
-		    !(WLAN_REG_IS_6GHZ_CHAN_FREQ(chan_freq))) {
-			populate_dot11f_vht_caps(mac_ctx, pesession,
-						 &pr->VHTCaps);
-			is_vht_enabled = true;
-		}
+
+	if (pesession->vhtCapability &&
+	    !(WLAN_REG_IS_6GHZ_CHAN_FREQ(chan_freq))) {
+		populate_dot11f_vht_caps(mac_ctx, pesession, &pr->VHTCaps);
+		is_vht_enabled = true;
 	}
-	if (pesession)
-		populate_dot11f_ext_cap(mac_ctx, is_vht_enabled, &pr->ExtCap,
-					pesession);
+	populate_dot11f_ext_cap(mac_ctx, is_vht_enabled, &pr->ExtCap,
+				pesession->vdev_id);
 
-	if (IS_DOT11_MODE_HE(dot11mode) && pesession)
+	if (IS_DOT11_MODE_HE(dot11mode)) {
 		lim_update_session_he_capable(mac_ctx, pesession);
+		populate_dot11f_he_caps(mac_ctx, pesession, pesession->opmode,
+					chan_freq, pesession->ch_width,
+					&pr->he_cap);
+		populate_dot11f_he_6ghz_cap(mac_ctx, pesession,
+					    &pr->he_6ghz_band_cap);
+	}
 
-	populate_dot11f_he_caps(mac_ctx, pesession, &pr->he_cap);
-	populate_dot11f_he_6ghz_cap(mac_ctx, pesession,
-				    &pr->he_6ghz_band_cap);
+	if (IS_DOT11_MODE_EHT(dot11mode) && pesession->lim_join_req &&
+	    !qdf_is_macaddr_broadcast((struct qdf_mac_addr *)&bssid)) {
+		lim_update_session_eht_capable(pesession, true);
+		populate_dot11f_eht_caps(mac_ctx, pesession, &pr->eht_cap);
+
+		if (pesession->lim_join_req->bssDescription.is_ml_ap &&
+		    pesession->rsno_gen_used != RSNO_GEN_WIFI6)
+			mlo_ie_len = lim_send_probe_req_frame_mlo(mac_ctx,
+								  pesession);
+	}
+
+	/* Populate Non-AP STA Regulatory connectivity element */
+	if (IS_DOT11_MODE_HE(dot11mode))
+		populate_dot11f_reg_connectivity(mac_ctx, &pr->reg_connect);
 
 	if (addn_ielen && additional_ie) {
 		qdf_mem_zero((uint8_t *)&extracted_ext_cap,
@@ -359,16 +360,13 @@ lim_send_probe_req_mgmt_frame(struct mac_context *mac_ctx,
 	}
 
 	/* Add qcn_ie only if qcn ie is not present in additional_ie */
-	if (pesession) {
-		if (!qcn_ie)
-			populate_dot11f_qcn_ie(mac_ctx, pesession,
-					       &pr->qcn_ie,
-					       QCN_IE_ATTR_ID_ALL);
-		else
-			populate_dot11f_qcn_ie(mac_ctx, pesession,
-					       &pr->qcn_ie,
-					       QCN_IE_ATTR_ID_VHT_MCS11);
-	}
+	if (!qcn_ie)
+		populate_dot11f_qcn_ie(mac_ctx, pesession, &pr->qcn_ie,
+				       QCN_IE_ATTR_ID_ALL, MGMT_PROBE_REQ);
+	else
+		populate_dot11f_qcn_ie(mac_ctx, pesession, &pr->qcn_ie,
+				       QCN_IE_ATTR_ID_VHT_MCS11,
+				       MGMT_PROBE_REQ);
 
 	/*
 	 * Extcap IE now support variable length, merge Extcap IE from addn_ie
@@ -377,6 +375,22 @@ lim_send_probe_req_mgmt_frame(struct mac_context *mac_ctx,
 	 */
 	if (extracted_ext_cap_flag)
 		lim_merge_extcap_struct(&pr->ExtCap, &extracted_ext_cap, true);
+
+	populate_dot11f_btm_extended_caps(mac_ctx, pesession, &pr->ExtCap);
+
+	if (lim_is_session_eht_capable(pesession)) {
+		eht_cap_ie = qdf_mem_malloc(WLAN_MAX_IE_LEN + MIN_IE_LEN);
+		if (!eht_cap_ie) {
+			pe_err("malloc failed for eht_cap_ie");
+			qdf_status = QDF_STATUS_E_NOMEM;
+			goto mem_free;
+		}
+		is_band_2g = WLAN_REG_IS_24GHZ_CH_FREQ(chan_freq);
+		lim_ieee80211_pack_ehtcap(eht_cap_ie, pr->eht_cap, pr->he_cap,
+					  is_band_2g, true);
+		eht_cap_ie_len = eht_cap_ie[TAG_LEN_POS] + MIN_IE_LEN;
+		pr->eht_cap.present = false;
+	}
 
 	/* That's it-- now we pack it.  First, how much space are we going to */
 	status = dot11f_get_packed_probe_request_size(mac_ctx, pr, &payload);
@@ -390,22 +404,23 @@ lim_send_probe_req_mgmt_frame(struct mac_context *mac_ctx,
 			status);
 	}
 
-	bytes = payload + sizeof(tSirMacMgmtHdr) + addn_ielen;
+	bytes = payload + sizeof(tSirMacMgmtHdr) + addn_ielen + mlo_ie_len +
+		eht_cap_ie_len;
 
 	/* Ok-- try to allocate some memory: */
 	qdf_status = cds_packet_alloc((uint16_t) bytes, (void **)&frame,
 				      (void **)&packet);
 	if (!QDF_IS_STATUS_SUCCESS(qdf_status)) {
 		pe_err("Failed to allocate %d bytes for a Probe Request", bytes);
-		qdf_mem_free(pr);
-		return QDF_STATUS_E_NOMEM;
+		qdf_status = QDF_STATUS_E_NOMEM;
+		goto mem_free;
 	}
 	/* Paranoia: */
 	qdf_mem_zero(frame, bytes);
 
 	/* Next, we fill out the buffer descriptor: */
-	lim_populate_mac_header(mac_ctx, frame, SIR_MAC_MGMT_FRAME,
-		SIR_MAC_MGMT_PROBE_REQ, bssid, self_macaddr);
+	lim_populate_mac_header(mac_ctx, frame, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_PROBE_REQ, bssid, *self_macaddr);
 
 	/* That done, pack the Probe Request: */
 	status = dot11f_pack_probe_request(mac_ctx, pr, frame +
@@ -414,12 +429,17 @@ lim_send_probe_req_mgmt_frame(struct mac_context *mac_ctx,
 	if (DOT11F_FAILED(status)) {
 		pe_err("Failed to pack a Probe Request (0x%08x)", status);
 		cds_packet_free((void *)packet);
-		return QDF_STATUS_E_FAILURE;    /* allocated! */
+		qdf_status = QDF_STATUS_E_FAILURE;
+		goto mem_free;
 	} else if (DOT11F_WARNED(status)) {
 		pe_warn("There were warnings while packing a Probe Request (0x%08x)", status);
 	}
 
-	qdf_mem_free(pr);
+	if (eht_cap_ie_len) {
+		qdf_mem_copy(frame + sizeof(tSirMacMgmtHdr) + payload,
+			     eht_cap_ie, eht_cap_ie_len);
+		payload += eht_cap_ie_len;
+	}
 
 	/* Append any AddIE if present. */
 	if (addn_ielen) {
@@ -427,10 +447,23 @@ lim_send_probe_req_mgmt_frame(struct mac_context *mac_ctx,
 			     additional_ie, addn_ielen);
 		payload += addn_ielen;
 	}
+
+	if (mlo_ie_len) {
+		qdf_status = lim_fill_complete_mlo_ie(pesession, mlo_ie_len,
+				      frame + sizeof(tSirMacMgmtHdr) + payload);
+		if (QDF_IS_STATUS_ERROR(qdf_status)) {
+			pe_debug("assemble ml ie error, status %d", qdf_status);
+			mlo_ie_len = 0;
+		}
+
+		payload += mlo_ie_len;
+	}
+
 	pe_nofl_debug("Probe req TX: vdev %d seq num %d to " QDF_MAC_ADDR_FMT " len %d",
 		      vdev_id, mac_ctx->mgmtSeqNum,
 		      QDF_MAC_ADDR_REF(bssid),
 		      (int)sizeof(tSirMacMgmtHdr) + payload);
+	mgmt_txrx_frame_hex_dump(frame, sizeof(tSirMacMgmtHdr) + payload, true);
 
 	/* If this probe request is sent during P2P Search State, then we need
 	 * to send it at OFDM rate.
@@ -441,22 +474,31 @@ lim_send_probe_req_mgmt_frame(struct mac_context *mac_ctx,
 		 * above variables. So we need to add one more check whether it
 		 * is opmode is P2P_CLIENT or not
 		 */
-	    ((pesession) && (QDF_P2P_CLIENT_MODE == pesession->opmode)))
+	    (QDF_P2P_CLIENT_MODE == pesession->opmode))
 		txflag |= HAL_USE_BD_RATE2_FOR_MANAGEMENT_FRAME;
+
+	min_rid = lim_get_min_session_txrate(pesession, NULL);
 
 	qdf_status =
 		wma_tx_frame(mac_ctx, packet,
 			   (uint16_t) sizeof(tSirMacMgmtHdr) + payload,
 			   TXRX_FRM_802_11_MGMT, ANI_TXDIR_TODS, 7,
 			   lim_tx_complete, frame, txflag, vdev_id,
-			   0, RATEID_DEFAULT, 0);
+			   0, min_rid, 0);
 	if (!QDF_IS_STATUS_SUCCESS(qdf_status)) {
 		pe_err("could not send Probe Request frame!");
 		/* Pkt will be freed up by the callback */
-		return QDF_STATUS_E_FAILURE;
+		qdf_status = QDF_STATUS_E_FAILURE;
+		goto mem_free;
 	}
 
-	return QDF_STATUS_SUCCESS;
+	qdf_status = QDF_STATUS_SUCCESS;
+
+mem_free:
+	qdf_mem_free(eht_cap_ie);
+	qdf_mem_free(pr);
+
+	return qdf_status;
 } /* End lim_send_probe_req_mgmt_frame. */
 
 static QDF_STATUS lim_get_addn_ie_for_probe_resp(struct mac_context *mac,
@@ -513,10 +555,10 @@ static QDF_STATUS lim_get_addn_ie_for_probe_resp(struct mac_context *mac,
  * lim_add_additional_ie() - Add additional IE to management frame
  * @frame:          pointer to frame
  * @frame_offset:   current offset of frame
- * @add_ie:         pointer to addtional ie
- * @add_ie_len:     length of addtional ie
+ * @add_ie:         pointer to additional ie
+ * @add_ie_len:     length of additional ie
  * @p2p_ie:         pointer to p2p ie
- * @noa_ie:         pointer to noa ie, this is seperate p2p ie
+ * @noa_ie:         pointer to noa ie, this is separate p2p ie
  * @noa_ie_len:     length of noa ie
  * @noa_stream:     pointer to noa stream, this is noa attribute only
  * @noa_stream_len: length of noa stream
@@ -533,7 +575,7 @@ static void lim_add_additional_ie(uint8_t *frame, uint32_t frame_offset,
 	uint16_t p2p_ie_offset;
 
 	if (!add_ie_len || !add_ie) {
-		pe_debug("no valid addtional ie");
+		pe_debug("no valid additional ie");
 		return;
 	}
 
@@ -605,6 +647,10 @@ lim_send_probe_rsp_mgmt_frame(struct mac_context *mac_ctx,
 	bool is_vht_enabled = false;
 	tDot11fIEExtCap extracted_ext_cap = {0};
 	bool extracted_ext_cap_flag = false;
+	uint16_t mlo_ie_len = 0;
+	uint16_t tpe_ie_len = 0;
+	tDot11fIEtransmit_power_env *transmit_power_env = NULL;
+	uint16_t num_transmit_power_env = 0;
 
 	/* We don't answer requests in this case*/
 	if (ANI_DRIVER_TYPE(mac_ctx) == QDF_DRIVER_TYPE_MFG)
@@ -620,15 +666,16 @@ lim_send_probe_rsp_mgmt_frame(struct mac_context *mac_ctx,
 	if (((pe_session->opmode == QDF_SAP_MODE) ||
 	    (pe_session->opmode == QDF_P2P_GO_MODE)) &&
 	    (true == mac_ctx->sap.SapDfsInfo.is_dfs_cac_timer_running)) {
-		QDF_TRACE(QDF_MODULE_ID_SAP, QDF_TRACE_LEVEL_INFO,
-			  FL("CAC timer is running, probe response dropped"));
+		pe_info("CAC timer is running, probe response dropped");
 		return;
 	}
+	if (wlan_vdev_is_up(pe_session->vdev) != QDF_STATUS_SUCCESS)
+		return;
+
 	vdev_id = pe_session->vdev_id;
 	frm = qdf_mem_malloc(sizeof(tDot11fProbeResponse));
 	if (!frm)
 		return;
-
 	/*
 	 * Fill out 'frm', after which we'll just hand the struct off to
 	 * 'dot11f_pack_probe_response'.
@@ -647,8 +694,15 @@ lim_send_probe_rsp_mgmt_frame(struct mac_context *mac_ctx,
 		cfg = mac_ctx->mlme_cfg->sap_cfg.beacon_interval;
 		frm->BeaconInterval.interval = (uint16_t) cfg;
 	}
-
-	populate_dot11f_capabilities(mac_ctx, &frm->Capabilities, pe_session);
+	/*
+	 * set it to true to make it has possible to
+	 * get cu flag from fw side if probe request
+	 * offload to host in the mlo sap case (if probe
+	 * request carry on wps ie or p2p ie, it will
+	 * offload to host).
+	 */
+	populate_dot11f_capabilities(mac_ctx, &frm->Capabilities,
+				     pe_session, true);
 	populate_dot11f_ssid(mac_ctx, (tSirMacSSid *) ssid, &frm->SSID);
 	populate_dot11f_supp_rates(mac_ctx, POPULATE_DOT11F_RATES_OPERATIONAL,
 		&frm->SuppRates, pe_session);
@@ -707,12 +761,6 @@ lim_send_probe_rsp_mgmt_frame(struct mac_context *mac_ctx,
 		populate_dot11f_vht_caps(mac_ctx, pe_session, &frm->VHTCaps);
 		populate_dot11f_vht_operation(mac_ctx, pe_session,
 			&frm->VHTOperation);
-		populate_dot11f_tx_power_env(mac_ctx,
-					     &frm->transmit_power_env[0],
-					     pe_session->ch_width,
-					     pe_session->curr_op_freq,
-					     &frm->num_transmit_power_env,
-					     false);
 		/*
 		 * we do not support multi users yet.
 		 * populate_dot11f_vht_ext_bss_load( mac_ctx,
@@ -721,27 +769,53 @@ lim_send_probe_rsp_mgmt_frame(struct mac_context *mac_ctx,
 		is_vht_enabled = true;
 	}
 
-	if (wlan_reg_is_6ghz_chan_freq(pe_session->curr_op_freq)) {
-		populate_dot11f_tx_power_env(mac_ctx,
-					     &frm->transmit_power_env[0],
+	if (pe_session->vhtCapability ||
+	    wlan_reg_is_6ghz_chan_freq(pe_session->curr_op_freq)) {
+		transmit_power_env = qdf_mem_malloc(
+					WLAN_MAX_NUM_TPE_IE *
+					sizeof(tDot11fIEtransmit_power_env));
+		if (!transmit_power_env)
+			goto err_ret;
+
+		populate_dot11f_tx_power_env(mac_ctx, pe_session,
+					     transmit_power_env,
 					     pe_session->ch_width,
 					     pe_session->curr_op_freq,
-					     &frm->num_transmit_power_env,
+					     &num_transmit_power_env,
 					     false);
+		tpe_ie_len = lim_get_tpe_ie_length(pe_session->ch_width,
+						   transmit_power_env,
+						   num_transmit_power_env);
 	}
 
 	if (lim_is_session_he_capable(pe_session)) {
 		pe_debug("Populate HE IEs");
-		populate_dot11f_he_caps(mac_ctx, pe_session,
-					&frm->he_cap);
+		populate_dot11f_he_caps(mac_ctx, pe_session, pe_session->opmode,
+					pe_session->curr_op_freq,
+					pe_session->ch_width, &frm->he_cap);
 		populate_dot11f_he_operation(mac_ctx, pe_session,
 					     &frm->he_op);
+		populate_dot11f_sr_info(mac_ctx, pe_session,
+					&frm->spatial_reuse);
 		populate_dot11f_he_6ghz_cap(mac_ctx, pe_session,
 					    &frm->he_6ghz_band_cap);
 	}
 
+	if (wlan_vdev_mlme_is_mlo_ap(pe_session->vdev)) {
+		mlo_ie_len = lim_send_bcn_frame_mlo(mac_ctx, pe_session);
+		populate_dot11f_mlo_rnr(mac_ctx, pe_session,
+					&frm->reduced_neighbor_report[0],
+					&frm->num_reduced_neighbor_report);
+	}
+	if (lim_is_session_eht_capable(pe_session)) {
+		pe_debug("Populate EHT IEs");
+		populate_dot11f_eht_caps(mac_ctx, pe_session, &frm->eht_cap);
+		populate_dot11f_eht_operation(mac_ctx, pe_session,
+					      &frm->eht_op);
+	}
+
 	populate_dot11f_ext_cap(mac_ctx, is_vht_enabled, &frm->ExtCap,
-		pe_session);
+				pe_session->vdev_id);
 
 	if (pe_session->pLimStartBssReq) {
 		populate_dot11f_wpa(mac_ctx,
@@ -828,9 +902,20 @@ lim_send_probe_rsp_mgmt_frame(struct mac_context *mac_ctx,
 	 * may change the frame size. Therefore, MUST merge ExtCap IE before
 	 * dot11f get packed payload size.
 	 */
-	if (extracted_ext_cap_flag)
+	if (extracted_ext_cap_flag) {
 		lim_merge_extcap_struct(&frm->ExtCap, &extracted_ext_cap,
 					true);
+		/*
+		 * TWT extended capabilities should be populated after the
+		 * intersection of beacon caps and self caps is done because
+		 * the bits for TWT are unique to STA and AP and cannot be
+		 * intersected.
+		 */
+		populate_dot11f_twt_extended_caps(mac_ctx, pe_session->vdev_id,
+						  &frm->ExtCap);
+	}
+
+	populate_dot11f_bcn_prot_extcaps(mac_ctx, pe_session, &frm->ExtCap);
 
 	status = dot11f_get_packed_probe_response_size(mac_ctx, frm, &payload);
 	if (DOT11F_FAILED(status)) {
@@ -843,7 +928,7 @@ lim_send_probe_rsp_mgmt_frame(struct mac_context *mac_ctx,
 			status);
 	}
 
-	bytes += payload + sizeof(tSirMacMgmtHdr);
+	bytes += payload + sizeof(tSirMacMgmtHdr) + mlo_ie_len + tpe_ie_len;
 
 	qdf_status = cds_packet_alloc((uint16_t) bytes, (void **)&frame,
 				      (void **)&packet);
@@ -855,9 +940,9 @@ lim_send_probe_rsp_mgmt_frame(struct mac_context *mac_ctx,
 	qdf_mem_zero(frame, bytes);
 
 	/* Next, we fill out the buffer descriptor: */
-	lim_populate_mac_header(mac_ctx, frame, SIR_MAC_MGMT_FRAME,
-		SIR_MAC_MGMT_PROBE_RSP, peer_macaddr,
-		pe_session->self_mac_addr);
+	lim_populate_mac_header(mac_ctx, frame, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_PROBE_RSP, peer_macaddr,
+				pe_session->self_mac_addr);
 
 	mac_hdr = (tpSirMacMgmtHdr) frame;
 
@@ -876,8 +961,31 @@ lim_send_probe_rsp_mgmt_frame(struct mac_context *mac_ctx,
 		pe_warn("Probe Response pack warning (0x%08x)", status);
 	}
 
-	pe_debug("Sending Probe Response frame to");
-	lim_print_mac_addr(mac_ctx, peer_macaddr, LOGD);
+	if (tpe_ie_len) {
+		qdf_status = lim_fill_complete_tpe_ie(
+					pe_session->ch_width, tpe_ie_len,
+					transmit_power_env,
+					num_transmit_power_env, frame +
+					sizeof(tSirMacMgmtHdr) + payload);
+		if (QDF_IS_STATUS_ERROR(qdf_status)) {
+			pe_debug("assemble tpe ie error");
+			tpe_ie_len = 0;
+		}
+		payload += tpe_ie_len;
+	}
+
+	if (mlo_ie_len) {
+		qdf_status = lim_fill_complete_mlo_ie(pe_session, mlo_ie_len,
+				    frame + sizeof(tSirMacMgmtHdr) + payload);
+		if (QDF_IS_STATUS_ERROR(qdf_status)) {
+			pe_debug("assemble ml ie error");
+			mlo_ie_len = 0;
+		}
+		payload += mlo_ie_len;
+	}
+
+	pe_debug("Sending Probe Response frame to: "QDF_MAC_ADDR_FMT,
+		 QDF_MAC_ADDR_REF(peer_macaddr));
 
 	lim_add_additional_ie(frame, sizeof(tSirMacMgmtHdr) + payload, add_ie,
 			      addn_ie_len, p2p_ie, noa_ie, total_noalen,
@@ -887,6 +995,11 @@ lim_send_probe_rsp_mgmt_frame(struct mac_context *mac_ctx,
 	    pe_session->opmode == QDF_P2P_CLIENT_MODE ||
 	    pe_session->opmode == QDF_P2P_GO_MODE)
 		tx_flag |= HAL_USE_BD_RATE2_FOR_MANAGEMENT_FRAME;
+
+	/* Don't add new IEs after this */
+	lim_reorder_vendor_ies(mac_ctx,
+			       frame + WLAN_MAC_HDR_LEN_3A + WLAN_PROBE_RESP_IES_OFFSET,
+			       bytes - WLAN_MAC_HDR_LEN_3A - WLAN_PROBE_RESP_IES_OFFSET);
 
 	/* Queue Probe Response frame in high priority WQ */
 	qdf_status = wma_tx_frame(mac_ctx, packet,
@@ -902,8 +1015,9 @@ lim_send_probe_rsp_mgmt_frame(struct mac_context *mac_ctx,
 
 	if (add_ie)
 		qdf_mem_free(add_ie);
-
+	qdf_mem_free(transmit_power_env);
 	qdf_mem_free(frm);
+
 	return;
 
 err_ret:
@@ -913,9 +1027,512 @@ err_ret:
 		qdf_mem_free(frm);
 	if (packet)
 		cds_packet_free((void *)packet);
+	if (transmit_power_env)
+		qdf_mem_free(transmit_power_env);
+
 	return;
 
 } /* End lim_send_probe_rsp_mgmt_frame. */
+
+#define MIN_WNM_CHAN_USAGE_TOKEN (1)
+static uint8_t lim_get_wnm_action_dialog_token(struct pe_session *session)
+{
+	if (!session->wnm_action_dialog_token)
+		session->wnm_action_dialog_token = MIN_WNM_CHAN_USAGE_TOKEN;
+
+	return session->wnm_action_dialog_token++;
+}
+
+static QDF_STATUS
+lim_chan_usage_req_tx_complete_cnf_handler(void *context, qdf_nbuf_t buf,
+					   uint32_t tx_complete, void *params)
+{
+	struct mac_context *mac_ctx = (struct mac_context *)context;
+	struct wmi_mgmt_params *mgmt_params = (struct wmi_mgmt_params *)params;
+	struct pe_session *session;
+	tLimTimers *lim_timers = &mac_ctx->lim.lim_timers;
+
+	if (buf)
+		qdf_nbuf_free(buf);
+
+	session = pe_find_session_by_vdev_id(mac_ctx, mgmt_params->vdev_id);
+	if (!session)
+		return QDF_STATUS_E_INVAL;
+
+	lim_timers->channel_vacate_timer.sessionId = session->peSessionId;
+	if (tx_complete != WMI_MGMT_TX_COMP_TYPE_COMPLETE_OK ||
+	    tx_timer_activate(&lim_timers->channel_vacate_timer) !=
+	    TX_SUCCESS) {
+		lim_timer_handler(mac_ctx, SIR_LIM_CHANNEL_VACATE_TIMEOUT);
+		return QDF_STATUS_SUCCESS;
+	}
+
+	session->dfs_p2p_info.chan_usage_req_resp_inprog = true;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+void lim_send_channel_usage_req_notif_cap_action_frame(uint8_t vdev_id)
+{
+	struct mac_context *mac_ctx = cds_get_context(QDF_MODULE_ID_PE);
+	struct pe_session *session;
+	uint8_t code[REG_ALPHA2_LEN + 1];
+	QDF_STATUS qdf_status;
+	struct wlan_objmgr_psoc *psoc;
+	qdf_freq_t freq;
+	uint8_t chan, op_class;
+	enum phy_ch_width ch_width;
+	void *pkt_ptr = NULL;
+	uint8_t *frame_ptr;
+	uint8_t tx_flag = 0;
+	tpSirMacMgmtHdr mac_hdr;
+	uint32_t status, num_bytes, payload;
+	tDot11fchannel_usage_req frm = {0};
+
+	if (!mac_ctx)
+		return;
+
+	session = pe_find_session_by_vdev_id(mac_ctx, vdev_id);
+	if (!session || session->opmode != QDF_P2P_CLIENT_MODE ||
+	    !session->post_csa_notify_cap)
+		return;
+
+	psoc = wlan_vdev_get_psoc(session->vdev);
+	if (!psoc)
+		return;
+
+	frm.Category.category = ACTION_CATEGORY_WNM;
+	frm.Action.action = WNM_CHAN_USAGE_REQ;
+	frm.DialogToken.token = lim_get_wnm_action_dialog_token(session);
+
+	frm.channel_usage.present = true;
+	frm.channel_usage.usage_mode = CHAN_USAGE_CAPABILITY_NOTIFY;
+
+	wlan_reg_read_current_country(psoc, code);
+	freq = session->curr_op_freq;
+	ch_width = session->ch_width;
+	chan = wlan_reg_freq_to_chan(wlan_vdev_get_pdev(session->vdev), freq);
+	op_class = wlan_reg_get_opclass_from_freq_width(code, freq, ch_width,
+							BIT(BEHAV_NONE));
+
+	frm.channel_usage.num_channel_entry = 2;
+	frm.channel_usage.channel_entry[0] = op_class;
+	frm.channel_usage.channel_entry[1] = chan;
+
+	populate_dot11_supp_operating_classes(mac_ctx,
+					      &frm.SuppOperatingClasses,
+					      session);
+
+	populate_dot11f_ht_caps(mac_ctx, session, &frm.HTCaps);
+
+	if (wlan_reg_is_5ghz_ch_freq(freq) ||
+	    (wlan_reg_is_24ghz_ch_freq(freq) &&
+	     mac_ctx->mlme_cfg->vht_caps.vht_cap_info.b24ghz_band)) {
+		populate_dot11f_vht_caps(mac_ctx, session, &frm.VHTCaps);
+	}
+
+	if (lim_is_session_he_capable(session)) {
+		populate_dot11f_he_caps(mac_ctx, NULL, session->opmode,
+					session->curr_op_freq,
+					session->ch_width, &frm.he_cap);
+		if (wlan_reg_is_6ghz_chan_freq(freq)) {
+			populate_dot11f_he_6ghz_cap(mac_ctx, session,
+						    &frm.he_6ghz_band_cap);
+		}
+	}
+
+	status = dot11f_get_packed_channel_usage_reqSize(mac_ctx, &frm,
+							 &payload);
+	if (DOT11F_FAILED(status)) {
+		pe_debug("Failed to calculate the packed size(0x%08x).",
+			 status);
+		return;
+	} else if (DOT11F_WARNED(status)) {
+		pe_warn("Warnings in calculating the packed size(0x%08x).",
+			status);
+	}
+
+	num_bytes = payload + sizeof(*mac_hdr);
+	qdf_status = cds_packet_alloc(num_bytes, (void **)&frame_ptr,
+				      (void **)&pkt_ptr);
+	if (QDF_IS_STATUS_ERROR(qdf_status) || !pkt_ptr) {
+		pe_err("Failed to allocate %d bytes", num_bytes);
+		return;
+	}
+
+	qdf_mem_zero(frame_ptr, num_bytes);
+
+	/* Update A3 with the BSSID */
+	mac_hdr = (tpSirMacMgmtHdr)frame_ptr;
+	sir_copy_mac_addr(mac_hdr->bssId, session->bssId);
+
+	lim_populate_mac_header(mac_ctx, frame_ptr, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ACTION, mac_hdr->bssId,
+				session->self_mac_addr);
+
+	lim_set_protected_bit(mac_ctx, session, mac_hdr->bssId, mac_hdr);
+
+	status = dot11f_pack_channel_usage_req(mac_ctx, &frm,
+					       frame_ptr + sizeof(*mac_hdr),
+					       num_bytes, &payload);
+	if (DOT11F_FAILED(status)) {
+		pe_debug("Failed to pack frame(0x%08x).", status);
+		/* Free the allocated cds packet */
+		cds_packet_free((void *)pkt_ptr);
+		return;
+	} else if (DOT11F_WARNED(status)) {
+		pe_warn("Warnings in packing frame0x%08x).", status);
+	}
+
+	tx_flag |= HAL_USE_BD_RATE2_FOR_MANAGEMENT_FRAME;
+
+	pe_debug("vdev %d seq num %d to " QDF_MAC_ADDR_FMT " len %d",
+		 vdev_id, mac_ctx->mgmtSeqNum,
+		 QDF_MAC_ADDR_REF(mac_hdr->bssId), (int)num_bytes);
+
+	qdf_status = wma_tx_frame(mac, pkt_ptr, (uint16_t)num_bytes,
+				  TXRX_FRM_802_11_MGMT, ANI_TXDIR_TODS,
+				  7, lim_tx_complete, frame_ptr, tx_flag,
+				  session->smeSessionId, 0, RATEID_DEFAULT, 0);
+
+	/* Pkt will be freed up by the callback lim_tx_complete */
+	if (QDF_IS_STATUS_ERROR(qdf_status)) {
+		pe_debug("Failed to send chan usage req frame(0x%x)!",
+			 qdf_status);
+		cds_packet_free((void *)pkt_ptr);
+	}
+
+	session->post_csa_notify_cap = false;
+}
+
+void lim_send_channel_usage_req_action_frame(struct mac_context *mac_ctx,
+					     struct pe_session *session,
+					     uint8_t req_chan,
+					     uint8_t req_op_class)
+{
+	QDF_STATUS qdf_status;
+	struct wlan_objmgr_psoc *psoc;
+	struct wlan_objmgr_pdev *pdev;
+	uint8_t opclass, chan_num;
+	qdf_freq_t freq;
+	void *pkt_ptr = NULL;
+	uint8_t *frame_ptr;
+	uint8_t tx_flag = 0;
+	uint16_t bw;
+	enum phy_ch_width ch_width;
+	uint8_t country_code[CDS_COUNTRY_CODE_LEN + 1];
+	tpSirMacMgmtHdr mac_hdr;
+	uint32_t status, num_bytes, payload;
+	struct policy_mgr_pcl_list pcl = {0};
+	struct dfs_p2p_group_info *dfs_p2p_info = &session->dfs_p2p_info;
+	tDot11fchannel_usage_req *frm = &dfs_p2p_info->chan_usage_req;
+
+	/* If not p2p client mode or if already request is sent, don't send
+	 * new request again.
+	 */
+	if (session->opmode != QDF_P2P_CLIENT_MODE ||
+	    dfs_p2p_info->chan_usage_req_resp_inprog)
+		return;
+
+	pdev = wlan_vdev_get_pdev(session->vdev);
+	if (!pdev)
+		return;
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc)
+		return;
+
+	qdf_mem_zero(frm, sizeof(*frm));
+	frm->Category.category = ACTION_CATEGORY_WNM;
+	frm->Action.action = WNM_CHAN_USAGE_REQ;
+	frm->DialogToken.token = lim_get_wnm_action_dialog_token(session);
+
+	frm->channel_usage.present = true;
+	frm->channel_usage.usage_mode = CHAN_USAGE_AIDABLE_BSS_CSA_REQ;
+
+	qdf_status =
+		policy_mgr_get_pcl_for_vdev_id(psoc, PM_P2P_CLIENT_MODE,
+					       pcl.pcl_list, &pcl.pcl_len,
+					       pcl.weight_list,
+					       QDF_ARRAY_SIZE(pcl.weight_list),
+					       session->vdev_id);
+
+	/* TODO: Make sure the chan and op class are part of supported channels
+	 * in this session.
+	 */
+	if (req_chan && req_op_class) {
+		frm->channel_usage.num_channel_entry = 2;
+		frm->channel_usage.channel_entry[0] = req_op_class;
+		frm->channel_usage.channel_entry[1] = req_chan;
+		if (wlan_reg_is_6ghz_op_class(pdev, req_op_class)) {
+			freq = wlan_reg_chan_band_to_freq(pdev, req_chan,
+							  BIT(REG_BAND_6G));
+		} else {
+			freq = wlan_reg_legacy_chan_to_freq(pdev, req_chan);
+		}
+		opclass = req_op_class;
+		chan_num = req_chan;
+	} else if (pcl.pcl_len) {
+		wlan_reg_freq_to_chan_op_class(pdev, pcl.pcl_list[0], true,
+					       BIT(BEHAV_NONE), &opclass,
+					       &chan_num);
+		frm->channel_usage.num_channel_entry = 2;
+		frm->channel_usage.channel_entry[0] = opclass;
+		frm->channel_usage.channel_entry[1] = chan_num;
+
+		freq = pcl.pcl_list[0];
+	} else {
+		freq = 0;
+	}
+
+	populate_dot11_supp_operating_classes(mac_ctx,
+					      &frm->SuppOperatingClasses,
+					      session);
+
+	if (!freq)
+		goto pack_frame;
+
+	wlan_reg_read_current_country(mac_ctx->psoc, country_code);
+	bw = wlan_reg_dmn_get_chanwidth_from_opclass_auto(country_code,
+							  chan_num, opclass);
+	ch_width = wlan_reg_find_chwidth_from_bw(bw);
+
+	populate_dot11f_ht_caps(mac_ctx, session, &frm->HTCaps);
+
+	if (wlan_reg_is_5ghz_ch_freq(freq) ||
+	    (wlan_reg_is_24ghz_ch_freq(freq) &&
+	     mac_ctx->mlme_cfg->vht_caps.vht_cap_info.b24ghz_band)) {
+		populate_dot11f_vht_caps(mac_ctx, NULL, &frm->VHTCaps);
+	}
+
+	if (lim_is_session_he_capable(session)) {
+		populate_dot11f_he_caps(mac_ctx, NULL, session->opmode,
+					freq, ch_width, &frm->he_cap);
+		if (wlan_reg_is_6ghz_chan_freq(freq)) {
+			populate_dot11f_he_6ghz_cap(mac_ctx, NULL,
+						    &frm->he_6ghz_band_cap);
+		}
+	}
+
+pack_frame:
+	status = dot11f_get_packed_channel_usage_reqSize(mac_ctx, frm,
+							 &payload);
+	if (DOT11F_FAILED(status)) {
+		pe_debug("Failed to calculate the packed size(0x%08x)", status);
+		return;
+	} else if (DOT11F_WARNED(status)) {
+		pe_warn("Warnings in calculating the packed size(0x%08x)",
+			status);
+	}
+
+	num_bytes = payload + sizeof(*mac_hdr);
+	qdf_status = cds_packet_alloc(num_bytes, (void **)&frame_ptr,
+				      (void **)&pkt_ptr);
+	if (QDF_IS_STATUS_ERROR(qdf_status) || !pkt_ptr) {
+		pe_err("Failed to allocate %d bytes", num_bytes);
+		return;
+	}
+
+	qdf_mem_zero(frame_ptr, num_bytes);
+
+	/* Update A3 with the BSSID */
+	mac_hdr = (tpSirMacMgmtHdr)frame_ptr;
+	sir_copy_mac_addr(mac_hdr->bssId, session->bssId);
+
+	lim_populate_mac_header(mac_ctx, frame_ptr, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ACTION, mac_hdr->bssId,
+				session->self_mac_addr);
+
+	lim_set_protected_bit(mac_ctx, session, mac_hdr->bssId, mac_hdr);
+
+	status = dot11f_pack_channel_usage_req(mac_ctx, frm,
+					       frame_ptr + sizeof(*mac_hdr),
+					       num_bytes, &payload);
+	if (DOT11F_FAILED(status)) {
+		pe_debug("Failed to pack frame(0x%08x)", status);
+		/* Free the allocated cds packet */
+		cds_packet_free((void *)pkt_ptr);
+		return;
+	} else if (DOT11F_WARNED(status)) {
+		pe_warn("Warnings in packing frame0x%08x)", status);
+	}
+
+	tx_flag |= HAL_USE_BD_RATE2_FOR_MANAGEMENT_FRAME;
+
+	/* Make sure the timer is not running before sending the frame,
+	 * the timer will be started on receivng tx completion from FW.
+	 */
+	tx_timer_deactivate(&mac_ctx->lim.lim_timers.channel_vacate_timer);
+	pe_debug("vdev %d seq num %d to " QDF_MAC_ADDR_FMT " len %d",
+		 session->vdev_id, mac_ctx->mgmtSeqNum,
+		 QDF_MAC_ADDR_REF(mac_hdr->bssId), (int)num_bytes);
+
+	qdf_status = wma_tx_frameWithTxComplete(mac_ctx, pkt_ptr,
+						(uint16_t)num_bytes,
+						TXRX_FRM_802_11_MGMT,
+						ANI_TXDIR_TODS, 7,
+						lim_tx_complete, frame_ptr,
+						lim_chan_usage_req_tx_complete_cnf_handler,
+						tx_flag, session->smeSessionId,
+						false, 0, RATEID_DEFAULT, 0, 0);
+	/* Pkt will be freed up by the callback lim_tx_complete */
+	if (QDF_IS_STATUS_ERROR(qdf_status)) {
+		pe_debug("Failed to send chan usage req frame(0x%x)!",
+			 qdf_status);
+		cds_packet_free((void *)pkt_ptr);
+		lim_timer_handler(mac_ctx, SIR_LIM_CHANNEL_VACATE_TIMEOUT);
+	}
+}
+
+void lim_send_channel_usage_resp_action_frame(struct mac_context *mac_ctx,
+					      struct pe_session *session,
+					      tSirMacAddr peer_addr)
+{
+	QDF_STATUS qdf_status;
+	uint8_t cc[REG_ALPHA2_LEN + 1];
+	bool found = false;
+	qdf_freq_t freq;
+	void *pkt_ptr = NULL;
+	uint8_t *frame_ptr;
+	tpSirMacMgmtHdr mac_hdr;
+	uint32_t status, payload, num_bytes;
+	struct policy_mgr_pcl_list pcl = {0};
+	uint8_t idx, index, iter = 0, opclass, chan_num, tx_flag = 0;
+	struct dfs_p2p_group_info *dfs_p2p_info = &session->dfs_p2p_info;
+	tDot11fchannel_usage_req *req = &dfs_p2p_info->chan_usage_req;
+	tDot11fchannel_usage_resp *frm = &dfs_p2p_info->chan_usage_resp;
+
+	if (session->opmode != QDF_P2P_GO_MODE ||
+	    !dfs_p2p_info->chan_usage_req_resp_inprog)
+		return;
+
+	if ((req->channel_usage.num_channel_entry % 2) != 0)
+		return;
+
+	qdf_mem_zero(frm, sizeof(*frm));
+	frm->Category.category = ACTION_CATEGORY_WNM;
+	frm->Action.action = WNM_CHAN_USAGE_RESP;
+	frm->DialogToken.token = req->DialogToken.token;
+
+	frm->channel_usage.present = true;
+	frm->channel_usage.usage_mode = req->channel_usage.usage_mode;
+
+	qdf_status =
+		policy_mgr_get_pcl_for_vdev_id(mac_ctx->psoc,
+					       PM_P2P_GO_MODE, pcl.pcl_list,
+					       &pcl.pcl_len, pcl.weight_list,
+					       QDF_ARRAY_SIZE(pcl.weight_list),
+					       session->vdev_id);
+
+	if (!pcl.pcl_len)
+		return;
+
+	if (!req->channel_usage.num_channel_entry)
+		iter = 0;
+
+	for (idx = 0; idx < req->channel_usage.num_channel_entry && !found;
+	     idx = idx + 2) {
+		freq = wlan_reg_chan_opclass_to_freq(req->channel_usage.channel_entry[idx + 1],
+						     req->channel_usage.channel_entry[idx],
+						     true);
+		if (!freq) {
+			pe_debug_rl("Invalid op_class %d",
+				    req->channel_usage.channel_entry[idx]);
+			continue;
+		}
+
+		for (iter = 0; iter < pcl.pcl_len; iter++) {
+			if (freq == pcl.pcl_list[iter]) {
+				found = true;
+				break;
+			}
+		}
+	}
+
+	wlan_reg_read_current_country(mac_ctx->psoc, cc);
+	/* advertise global operating class */
+	cc[REG_ALPHA2_LEN] = 0x04;
+
+	if (!found)
+		goto pack_frame;
+
+	index = iter;
+	wlan_reg_freq_to_chan_op_class(wlan_vdev_get_pdev(session->vdev),
+				       pcl.pcl_list[index], true,
+				       BIT(BEHAV_NONE), &opclass, &chan_num);
+	frm->channel_usage.num_channel_entry = 2;
+	frm->channel_usage.channel_entry[0] = opclass;
+	frm->channel_usage.channel_entry[1] = chan_num;
+
+pack_frame:
+	status = dot11f_get_packed_channel_usage_respSize(mac_ctx, frm,
+							  &payload);
+	if (DOT11F_FAILED(status)) {
+		pe_debug("Failed to calculate the packed size(0x%08x)", status);
+		return;
+	} else if (DOT11F_WARNED(status)) {
+		pe_warn("Warnings in calculating the packed size(0x%08x)",
+			status);
+	}
+
+	num_bytes = payload + sizeof(*mac_hdr) + sizeof(cc);
+	qdf_status = cds_packet_alloc(num_bytes, (void **)&frame_ptr,
+				      (void **)&pkt_ptr);
+	if (QDF_IS_STATUS_ERROR(qdf_status) || !pkt_ptr) {
+		pe_err("Failed to allocate %d bytes", num_bytes);
+		return;
+	}
+
+	qdf_mem_zero(frame_ptr, num_bytes);
+
+	lim_populate_mac_header(mac_ctx, frame_ptr, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ACTION, peer_addr,
+				session->self_mac_addr);
+
+	/* Update A3 with the BSSID */
+	mac_hdr = (tpSirMacMgmtHdr)frame_ptr;
+	sir_copy_mac_addr(mac_hdr->bssId, session->bssId);
+
+	lim_set_protected_bit(mac_ctx, session, peer_addr, mac_hdr);
+
+	status = dot11f_pack_channel_usage_resp(mac_ctx, frm,
+						frame_ptr + sizeof(*mac_hdr),
+						num_bytes, &payload);
+	if (DOT11F_FAILED(status)) {
+		pe_debug("Failed to pack frame(0x%08x)", status);
+		/* Free the allocated cds packet */
+		cds_packet_free((void *)pkt_ptr);
+		return;
+	} else if (DOT11F_WARNED(status)) {
+		pe_warn("Warnings in packing frame0x%08x)", status);
+	}
+
+	qdf_mem_copy(frame_ptr + sizeof(*mac_hdr) + payload, cc, sizeof(cc));
+
+	tx_flag |= HAL_USE_BD_RATE2_FOR_MANAGEMENT_FRAME;
+
+	QDF_TRACE_HEX_DUMP(QDF_MODULE_ID_PE, QDF_TRACE_LEVEL_DEBUG,
+			   frame_ptr, num_bytes);
+
+	qdf_status = wma_tx_frame(mac, pkt_ptr, (uint16_t)num_bytes,
+				  TXRX_FRM_802_11_MGMT, ANI_TXDIR_FROMDS,
+				  7, lim_tx_complete, frame_ptr, tx_flag,
+				  session->smeSessionId, 0, RATEID_DEFAULT, 0);
+
+	if (QDF_IS_STATUS_ERROR(qdf_status)) {
+		pe_debug("Failed to send chan usage resp frame(0x%x)!",
+			 qdf_status);
+		cds_packet_free((void *)pkt_ptr);
+	}
+
+	dfs_p2p_info->chan_usage_req_resp_inprog = false;
+	if (frm->channel_usage.num_channel_entry) {
+		policy_mgr_change_sap_channel_with_csa(mac_ctx->psoc,
+						       session->smeSessionId,
+						       pcl.pcl_list[0],
+						       CH_WIDTH_MAX, true);
+	}
+}
 
 void
 lim_send_addts_req_action_frame(struct mac_context *mac,
@@ -1049,8 +1666,9 @@ lim_send_addts_req_action_frame(struct mac_context *mac,
 	qdf_mem_zero(pFrame, nBytes);
 
 	/* Next, we fill out the buffer descriptor: */
-	lim_populate_mac_header(mac, pFrame, SIR_MAC_MGMT_FRAME,
-		SIR_MAC_MGMT_ACTION, peerMacAddr, pe_session->self_mac_addr);
+	lim_populate_mac_header(mac, pFrame, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ACTION, peerMacAddr,
+				pe_session->self_mac_addr);
 	pMacHdr = (tpSirMacMgmtHdr) pFrame;
 
 	sir_copy_mac_addr(pMacHdr->bssId, pe_session->bssId);
@@ -1088,8 +1706,8 @@ lim_send_addts_req_action_frame(struct mac_context *mac,
 		}
 	}
 
-	pe_debug("Sending an Add TS Request frame to");
-	lim_print_mac_addr(mac, peerMacAddr, LOGD);
+	pe_debug("Sending an Add TS Request frame to "QDF_MAC_ADDR_FMT,
+		 QDF_MAC_ADDR_REF(peerMacAddr));
 
 	if (!wlan_reg_is_24ghz_ch_freq(pe_session->curr_op_freq) ||
 	    pe_session->opmode == QDF_P2P_CLIENT_MODE ||
@@ -1194,7 +1812,7 @@ void lim_send_mscs_req_action_frame(struct mac_context *mac,
 	/* Paranoia: */
 	qdf_mem_zero(frame, bytes);
 
-	lim_populate_mac_header(mac, frame, SIR_MAC_MGMT_FRAME,
+	lim_populate_mac_header(mac, frame, WLAN_FC0_TYPE_MGMT,
 				SIR_MAC_MGMT_ACTION,
 				peer_mac.bytes, pe_session->self_mac_addr);
 	peer_mac_hdr = (tpSirMacMgmtHdr) frame;
@@ -1230,8 +1848,8 @@ void lim_send_mscs_req_action_frame(struct mac_context *mac,
 			   (uint16_t) (sizeof(tSirMacMgmtHdr) + payload),
 			   TXRX_FRM_802_11_MGMT, ANI_TXDIR_TODS, 7,
 			   lim_tx_complete, frame, lim_mscs_req_tx_complete_cnf,
-			   HAL_USE_PEER_STA_REQUESTED_MASK, pe_session->vdev_id,
-			   false, 0, RATEID_DEFAULT, 0);
+			   HAL_USE_PEER_STA_REQUESTED_MASK,
+			   pe_session->vdev_id, false, 0, RATEID_DEFAULT, 0, 0);
 	if (QDF_IS_STATUS_SUCCESS(qdf_status)) {
 		mlme_set_is_mscs_req_sent(pe_session->vdev, true);
 	} else {
@@ -1240,6 +1858,20 @@ void lim_send_mscs_req_action_frame(struct mac_context *mac,
 
 	/* Pkt will be freed up by the callback */
 } /* End lim_send_mscs_req_action_frame */
+#endif
+
+#ifdef WLAN_FEATURE_11AX
+static inline uint8_t lim_get_he_mcs_12_13_supported(tpDphHashNode sta_ds)
+{
+	if (sta_ds)
+		return sta_ds->he_mcs_12_13_map;
+	return 0;
+}
+#else
+static inline uint8_t lim_get_he_mcs_12_13_supported(tpDphHashNode sta_ds)
+{
+	return 0;
+}
 #endif
 
 /**
@@ -1317,6 +1949,13 @@ static QDF_STATUS lim_assoc_rsp_tx_complete(
 		goto free_buffers;
 	}
 
+	if (lim_is_mlo_conn(session_entry, sta_ds) &&
+	    QDF_IS_STATUS_ERROR(lim_mlo_assoc_ind_upper_layer(
+				mac_ctx, session_entry,
+				&assoc_req->mlo_info))) {
+		pe_err("partner link indicate upper layer error");
+		goto free_assoc_req;
+	}
 	lim_assoc_ind = qdf_mem_malloc(sizeof(tLimMlmAssocInd));
 	if (!lim_assoc_ind)
 		goto free_assoc_req;
@@ -1336,6 +1975,9 @@ static QDF_STATUS lim_assoc_rsp_tx_complete(
 				mac_ctx, lim_assoc_ind,
 				sme_assoc_ind,
 				session_entry, true);
+	sme_assoc_ind->vht_mcs_10_11_supp = sta_ds->vht_mcs_10_11_supp;
+	sme_assoc_ind->he_mcs_12_13_map =
+		lim_get_he_mcs_12_13_supported(sta_ds);
 
 	qdf_mem_zero(&msg, sizeof(struct scheduler_msg));
 	msg.type = eWNI_SME_ASSOC_IND_UPPER_LAYER;
@@ -1348,11 +1990,10 @@ static QDF_STATUS lim_assoc_rsp_tx_complete(
 
 	qdf_mem_free(lim_assoc_ind);
 
+	lim_install_fils_key(session_entry, mac_hdr->da);
+
 free_buffers:
-	if (assoc_req->assocReqFrame) {
-		qdf_mem_free(assoc_req->assocReqFrame);
-		assoc_req->assocReqFrame = NULL;
-	}
+	lim_free_assoc_req_frm_buf(assoc_req);
 	qdf_mem_free(session_entry->parsedAssocReq[sta_ds->assocId]);
 	session_entry->parsedAssocReq[sta_ds->assocId] = NULL;
 	qdf_nbuf_free(buf);
@@ -1362,10 +2003,7 @@ free_buffers:
 lim_assoc_ind:
 	qdf_mem_free(lim_assoc_ind);
 free_assoc_req:
-	if (assoc_req->assocReqFrame) {
-		qdf_mem_free(assoc_req->assocReqFrame);
-		assoc_req->assocReqFrame = NULL;
-	}
+	lim_free_assoc_req_frm_buf(assoc_req);
 	qdf_mem_free(session_entry->parsedAssocReq[sta_ds->assocId]);
 	session_entry->parsedAssocReq[sta_ds->assocId] = NULL;
 end:
@@ -1374,13 +2012,183 @@ null_buf:
 	return QDF_STATUS_E_FAILURE;
 }
 
+void lim_reorder_vendor_ies(struct mac_context *mac_ctx, uint8_t *frame_ies,
+			    uint16_t ie_buf_size)
+{
+	uint16_t orig_iter_len, trim_vsie_size = ie_buf_size;
+	uint8_t extracted_vsie_buf[WLAN_MAX_IE_LEN + MIN_IE_LEN];
+
+	do {
+		orig_iter_len = trim_vsie_size;
+		lim_strip_ie(mac_ctx, frame_ies, &trim_vsie_size,
+			     WLAN_ELEMID_VENDOR, ONE_BYTE, NULL, 0,
+			     extracted_vsie_buf, WLAN_MAX_IE_LEN);
+
+		if (orig_iter_len - trim_vsie_size) {
+			qdf_mem_copy(frame_ies + trim_vsie_size,
+				     extracted_vsie_buf,
+				     orig_iter_len - trim_vsie_size);
+		}
+	} while (orig_iter_len - trim_vsie_size);
+}
+
+#ifdef WLAN_FEATURE_11BE
+QDF_STATUS lim_strip_eht_cap_ie(struct mac_context *mac_ctx,
+				uint8_t *frame_ies,
+				uint16_t *ie_buf_size,
+				uint8_t *eht_cap_ie)
+{
+	return lim_strip_ie(mac_ctx, frame_ies,	ie_buf_size,
+			    WLAN_ELEMID_EXTN_ELEM, ONE_BYTE,
+			    EHT_CAP_OUI_TYPE, EHT_CAP_OUI_SIZE,
+			    eht_cap_ie,	WLAN_MAX_IE_LEN);
+}
+
+QDF_STATUS lim_strip_eht_op_ie(struct mac_context *mac_ctx,
+			       uint8_t *frame_ies,
+			       uint16_t *ie_buf_size,
+			       uint8_t *eht_op_ie)
+{
+	return lim_strip_ie(mac_ctx, frame_ies, ie_buf_size,
+			    WLAN_ELEMID_EXTN_ELEM, ONE_BYTE,
+			    EHT_OP_OUI_TYPE, EHT_OP_OUI_SIZE,
+			    eht_op_ie, WLAN_MAX_IE_LEN);
+}
+#endif
+
+#if defined(WLAN_FEATURE_MULTI_LINK_SAP) && defined(WLAN_FEATURE_11BE_MLO)
+/**
+ * lim_pickup_correct_link_and_dest_addr() - Select assoc link to send assoc
+ * response in case if input non-assoc peer
+ * @mac_ctx: pointer to global mac
+ * @sta: peer dph node
+ * @peer_addr: peer link address
+ * @mld_addr: mld address in the assoc request
+ * @out_vdevid: output vdev id
+ *
+ * Return: return dph sta node of assoc peer if is mlo client, otherwise same
+ * as input sta node.
+ */
+static tpDphHashNode
+lim_pickup_correct_link_and_dest_addr(struct mac_context *mac_ctx,
+				      struct pe_session *in_session,
+				      tpDphHashNode sta,
+				      tSirMacAddr peer_addr,
+				      struct qdf_mac_addr *mld_addr,
+				      uint8_t *out_vdevid)
+{
+	struct wlan_mlo_peer_context *mlo_peer_ctx;
+	struct wlan_objmgr_peer *assoc_peer;
+	tpDphHashNode partner_sta = NULL;
+	uint16_t peer_idx;
+	uint16_t vdev_count, link;
+	struct wlan_objmgr_vdev *wlan_vdev_list[WLAN_UMAC_MLO_MAX_VDEVS];
+	uint8_t vdev_id;
+	struct pe_session *tmp_session;
+
+	*out_vdevid = in_session->vdev_id;
+
+	if (qdf_is_macaddr_zero(mld_addr))
+		return sta;
+
+	mlo_peer_ctx = wlan_mlo_get_mlpeer_by_mld_mac(in_session->vdev->mlo_dev_ctx,
+						      mld_addr);
+	if (!mlo_peer_ctx) {
+		pe_debug("mlo peer ctx not create yet");
+		/*
+		 * if assoc link or legacy peer, then come here,
+		 * mlo dev ctx not created yet, do not need update DA
+		 */
+		return sta;
+	}
+	/* non-assoc link come here */
+	assoc_peer = wlan_mlo_peer_get_assoc_peer(mlo_peer_ctx);
+	if (!assoc_peer) {
+		pe_debug("assoc peer is null");
+		/*
+		 * first assoc peer not create yet,
+		 * may assoc req parse happen error,
+		 * current is assoc peer, do not need update DA
+		 */
+		return sta;
+	}
+
+	/* assoc peer addr NOT zero and not equal with current addr */
+	if (!qdf_is_macaddr_zero((struct qdf_mac_addr *)assoc_peer->macaddr) &&
+	    !qdf_is_macaddr_equal((struct qdf_mac_addr *)peer_addr,
+				  (struct qdf_mac_addr *)assoc_peer->macaddr)) {
+		pe_debug("DA from "QDF_MAC_ADDR_FMT" to "QDF_MAC_ADDR_FMT,
+			 QDF_MAC_ADDR_REF(peer_addr),
+			 QDF_MAC_ADDR_REF(assoc_peer->macaddr));
+		qdf_mem_copy(peer_addr, assoc_peer->macaddr,
+			     QDF_MAC_ADDR_SIZE);
+
+		/* search sta da under partner link */
+		lim_get_mlo_vdev_list(in_session, &vdev_count, wlan_vdev_list);
+		for (link = 0; link < vdev_count; link++) {
+			if (!wlan_vdev_list[link])
+				continue;
+
+			vdev_id = wlan_vdev_get_id(wlan_vdev_list[link]);
+
+			/* skip itself */
+			if (in_session->vdev_id == vdev_id)
+				continue;
+
+			if (!wlan_vdev_mlme_is_mlo_ap(wlan_vdev_list[link]))
+				continue;
+
+			tmp_session = pe_find_session_by_vdev_id(mac_ctx,
+								 vdev_id);
+			if (!tmp_session)
+				continue;
+
+			partner_sta = dph_lookup_hash_entry(mac_ctx,
+							    peer_addr,
+							    &peer_idx,
+							    &tmp_session->dph.dphHashTable);
+			if (partner_sta) {
+				pe_debug("ds "QDF_MAC_ADDR_FMT" vdevid %d",
+					 QDF_MAC_ADDR_REF(peer_addr),
+					 tmp_session->vdev_id);
+				*out_vdevid = vdev_id;
+				break;
+			}
+		}
+		/* release ref that ever claim in lim_get_mlo_vdev_list */
+		for (link = 0; link < vdev_count; link++) {
+			if (!wlan_vdev_list[link])
+				continue;
+
+			lim_mlo_release_vdev_ref(wlan_vdev_list[link]);
+		}
+		if (partner_sta)
+			return partner_sta;
+	}
+	return sta;
+}
+#else
+static tpDphHashNode
+lim_pickup_correct_link_and_dest_addr(struct mac_context *mac_ctx,
+				      struct pe_session *in_session,
+				      tpDphHashNode sta,
+				      tSirMacAddr peer_addr,
+				      struct qdf_mac_addr *mld_addr,
+				      uint8_t *out_vdevid)
+{
+	*out_vdevid = in_session->vdev_id;
+	return sta;
+}
+#endif
+
 void
 lim_send_assoc_rsp_mgmt_frame(struct mac_context *mac_ctx,
 			      uint16_t status_code, uint16_t aid,
 			      tSirMacAddr peer_addr,
-			      uint8_t subtype, tpDphHashNode sta,
-			      struct pe_session *pe_session,
-			      bool tx_complete)
+			      uint8_t subtype, tpDphHashNode in_sta,
+			      struct pe_session *in_pe_session,
+			      bool tx_complete,
+			      struct qdf_mac_addr *mld_addr)
 {
 	static tDot11fAssocResponse frm;
 	uint8_t *frame;
@@ -1401,11 +2209,23 @@ lim_send_assoc_rsp_mgmt_frame(struct mac_context *mac_ctx,
 	uint16_t stripoff_len = 0;
 	tDot11fIEExtCap extracted_ext_cap;
 	bool extracted_flag = false;
-#ifdef WLAN_FEATURE_11W
 	uint8_t retry_int;
 	uint16_t max_retries;
-#endif
+	uint8_t *eht_op_ie = NULL, eht_op_ie_len = 0;
+	uint8_t *eht_cap_ie = NULL, eht_cap_ie_len = 0;
+	bool is_band_2g;
+	uint16_t mlo_ie_len = 0;
+	struct element_info ie;
+	uint32_t aes_block_size_len = 0;
+	struct pe_fils_session *fils_info;
+	tpDphHashNode sta = NULL;
+	struct pe_session *pe_session;
+	uint8_t out_vdevid = 0xff;
 
+	sta = lim_pickup_correct_link_and_dest_addr(mac_ctx, in_pe_session,
+						    in_sta, peer_addr,
+						    mld_addr, &out_vdevid);
+	pe_session = pe_find_session_by_vdev_id(mac_ctx, out_vdevid);
 	if (!pe_session) {
 		pe_err("pe_session is NULL");
 		return;
@@ -1475,7 +2295,6 @@ lim_send_assoc_rsp_mgmt_frame(struct mac_context *mac_ctx,
 
 		if (sta->mlmStaContext.htCapability &&
 		    pe_session->htCapability) {
-			pe_debug("Populate HT IEs in Assoc Response");
 			populate_dot11f_ht_caps(mac_ctx, pe_session,
 				&frm.HTCaps);
 			/*
@@ -1493,17 +2312,9 @@ lim_send_assoc_rsp_mgmt_frame(struct mac_context *mac_ctx,
 			populate_dot11f_ht_info(mac_ctx, &frm.HTInfo,
 						pe_session);
 		}
-		pe_debug("SupportedChnlWidth: %d, mimoPS: %d, GF: %d, short GI20:%d, shortGI40: %d, dsssCck: %d, AMPDU Param: %x",
-			frm.HTCaps.supportedChannelWidthSet,
-			frm.HTCaps.mimoPowerSave,
-			frm.HTCaps.greenField, frm.HTCaps.shortGI20MHz,
-			frm.HTCaps.shortGI40MHz,
-			frm.HTCaps.dsssCckMode40MHz,
-			frm.HTCaps.maxRxAMPDUFactor);
 
 		if (sta->mlmStaContext.vhtCapability &&
 		    pe_session->vhtCapability) {
-			pe_debug("Populate VHT IEs in Assoc Response");
 			populate_dot11f_vht_caps(mac_ctx, pe_session,
 				&frm.VHTCaps);
 			populate_dot11f_vht_operation(mac_ctx, pe_session,
@@ -1511,11 +2322,13 @@ lim_send_assoc_rsp_mgmt_frame(struct mac_context *mac_ctx,
 			is_vht = true;
 		} else if (sta->mlmStaContext.force_1x1 &&
 			   frm.HTCaps.present) {
+			uint8_t idx;
+
 			/*
 			 * WAR: In P2P GO mode, if the P2P client device
 			 * is only HT capable and not VHT capable, but the P2P
 			 * GO device is VHT capable and advertises 2x2 NSS with
-			 * HT capablity client device, which results in IOT
+			 * HT capability client device, which results in IOT
 			 * issues.
 			 * When GO is operating in DBS mode, GO beacons
 			 * advertise 2x2 capability but include OMN IE to
@@ -1523,15 +2336,17 @@ lim_send_assoc_rsp_mgmt_frame(struct mac_context *mac_ctx,
 			 * peer device is only HT capable and will not
 			 * understand OMN IE.
 			 */
-			frm.HTInfo.basicMCSSet[1] = 0;
-			frm.HTCaps.supportedMCSSet[1] = 0;
+			for (idx = NSS_2x2_MODE; idx <= WLAN_MAX_VDEV_NSS;
+			     idx++) {
+				frm.HTInfo.basicMCSSet[idx - 1] = 0;
+				frm.HTCaps.supportedMCSSet[idx - 1] = 0;
+			}
 		}
 
 		if (pe_session->vhtCapability &&
 		    pe_session->vendor_vht_sap &&
 		    (assoc_req) &&
 		    assoc_req->vendor_vht_ie.VHTCaps.present) {
-			pe_debug("Populate Vendor VHT IEs in Assoc Rsponse");
 			frm.vendor_vht_ie.present = 1;
 			frm.vendor_vht_ie.sub_type =
 				pe_session->vendor_specific_vht_ie_sub_type;
@@ -1543,22 +2358,34 @@ lim_send_assoc_rsp_mgmt_frame(struct mac_context *mac_ctx,
 			is_vht = true;
 		}
 		populate_dot11f_ext_cap(mac_ctx, is_vht, &frm.ExtCap,
-			pe_session);
+					pe_session->vdev_id);
 
 		populate_dot11f_qcn_ie(mac_ctx, pe_session, &frm.qcn_ie,
-				       QCN_IE_ATTR_ID_ALL);
+				       QCN_IE_ATTR_ID_ALL, MGMT_ASSOC_RESP);
 
 		if (lim_is_sta_he_capable(sta) &&
 		    lim_is_session_he_capable(pe_session)) {
-			pe_debug("Populate HE IEs");
 			populate_dot11f_he_caps(mac_ctx, pe_session,
+						pe_session->opmode,
+						pe_session->curr_op_freq,
+						pe_session->ch_width,
 						&frm.he_cap);
+			populate_dot11f_sr_info(mac_ctx, pe_session,
+						&frm.spatial_reuse);
 			populate_dot11f_he_operation(mac_ctx, pe_session,
 						     &frm.he_op);
 			populate_dot11f_he_6ghz_cap(mac_ctx, pe_session,
 						    &frm.he_6ghz_band_cap);
 		}
-#ifdef WLAN_FEATURE_11W
+
+		if (lim_is_sta_eht_capable(sta) &&
+		    lim_is_session_eht_capable(pe_session)) {
+			populate_dot11f_eht_caps(mac_ctx, pe_session,
+						 &frm.eht_cap);
+			populate_dot11f_eht_operation(mac_ctx, pe_session,
+						      &frm.eht_op);
+		}
+
 		if (status_code == STATUS_ASSOC_REJECTED_TEMPORARILY) {
 			max_retries =
 			mac_ctx->mlme_cfg->gen.pmf_sa_query_max_retries;
@@ -1571,7 +2398,6 @@ lim_send_assoc_rsp_mgmt_frame(struct mac_context *mac_ctx,
 						sta->pmfSaQueryRetryCount)
 						* retry_int);
 		}
-#endif
 
 		if (LIM_IS_AP_ROLE(pe_session)  && sta->non_ecsa_capable)
 			pe_session->lim_non_ecsa_cap_num++;
@@ -1594,7 +2420,16 @@ lim_send_assoc_rsp_mgmt_frame(struct mac_context *mac_ctx,
 	 * Populate Do11capabilities after updating session with
 	 * Assos req details
 	 */
-	populate_dot11f_capabilities(mac_ctx, &frm.Capabilities, pe_session);
+	if (sta && lim_is_sta_eht_capable(sta) &&
+	    lim_is_mlo_conn(pe_session, sta) &&
+	    lim_is_session_eht_capable(pe_session) &&
+	    wlan_vdev_mlme_is_mlo_ap(pe_session->vdev) &&
+	    (status_code != STATUS_ASSOC_REJECTED_TEMPORARILY))
+		populate_dot11f_capabilities(mac_ctx, &frm.Capabilities,
+					     pe_session, true);
+	else
+		populate_dot11f_capabilities(mac_ctx, &frm.Capabilities,
+					     pe_session, false);
 
 	beacon_params.bss_idx = pe_session->vdev_id;
 
@@ -1608,8 +2443,10 @@ lim_send_assoc_rsp_mgmt_frame(struct mac_context *mac_ctx,
 	lim_obss_send_detection_cfg(mac_ctx, pe_session, false);
 
 	add_ie = qdf_mem_malloc(WNI_CFG_ASSOC_RSP_ADDNIE_DATA_LEN);
-	if (!add_ie)
+	if (!add_ie) {
+		pe_err("memory alloc failed for add_ie");
 		return;
+	}
 
 	if (assoc_req) {
 		addn_ie_len = pe_session->add_ie_params.assocRespDataLen;
@@ -1638,8 +2475,6 @@ lim_send_assoc_rsp_mgmt_frame(struct mac_context *mac_ctx,
 			}
 			bytes = bytes + addn_ie_len;
 		}
-		pe_debug("addn_ie_len: %d for Assoc Resp: %d",
-			addn_ie_len, assoc_req->addIEPresent);
 	}
 
 	/*
@@ -1647,9 +2482,78 @@ lim_send_assoc_rsp_mgmt_frame(struct mac_context *mac_ctx,
 	 * may change the frame size. Therefore, MUST merge ExtCap IE before
 	 * dot11f get packed payload size.
 	 */
-	if (extracted_flag)
+	if (extracted_flag) {
 		lim_merge_extcap_struct(&(frm.ExtCap), &extracted_ext_cap,
 					true);
+
+		/*
+		 * TWT extended capabilities should be populated after the
+		 * intersection of beacon caps and self caps is done because
+		 * the bits for TWT are unique to STA and AP and cannot be
+		 * intersected.
+		 */
+		populate_dot11f_twt_extended_caps(mac_ctx, pe_session->vdev_id,
+						  &frm.ExtCap);
+	}
+
+	populate_dot11f_bcn_prot_extcaps(mac_ctx, pe_session, &(frm.ExtCap));
+	if (sta && lim_is_sta_eht_capable(sta) &&
+	    lim_is_mlo_conn(pe_session, sta) &&
+	    lim_is_session_eht_capable(pe_session) &&
+	    wlan_vdev_mlme_is_mlo_ap(pe_session->vdev) &&
+	    (status_code != STATUS_ASSOC_REJECTED_TEMPORARILY)) {
+		pe_debug("Populate mlo IEs");
+		mlo_ie_len = lim_send_assoc_rsp_mgmt_frame_mlo(mac_ctx,
+							       pe_session,
+							       sta, &frm);
+	}
+
+	fils_info = lim_get_fils_info(pe_session, peer_addr);
+
+	if (fils_info && fils_info->is_fils_connection &&
+	    status_code == QDF_STATUS_SUCCESS) {
+		populate_dot11f_fils_params_assoc_rsp(mac_ctx, &frm, pe_session,
+						      peer_addr);
+		aes_block_size_len = AES_BLOCK_SIZE;
+	}
+
+	if (sta && lim_is_sta_eht_capable(sta) &&
+	    lim_is_session_eht_capable(pe_session)) {
+		eht_op_ie = qdf_mem_malloc(WLAN_MAX_IE_LEN + MIN_IE_LEN);
+		if (!eht_op_ie) {
+			pe_err("malloc failed for eht_op_ie");
+			goto error;
+		}
+
+		lim_ieee80211_pack_ehtop(eht_op_ie, frm.eht_op,
+					 frm.VHTOperation,
+					 frm.he_op,
+					 frm.HTInfo);
+		eht_op_ie_len = eht_op_ie[TAG_LEN_POS] + MIN_IE_LEN;
+
+		/* Set eht op to false as frame contents are present in
+		 * eht_op_ie buffer
+		 */
+		frm.eht_op.present = false;
+
+		eht_cap_ie = qdf_mem_malloc(WLAN_MAX_IE_LEN + MIN_IE_LEN);
+		if (!eht_cap_ie) {
+			pe_err("malloc failed for eht_cap_ie");
+			goto error;
+		}
+
+		is_band_2g =
+			WLAN_REG_IS_24GHZ_CH_FREQ(pe_session->curr_op_freq);
+		lim_ieee80211_pack_ehtcap(eht_cap_ie, frm.eht_cap, frm.he_cap,
+					  is_band_2g, false);
+
+		eht_cap_ie_len = eht_cap_ie[TAG_LEN_POS] + MIN_IE_LEN;
+
+		/* Set eht cap to false as frame contents are present in
+		 * eht_cap_ie buffer
+		 */
+		frm.eht_cap.present = false;
+	}
 
 	/* Allocate a buffer for this frame: */
 	status = dot11f_get_packed_assoc_response_size(mac_ctx, &frm, &payload);
@@ -1662,10 +2566,13 @@ lim_send_assoc_rsp_mgmt_frame(struct mac_context *mac_ctx,
 			status);
 	}
 
-	bytes += sizeof(tSirMacMgmtHdr) + payload;
+	bytes += sizeof(tSirMacMgmtHdr) + payload + mlo_ie_len + eht_op_ie_len +
+		eht_cap_ie_len + aes_block_size_len;
 
-	if (sta)
+	if (sta) {
 		bytes += sta->mlmStaContext.owe_ie_len;
+		bytes += sta->mlmStaContext.ft_ie_len;
+	}
 
 	qdf_status = cds_packet_alloc((uint16_t) bytes, (void **)&frame,
 				      (void **)&packet);
@@ -1677,11 +2584,11 @@ lim_send_assoc_rsp_mgmt_frame(struct mac_context *mac_ctx,
 	qdf_mem_zero(frame, bytes);
 
 	/* Next, we fill out the buffer descriptor: */
-	lim_populate_mac_header(mac_ctx, frame, SIR_MAC_MGMT_FRAME,
-		(LIM_ASSOC == subtype) ?
-			SIR_MAC_MGMT_ASSOC_RSP : SIR_MAC_MGMT_REASSOC_RSP,
-			peer_addr,
-			pe_session->self_mac_addr);
+	lim_populate_mac_header(mac_ctx, frame, WLAN_FC0_TYPE_MGMT,
+				(LIM_ASSOC == subtype) ?
+				SIR_MAC_MGMT_ASSOC_RSP : SIR_MAC_MGMT_REASSOC_RSP,
+				peer_addr,
+				pe_session->self_mac_addr);
 	mac_hdr = (tpSirMacMgmtHdr) frame;
 
 	sir_copy_mac_addr(mac_hdr->bssId, pe_session->bssId);
@@ -1699,25 +2606,83 @@ lim_send_assoc_rsp_mgmt_frame(struct mac_context *mac_ctx,
 			status);
 	}
 
-	pe_nofl_debug("Assoc rsp TX: vdev %d subtype %d to "QDF_MAC_ADDR_FMT" seq num %d status %d aid %d",
-		      pe_session->vdev_id, subtype,
-		      QDF_MAC_ADDR_REF(mac_hdr->da),
-		      mac_ctx->mgmtSeqNum, status_code, aid);
+	if (eht_op_ie_len) {
+		qdf_mem_copy(frame + sizeof(tSirMacMgmtHdr) + payload,
+			     eht_op_ie, eht_op_ie_len);
+		payload += eht_op_ie_len;
+	}
 
-	if (addn_ie_len && addn_ie_len <= WNI_CFG_ASSOC_RSP_ADDNIE_DATA_LEN)
+	if (eht_cap_ie_len) {
+		qdf_mem_copy(frame + sizeof(tSirMacMgmtHdr) + payload,
+			     eht_cap_ie, eht_cap_ie_len);
+		payload += eht_cap_ie_len;
+	}
+
+	if (addn_ie_len && addn_ie_len <= WNI_CFG_ASSOC_RSP_ADDNIE_DATA_LEN) {
 		qdf_mem_copy(frame + sizeof(tSirMacMgmtHdr) + payload,
 			     &add_ie[0], addn_ie_len);
+		payload += addn_ie_len;
+	}
 
-	if (sta && sta->mlmStaContext.owe_ie_len)
-		qdf_mem_copy(frame + sizeof(tSirMacMgmtHdr) + payload
-			     + addn_ie_len,
+	if (sta && sta->mlmStaContext.owe_ie_len) {
+		qdf_mem_copy(frame + sizeof(tSirMacMgmtHdr) + payload,
 			     sta->mlmStaContext.owe_ie,
 			     sta->mlmStaContext.owe_ie_len);
+		payload += sta->mlmStaContext.owe_ie_len;
+	}
+
+	if (sta && sta->mlmStaContext.ft_ie_len) {
+		qdf_mem_copy(frame + sizeof(tSirMacMgmtHdr) + payload,
+			     sta->mlmStaContext.ft_ie,
+			     sta->mlmStaContext.ft_ie_len);
+		payload += sta->mlmStaContext.ft_ie_len;
+	}
+
+	if (sta && mlo_ie_len) {
+		qdf_status = lim_fill_complete_mlo_ie(pe_session, mlo_ie_len,
+				      frame + sizeof(tSirMacMgmtHdr) + payload);
+		if (QDF_IS_STATUS_ERROR(qdf_status)) {
+			pe_debug("assemble ml ie error");
+			mlo_ie_len = 0;
+		}
+		payload += mlo_ie_len;
+	}
+
+	if (fils_info && fils_info->is_fils_connection) {
+		qdf_status = aead_encrypt_assoc_rsp(mac_ctx, pe_session,
+						    frame, &payload,
+						    mac_hdr->da);
+		if (!QDF_IS_STATUS_SUCCESS(qdf_status)) {
+			pe_err("Failed to encrypt Assoc Req");
+			cds_packet_free((void *)packet);
+			goto error;
+		}
+	}
+
+	pe_nofl_debug("Assoc rsp TX: vdev %d subtype %d to "QDF_MAC_ADDR_FMT" seq num %d status %d aid %d addn_ie_len %d ht %d vht %d vendor vht %d he %d eht %d",
+		      pe_session->vdev_id, subtype,
+		      QDF_MAC_ADDR_REF(mac_hdr->da),
+		      mac_ctx->mgmtSeqNum, status_code, aid, addn_ie_len,
+		      frm.HTCaps.present, frm.VHTCaps.present,
+		      frm.vendor_vht_ie.present, frm.he_cap.present,
+		      frm.eht_cap.present);
+
+	lim_cp_stats_cstats_log_assoc_resp_evt(pe_session, CSTATS_DIR_TX,
+					       status_code, aid, mac_hdr->bssId,
+					       mac_hdr->da, frm.HTCaps.present,
+					       frm.VHTCaps.present,
+					       frm.he_cap.present,
+					       frm.eht_cap.present, false);
 
 	if (!wlan_reg_is_24ghz_ch_freq(pe_session->curr_op_freq) ||
 	    pe_session->opmode == QDF_P2P_CLIENT_MODE ||
 	    pe_session->opmode == QDF_P2P_GO_MODE)
 		tx_flag |= HAL_USE_BD_RATE2_FOR_MANAGEMENT_FRAME;
+
+	ie.ptr = frame + sizeof(tSirMacMgmtHdr) + WLAN_ASSOC_RSP_IES_OFFSET;
+	ie.len = payload - WLAN_ASSOC_RSP_IES_OFFSET;
+
+	mlme_set_peer_assoc_rsp_ie(mac_ctx->psoc, peer_addr, &ie);
 
 	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_MGMT,
 			 pe_session->peSessionId, mac_hdr->fc.subType));
@@ -1731,7 +2696,7 @@ lim_send_assoc_rsp_mgmt_frame(struct mac_context *mac_ctx,
 				ANI_TXDIR_TODS,
 				7, lim_tx_complete, frame,
 				lim_assoc_rsp_tx_complete, tx_flag,
-				sme_session, false, 0, RATEID_DEFAULT, 0);
+				sme_session, false, 0, RATEID_DEFAULT, 0, 0);
 	else
 		qdf_status = wma_tx_frame(
 				mac_ctx, packet, (uint16_t)bytes,
@@ -1753,7 +2718,10 @@ lim_send_assoc_rsp_mgmt_frame(struct mac_context *mac_ctx,
 	 * counter inside this function.
 	 */
 	lim_util_count_sta_add(mac_ctx, sta, pe_session);
+
 error:
+	qdf_mem_free(eht_cap_ie);
+	qdf_mem_free(eht_op_ie);
 	qdf_mem_free(add_ie);
 }
 
@@ -1832,8 +2800,9 @@ lim_send_delts_req_action_frame(struct mac_context *mac,
 	qdf_mem_zero(pFrame, nBytes);
 
 	/* Next, we fill out the buffer descriptor: */
-	lim_populate_mac_header(mac, pFrame, SIR_MAC_MGMT_FRAME,
-		SIR_MAC_MGMT_ACTION, peer, pe_session->self_mac_addr);
+	lim_populate_mac_header(mac, pFrame, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ACTION, peer,
+				pe_session->self_mac_addr);
 	pMacHdr = (tpSirMacMgmtHdr) pFrame;
 
 	sir_copy_mac_addr(pMacHdr->bssId, pe_session->bssId);
@@ -1869,8 +2838,8 @@ lim_send_delts_req_action_frame(struct mac_context *mac,
 		}
 	}
 
-	pe_debug("Sending DELTS REQ (size %d) to ", nBytes);
-	lim_print_mac_addr(mac, pMacHdr->da, LOGD);
+	pe_debug("Sending DELTS REQ (size %d) to "QDF_MAC_ADDR_FMT, nBytes,
+		 QDF_MAC_ADDR_REF(pMacHdr->da));
 
 	if (!wlan_reg_is_24ghz_ch_freq(pe_session->curr_op_freq) ||
 	    pe_session->opmode == QDF_P2P_CLIENT_MODE ||
@@ -1895,12 +2864,159 @@ lim_send_delts_req_action_frame(struct mac_context *mac,
 
 } /* End lim_send_delts_req_action_frame. */
 
+static void
+wlan_get_rssi_by_bssid(struct wlan_objmgr_pdev *pdev, uint8_t *mac,
+		       int32_t *rssi)
+{
+	struct scan_filter *scan_filter;
+	qdf_list_t *list = NULL;
+	struct scan_cache_node *first_node = NULL;
+
+	scan_filter = qdf_mem_malloc(sizeof(*scan_filter));
+	if (!scan_filter) {
+		pe_err("Unable to allocate memory");
+		return;
+	}
+
+	scan_filter->num_of_bssid = 1;
+	qdf_mem_copy(scan_filter->bssid_list[0].bytes,
+		     mac, sizeof(struct qdf_mac_addr));
+
+	scan_filter->ignore_auth_enc_type = true;
+	list = wlan_scan_get_result(pdev, scan_filter);
+	qdf_mem_free(scan_filter);
+
+	if (!list || (list && !qdf_list_size(list))) {
+		pe_debug("scan list empty");
+		goto exit;
+	}
+
+	qdf_list_peek_front(list, (qdf_list_node_t **)&first_node);
+	if (first_node && first_node->entry)
+		*rssi = first_node->entry->rssi_raw;
+
+exit:
+	if (list)
+		wlan_scan_purge_results(list);
+}
+
+#define DISCONNECT_FRAME_REASON_CODE_LENGTH	2
+#define SAE_AUTH_SEQ_NUM_OFFSET			2
+#define SAE_AUTH_STATUS_CODE_OFFSET		4
+#define SAE_AUTH_MESSAGE_TYPE_OFFSET		6
+#define SAE_FRAME_LENGTH \
+	(sizeof(struct wlan_frame_hdr) + SAE_AUTH_MESSAGE_TYPE_OFFSET)
+
+/**
+ * wlan_send_tx_complete_event() - Fill mgmt params
+ * @mac: Pointer to mac context
+ * @buf: skb buffer
+ * @params: Pointer to wmi_mgmt_params
+ * @tx_complete: Sent status
+ * @tag: wlan main tag
+ *
+ * Function is used to send connectivity log event for mgmt ack status
+ *
+ * Return None
+ */
+
+static void wlan_send_tx_complete_event(struct mac_context *mac, qdf_nbuf_t buf,
+					struct wmi_mgmt_params *params,
+					uint8_t tx_complete,
+					enum wlan_main_tag tag)
+{
+	struct pe_session *pe_session = NULL;
+	struct wlan_frame_hdr *mac_hdr;
+	enum qdf_dp_tx_rx_status qdf_tx_complete;
+	uint8_t *frm_body;
+	uint16_t reason_code = 0;
+	int32_t rssi = 0;
+	uint8_t ff_offset = 0;
+	uint8_t *frame_ptr;
+
+	if (!params) {
+		pe_err("MGMT param not present for the event: %d", tag);
+		return;
+	}
+
+	pe_session = pe_find_session_by_vdev_id(mac, params->vdev_id);
+	if (pe_session && pe_session->opmode == QDF_STA_MODE) {
+		if (qdf_nbuf_len(buf) < sizeof(struct wlan_frame_hdr) + 2)
+			return;
+
+		mac_hdr = (struct wlan_frame_hdr *)qdf_nbuf_data(buf);
+		frm_body = (uint8_t *)mac_hdr + sizeof(struct wlan_frame_hdr);
+
+		if (tx_complete == WMI_MGMT_TX_COMP_TYPE_COMPLETE_OK)
+			qdf_tx_complete = QDF_TX_RX_STATUS_OK;
+		else if (tx_complete  == WMI_MGMT_TX_COMP_TYPE_DISCARD)
+			qdf_tx_complete = QDF_TX_RX_STATUS_FW_DISCARD;
+		else
+			qdf_tx_complete = QDF_TX_RX_STATUS_NO_ACK;
+
+		if (params->peer_rssi)
+			rssi = params->peer_rssi;
+		else
+			wlan_get_rssi_by_bssid(mac->pdev, &mac_hdr->i_addr3[0],
+					       &rssi);
+
+		if (tag == WLAN_AUTH_REQ) {
+			uint16_t algo = 0, type = 0, seq = 0, status = 0;
+
+			if (qdf_nbuf_len(buf) < SAE_FRAME_LENGTH)
+				return;
+
+			algo = *(uint16_t *)frm_body;
+
+			if (mac_hdr->i_fc[1] & IEEE80211_FC1_WEP)
+				algo = eSIR_SHARED_KEY;
+
+			seq = *(uint16_t *)(frm_body + SAE_AUTH_SEQ_NUM_OFFSET);
+			status =
+			*(uint16_t *)(frm_body + SAE_AUTH_STATUS_CODE_OFFSET);
+
+			if (algo == eSIR_AUTH_TYPE_SAE)
+				type = seq;
+
+			wlan_connectivity_mgmt_event(
+					mac->psoc,
+					mac_hdr, params->vdev_id, status,
+					qdf_tx_complete, rssi,
+					algo, type, seq, 0, WLAN_AUTH_REQ);
+			lim_cp_stats_cstats_log_auth_evt(pe_session,
+							 CSTATS_DIR_TX, algo,
+							 seq, status);
+			return;
+		}
+
+		if (tag == WLAN_DEAUTH_TX || tag == WLAN_DISASSOC_TX) {
+			ff_offset = sizeof(struct wlan_frame_hdr);
+			frame_ptr = qdf_nbuf_data(buf);
+
+			if (wlan_crypto_is_data_protected(frame_ptr))
+				ff_offset += IEEE80211_CCMP_MICLEN;
+
+			if (qdf_nbuf_len(buf) < (ff_offset +
+					 DISCONNECT_FRAME_REASON_CODE_LENGTH))
+				return;
+
+			reason_code = *(uint16_t *)(frame_ptr + ff_offset);
+		}
+
+		wlan_connectivity_mgmt_event(
+					mac->psoc,
+					mac_hdr, params->vdev_id, reason_code,
+					qdf_tx_complete, rssi,
+					0, 0, 0, 0, tag);
+	}
+}
+
 /**
  * lim_assoc_tx_complete_cnf()- Confirmation for assoc sent over the air
  * @context: pointer to global mac
  * @buf: buffer
- * @tx_complete : Sent status
- * @params; tx completion params
+ * @tx_complete: Sent status
+ * @params: tx completion params
  *
  * Return: This returns QDF_STATUS
  */
@@ -1917,6 +3033,10 @@ static QDF_STATUS lim_assoc_tx_complete_cnf(void *context,
 	pe_nofl_rl_info("Assoc req TX: %s (%d)",
 			(tx_complete == WMI_MGMT_TX_COMP_TYPE_COMPLETE_OK) ?
 			"success" : "fail", tx_complete);
+
+	if (params)
+		wlan_send_tx_complete_event(context, buf, params, tx_complete,
+					    WLAN_ASSOC_REQ);
 
 	if (tx_complete == WMI_MGMT_TX_COMP_TYPE_COMPLETE_OK) {
 		assoc_ack_status = ACKED;
@@ -1942,7 +3062,7 @@ static QDF_STATUS lim_assoc_tx_complete_cnf(void *context,
 
 #ifdef WLAN_ADAPTIVE_11R
 /**
- * lim_fill_adaptive_11r_ie() - Populate the Vendor secific adaptive 11r
+ * lim_fill_adaptive_11r_ie() - Populate the Vendor specific adaptive 11r
  * IE to association request frame
  * @pe_session: pointer to PE session
  * @ie_buf: buffer to which Adaptive 11r IE will be copied
@@ -2020,6 +3140,33 @@ QDF_STATUS lim_fill_adaptive_11r_ie(struct pe_session *pe_session,
 }
 #endif
 
+static inline void
+lim_strip_rsno_ie(struct mac_context *mac_ctx, uint8_t *add_ie,
+		  uint16_t *add_ie_len, uint8_t mrsno_gen)
+{
+	if (*add_ie_len != 0)
+		lim_strip_ie(mac_ctx, add_ie, add_ie_len, WLAN_ELEMID_VENDOR,
+			     ONE_BYTE, RSNO_OUI_SELECTION, RSNO_OUI_SIZE,
+			     NULL, 0);
+}
+
+static void
+lim_override_extcap_struct(struct mac_context *mac_ctx,
+			   tDot11fIEExtCap *bcn_ext_cap)
+{
+	struct s_ext_cap *p_ext_cap =
+		(struct s_ext_cap *)bcn_ext_cap->bytes;
+
+	/*
+	 * The AP and STA caps would be intersected in
+	 * assoc request. Therefore, override the STA-
+	 * only caps in the beacon ext caps, inorder to
+	 * retain the STA's original caps.
+	 */
+	p_ext_cap->multi_bssid = 1;
+	p_ext_cap->twt_requestor_support = 1;
+}
+
 /**
  * lim_send_assoc_req_mgmt_frame() - Send association request
  * @mac_ctx: Handle to MAC context
@@ -2063,10 +3210,16 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 	uint32_t aes_block_size_len = 0;
 	enum rateid min_rid = RATEID_DEFAULT;
 	uint8_t *mbo_ie = NULL, *adaptive_11r_ie = NULL, *vendor_ies = NULL;
-	uint8_t mbo_ie_len = 0, adaptive_11r_ie_len = 0, rsnx_ie_len = 0;
-	uint8_t mscs_ext_ie_len = 0;
-	bool bss_mfp_capable;
+	uint8_t mbo_ie_len = 0, adaptive_11r_ie_len = 0;
+	uint8_t *eht_cap_ie = NULL, eht_cap_ie_len = 0;
+	bool bss_mfp_capable, frag_ie_present = false;
 	int8_t peer_rssi = 0;
+	bool is_band_2g, is_ml_ap = false;
+	uint16_t mlo_ie_len = 0, fils_hlp_ie_len = 0, rsn_sel_ie_len = 0;
+	uint8_t *fils_hlp_ie = NULL;
+	struct cm_roam_values_copy mdie_cfg = {0};
+	uint8_t rsn_sel_ie[] = {0xdd, 0x5, 0x50, 0x6f, 0x9a, 0x2c, 0x00};
+	bool eht_capable = false;
 
 	if (!pe_session) {
 		pe_err("pe_session is NULL");
@@ -2076,7 +3229,7 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 
 	vdev_id = pe_session->vdev_id;
 
-	/* check this early to avoid unncessary operation */
+	/* check this early to avoid unnecessary operation */
 	if (!pe_session->lim_join_req) {
 		pe_err("pe_session->lim_join_req is NULL");
 		qdf_mem_free(mlm_assoc_req);
@@ -2126,7 +3279,6 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 			extr_ext_flag = (extr_ext_cap.num_bytes > 0);
 		}
 	} else {
-		pe_debug("No addn IE or peer doesn't support addnIE for Assoc Req");
 		extr_ext_flag = false;
 	}
 
@@ -2146,7 +3298,8 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 	swap_bit_field16(caps, (uint16_t *) &frm->Capabilities);
 
 	frm->ListenInterval.interval = mlm_assoc_req->listenInterval;
-	populate_dot11f_ssid2(mac_ctx, &frm->SSID);
+
+	populate_dot11f_ssid2(pe_session, &frm->SSID);
 	populate_dot11f_supp_rates(mac_ctx, POPULATE_DOT11F_RATES_OPERATIONAL,
 		&frm->SuppRates, pe_session);
 
@@ -2156,7 +3309,7 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 	wme_enabled = (pe_session->limWmeEnabled) &&
 		      LIM_BSS_CAPS_GET(WME, pe_session->limCurrentBssQosCaps);
 
-	/* We prefer .11e asociations: */
+	/* We prefer .11e associations: */
 	if (qos_enabled)
 		wme_enabled = false;
 
@@ -2164,7 +3317,7 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 		      LIM_BSS_CAPS_GET(WSM, pe_session->limCurrentBssQosCaps);
 
 	if (pe_session->lim11hEnable &&
-	    pe_session->lim_join_req->spectrumMgtIndicator == true) {
+	    pe_session->spectrumMgtEnabled == true) {
 		power_caps = true;
 
 		populate_dot11f_power_caps(mac_ctx, &frm->PowerCaps,
@@ -2242,34 +3395,27 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 	 * when AP is also operating in 11n mode
 	 */
 	if (pe_session->htCapability &&
-	    mac_ctx->lim.htCapabilityPresentInBeacon) {
-		pe_debug("Populate HT Caps in Assoc Request");
+	    mac_ctx->lim.htCapabilityPresentInBeacon)
 		populate_dot11f_ht_caps(mac_ctx, pe_session, &frm->HTCaps);
-	} else if (pe_session->he_with_wep_tkip) {
-		pe_debug("Populate HT Caps in Assoc Request with WEP/TKIP");
+	else if (pe_session->he_with_wep_tkip)
 		populate_dot11f_ht_caps(mac_ctx, NULL, &frm->HTCaps);
-	}
 
 	if (pe_session->vhtCapability &&
 	    pe_session->vhtCapabilityPresentInBeacon) {
-		pe_debug("Populate VHT IEs in Assoc Request");
 		populate_dot11f_vht_caps(mac_ctx, pe_session, &frm->VHTCaps);
 		vht_enabled = true;
 		if (pe_session->gLimOperatingMode.present &&
-		    pe_session->ch_width == CH_WIDTH_20MHZ &&
-		    frm->VHTCaps.present) {
-			pe_debug("VHT OP mode IE in Assoc Req");
+		    pe_session->ap_ch_width == CH_WIDTH_20MHZ &&
+		    frm->VHTCaps.present &&
+		    !IS_DOT11_MODE_HE(pe_session->dot11mode)) {
 			populate_dot11f_operating_mode(mac_ctx,
 					&frm->OperatingMode, pe_session);
 		}
 	} else if (pe_session->he_with_wep_tkip) {
-		pe_debug("Populate VHT IEs in Assoc Request with WEP/TKIP");
 		populate_dot11f_vht_caps(mac_ctx, NULL, &frm->VHTCaps);
 	}
 
-	if (!vht_enabled &&
-			pe_session->is_vendor_specific_vhtcaps) {
-		pe_debug("Populate Vendor VHT IEs in Assoc Request");
+	if (!vht_enabled && pe_session->is_vendor_specific_vhtcaps) {
 		frm->vendor_vht_ie.present = 1;
 		frm->vendor_vht_ie.sub_type =
 			pe_session->vendor_specific_vht_ie_sub_type;
@@ -2284,26 +3430,42 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 		vht_enabled = true;
 	}
 	if (pe_session->is_ext_caps_present)
-		populate_dot11f_ext_cap(mac_ctx, vht_enabled,
-				&frm->ExtCap, pe_session);
+		populate_dot11f_ext_cap(mac_ctx, vht_enabled, &frm->ExtCap,
+					pe_session->vdev_id);
 
 	populate_dot11f_qcn_ie(mac_ctx, pe_session,
-			       &frm->qcn_ie, QCN_IE_ATTR_ID_ALL);
+			       &frm->qcn_ie, QCN_IE_ATTR_ID_ALL,
+			       MGMT_ASSOC_REQ);
+
+	populate_dot11f_bss_max_idle(mac_ctx, pe_session,
+				     &frm->bss_max_idle_period);
+
+	if (IS_DOT11_MODE_HE(pe_session->dot11mode))
+		lim_update_session_he_capable(mac_ctx, pe_session);
 
 	if (lim_is_session_he_capable(pe_session)) {
-		pe_debug("Populate HE IEs");
-		populate_dot11f_he_caps(mac_ctx, pe_session,
-					&frm->he_cap);
+		populate_dot11f_he_caps(mac_ctx, pe_session, pe_session->opmode,
+					pe_session->curr_op_freq,
+					pe_session->ch_width, &frm->he_cap);
 		populate_dot11f_he_6ghz_cap(mac_ctx, pe_session,
 					    &frm->he_6ghz_band_cap);
 	} else if (pe_session->he_with_wep_tkip) {
-		pe_debug("Populate HE IEs in Assoc Request with WEP/TKIP");
-		populate_dot11f_he_caps(mac_ctx, NULL, &frm->he_cap);
+		populate_dot11f_he_caps(mac_ctx, NULL, pe_session->opmode,
+					0, CH_WIDTH_20MHZ, &frm->he_cap);
 		populate_dot11f_he_6ghz_cap(mac_ctx, pe_session,
 					    &frm->he_6ghz_band_cap);
 	}
 
-	if (pe_session->lim_join_req->is11Rconnection) {
+	if (add_ie_len && lim_is_session_eht_capable(pe_session)) {
+		populate_dot11f_eht_caps(mac_ctx, pe_session, &frm->eht_cap);
+		lim_strip_mlo_ie(mac_ctx, add_ie, &add_ie_len);
+	}
+
+	/* Populate Non-AP STA Regulatory connectivity element */
+	if (IS_DOT11_MODE_HE(pe_session->dot11mode))
+		populate_dot11f_reg_connectivity(mac_ctx, &frm->reg_connect);
+
+	if (pe_session->is11Rconnection) {
 		struct bss_description *bssdescr;
 
 		bssdescr = &pe_session->lim_join_req->bssDescription;
@@ -2313,6 +3475,17 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 			(unsigned int) bssdescr->mdie[2]);
 		populate_mdie(mac_ctx, &frm->MobilityDomain,
 			pe_session->lim_join_req->bssDescription.mdie);
+		if (bssdescr->mdiePresent) {
+			mdie_cfg.bool_value = true;
+			mdie_cfg.uint_value =
+				(bssdescr->mdie[1] << 8) | (bssdescr->mdie[0]);
+		} else {
+			mdie_cfg.bool_value = false;
+			mdie_cfg.uint_value = 0;
+		}
+
+		wlan_cm_roam_cfg_set_value(mac_ctx->psoc, vdev_id,
+					   MOBILITY_DOMAIN, &mdie_cfg);
 
 		/*
 		 * IEEE80211-ai [13.2.4 FT initial mobility domain association
@@ -2337,8 +3510,7 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 		mac_ctx->mlme_cfg->lfr.ese_enabled)
 		populate_dot11f_ese_version(&frm->ESEVersion);
 	/* For ESE Associations fill the ESE IEs */
-	if (pe_session->isESEconnection &&
-	    pe_session->lim_join_req->isESEFeatureIniEnabled) {
+	if (wlan_cm_get_ese_assoc(mac_ctx->pdev, pe_session->vdev_id)) {
 #ifndef FEATURE_DISABLE_RM
 		populate_dot11f_ese_rad_mgmt_cap(&frm->ESERadMgmtCap);
 #endif
@@ -2360,14 +3532,18 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 				DOT11F_FF_CAPABILITIES_LEN;
 
 		qdf_mem_zero((uint8_t *)&bcn_ext_cap, sizeof(tDot11fIEExtCap));
-		if (pe_session->beacon && pe_session->bcnLen > ie_offset) {
-			bcn_ie = pe_session->beacon + ie_offset;
-			bcn_ie_len = pe_session->bcnLen - ie_offset;
+		if (pe_session->beacon && (pe_session->bcnLen >
+		    (ie_offset + sizeof(struct wlan_frame_hdr)))) {
+			bcn_ie = pe_session->beacon + ie_offset +
+						sizeof(struct wlan_frame_hdr);
+			bcn_ie_len = pe_session->bcnLen - ie_offset -
+						sizeof(struct wlan_frame_hdr);
 			p_ext_cap = (uint8_t *)wlan_get_ie_ptr_from_eid(
 							DOT11F_EID_EXTCAP,
 							bcn_ie, bcn_ie_len);
 			lim_update_extcap_struct(mac_ctx, p_ext_cap,
 							&bcn_ext_cap);
+			lim_override_extcap_struct(mac_ctx, &bcn_ext_cap);
 			lim_merge_extcap_struct(&frm->ExtCap, &bcn_ext_cap,
 							false);
 		}
@@ -2380,21 +3556,63 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 		 * the bits for TWT are unique to STA and AP and cannot be
 		 * intersected.
 		 */
-		populate_dot11f_twt_extended_caps(mac_ctx, pe_session,
+		populate_dot11f_twt_extended_caps(mac_ctx, vdev_id,
 						  &frm->ExtCap);
+	} else {
+		wlan_cm_set_assoc_btm_cap(pe_session->vdev, false);
 	}
-
-	if (QDF_STATUS_SUCCESS != lim_strip_supp_op_class_update_struct(mac_ctx,
-			add_ie, &add_ie_len, &frm->SuppOperatingClasses))
+	eht_capable = lim_is_session_eht_capable(pe_session);
+	if (QDF_STATUS_SUCCESS !=
+			lim_strip_supp_op_class_update_struct(
+				mac_ctx, add_ie, &add_ie_len,
+				&frm->SuppOperatingClasses, eht_capable))
 		pe_debug("Unable to Stripoff supp op classes IE from Assoc Req");
 
 	if (lim_is_fils_connection(pe_session)) {
 		populate_dot11f_fils_params(mac_ctx, frm, pe_session);
 		aes_block_size_len = AES_BLOCK_SIZE;
+		if (add_ie_len && wlan_get_ie_ptr_from_eid(WLAN_ELEMID_FRAGMENT,
+							   add_ie, add_ie_len))
+			frag_ie_present = true;
+	}
+
+	/* Strip and append HLP container IE only if it is fragmented */
+	if (frag_ie_present && add_ie_len &&
+	    wlan_get_ext_ie_ptr_from_ext_id(SIR_FILS_HLP_OUI_TYPE,
+					    SIR_FILS_HLP_OUI_LEN, add_ie,
+					    add_ie_len)) {
+		fils_hlp_ie = qdf_mem_malloc(SIR_FILS_HLP_IE_LEN);
+		if (!fils_hlp_ie)
+			goto end;
+
+		qdf_status =
+			lim_strip_ie(mac_ctx, add_ie, &add_ie_len,
+				     WLAN_ELEMID_EXTN_ELEM, ONE_BYTE,
+				     SIR_FILS_HLP_OUI_TYPE,
+				     SIR_FILS_HLP_OUI_LEN, fils_hlp_ie,
+				     SIR_FILS_HLP_IE_LEN - 2);
+		if (QDF_IS_STATUS_ERROR(qdf_status)) {
+			pe_err("Failed to strip FILS HLP container IE");
+			goto end;
+		}
+		fils_hlp_ie_len = fils_hlp_ie[1] + 2;
+
+		current_len = add_ie_len;
+		qdf_status =
+			lim_strip_ie(mac_ctx, add_ie, &add_ie_len,
+				     WLAN_ELEMID_FRAGMENT, ONE_BYTE,
+				     NULL, 0, &fils_hlp_ie[fils_hlp_ie_len],
+				     SIR_FILS_HLP_IE_LEN - fils_hlp_ie_len - 2);
+		if (QDF_IS_STATUS_ERROR(qdf_status)) {
+			pe_err("Failed to strip fragment IE of HLP container IE");
+			goto end;
+		}
+		fils_hlp_ie_len += current_len - add_ie_len;
 	}
 
 	/* RSNX IE for SAE PWE derivation based on H2E */
-	if (wlan_get_ie_ptr_from_eid(WLAN_ELEMID_RSNXE, add_ie, add_ie_len)) {
+	if (add_ie_len &&
+	    wlan_get_ie_ptr_from_eid(WLAN_ELEMID_RSNXE, add_ie, add_ie_len)) {
 		rsnx_ie = qdf_mem_malloc(WLAN_MAX_IE_LEN + 2);
 		if (!rsnx_ie)
 			goto end;
@@ -2406,10 +3624,17 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 			pe_err("Failed to strip Vendor IEs");
 			goto end;
 		}
-		rsnx_ie_len = rsnx_ie[1] + 2;
+		/*fill rsnx opaque*/
+		frm->RSNXEOpaque.present = 1;
+		frm->RSNXEOpaque.num_data = rsnx_ie[TAG_LEN_POS];
+		qdf_mem_copy(frm->RSNXEOpaque.data, rsnx_ie + MIN_IE_LEN,
+			     rsnx_ie[TAG_LEN_POS]);
+
 	}
+
 	/* MSCS ext ie */
-	if (wlan_get_ext_ie_ptr_from_ext_id(MSCS_OUI_TYPE, MSCS_OUI_SIZE,
+	if (add_ie_len &&
+	    wlan_get_ext_ie_ptr_from_ext_id(MSCS_OUI_TYPE, MSCS_OUI_SIZE,
 					    add_ie, add_ie_len)) {
 		mscs_ext_ie = qdf_mem_malloc(WLAN_MAX_IE_LEN + 2);
 		if (!mscs_ext_ie)
@@ -2423,7 +3648,13 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 			pe_err("Failed to strip MSCS ext IE");
 			goto end;
 		}
-		mscs_ext_ie_len = mscs_ext_ie[1] + 2;
+		/*fill mscs opaque*/
+		frm->MSCSEXTOpaque.present = 1;
+		frm->MSCSEXTOpaque.num_data =
+			mscs_ext_ie[TAG_LEN_POS] - MSCS_OUI_SIZE;
+		qdf_mem_copy(frm->MSCSEXTOpaque.data,
+			     mscs_ext_ie + MIN_IE_LEN + MSCS_OUI_SIZE,
+			     mscs_ext_ie[TAG_LEN_POS] - MSCS_OUI_SIZE);
 	}
 
 	/*
@@ -2434,8 +3665,10 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 	 * TLVs with same attribute in a single IE.
 	 * Strip off the MBO IE from add_ie and append it at the end.
 	 */
-	if (wlan_get_vendor_ie_ptr_from_oui(SIR_MAC_MBO_OUI,
-	    SIR_MAC_MBO_OUI_SIZE, add_ie, add_ie_len)) {
+	if (add_ie_len &&
+	    wlan_get_vendor_ie_ptr_from_oui(SIR_MAC_MBO_OUI,
+					    SIR_MAC_MBO_OUI_SIZE, add_ie,
+					    add_ie_len)) {
 		mbo_ie = qdf_mem_malloc(DOT11F_IE_MBO_IE_MAX_LEN + 2);
 		if (!mbo_ie)
 			goto end;
@@ -2456,9 +3689,6 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 		if (pe_session->connected_akm == ANI_AKM_TYPE_NONE)
 			is_open_auth = true;
 
-		pe_debug("Stripped MBO IE of length %d is_open_auth:%d",
-			 mbo_ie_len, is_open_auth);
-
 		if (!is_open_auth) {
 			bss_mfp_capable =
 				lim_get_vdev_rmf_capable(mac_ctx, pe_session);
@@ -2476,7 +3706,24 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 	 * Append the IEs just before MBO IEs as MBO IEs have to be at the
 	 * end of the frame.
 	 */
-	if (wlan_get_ie_ptr_from_eid(WLAN_ELEMID_VENDOR, add_ie, add_ie_len)) {
+	lim_strip_rsno_ie(mac_ctx, add_ie, &add_ie_len,
+			  pe_session->rsno_gen_used);
+	if (pe_session->rsno_gen_used) {
+		/*
+		 * Append the RSN selector IE to the assoc request if RSN(O)
+		 * support is enabled by the userspace
+		 *
+		 * Indication of the RSNE variant chosen for association:
+		 * 0 = RSNE
+		 * 1 = RSNE Override element
+		 * 2 = RSNE Override 2 element
+		 */
+		rsn_sel_ie_len = QDF_ARRAY_SIZE(rsn_sel_ie);
+		rsn_sel_ie[rsn_sel_ie_len - 1] = pe_session->rsno_gen_used - 1;
+	}
+
+	if (add_ie_len &&
+	    wlan_get_ie_ptr_from_eid(WLAN_ELEMID_VENDOR, add_ie, add_ie_len)) {
 		vendor_ies = qdf_mem_malloc(MAX_VENDOR_IES_LEN + 2);
 		if (vendor_ies) {
 			current_len = add_ie_len;
@@ -2492,8 +3739,6 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 			}
 
 			vendor_ie_len = current_len - add_ie_len;
-			pe_debug("Stripped vendor IEs of size: %u",
-				 current_len);
 		}
 	}
 
@@ -2501,6 +3746,22 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 					      &adaptive_11r_ie_len);
 	if (QDF_IS_STATUS_ERROR(qdf_status)) {
 		pe_err("Failed to fill adaptive 11r IE");
+		goto end;
+	}
+
+	if (pe_session->lim_join_req->bssDescription.is_ml_ap &&
+	    pe_session->rsno_gen_used != RSNO_GEN_WIFI6)
+		is_ml_ap = true;
+
+	if (is_ml_ap)
+		mlo_ie_len = lim_fill_assoc_req_mlo_ie(mac_ctx, pe_session,
+						       frm);
+
+	/**
+	 * In case of ML connection, if ML IE length is 0 then return failure.
+	 */
+	if (is_ml_ap && mlo_is_mld_sta(pe_session->vdev) && !mlo_ie_len) {
+		pe_err("Failed to add ML IE for vdev:%d", pe_session->vdev_id);
 		goto end;
 	}
 
@@ -2518,6 +3779,27 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 		}
 	}
 
+	/* Strip EHT capabilities IE */
+	if (lim_is_session_eht_capable(pe_session)) {
+		eht_cap_ie = qdf_mem_malloc(WLAN_MAX_IE_LEN + MIN_IE_LEN);
+		if (!eht_cap_ie) {
+			pe_err("malloc failed for eht_cap_ie");
+			goto end;
+		}
+
+		is_band_2g =
+			WLAN_REG_IS_24GHZ_CH_FREQ(pe_session->curr_op_freq);
+
+		lim_ieee80211_pack_ehtcap(eht_cap_ie, frm->eht_cap, frm->he_cap,
+					  is_band_2g, true);
+		eht_cap_ie_len = eht_cap_ie[TAG_LEN_POS] + MIN_IE_LEN;
+
+		/* Mark EHT capability as false as this the data is already
+		 * present in eht_cap_ie buffer pointer
+		 */
+		frm->eht_cap.present = false;
+	}
+
 	status = dot11f_get_packed_assoc_request_size(mac_ctx, frm, &payload);
 	if (DOT11F_FAILED(status)) {
 		pe_err("Association Request packet size failure(0x%08x)",
@@ -2530,8 +3812,9 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 	}
 
 	bytes = payload + sizeof(tSirMacMgmtHdr) + aes_block_size_len +
-		rsnx_ie_len + mbo_ie_len + adaptive_11r_ie_len +
-		mscs_ext_ie_len + vendor_ie_len;
+		mbo_ie_len + adaptive_11r_ie_len +
+		vendor_ie_len + mlo_ie_len + fils_hlp_ie_len +
+		eht_cap_ie_len + rsn_sel_ie_len;
 
 	qdf_status = cds_packet_alloc((uint16_t) bytes, (void **)&frame,
 				(void **)&packet);
@@ -2557,9 +3840,9 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 	qdf_mem_zero(frame, bytes);
 
 	/* Next, we fill out the buffer descriptor: */
-	lim_populate_mac_header(mac_ctx, frame, SIR_MAC_MGMT_FRAME,
-		SIR_MAC_MGMT_ASSOC_REQ, pe_session->bssId,
-		pe_session->self_mac_addr);
+	lim_populate_mac_header(mac_ctx, frame, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ASSOC_REQ, pe_session->bssId,
+				pe_session->self_mac_addr);
 	/* That done, pack the Assoc Request: */
 	status = dot11f_pack_assoc_request(mac_ctx, frm,
 			frame + sizeof(tSirMacMgmtHdr), payload, &payload);
@@ -2571,27 +3854,45 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 		pe_warn("Assoc request pack warning (0x%08x)", status);
 	}
 
-	if (rsnx_ie && rsnx_ie_len) {
+	if (fils_hlp_ie && fils_hlp_ie_len) {
 		qdf_mem_copy(frame + sizeof(tSirMacMgmtHdr) + payload,
-			     rsnx_ie, rsnx_ie_len);
-		payload = payload + rsnx_ie_len;
+			     fils_hlp_ie, fils_hlp_ie_len);
+		payload = payload + fils_hlp_ie_len;
 	}
 
-	if (mscs_ext_ie && mscs_ext_ie_len) {
-		qdf_mem_copy(frame + sizeof(tSirMacMgmtHdr) + payload,
-			     mscs_ext_ie, mscs_ext_ie_len);
-		payload = payload + mscs_ext_ie_len;
+	if (mlo_ie_len) {
+		qdf_status = lim_fill_complete_mlo_ie(
+				pe_session, mlo_ie_len,
+				frame + sizeof(tSirMacMgmtHdr) + payload);
+		if (QDF_IS_STATUS_ERROR(qdf_status)) {
+			pe_debug("assemble ml ie error");
+			mlo_ie_len = 0;
+		}
+		payload = payload + mlo_ie_len;
 	}
 
-	/* Copy the vendor IEs to the end of the frame */
-	qdf_mem_copy(frame + sizeof(tSirMacMgmtHdr) + payload,
-		     vendor_ies, vendor_ie_len);
-	payload = payload + vendor_ie_len;
+	if (eht_cap_ie_len) {
+		qdf_mem_copy(frame + sizeof(tSirMacMgmtHdr) + payload,
+			     eht_cap_ie, eht_cap_ie_len);
+		payload += eht_cap_ie_len;
+	}
+
+	/* Need to put all the vendor specific IE to the nd of frame*/
+	if (rsn_sel_ie_len) {
+		qdf_mem_copy(frame + sizeof(tSirMacMgmtHdr) + payload,
+			     rsn_sel_ie, rsn_sel_ie_len);
+		payload = payload + rsn_sel_ie_len;
+	}
 
 	/* Copy the MBO IE to the end of the frame */
 	qdf_mem_copy(frame + sizeof(tSirMacMgmtHdr) + payload,
 		     mbo_ie, mbo_ie_len);
 	payload = payload + mbo_ie_len;
+
+	/* Copy the vendor IEs to the end of the frame */
+	qdf_mem_copy(frame + sizeof(tSirMacMgmtHdr) + payload,
+		     vendor_ies, vendor_ie_len);
+	payload = payload + vendor_ie_len;
 
 	/*
 	 * Copy the Vendor specific Adaptive 11r IE to end of the
@@ -2600,6 +3901,13 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 	qdf_mem_copy(frame + sizeof(tSirMacMgmtHdr) + payload,
 		     adaptive_11r_ie, adaptive_11r_ie_len);
 	payload = payload + adaptive_11r_ie_len;
+
+	/* Avoid adding any IE after vendor specific IE's */
+
+	lim_reorder_vendor_ies(mac_ctx,
+			       frame + sizeof(tSirMacMgmtHdr) +
+			       WLAN_ASSOC_REQ_IES_OFFSET,
+			       payload - WLAN_ASSOC_REQ_IES_OFFSET);
 
 	if (pe_session->assoc_req) {
 		qdf_mem_free(pe_session->assoc_req);
@@ -2640,18 +3948,35 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_MGMT,
 			 pe_session->peSessionId, mac_hdr->fc.subType));
 
-	pe_nofl_info("Assoc req TX: vdev %d to "QDF_MAC_ADDR_FMT" seq num %d", pe_session->vdev_id,
-		     QDF_MAC_ADDR_REF(pe_session->bssId),
+	pe_debug("Assoc Req IEs: dot11mode %d, extcap %d, open %d, IE len:: mbo %d vendor %d, rsn_sel %d, ft11r %d, mlo %d, eht %d, fils %d",
+		 pe_session->dot11mode, extr_ext_flag,
+		 is_open_auth, mbo_ie_len,
+		 vendor_ie_len,
+		 rsn_sel_ie_len,
+		 adaptive_11r_ie_len,
+		 mlo_ie_len,
+		 eht_cap_ie_len,
+		 fils_hlp_ie_len);
+
+	pe_nofl_info("Assoc req TX: vdev %d to "QDF_MAC_ADDR_FMT" seq num %d",
+		     pe_session->vdev_id, QDF_MAC_ADDR_REF(pe_session->bssId),
 		     mac_ctx->mgmtSeqNum);
-	QDF_TRACE_HEX_DUMP(QDF_MODULE_ID_PE, QDF_TRACE_LEVEL_DEBUG,
-			  frame, (uint16_t)(sizeof(tSirMacMgmtHdr) + payload));
+
+	lim_cp_stats_cstats_log_assoc_req_evt(pe_session, CSTATS_DIR_TX,
+					      pe_session->bssId,
+					      mac_hdr->sa,
+					      frm->SSID.num_ssid,
+					      frm->SSID.ssid,
+					      frm->HTCaps.present,
+					      frm->VHTCaps.present,
+					      frm->he_cap.present,
+					      eht_cap_ie_len > 0, false);
 
 	min_rid = lim_get_min_session_txrate(pe_session, NULL);
 	lim_diag_event_report(mac_ctx, WLAN_PE_DIAG_ASSOC_START_EVENT,
 			      pe_session, QDF_STATUS_SUCCESS, QDF_STATUS_SUCCESS);
 	lim_diag_mgmt_tx_event_report(mac_ctx, mac_hdr,
 				      pe_session, QDF_STATUS_SUCCESS, QDF_STATUS_SUCCESS);
-
 	peer_rssi = mac_ctx->lim.bss_rssi;
 
 	qdf_status =
@@ -2659,7 +3984,8 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 			   (uint16_t) (sizeof(tSirMacMgmtHdr) + payload),
 			   TXRX_FRM_802_11_MGMT, ANI_TXDIR_TODS, 7,
 			   lim_tx_complete, frame, lim_assoc_tx_complete_cnf,
-			   tx_flag, vdev_id, false, 0, min_rid, peer_rssi);
+			   tx_flag, vdev_id, false, 0,
+			   min_rid, peer_rssi, 0);
 	MTRACE(qdf_trace
 		       (QDF_MODULE_ID_PE, TRACE_CODE_TX_COMPLETE,
 		       pe_session->peSessionId, qdf_status));
@@ -2674,6 +4000,8 @@ lim_send_assoc_req_mgmt_frame(struct mac_context *mac_ctx,
 	}
 
 end:
+	qdf_mem_free(eht_cap_ie);
+	qdf_mem_free(fils_hlp_ie);
 	qdf_mem_free(rsnx_ie);
 	qdf_mem_free(vendor_ies);
 	qdf_mem_free(mbo_ie);
@@ -2689,11 +4017,45 @@ end:
 }
 
 /**
+ * lim_get_addba_rsp_ptr() - Search the pointer to addba response
+ * @ie: the pointer to entire frame
+ * @ie_len: length of ie
+ *
+ * Host reserved 8 bytes for CCMP header trailer and initialize them
+ * as 0 when rmf enabled & key installed and tx addba rsp frame. So,
+ * search the pointer to addba response and then unpack the frame.
+ *
+ * Return: the pointer to addba response
+ */
+static uint8_t *
+lim_get_addba_rsp_ptr(uint8_t *ie, uint32_t ie_len)
+{
+	uint32_t left = ie_len;
+	uint8_t *ptr = ie;
+	uint8_t category, action;
+	uint32_t addba_rsp_len = sizeof(tDot11faddba_rsp);
+
+	while (left >= addba_rsp_len) {
+		category  = ptr[0];
+		action = ptr[1];
+
+		if (category == ACTION_CATEGORY_BACK &&
+		    action == ADDBA_RESPONSE)
+			return ptr;
+
+		left--;
+		ptr++;
+	}
+
+	return NULL;
+}
+
+/**
  * lim_addba_rsp_tx_complete_cnf() - Confirmation for add BA response OTA
  * @context: pointer to global mac
  * @buf: buffer which is nothing but entire ADD BA frame
- * @tx_complete : Sent status
- * @params; tx completion params
+ * @tx_complete: Sent status
+ * @params: tx completion params
  *
  * Return: This returns QDF_STATUS
  */
@@ -2704,11 +4066,13 @@ static QDF_STATUS lim_addba_rsp_tx_complete_cnf(void *context,
 {
 	struct mac_context *mac_ctx = (struct mac_context *)context;
 	tSirMacMgmtHdr *mac_hdr;
-	tDot11faddba_rsp rsp;
+	tDot11faddba_rsp rsp = {0};
 	void *soc = cds_get_context(QDF_MODULE_ID_SOC);
-	uint32_t frame_len;
+	uint32_t rsp_len;
 	QDF_STATUS status;
 	uint8_t *data;
+	uint8_t *addba_rsp_ptr;
+	uint32_t data_len, offset;
 	struct wmi_mgmt_params *mgmt_params = (struct wmi_mgmt_params *)params;
 
 	if (tx_complete == WMI_MGMT_TX_COMP_TYPE_COMPLETE_OK)
@@ -2722,22 +4086,83 @@ static QDF_STATUS lim_addba_rsp_tx_complete_cnf(void *context,
 	}
 
 	data = qdf_nbuf_data(buf);
-
 	if (!data) {
 		pe_err("Addba response frame is NULL");
-		return QDF_STATUS_E_FAILURE;
+		status = QDF_STATUS_E_FAILURE;
+		goto error;
 	}
 
 	mac_hdr = (tSirMacMgmtHdr *)data;
-	qdf_mem_zero((void *)&rsp, sizeof(tDot11faddba_rsp));
-	frame_len = sizeof(rsp);
-	status = dot11f_unpack_addba_rsp(mac_ctx, (uint8_t *)data +
-					 sizeof(*mac_hdr), frame_len,
-					 &rsp, false);
+	if (mac_hdr->fc.wep) {
+		uint8_t mic_len, hdr_len, pdev_id, vdev_id;
+		struct wlan_objmgr_vdev *vdev;
+		struct vdev_mlme_obj *vdev_mlme;
+
+		vdev_id = mgmt_params->vdev_id;
+		vdev = wlan_objmgr_get_vdev_by_id_from_psoc(mac_ctx->psoc,
+					vdev_id, WLAN_LEGACY_MAC_ID);
+		if (!vdev) {
+			pe_err("vdev is NULL");
+			status = QDF_STATUS_E_FAILURE;
+			goto error;
+		}
+
+		vdev_mlme = wlan_vdev_mlme_get_cmpt_obj(vdev);
+		if (!vdev_mlme) {
+			pe_err("Failed to get vdev mlme obj!");
+			wlan_objmgr_vdev_release_ref(vdev,
+						     WLAN_LEGACY_MAC_ID);
+			status = QDF_STATUS_E_FAILURE;
+			goto error;
+		}
+
+		if (vdev_mlme->mgmt.generic.type == WMI_VDEV_TYPE_NDI) {
+			hdr_len = IEEE80211_CCMP_HEADERLEN;
+			mic_len = IEEE80211_CCMP_MICLEN;
+		} else {
+			pdev_id = wlan_objmgr_pdev_get_pdev_id(
+							mac_ctx->pdev);
+			status = mlme_get_peer_mic_len(mac_ctx->psoc,
+					       pdev_id, mac_hdr->da,
+					       &mic_len, &hdr_len);
+			if (QDF_IS_STATUS_ERROR(status)) {
+				pe_err("Fail to get mic info");
+				wlan_objmgr_vdev_release_ref(vdev,
+							WLAN_LEGACY_MAC_ID);
+				status = QDF_STATUS_E_FAILURE;
+				goto error;
+			}
+		}
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_MAC_ID);
+		offset = sizeof(*mac_hdr) + hdr_len;
+	} else {
+		offset = sizeof(*mac_hdr);
+	}
+
+	data_len = (uint32_t)qdf_nbuf_get_data_len(buf);
+	if (data_len < (offset + sizeof(rsp))) {
+		pe_err("Invalid data len %d", data_len);
+		status = QDF_STATUS_E_FAILURE;
+		goto error;
+	}
+
+	addba_rsp_ptr = lim_get_addba_rsp_ptr(data + offset,
+					      data_len - offset);
+	if (!addba_rsp_ptr) {
+		pe_debug("null addba_rsp_ptr");
+		qdf_trace_hex_dump(QDF_MODULE_ID_PE, QDF_TRACE_LEVEL_DEBUG,
+				   (void *)data, data_len);
+		addba_rsp_ptr = (uint8_t *)data + offset;
+	}
+
+	rsp_len = sizeof(rsp);
+	status = dot11f_unpack_addba_rsp(mac_ctx, addba_rsp_ptr,
+					 rsp_len, &rsp, false);
 
 	if (DOT11F_FAILED(status)) {
 		pe_err("Failed to unpack and parse (0x%08x, %d bytes)",
-			status, frame_len);
+			status, rsp_len);
+		status = QDF_STATUS_SUCCESS;
 		goto error;
 	}
 
@@ -2747,7 +4172,7 @@ error:
 	if (buf)
 		qdf_nbuf_free(buf);
 
-	return QDF_STATUS_SUCCESS;
+	return status;
 }
 
 #define SAE_AUTH_ALGO_LEN 2
@@ -2786,7 +4211,7 @@ static bool lim_is_ack_for_sae_auth(qdf_nbuf_t buf)
  * @context: pointer to global mac
  * @buf: buffer
  * @tx_complete : Sent status
- * @params; tx completion params
+ * @params: tx completion params
  *
  * Return: This returns QDF_STATUS
  */
@@ -2799,6 +4224,10 @@ static QDF_STATUS lim_auth_tx_complete_cnf(void *context,
 	uint16_t auth_ack_status;
 	uint16_t reason_code;
 	bool sae_auth_acked;
+
+	if (params)
+		wlan_send_tx_complete_event(context, buf, params, tx_complete,
+					    WLAN_AUTH_REQ);
 
 	pe_nofl_rl_info("Auth TX: %s (%d)",
 			(tx_complete == WMI_MGMT_TX_COMP_TYPE_COMPLETE_OK) ?
@@ -2834,13 +4263,62 @@ static QDF_STATUS lim_auth_tx_complete_cnf(void *context,
 	return QDF_STATUS_SUCCESS;
 }
 
+#ifdef WLAN_FEATURE_11BE_MLO
+static uint32_t lim_calculate_auth_mlo_ie_len(struct mac_context *mac_ctx,
+					      struct pe_session *session,
+					      tSirMacAddr peer_addr)
+{
+	struct wlan_mlo_ie *mlo_ie;
+	uint32_t mlo_ie_len = 0;
+	struct tLimPreAuthNode *auth_node;
+
+	mlo_ie = &session->mlo_ie;
+	if (wlan_vdev_mlme_is_mlo_vdev(session->vdev)) {
+		qdf_mem_zero(mlo_ie, sizeof(*mlo_ie));
+
+		pe_debug("Auth TX sys role: %d", GET_LIM_SYSTEM_ROLE(session));
+		if (LIM_IS_STA_ROLE(session)) {
+			populate_dot11f_auth_mlo_ie(mac_ctx, session, mlo_ie);
+			mlo_ie_len = lim_caculate_mlo_ie_length(mlo_ie);
+		} else if (LIM_IS_AP_ROLE(session)) {
+			auth_node = lim_search_pre_auth_list(mac_ctx, peer_addr);
+			if (!auth_node) {
+				pe_err("no pre-auth ctx with peer addr");
+				return 0;
+			}
+
+			/*
+			 * Populate MLO IE in Auth response frame if
+			 * is_mlo_ie_present flag is set. It is set when peer
+			 * is MLO AP
+			 */
+			if (auth_node && auth_node->is_mlo_ie_present) {
+				populate_dot11f_auth_mlo_ie(mac_ctx, session,
+							   mlo_ie);
+				mlo_ie_len = lim_caculate_mlo_ie_length(mlo_ie);
+			}
+		}
+	}
+
+	return mlo_ie_len;
+}
+
+#else
+static inline
+uint32_t lim_calculate_auth_mlo_ie_len(struct mac_context *mac_ctx,
+				       struct pe_session *session,
+				       tSirMacAddr peer_addr)
+{
+	return 0;
+}
+#endif
+
 /**
  * lim_send_auth_mgmt_frame() - Send an Authentication frame
- *
  * @mac_ctx: Pointer to Global MAC structure
  * @auth_frame: Pointer to Authentication frame structure
  * @peer_addr: MAC address of destination peer
- * @wep_bit: wep bit in frame control for Authentication frame3
+ * @wep_challenge_len: wep challenge length
  * @session: PE session information
  *
  * This function is called by lim_process_mlm_messages(). Authentication frame
@@ -2867,6 +4345,8 @@ lim_send_auth_mgmt_frame(struct mac_context *mac_ctx,
 	enum rateid min_rid = RATEID_DEFAULT;
 	uint16_t ch_freq_tx_frame = 0;
 	int8_t peer_rssi = 0;
+	uint8_t *mlo_ie_buf = NULL;
+	uint32_t mlo_ie_len = 0;
 
 	if (!session) {
 		pe_err("Error: psession Entry is NULL");
@@ -2879,7 +4359,7 @@ lim_send_auth_mgmt_frame(struct mac_context *mac_ctx,
 		/*
 		 * Auth frame3 to be sent with encrypted framebody
 		 *
-		 * Allocate buffer for Authenticaton frame of size
+		 * Allocate buffer for Authentication frame of size
 		 * equal to management frame header length plus 2 bytes
 		 * each for auth algorithm number, transaction number,
 		 * status code, 128 bytes for challenge text and
@@ -2894,7 +4374,7 @@ lim_send_auth_mgmt_frame(struct mac_context *mac_ctx,
 	switch (auth_frame->authTransactionSeqNumber) {
 	case SIR_MAC_AUTH_FRAME_1:
 		/*
-		 * Allocate buffer for Authenticaton frame of size
+		 * Allocate buffer for Authentication frame of size
 		 * equal to management frame header length plus 2 bytes
 		 * each for auth algorithm number, transaction number
 		 * and status code.
@@ -2904,7 +4384,8 @@ lim_send_auth_mgmt_frame(struct mac_context *mac_ctx,
 		frame_len = sizeof(tSirMacMgmtHdr) + body_len;
 
 		status = lim_create_fils_auth_data(mac_ctx, auth_frame,
-						   session, &frame_len);
+						   session, &frame_len,
+						   NULL);
 		if (QDF_IS_STATUS_ERROR(status))
 			return;
 
@@ -2925,7 +4406,7 @@ lim_send_auth_mgmt_frame(struct mac_context *mac_ctx,
 
 		/* include MDIE in FILS authentication frame */
 		if (session->lim_join_req &&
-		    session->lim_join_req->is11Rconnection &&
+		    session->is11Rconnection &&
 		    auth_frame->authAlgoNumber == SIR_FILS_SK_WITHOUT_PFS &&
 		    session->lim_join_req->bssDescription.mdiePresent)
 			frame_len += (2 + SIR_MDIE_SIZE);
@@ -2933,10 +4414,9 @@ lim_send_auth_mgmt_frame(struct mac_context *mac_ctx,
 
 	case SIR_MAC_AUTH_FRAME_2:
 		if ((auth_frame->authAlgoNumber == eSIR_OPEN_SYSTEM) ||
-		    ((auth_frame->authAlgoNumber == eSIR_SHARED_KEY) &&
-			(auth_frame->authStatusCode != STATUS_SUCCESS))) {
+		    (auth_frame->authStatusCode != STATUS_SUCCESS)) {
 			/*
-			 * Allocate buffer for Authenticaton frame of size
+			 * Allocate buffer for Authentication frame of size
 			 * equal to management frame header length plus
 			 * 2 bytes each for auth algorithm number,
 			 * transaction number and status code.
@@ -2944,12 +4424,28 @@ lim_send_auth_mgmt_frame(struct mac_context *mac_ctx,
 
 			body_len = SIR_MAC_AUTH_FRAME_INFO_LEN;
 			frame_len = sizeof(tSirMacMgmtHdr) + body_len;
+		} else if (auth_frame->authAlgoNumber ==
+						SIR_FILS_SK_WITHOUT_PFS) {
+			body_len = SIR_MAC_AUTH_FRAME_INFO_LEN;
+			frame_len = sizeof(tSirMacMgmtHdr) + body_len;
+			if (auth_frame->authStatusCode == STATUS_SUCCESS) {
+				status =
+					lim_create_fils_auth_data(mac_ctx,
+								  auth_frame,
+								  session,
+								  &frame_len,
+								  peer_addr);
+				if (QDF_IS_STATUS_ERROR(status)) {
+					pe_err("Failed to create FILS Data");
+					return;
+				}
+			}
 		} else {
 			/*
 			 * Shared Key algorithm with challenge text
 			 * to be sent.
 			 *
-			 * Allocate buffer for Authenticaton frame of size
+			 * Allocate buffer for Authentication frame of size
 			 * equal to management frame header length plus
 			 * 2 bytes each for auth algorithm number,
 			 * transaction number, status code and 128 bytes
@@ -2968,7 +4464,7 @@ lim_send_auth_mgmt_frame(struct mac_context *mac_ctx,
 		/*
 		 * Auth frame3 to be sent without encrypted framebody
 		 *
-		 * Allocate buffer for Authenticaton frame of size equal
+		 * Allocate buffer for Authentication frame of size equal
 		 * to management frame header length plus 2 bytes each
 		 * for auth algorithm number, transaction number and
 		 * status code.
@@ -2980,7 +4476,7 @@ lim_send_auth_mgmt_frame(struct mac_context *mac_ctx,
 
 	case SIR_MAC_AUTH_FRAME_4:
 		/*
-		 * Allocate buffer for Authenticaton frame of size equal
+		 * Allocate buffer for Authentication frame of size equal
 		 * to management frame header length plus 2 bytes each
 		 * for auth algorithm number, transaction number and
 		 * status code.
@@ -2995,6 +4491,22 @@ lim_send_auth_mgmt_frame(struct mac_context *mac_ctx,
 		return;
 	} /* switch (auth_frame->authTransactionSeqNumber) */
 
+	mlo_ie_len = lim_calculate_auth_mlo_ie_len(mac_ctx, session, peer_addr);
+
+	if (mlo_ie_len) {
+		mlo_ie_buf = qdf_mem_malloc(mlo_ie_len);
+		if (mlo_ie_buf) {
+			qdf_status = lim_fill_complete_mlo_ie(session,
+							      mlo_ie_len,
+							      mlo_ie_buf);
+			if (QDF_IS_STATUS_ERROR(qdf_status)) {
+				mlo_ie_len = 0;
+				qdf_mem_free(mlo_ie_buf);
+			}
+
+			frame_len += mlo_ie_len;
+		}
+	}
 alloc_packet:
 	qdf_status = cds_packet_alloc((uint16_t) frame_len, (void **)&frame,
 				 (void **)&packet);
@@ -3007,8 +4519,9 @@ alloc_packet:
 	qdf_mem_zero(frame, frame_len);
 
 	/* Prepare BD */
-	lim_populate_mac_header(mac_ctx, frame, SIR_MAC_MGMT_FRAME,
-		SIR_MAC_MGMT_AUTH, peer_addr, session->self_mac_addr);
+	lim_populate_mac_header(mac_ctx, frame, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_AUTH, peer_addr,
+				session->self_mac_addr);
 	mac_hdr = (tpSirMacMgmtHdr) frame;
 	if (wep_challenge_len)
 		mac_hdr->fc.wep = LIM_WEP_IN_FC;
@@ -3106,15 +4619,29 @@ alloc_packet:
 						SIR_MAC_AUTH_FRAME_1)) {
 			pe_debug("FILS: appending fils Auth data");
 			lim_add_fils_data_to_auth_frame(session, body);
+		} else if ((auth_frame->authAlgoNumber ==
+					SIR_FILS_SK_WITHOUT_PFS) &&
+			   (auth_frame->authTransactionSeqNumber ==
+						SIR_MAC_AUTH_FRAME_2)) {
+			if (auth_frame->authStatusCode == STATUS_SUCCESS) {
+				pe_debug("FILS: appending fils Auth data for Frame 2");
+				lim_add_fils_data_to_auth_rsp_frame(session,
+								    body,
+								    peer_addr);
+			}
 		}
+
 	}
 
-	pe_nofl_info("Auth TX: seq %d seq num %d status %d WEP %d to " QDF_MAC_ADDR_FMT,
-		     auth_frame->authTransactionSeqNumber, mac_ctx->mgmtSeqNum,
-		     auth_frame->authStatusCode, mac_hdr->fc.wep,
-		     QDF_MAC_ADDR_REF(mac_hdr->da));
-	QDF_TRACE_HEX_DUMP(QDF_MODULE_ID_PE, QDF_TRACE_LEVEL_DEBUG,
-			   frame, frame_len);
+	if (mlo_ie_len && mlo_ie_buf) {
+		qdf_mem_copy(body, mlo_ie_buf, mlo_ie_len);
+		qdf_mem_free(mlo_ie_buf);
+	}
+
+	pe_nofl_rl_info("Auth TX: vdev %d seq %d seq num %d status %d WEP %d to " QDF_MAC_ADDR_FMT,
+			vdev_id, auth_frame->authTransactionSeqNumber,
+			mac_ctx->mgmtSeqNum, auth_frame->authStatusCode,
+			mac_hdr->fc.wep, QDF_MAC_ADDR_REF(mac_hdr->da));
 
 	if ((session->ftPEContext.pFTPreAuthReq) &&
 	    (!wlan_reg_is_24ghz_ch_freq(
@@ -3132,7 +4659,9 @@ alloc_packet:
 	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_MGMT,
 			 session->peSessionId, mac_hdr->fc.subType));
 
-	mac_ctx->auth_ack_status = LIM_ACK_NOT_RCD;
+	if (mac_ctx->auth_ack_status != LIM_ACK_RCD_FAILURE &&
+	    mac_ctx->auth_ack_status != LIM_TX_FAILED)
+		mac_ctx->auth_ack_status = LIM_ACK_NOT_RCD;
 	min_rid = lim_get_min_session_txrate(session, NULL);
 	peer_rssi = mac_ctx->lim.bss_rssi;
 	lim_diag_mgmt_tx_event_report(mac_ctx, mac_hdr,
@@ -3148,7 +4677,7 @@ alloc_packet:
 				 7, lim_tx_complete, frame,
 				 lim_auth_tx_complete_cnf,
 				 tx_flag, vdev_id, false,
-				 ch_freq_tx_frame, min_rid, peer_rssi);
+				 ch_freq_tx_frame, min_rid, peer_rssi, 0);
 	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_COMPLETE,
 		session->peSessionId, qdf_status));
 	if (!QDF_IS_STATUS_SUCCESS(qdf_status)) {
@@ -3162,7 +4691,42 @@ alloc_packet:
 	return;
 }
 
-QDF_STATUS lim_send_deauth_cnf(struct mac_context *mac_ctx)
+static
+void lim_delete_deauth_all_pending_sta(struct mac_context *mac_ctx,
+				       struct pe_session *session)
+{
+	int i = 0;
+	tpDphHashNode sta_ds = NULL;
+
+	if (!session)
+		return;
+
+	for (i = 0; i < session->dph.dphHashTable.size; i++) {
+		sta_ds = dph_get_hash_entry(mac_ctx, i,
+					    &session->dph.dphHashTable);
+		/*
+		 * In case of multiple STA kickout on SAP interface,
+		 * DeauthAckTimer would be started only for the first
+		 * deauth queued. So, the ack timeout would not be
+		 * fired for other deauth frames. Therefore as part of
+		 * of this timer expiry(of first queued deauth), trigger
+		 * sta deletion for all the peers with deauth in progress.
+		 *
+		 * Do not trigger deletion if sta_deletion is already in
+		 * progress.
+		 */
+
+		if (!sta_ds || !sta_ds->valid ||
+		    sta_ds->sta_deletion_in_progress ||
+		    !sta_ds->is_disassoc_deauth_in_progress)
+			continue;
+
+		sta_ds->is_disassoc_deauth_in_progress = 0;
+		lim_trigger_sta_deletion(mac_ctx, sta_ds, session);
+	}
+}
+
+QDF_STATUS lim_send_deauth_cnf(struct mac_context *mac_ctx, uint8_t vdev_id)
 {
 	uint16_t aid;
 	tpDphHashNode sta_ds;
@@ -3170,6 +4734,7 @@ QDF_STATUS lim_send_deauth_cnf(struct mac_context *mac_ctx)
 	tLimMlmDeauthCnf deauth_cnf;
 	struct pe_session *session_entry;
 	QDF_STATUS qdf_status;
+	uint32_t i;
 
 	deauth_req = mac_ctx->lim.limDisassocDeauthCnfReq.pMlmDeauthReq;
 	if (deauth_req) {
@@ -3188,6 +4753,22 @@ QDF_STATUS lim_send_deauth_cnf(struct mac_context *mac_ctx)
 		}
 		if (qdf_is_macaddr_broadcast(&deauth_req->peer_macaddr) &&
 		    mac_ctx->mlme_cfg->sap_cfg.is_sap_bcast_deauth_enabled) {
+			if (wlan_vdev_mlme_is_mlo_ap(session_entry->vdev)) {
+				for (i = 1;
+				     i < session_entry->dph.dphHashTable.size;
+				     i++) {
+					sta_ds = dph_get_hash_entry(
+					    mac_ctx, i,
+					    &session_entry->dph.dphHashTable);
+					if (!sta_ds)
+						continue;
+					if (lim_is_mlo_conn(session_entry,
+							    sta_ds))
+						lim_mlo_notify_peer_disconn(
+								session_entry,
+								sta_ds);
+				}
+			}
 			qdf_status = lim_del_sta_all(mac_ctx, session_entry);
 			qdf_mem_free(deauth_req);
 			mac_ctx->lim.limDisassocDeauthCnfReq.pMlmDeauthReq =
@@ -3206,15 +4787,18 @@ QDF_STATUS lim_send_deauth_cnf(struct mac_context *mac_ctx)
 			goto end;
 		}
 
+		lim_mlo_notify_peer_disconn(session_entry, sta_ds);
+
 		/* / Receive path cleanup with dummy packet */
 		lim_ft_cleanup_pre_auth_info(mac_ctx, session_entry);
 		lim_cleanup_rx_path(mac_ctx, sta_ds, session_entry, true);
 		if ((session_entry->limSystemRole == eLIM_STA_ROLE) &&
 		    (
 #ifdef FEATURE_WLAN_ESE
-		    (session_entry->isESEconnection) ||
+		    (wlan_cm_get_ese_assoc(mac_ctx->pdev,
+					   session_entry->vdev_id)) ||
 #endif
-		    (session_entry->isFastRoamIniFeatureEnabled) ||
+		    (cm_is_fast_roam_enabled(mac_ctx->psoc)) ||
 		    (session_entry->is11Rconnection))) {
 			pe_debug("FT Preauth (%pK,%d) Deauth rc %d src = %d",
 				 session_entry,
@@ -3229,8 +4813,8 @@ QDF_STATUS lim_send_deauth_cnf(struct mac_context *mac_ctx)
 				 " isLFR %d"
 				 " is11r %d, Deauth reason %d Trigger = %d",
 				 session_entry->limSystemRole,
-				 session_entry->isESEconnection,
-				 session_entry->isFastRoamIniFeatureEnabled,
+				 mac_ctx->mlme_cfg->lfr.ese_enabled,
+				 cm_is_fast_roam_enabled(mac_ctx->psoc),
 				 session_entry->is11Rconnection,
 				 deauth_req->reasonCode,
 				 deauth_req->deauthTrigger);
@@ -3239,7 +4823,7 @@ QDF_STATUS lim_send_deauth_cnf(struct mac_context *mac_ctx)
 				 " isLFR %d"
 				 " is11r %d, Deauth reason %d Trigger = %d",
 				 session_entry->limSystemRole,
-				 session_entry->isFastRoamIniFeatureEnabled,
+				 cm_is_fast_roam_enabled(mac_ctx->psoc),
 				 session_entry->is11Rconnection,
 				 deauth_req->reasonCode,
 				 deauth_req->deauthTrigger);
@@ -3248,6 +4832,17 @@ QDF_STATUS lim_send_deauth_cnf(struct mac_context *mac_ctx)
 		/* Free up buffer allocated for mlmDeauthReq */
 		qdf_mem_free(deauth_req);
 		mac_ctx->lim.limDisassocDeauthCnfReq.pMlmDeauthReq = NULL;
+	} else  {
+		session_entry =  pe_find_session_by_vdev_id(mac_ctx, vdev_id);
+		if (!session_entry || (session_entry->opmode != QDF_SAP_MODE &&
+				       session_entry->opmode !=QDF_P2P_GO_MODE))
+			return QDF_STATUS_SUCCESS;
+		/*
+		 * If deauth request is not present, then the deauth could
+		 * be from the SB STA kickout queued in SAP context.
+		 * Cleanup all the STA which has is_disassoc_deauth_in_progress
+		 */
+		lim_delete_deauth_all_pending_sta(mac_ctx, session_entry);
 	}
 	return QDF_STATUS_SUCCESS;
 end:
@@ -3310,6 +4905,9 @@ QDF_STATUS lim_send_disassoc_cnf(struct mac_context *mac_ctx)
 			disassoc_cnf.resultCode = eSIR_SME_INVALID_PARAMETERS;
 			goto end;
 		}
+
+		lim_mlo_notify_peer_disconn(pe_session, sta_ds);
+
 		/* Receive path cleanup with dummy packet */
 		if (QDF_STATUS_SUCCESS !=
 		    lim_cleanup_rx_path(mac_ctx, sta_ds, pe_session, true)) {
@@ -3371,11 +4969,20 @@ static QDF_STATUS lim_disassoc_tx_complete_cnf_handler(void *context,
 						       uint32_t tx_success,
 						       void *params)
 {
-	struct mac_context *max_ctx = (struct mac_context *)context;
+	struct mac_context *mac_ctx = (struct mac_context *)context;
 	QDF_STATUS status_code;
 	struct scheduler_msg msg = {0};
+	struct wmi_mgmt_params *mgmt_params =
+				(struct wmi_mgmt_params *)params;
+
+	if (params)
+		wlan_send_tx_complete_event(context, buf, params, tx_success,
+					    WLAN_DISASSOC_TX);
 
 	pe_debug("tx_success: %d", tx_success);
+
+	if (mgmt_params)
+		lim_update_disconnect_vdev_id(mac_ctx, mgmt_params->vdev_id);
 
 	if (buf)
 		qdf_nbuf_free(buf);
@@ -3383,7 +4990,7 @@ static QDF_STATUS lim_disassoc_tx_complete_cnf_handler(void *context,
 	msg.bodyptr = params;
 	msg.bodyval = tx_success;
 
-	status_code = lim_post_msg_high_priority(max_ctx, &msg);
+	status_code = lim_post_msg_high_priority(mac_ctx, &msg);
 	if (status_code != QDF_STATUS_SUCCESS)
 		pe_err("posting message: %X to LIM failed, reason: %d",
 		       msg.type, status_code);
@@ -3395,10 +5002,48 @@ QDF_STATUS lim_deauth_tx_complete_cnf(void *context,
 				      void *params)
 {
 	struct mac_context *mac_ctx = (struct mac_context *)context;
+	struct wmi_mgmt_params *mgmt_params =
+				(struct wmi_mgmt_params *)params;
+	uint8_t vdev_id = WLAN_INVALID_VDEV_ID;
 
 	pe_debug("tx_success: %d", tx_success);
+	if (mgmt_params)
+		vdev_id = mgmt_params->vdev_id;
+	qdf_mem_free(params);
 
-	return lim_send_deauth_cnf(mac_ctx);
+	return lim_send_deauth_cnf(mac_ctx, vdev_id);
+}
+
+static QDF_STATUS lim_ap_delete_sta_upon_deauth_tx(struct mac_context *mac_ctx,
+						   struct pe_session *session,
+						   tSirMacAddr peer)
+{
+	tpDphHashNode stads;
+	uint16_t aid;
+
+	if (!session || (session->opmode != QDF_SAP_MODE &&
+			 session->opmode != QDF_P2P_GO_MODE))
+		return QDF_STATUS_E_FAILURE;
+
+	stads = dph_lookup_hash_entry(mac_ctx, peer, &aid,
+				      &session->dph.dphHashTable);
+
+	if (!stads || !stads->ocv_enabled ||
+	    stads->last_ocv_done_freq == session->curr_op_freq)
+		return QDF_STATUS_E_FAILURE;
+
+	/*
+	 * Proceed with sta deletion only if
+	 * is_disassoc_deauth_in_progress is set. If unset,
+	 * sta deletion will be handled by the deauth ack
+	 * timeout handler.
+	 */
+	if (!stads->is_disassoc_deauth_in_progress ||
+	    stads->sta_deletion_in_progress)
+		return QDF_STATUS_SUCCESS;
+
+	lim_trigger_sta_deletion(mac_ctx, stads, session);
+	return QDF_STATUS_SUCCESS;
 }
 
 static QDF_STATUS lim_deauth_tx_complete_cnf_handler(void *context,
@@ -3407,10 +5052,19 @@ static QDF_STATUS lim_deauth_tx_complete_cnf_handler(void *context,
 						     void *params)
 {
 	struct mac_context *mac_ctx = (struct mac_context *)context;
-	QDF_STATUS status_code;
+	QDF_STATUS status_code = QDF_STATUS_E_FAILURE;
 	struct scheduler_msg msg = {0};
 	tLimMlmDeauthReq *deauth_req;
 	struct pe_session *session = NULL;
+	tSirMacMgmtHdr *mac_hdr = NULL;
+	uint8_t vdev_id = WLAN_INVALID_VDEV_ID;
+	struct wmi_mgmt_params *mgmt_params =
+			(struct wmi_mgmt_params *)params;
+	struct wmi_mgmt_params *msg_params = NULL;
+
+	if (params)
+		wlan_send_tx_complete_event(context, buf, params, tx_success,
+					    WLAN_DEAUTH_TX);
 
 	deauth_req = mac_ctx->lim.limDisassocDeauthCnfReq.pMlmDeauthReq;
 
@@ -3418,8 +5072,26 @@ static QDF_STATUS lim_deauth_tx_complete_cnf_handler(void *context,
 		(tx_success == WMI_MGMT_TX_COMP_TYPE_COMPLETE_OK) ?
 		 "success" : "fail", tx_success);
 
+	if (buf && (qdf_nbuf_len(buf) > sizeof(struct wlan_frame_hdr) + 2))
+		mac_hdr = (tSirMacMgmtHdr *)qdf_nbuf_data(buf);
+
+	if (!deauth_req && mac_hdr) {
+		if (mgmt_params)
+			vdev_id = mgmt_params->vdev_id;
+		session = pe_find_session_by_vdev_id(mac_ctx, vdev_id);
+		status_code = lim_ap_delete_sta_upon_deauth_tx(mac_ctx, session,
+							       (uint8_t *)mac_hdr->da);
+	}
+	if (mgmt_params)
+		lim_update_disconnect_vdev_id(mac_ctx, mgmt_params->vdev_id);
+
 	if (buf)
 		qdf_nbuf_free(buf);
+
+	/* Cleanup has been handled for SAP/GO context, return */
+	if (QDF_IS_STATUS_SUCCESS(status_code))
+		return QDF_STATUS_SUCCESS;
+
 	if (deauth_req)
 		session = pe_find_session_by_session_id(mac_ctx,
 				deauth_req->sessionId);
@@ -3436,39 +5108,27 @@ static QDF_STATUS lim_deauth_tx_complete_cnf_handler(void *context,
 		session->deauth_retry.retry_cnt--;
 		return QDF_STATUS_SUCCESS;
 	}
+
+	msg_params = qdf_mem_malloc(sizeof(struct wmi_mgmt_params));
+	if (!msg_params) {
+		pe_err("malloc failed");
+		return QDF_STATUS_E_NOMEM;
+	}
+
+	qdf_mem_copy(msg_params, mgmt_params, sizeof(struct wmi_mgmt_params));
+
 	msg.type = (uint16_t) WMA_DEAUTH_TX_COMP;
-	msg.bodyptr = params;
+	msg.bodyptr = msg_params;
 	msg.bodyval = tx_success;
 
 	status_code = lim_post_msg_high_priority(mac_ctx, &msg);
-	if (status_code != QDF_STATUS_SUCCESS)
+	if (status_code != QDF_STATUS_SUCCESS) {
+		qdf_mem_free(msg_params);
 		pe_err("posting message: %X to LIM failed, reason: %d",
 		       msg.type, status_code);
-	return status_code;
-}
+	}
 
-/**
- * lim_append_ies_to_frame() - Append IEs to the frame
- *
- * @frame: Pointer to the frame buffer that needs to be populated
- * @frame_len: Pointer for current frame length
- * @ie: pointer for disconnect IEs
- *
- * This function is called by lim_send_disassoc_mgmt_frame and
- * lim_send_deauth_mgmt_frame APIs as part of disconnection.
- * Append IEs and update frame length.
- *
- * Return: None
- */
-static void
-lim_append_ies_to_frame(uint8_t *frame, uint32_t *frame_len,
-			struct wlan_ies *ie)
-{
-	if (!ie || !ie->len || !ie->data)
-		return;
-	qdf_mem_copy(frame, ie->data, ie->len);
-	*frame_len += ie->len;
-	pe_debug("Appended IEs len: %u", ie->len);
+	return status_code;
 }
 
 /**
@@ -3501,7 +5161,7 @@ lim_send_disassoc_mgmt_frame(struct mac_context *mac,
 	uint8_t txFlag = 0;
 	uint32_t val = 0;
 	uint8_t smeSessionId = 0;
-	struct wlan_ies *discon_ie;
+	int32_t rssi = 0;
 
 	if (!pe_session) {
 		return;
@@ -3514,10 +5174,20 @@ lim_send_disassoc_mgmt_frame(struct mac_context *mac,
 	if (((pe_session->opmode == QDF_SAP_MODE) ||
 	     (pe_session->opmode == QDF_P2P_GO_MODE)) &&
 	    (true == mac->sap.SapDfsInfo.is_dfs_cac_timer_running)) {
-		QDF_TRACE(QDF_MODULE_ID_SAP, QDF_TRACE_LEVEL_INFO,
-			  FL("CAC timer is running, drop disassoc from going out"));
+		pe_info("CAC timer is running, drop disassoc from going out");
 		if (waitForAck)
 			lim_send_disassoc_cnf(mac);
+		return;
+	} else if (lim_is_ml_peer_state_disconn(mac, pe_session, peer)) {
+		/**
+		 * Check if disassoc is already sent on link vdev and ML peer
+		 * state is moved to ML_PEER_DISCONN_INITIATED. In which case,
+		 * do not send disassoc on assoc vdev, issue disassoc only if
+		 * this check fails.
+		 */
+		pe_debug("disassoc tx not required for vdev id %d",
+			 pe_session->vdev_id);
+		lim_send_disassoc_cnf(mac);
 		return;
 	}
 	smeSessionId = pe_session->smeSessionId;
@@ -3539,10 +5209,6 @@ lim_send_disassoc_mgmt_frame(struct mac_context *mac,
 
 	nBytes = nPayload + sizeof(tSirMacMgmtHdr);
 
-	discon_ie = mlme_get_self_disconnect_ies(pe_session->vdev);
-	if (discon_ie && discon_ie->len)
-		nBytes += discon_ie->len;
-
 	qdf_status = cds_packet_alloc((uint16_t) nBytes, (void **)&pFrame,
 				      (void **)&pPacket);
 	if (!QDF_IS_STATUS_SUCCESS(qdf_status)) {
@@ -3556,8 +5222,9 @@ lim_send_disassoc_mgmt_frame(struct mac_context *mac,
 	qdf_mem_zero(pFrame, nBytes);
 
 	/* Next, we fill out the buffer descriptor: */
-	lim_populate_mac_header(mac, pFrame, SIR_MAC_MGMT_FRAME,
-		SIR_MAC_MGMT_DISASSOC, peer, pe_session->self_mac_addr);
+	lim_populate_mac_header(mac, pFrame, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_DISASSOC, peer,
+				pe_session->self_mac_addr);
 	pMacHdr = (tpSirMacMgmtHdr) pFrame;
 
 	/* Prepare the BSSID */
@@ -3586,11 +5253,6 @@ lim_send_disassoc_mgmt_frame(struct mac_context *mac,
 			nStatus);
 	}
 
-	/* Copy disconnect IEs to the end of the frame */
-	lim_append_ies_to_frame(pFrame + sizeof(tSirMacMgmtHdr) + nPayload,
-				&nPayload, discon_ie);
-	mlme_free_self_disconnect_ies(pe_session->vdev);
-
 	pe_nofl_info("Disassoc TX: vdev %d seq %d reason %u and waitForAck %d to " QDF_MAC_ADDR_FMT " From " QDF_MAC_ADDR_FMT,
 		     pe_session->vdev_id, mac->mgmtSeqNum, nReason, waitForAck,
 		     QDF_MAC_ADDR_REF(pMacHdr->da),
@@ -3603,6 +5265,7 @@ lim_send_disassoc_mgmt_frame(struct mac_context *mac,
 
 	txFlag |= HAL_USE_PEER_STA_REQUESTED_MASK;
 
+	pe_session->deauth_disassoc_rc = nReason;
 	if (waitForAck) {
 		MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_MGMT,
 				 pe_session->peSessionId,
@@ -3610,6 +5273,7 @@ lim_send_disassoc_mgmt_frame(struct mac_context *mac,
 		lim_diag_mgmt_tx_event_report(mac, pMacHdr,
 					      pe_session, QDF_STATUS_SUCCESS,
 					      QDF_STATUS_SUCCESS);
+
 		/* Queue Disassociation frame in high priority WQ */
 		/* get the duration from the request */
 		qdf_status =
@@ -3618,7 +5282,7 @@ lim_send_disassoc_mgmt_frame(struct mac_context *mac,
 					 ANI_TXDIR_TODS, 7, lim_tx_complete,
 					 pFrame, lim_disassoc_tx_complete_cnf_handler,
 					 txFlag, smeSessionId, false, 0,
-					 RATEID_DEFAULT, 0);
+					 RATEID_DEFAULT, 0, 0);
 		MTRACE(qdf_trace
 			       (QDF_MODULE_ID_PE, TRACE_CODE_TX_COMPLETE,
 			       pe_session->peSessionId, qdf_status));
@@ -3651,6 +5315,19 @@ lim_send_disassoc_mgmt_frame(struct mac_context *mac,
 		lim_diag_mgmt_tx_event_report(mac, pMacHdr,
 					      pe_session,
 					      QDF_STATUS_SUCCESS, QDF_STATUS_SUCCESS);
+
+		wlan_get_rssi_by_bssid(mac->pdev, pMacHdr->bssId, &rssi);
+
+		wlan_connectivity_mgmt_event(mac->psoc,
+					     (struct wlan_frame_hdr *)pMacHdr,
+					     pe_session->vdev_id, nReason,
+					     QDF_TX_RX_STATUS_OK,
+					     rssi, 0, 0, 0, 0,
+					     WLAN_DISASSOC_TX);
+
+		lim_cp_stats_cstats_log_disassoc_evt(pe_session, CSTATS_DIR_TX,
+						     nReason);
+
 		/* Queue Disassociation frame in high priority WQ */
 		qdf_status = wma_tx_frame(mac, pPacket, (uint16_t) nBytes,
 					TXRX_FRM_802_11_MGMT,
@@ -3678,7 +5355,7 @@ lim_send_disassoc_mgmt_frame(struct mac_context *mac,
  * \param nReason Indicates the reason that need to be sent in the
  * Deauthenticate frame
  *
- * \param peeer address of the STA to which the frame is to be sent
+ * \param peer address of the STA to which the frame is to be sent
  *
  *
  */
@@ -3697,29 +5374,49 @@ lim_send_deauth_mgmt_frame(struct mac_context *mac,
 	QDF_STATUS qdf_status;
 	uint8_t txFlag = 0;
 	uint32_t val = 0;
+	int32_t rssi = 0;
 #ifdef FEATURE_WLAN_TDLS
 	uint16_t aid;
 	tpDphHashNode sta;
 #endif
 	uint8_t smeSessionId = 0;
-	struct wlan_ies *discon_ie;
+	bool drop_deauth = false;
 
 	if (!pe_session) {
 		return;
 	}
 
 	/*
-	 * In case when cac timer is running for this SAP session then
-	 * avoid deauth frame out. It is violation of dfs specification.
+	 * Avoid sending deauth frame out when
+	 * 1. CAC timer is running for this SAP session,
+	 *    It is avoid violation of dfs specification.
+	 * 2. Silent deauth is requested for a particular peer
 	 */
-	if (((pe_session->opmode == QDF_SAP_MODE) ||
-	    (pe_session->opmode == QDF_P2P_GO_MODE)) &&
-	    (true == mac->sap.SapDfsInfo.is_dfs_cac_timer_running)) {
-		QDF_TRACE(QDF_MODULE_ID_SAP, QDF_TRACE_LEVEL_INFO,
-			  FL
-				  ("CAC timer is running, drop the deauth from going out"));
-		if (waitForAck)
-			lim_send_deauth_cnf(mac);
+	if ((pe_session->opmode == QDF_SAP_MODE) ||
+	    (pe_session->opmode == QDF_P2P_GO_MODE)) {
+		if (mac->sap.SapDfsInfo.is_dfs_cac_timer_running) {
+			pe_info("CAC timer is running, drop the deauth from going out");
+			drop_deauth = true;
+		}
+		if (nReason == REASON_HOST_TRIGGERED_SILENT_DEAUTH) {
+			pe_info("Silent deauth, remove the peer");
+			drop_deauth = true;
+		}
+		if (drop_deauth) {
+			if (waitForAck)
+				lim_send_deauth_cnf(mac, pe_session->vdev_id);
+			return;
+		}
+	} else if (lim_is_ml_peer_state_disconn(mac, pe_session, peer)) {
+		/**
+		 * Check if deauth is already sent on link vdev and ML peer
+		 * state is moved to ML_PEER_DISCONN_INITIATED. In which case,
+		 * do not send deauth on assoc vdev as well. Issue deauth only
+		 * if this check fails.
+		 */
+		pe_debug("Deauth tx not required for vdev id %d",
+			 pe_session->vdev_id);
+		lim_send_deauth_cnf(mac, pe_session->vdev_id);
 		return;
 	}
 	smeSessionId = pe_session->smeSessionId;
@@ -3740,25 +5437,22 @@ lim_send_deauth_mgmt_frame(struct mac_context *mac,
 	}
 
 	nBytes = nPayload + sizeof(tSirMacMgmtHdr);
-	discon_ie = mlme_get_self_disconnect_ies(pe_session->vdev);
-	if (discon_ie && discon_ie->len)
-		nBytes += discon_ie->len;
-
 	qdf_status = cds_packet_alloc((uint16_t) nBytes, (void **)&pFrame,
 				      (void **)&pPacket);
 	if (!QDF_IS_STATUS_SUCCESS(qdf_status)) {
 		pe_err("Failed to allocate %d bytes for a De-Authentication",
 			nBytes);
 		if (waitForAck)
-			lim_send_deauth_cnf(mac);
+			lim_send_deauth_cnf(mac, pe_session->vdev_id);
 		return;
 	}
 	/* Paranoia: */
 	qdf_mem_zero(pFrame, nBytes);
 
 	/* Next, we fill out the buffer descriptor: */
-	lim_populate_mac_header(mac, pFrame, SIR_MAC_MGMT_FRAME,
-		SIR_MAC_MGMT_DEAUTH, peer, pe_session->self_mac_addr);
+	lim_populate_mac_header(mac, pFrame, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_DEAUTH, peer,
+				pe_session->self_mac_addr);
 	pMacHdr = (tpSirMacMgmtHdr) pFrame;
 
 	/* Prepare the BSSID */
@@ -3773,21 +5467,16 @@ lim_send_deauth_mgmt_frame(struct mac_context *mac,
 			nStatus);
 		cds_packet_free((void *)pPacket);
 		if (waitForAck)
-			lim_send_deauth_cnf(mac);
+			lim_send_deauth_cnf(mac, pe_session->vdev_id);
 		return;
 	} else if (DOT11F_WARNED(nStatus)) {
 		pe_warn("There were warnings while packing a De-Authentication (0x%08x)",
 			nStatus);
 	}
 
-	/* Copy disconnect IEs to the end of the frame */
-	lim_append_ies_to_frame(pFrame + sizeof(tSirMacMgmtHdr) + nPayload,
-				&nPayload, discon_ie);
-	mlme_free_self_disconnect_ies(pe_session->vdev);
-
 	pe_nofl_rl_info("Deauth TX: vdev %d seq_num %d reason %u waitForAck %d to " QDF_MAC_ADDR_FMT " from " QDF_MAC_ADDR_FMT,
-			pe_session->vdev_id, mac->mgmtSeqNum, nReason,
-			waitForAck, QDF_MAC_ADDR_REF(pMacHdr->da),
+			pe_session->vdev_id, mac->mgmtSeqNum, nReason, waitForAck,
+			QDF_MAC_ADDR_REF(pMacHdr->da),
 			QDF_MAC_ADDR_REF(pe_session->self_mac_addr));
 
 	if (!wlan_reg_is_24ghz_ch_freq(pe_session->curr_op_freq) ||
@@ -3797,11 +5486,11 @@ lim_send_deauth_mgmt_frame(struct mac_context *mac,
 
 	txFlag |= HAL_USE_PEER_STA_REQUESTED_MASK;
 #ifdef FEATURE_WLAN_TDLS
-	sta =
-		dph_lookup_hash_entry(mac, peer, &aid,
-				      &pe_session->dph.dphHashTable);
+	sta = dph_lookup_hash_entry(mac, peer, &aid,
+				    &pe_session->dph.dphHashTable);
 #endif
 
+	pe_session->deauth_disassoc_rc = nReason;
 	if (waitForAck) {
 		MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_MGMT,
 				 pe_session->peSessionId,
@@ -3818,6 +5507,7 @@ lim_send_deauth_mgmt_frame(struct mac_context *mac,
 			qdf_mem_copy(pe_session->deauth_retry.peer_macaddr.bytes,
 					 peer, QDF_MAC_ADDR_SIZE);
 		}
+
 		/* Queue Disassociation frame in high priority WQ */
 		qdf_status =
 			wma_tx_frameWithTxComplete(mac, pPacket, (uint16_t) nBytes,
@@ -3825,7 +5515,7 @@ lim_send_deauth_mgmt_frame(struct mac_context *mac,
 					 ANI_TXDIR_TODS, 7, lim_tx_complete,
 					 pFrame, lim_deauth_tx_complete_cnf_handler,
 					 txFlag, smeSessionId, false, 0,
-					 RATEID_DEFAULT, 0);
+					 RATEID_DEFAULT, 0, 0);
 		MTRACE(qdf_trace
 			       (QDF_MODULE_ID_PE, TRACE_CODE_TX_COMPLETE,
 			       pe_session->peSessionId, qdf_status));
@@ -3834,16 +5524,20 @@ lim_send_deauth_mgmt_frame(struct mac_context *mac,
 			pe_err("Failed to send De-Authentication (%X)!",
 				qdf_status);
 
-			/* Call lim_process_deauth_ack_timeout which will send
+			/* Call lim_send_deauth_cnf which will send
 			 * DeauthCnf for this frame
 			 */
-			lim_process_deauth_ack_timeout(mac);
+			lim_send_deauth_cnf(mac, pe_session->vdev_id);
 			return;
 		}
 
 		val = SYS_MS_TO_TICKS(LIM_DISASSOC_DEAUTH_ACK_TIMEOUT);
-
-		if (tx_timer_change
+		if (tx_timer_change_context(
+				&mac->lim.lim_timers.gLimDeauthAckTimer,
+				pe_session->vdev_id) != TX_SUCCESS) {
+			pe_err("Unable to update the vdev id in the Deauth ack timer");
+			return;
+		} else if (tx_timer_change
 			    (&mac->lim.lim_timers.gLimDeauthAckTimer, val, 0)
 		    != TX_SUCCESS) {
 			pe_err("Unable to change Deauth ack Timer val");
@@ -3879,6 +5573,19 @@ lim_send_deauth_mgmt_frame(struct mac_context *mac,
 					      pe_session,
 					      QDF_STATUS_SUCCESS,
 					      QDF_STATUS_SUCCESS);
+
+		wlan_get_rssi_by_bssid(mac->pdev, pMacHdr->bssId, &rssi);
+
+		wlan_connectivity_mgmt_event(mac->psoc,
+					     (struct wlan_frame_hdr *)pMacHdr,
+					     pe_session->vdev_id, nReason,
+					     QDF_TX_RX_STATUS_OK,
+					     rssi, 0, 0, 0, 0,
+					     WLAN_DEAUTH_TX);
+
+		lim_cp_stats_cstats_log_deauth_evt(pe_session, CSTATS_DIR_TX,
+						   nReason);
+
 		/* Queue Disassociation frame in high priority WQ */
 		qdf_status =
 			wma_tx_frame(mac, pPacket, (uint16_t) nBytes,
@@ -3983,8 +5690,8 @@ lim_send_meas_report_frame(struct mac_context *mac,
 	qdf_mem_zero(pFrame, nBytes);
 
 	/* Next, we fill out the buffer descriptor: */
-	lim_populate_mac_header(mac, pFrame, SIR_MAC_MGMT_FRAME,
-		SIR_MAC_MGMT_ACTION, peer);
+	lim_populate_mac_header(mac, pFrame, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ACTION, peer);
 	pMacHdr = (tpSirMacMgmtHdr) pFrame;
 
 	qdf_mem_copy(pMacHdr->bssId, pe_session->bssId, sizeof(tSirMacAddr));
@@ -4091,8 +5798,8 @@ lim_send_tpc_report_frame(struct mac_context *mac,
 	qdf_mem_zero(pFrame, nBytes);
 
 	/* Next, we fill out the buffer descriptor: */
-	lim_populate_mac_header(mac, pFrame, SIR_MAC_MGMT_FRAME,
-		SIR_MAC_MGMT_ACTION, peer);
+	lim_populate_mac_header(mac, pFrame, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ACTION, peer);
 
 	pMacHdr = (tpSirMacMgmtHdr) pFrame;
 
@@ -4211,9 +5918,9 @@ lim_send_channel_switch_mgmt_frame(struct mac_context *mac,
 	qdf_mem_zero(pFrame, nBytes);
 
 	/* Next, we fill out the buffer descriptor: */
-	lim_populate_mac_header(mac, pFrame, SIR_MAC_MGMT_FRAME,
-		SIR_MAC_MGMT_ACTION, peer,
-		pe_session->self_mac_addr);
+	lim_populate_mac_header(mac, pFrame, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ACTION, peer,
+				pe_session->self_mac_addr);
 	pMacHdr = (tpSirMacMgmtHdr) pFrame;
 	qdf_mem_copy((uint8_t *) pMacHdr->bssId,
 		     (uint8_t *) pe_session->bssId, sizeof(tSirMacAddr));
@@ -4259,6 +5966,29 @@ lim_send_channel_switch_mgmt_frame(struct mac_context *mac,
 } /* End lim_send_channel_switch_mgmt_frame. */
 
 /**
+ * lim_ecsa_confirm_tx_complete_cnf()- Confirmation for ecas action frame
+ * sent over the air
+ *
+ * @context: pointer to global mac
+ * @buf: buffer
+ * @tx_complete : Sent status
+ * @params: tx completion params
+ *
+ * Return: This returns QDF_STATUS
+ */
+static QDF_STATUS
+lim_ecsa_confirm_tx_complete_cnf(void *context,
+				 qdf_nbuf_t buf,
+				 uint32_t tx_complete,
+				 void *params)
+{
+	pe_debug("tx_complete: %d", tx_complete);
+	if (buf)
+		qdf_nbuf_free(buf);
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
  * lim_send_extended_chan_switch_action_frame()- function to send ECSA
  * action frame over the air .
  * @mac_ctx: pointer to global mac structure
@@ -4289,6 +6019,7 @@ lim_send_extended_chan_switch_action_frame(struct mac_context *mac_ctx,
 	uint8_t                  ch_spacing;
 	tLimWiderBWChannelSwitchInfo *wide_bw_ie;
 	uint8_t reg_cc[REG_ALPHA2_LEN + 1];
+	uint16_t action = 0;
 
 	if (!session_entry) {
 		pe_err("Session entry is NULL!!!");
@@ -4300,7 +6031,7 @@ lim_send_extended_chan_switch_action_frame(struct mac_context *mac_ctx,
 	qdf_mem_zero(&frm, sizeof(frm));
 
 	frm.Category.category     = ACTION_CATEGORY_PUBLIC;
-	frm.Action.action         = SIR_MAC_ACTION_EXT_CHANNEL_SWITCH_ID;
+	frm.Action.action         = PUB_ACTION_EXT_CHANNEL_SWITCH_ID;
 
 	frm.ext_chan_switch_ann_action.switch_mode = mode;
 	frm.ext_chan_switch_ann_action.op_class = new_op_class;
@@ -4325,6 +6056,15 @@ lim_send_extended_chan_switch_action_frame(struct mac_context *mac_ctx,
 			 frm.WiderBWChanSwitchAnn.newCenterChanFreq0,
 			 frm.WiderBWChanSwitchAnn.newCenterChanFreq1);
 	}
+
+	if (policy_mgr_is_vdev_ll_lt_sap(mac_ctx->psoc, session_entry->vdev_id))
+		populate_dot11f_ecsa_param_set_for_ll_sap(
+					session_entry->vdev,
+					&frm.qcn_ie);
+
+	if (lim_is_session_eht_capable(session_entry))
+		populate_dot11f_bw_ind_element(mac_ctx, session_entry,
+					       &frm.bw_ind_element);
 
 	status = dot11f_get_packed_ext_channel_switch_action_frame_size(mac_ctx,
 							    &frm, &n_payload);
@@ -4353,8 +6093,9 @@ lim_send_extended_chan_switch_action_frame(struct mac_context *mac_ctx,
 	qdf_mem_zero(frame, num_bytes);
 
 	/* Next, we fill out the buffer descriptor */
-	lim_populate_mac_header(mac_ctx, frame, SIR_MAC_MGMT_FRAME,
-		SIR_MAC_MGMT_ACTION, peer, session_entry->self_mac_addr);
+	lim_populate_mac_header(mac_ctx, frame, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ACTION, peer,
+				session_entry->self_mac_addr);
 	mac_hdr = (tpSirMacMgmtHdr) frame;
 	qdf_mem_copy((uint8_t *) mac_hdr->bssId,
 				   (uint8_t *) session_entry->bssId,
@@ -4387,13 +6128,17 @@ lim_send_extended_chan_switch_action_frame(struct mac_context *mac_ctx,
 
 	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_MGMT,
 			session_entry->peSessionId, mac_hdr->fc.subType));
-	qdf_status = wma_tx_frame(mac_ctx, packet, (uint16_t) num_bytes,
-						 TXRX_FRM_802_11_MGMT,
-						 ANI_TXDIR_TODS,
-						 7,
-						 lim_tx_complete, frame,
-						 txFlag, vdev_id, 0,
-						 RATEID_DEFAULT, 0);
+
+	action = ACTION_CATEGORY_PUBLIC << 8 | PUB_ACTION_EXT_CHANNEL_SWITCH_ID;
+	qdf_status = wma_tx_frameWithTxComplete(mac_ctx, packet,
+						(uint16_t)num_bytes,
+						TXRX_FRM_802_11_MGMT,
+						ANI_TXDIR_TODS, 7,
+						lim_tx_complete, frame,
+						lim_ecsa_confirm_tx_complete_cnf,
+						txFlag, vdev_id,
+						false, 0, RATEID_DEFAULT, 0,
+						action);
 	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_COMPLETE,
 			session_entry->peSessionId, qdf_status));
 	if (!QDF_IS_STATUS_SUCCESS(qdf_status)) {
@@ -4464,7 +6209,7 @@ lim_p2p_oper_chan_change_confirm_action_frame(struct mac_context *mac_ctx,
 
 	qdf_mem_zero(&frm, sizeof(frm));
 
-	frm.Category.category     = SIR_MAC_ACTION_VENDOR_SPECIFIC_CATEGORY;
+	frm.Category.category     = ACTION_CATEGORY_VENDOR_SPECIFIC;
 
 	qdf_mem_copy(frm.p2p_action_oui.oui_data,
 		SIR_MAC_P2P_OUI, SIR_MAC_P2P_OUI_SIZE);
@@ -4507,9 +6252,11 @@ lim_p2p_oper_chan_change_confirm_action_frame(struct mac_context *mac_ctx,
 	qdf_mem_zero(frame, num_bytes);
 
 	/* Next, fill out the buffer descriptor */
-	lim_populate_mac_header(mac_ctx, frame, SIR_MAC_MGMT_FRAME,
-		SIR_MAC_MGMT_ACTION, peer, session_entry->self_mac_addr);
-	mac_hdr = (tpSirMacMgmtHdr) frame;
+	lim_populate_mac_header(mac_ctx, frame, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ACTION, peer,
+				session_entry->self_mac_addr);
+
+	mac_hdr = (tpSirMacMgmtHdr)frame;
 	qdf_mem_copy((uint8_t *) mac_hdr->bssId,
 				   (uint8_t *) session_entry->bssId,
 				   sizeof(tSirMacAddr));
@@ -4542,7 +6289,7 @@ lim_p2p_oper_chan_change_confirm_action_frame(struct mac_context *mac_ctx,
 			TXRX_FRM_802_11_MGMT, ANI_TXDIR_TODS,
 			7, lim_tx_complete, frame,
 			lim_oper_chan_change_confirm_tx_complete_cnf,
-			tx_flag, vdev_id, false, 0, RATEID_DEFAULT, 0);
+			tx_flag, vdev_id, false, 0, RATEID_DEFAULT, 0, 0);
 
 	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_COMPLETE,
 			session_entry->peSessionId, qdf_status));
@@ -4628,8 +6375,9 @@ lim_send_neighbor_report_request_frame(struct mac_context *mac,
 	qdf_mem_zero(pFrame, nBytes);
 
 	/* Copy necessary info to BD */
-	lim_populate_mac_header(mac, pFrame, SIR_MAC_MGMT_FRAME,
-		SIR_MAC_MGMT_ACTION, peer, pe_session->self_mac_addr);
+	lim_populate_mac_header(mac, pFrame, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ACTION, peer,
+				pe_session->self_mac_addr);
 
 	/* Update A3 with the BSSID */
 	pMacHdr = (tpSirMacMgmtHdr) pFrame;
@@ -4657,8 +6405,8 @@ lim_send_neighbor_report_request_frame(struct mac_context *mac,
 			nStatus);
 	}
 
-	pe_debug("Sending a Neighbor Report Request to");
-	lim_print_mac_addr(mac, peer, LOGD);
+	pe_debug("Sending a Neighbor Report Request to "QDF_MAC_ADDR_FMT,
+		 QDF_MAC_ADDR_REF(peer));
 
 	if (!wlan_reg_is_24ghz_ch_freq(pe_session->curr_op_freq) ||
 	    pe_session->opmode == QDF_P2P_CLIENT_MODE ||
@@ -4757,8 +6505,9 @@ lim_send_link_report_action_frame(struct mac_context *mac,
 	qdf_mem_zero(pFrame, nBytes);
 
 	/* Copy necessary info to BD */
-	lim_populate_mac_header(mac, pFrame, SIR_MAC_MGMT_FRAME,
-		SIR_MAC_MGMT_ACTION, peer, pe_session->self_mac_addr);
+	lim_populate_mac_header(mac, pFrame, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ACTION, peer,
+				pe_session->self_mac_addr);
 
 	/* Update A3 with the BSSID */
 	pMacHdr = (tpSirMacMgmtHdr) pFrame;
@@ -4785,8 +6534,8 @@ lim_send_link_report_action_frame(struct mac_context *mac,
 			nStatus);
 	}
 
-	pe_warn("RRM: Sending Link Report to "QDF_MAC_ADDR_FMT" on vdev[%d]",
-		QDF_MAC_ADDR_REF(peer), vdev_id);
+	pe_warn_rl("RRM: Sending Link Report to "QDF_MAC_ADDR_FMT" on vdev[%d]",
+		   QDF_MAC_ADDR_REF(peer), vdev_id);
 
 	if (!wlan_reg_is_24ghz_ch_freq(pe_session->curr_op_freq) ||
 	    pe_session->opmode == QDF_P2P_CLIENT_MODE ||
@@ -4805,7 +6554,7 @@ lim_send_link_report_action_frame(struct mac_context *mac,
 	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_COMPLETE,
 			 pe_session->peSessionId, qdf_status));
 	if (QDF_STATUS_SUCCESS != qdf_status) {
-		pe_err("wma_tx_frame FAILED! Status [%d]", qdf_status);
+		pe_err_rl("wma_tx_frame FAILED! Status [%d]", qdf_status);
 		status_code = QDF_STATUS_E_FAILURE;
 		/* Pkt will be freed up by the callback */
 		return status_code;
@@ -4818,6 +6567,179 @@ returnAfterError:
 	return status_code;
 } /* End lim_send_link_report_action_frame. */
 
+#ifdef CONNECTIVITY_DIAG_EVENT
+/**
+ * lim_beacon_report_response_event() - Send Beacon Report Response log
+ * event
+ * @token: Measurement token
+ * @num_rpt: Number of Report element
+ * @band: Tx packet band info
+ * @vdev_id: vdev id
+ * @tx_status: TX status of the transmitted frame
+ */
+static void
+lim_beacon_report_response_event(uint8_t token, uint8_t num_rpt,
+				 enum wlan_diag_wifi_band band,
+				 uint8_t vdev_id,
+				 enum qdf_dp_tx_rx_status tx_status)
+{
+	WLAN_HOST_DIAG_EVENT_DEF(wlan_diag_event, struct wlan_diag_bcn_rpt);
+
+	qdf_mem_zero(&wlan_diag_event, sizeof(wlan_diag_event));
+
+	wlan_diag_event.diag_cmn.vdev_id = vdev_id;
+	wlan_diag_event.diag_cmn.timestamp_us = qdf_get_time_of_the_day_us();
+	wlan_diag_event.diag_cmn.ktime_us =  qdf_ktime_to_us(qdf_ktime_get());
+
+	wlan_diag_event.version = DIAG_BCN_RPT_VERSION_3;
+	wlan_diag_event.subtype = WLAN_CONN_DIAG_BCN_RPT_RESP_EVENT;
+	wlan_diag_event.meas_token = token;
+	wlan_diag_event.num_rpt = num_rpt;
+	wlan_diag_event.is_tx = true;
+	wlan_diag_event.tx_fail_reason = tx_status;
+	wlan_diag_event.tx_status = wlan_get_diag_tx_status(tx_status);
+
+	wlan_diag_event.band = band;
+
+	WLAN_HOST_DIAG_EVENT_REPORT(&wlan_diag_event, EVENT_WLAN_BCN_RPT);
+}
+#else
+static void
+lim_beacon_report_response_event(uint8_t token, uint8_t num_rpt,
+				 enum wlan_diag_wifi_band band,
+				 uint8_t vdev_id,
+				 enum qdf_dp_tx_rx_status tx_status)
+{
+}
+#endif
+
+#define ACTION_CODE_POS		 1
+#define ACTION_HDR_LEN		 3
+#define MIN_MEASUREMENT_TAG_LEN	 3
+#define MEASUREMENT_TOKEN_POS	 2
+#define MEASUREMENT_RPT_TYPE_POS 4
+
+static QDF_STATUS
+lim_mgmt_radio_measure_report_tx_complete(void *context, qdf_nbuf_t buf,
+					  uint32_t tx_status, void *params)
+{
+	struct wlan_frame_hdr *mac_hdr;
+	struct wmi_mgmt_params *mgmt_params;
+	uint8_t *frame_ptr;
+	uint8_t ff_offset;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	enum wlan_diag_wifi_band band;
+	enum qdf_dp_tx_rx_status qdf_tx_complete;
+	uint8_t num_measurements = 0;
+	uint16_t rem_len = 0;
+	uint8_t *frm;
+	const uint8_t *pos, *end, *ie;
+	uint8_t measurement_token = 0;
+	struct mac_context *mac_ctx;
+	struct wlan_objmgr_vdev *vdev;
+
+	if (!buf) {
+		pe_err("Invalid nbuf buffer");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (!params) {
+		pe_err("Invalid param");
+		status = QDF_STATUS_E_FAILURE;
+		goto out;
+	}
+
+	mac_ctx = cds_get_context(QDF_MODULE_ID_PE);
+	if (!mac_ctx) {
+		pe_err("Invalid mac_ctx");
+		status = QDF_STATUS_E_FAILURE;
+		goto out;
+	}
+
+	mgmt_params = params;
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(mac_ctx->psoc,
+						    mgmt_params->vdev_id,
+						    WLAN_LEGACY_MAC_ID);
+	if (!vdev) {
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_MAC_ID);
+		status = QDF_STATUS_E_FAILURE;
+		goto out;
+	}
+
+	if (mlo_is_mld_sta(vdev))
+		band = wlan_convert_freq_to_diag_band(mgmt_params->chanfreq);
+	else
+		band = WLAN_INVALID_BAND;
+
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_MAC_ID);
+
+	if (tx_status == WMI_MGMT_TX_COMP_TYPE_COMPLETE_OK)
+		qdf_tx_complete = QDF_TX_RX_STATUS_OK;
+	else if (tx_status  == WMI_MGMT_TX_COMP_TYPE_DISCARD)
+		qdf_tx_complete = QDF_TX_RX_STATUS_FW_DISCARD;
+	else
+		qdf_tx_complete = QDF_TX_RX_STATUS_NO_ACK;
+
+	frame_ptr = qdf_nbuf_data(buf);
+	rem_len = qdf_nbuf_len(buf);
+
+	mac_hdr = (struct wlan_frame_hdr *)frame_ptr;
+	ff_offset = sizeof(*mac_hdr);
+	if (wlan_crypto_is_data_protected(frame_ptr))
+		ff_offset += IEEE80211_CCMP_MICLEN;
+
+	if (!rem_len || rem_len <= (ff_offset + ACTION_HDR_LEN)) {
+		pe_err("Invalid buffer length %d", rem_len);
+		status = QDF_STATUS_E_FAILURE;
+		goto out;
+	}
+
+	//frm pointing to the fixed parameters
+	frm = frame_ptr + ff_offset;
+	rem_len -= ff_offset;
+
+	if (*frm != ACTION_CATEGORY_RRM ||
+	    frm[ACTION_CODE_POS] != RRM_RADIO_MEASURE_RPT) {
+		pe_debug("Not a beacon report frame type:%d", *frm);
+		goto out;
+	}
+
+	pos = frm + ACTION_HDR_LEN;
+	rem_len -= ACTION_HDR_LEN;
+	end = pos + rem_len;
+
+	while ((ie = wlan_get_ie_ptr_from_eid(WLAN_ELEMID_MEASREP,
+					      pos, end - pos))) {
+		/* Tag length should have minimum of three octets,
+		 * i.e., Measurement Token, Measurement Report Mode
+		 * and Measurement Report Type.
+		 */
+		if (ie[TAG_LEN_POS] < MIN_MEASUREMENT_TAG_LEN) {
+			pe_debug("Bad Measurement Report element");
+			pos = ie + ie[TAG_LEN_POS] + MIN_IE_LEN;
+			continue;
+		}
+		if (ie[MEASUREMENT_RPT_TYPE_POS] == SIR_MAC_RRM_BEACON_TYPE) {
+			++num_measurements;
+			measurement_token = ie[MEASUREMENT_TOKEN_POS];
+		}
+		pos = ie + ie[TAG_LEN_POS] + MIN_IE_LEN;
+	}
+
+	pe_debug("vdev_id %d measurement_token %d num_measuremt %d",
+		 mgmt_params->vdev_id, measurement_token, num_measurements);
+
+
+	lim_beacon_report_response_event(measurement_token, num_measurements,
+					 band, mgmt_params->vdev_id,
+					 qdf_tx_complete);
+out:
+	qdf_nbuf_free(buf);
+
+	return status;
+}
+
 QDF_STATUS
 lim_send_radio_measure_report_action_frame(struct mac_context *mac,
 				uint8_t dialog_token,
@@ -4828,6 +6750,7 @@ lim_send_radio_measure_report_action_frame(struct mac_context *mac,
 				struct pe_session *pe_session)
 {
 	QDF_STATUS status_code = QDF_STATUS_SUCCESS;
+	tDot11fRadioMeasurementReport *frm;
 	uint8_t *pFrame;
 	tpSirMacMgmtHdr pMacHdr;
 	uint32_t nBytes, nPayload, nStatus;
@@ -4838,12 +6761,7 @@ lim_send_radio_measure_report_action_frame(struct mac_context *mac,
 	uint8_t smeSessionId = 0;
 	bool is_last_report = false;
 
-	/* Malloc size of (tDot11fIEMeasurementReport) * (num_report - 1)
-	 * as memory for one Dot11fIEMeasurementReport is already calculated.
-	 */
-	tDot11fRadioMeasurementReport *frm =
-		qdf_mem_malloc(sizeof(tDot11fRadioMeasurementReport) +
-		(sizeof(tDot11fIEMeasurementReport) * (num_report - 1)));
+	frm = qdf_mem_malloc(sizeof(tDot11fRadioMeasurementReport));
 	if (!frm)
 		return QDF_STATUS_E_NOMEM;
 
@@ -4880,6 +6798,26 @@ lim_send_radio_measure_report_action_frame(struct mac_context *mac,
 						     &pRRMReport[i].report.
 						     beaconReport,
 						     is_last_report);
+			frm->MeasurementReport[i].incapable =
+				pRRMReport[i].incapable;
+			frm->MeasurementReport[i].refused =
+				pRRMReport[i].refused;
+			frm->MeasurementReport[i].present = 1;
+			break;
+		case SIR_MAC_RRM_CHANNEL_LOAD_TYPE:
+			populate_dot11f_chan_load_report(mac,
+				&frm->MeasurementReport[i],
+				&pRRMReport[i].report.channel_load_report);
+			frm->MeasurementReport[i].incapable =
+				pRRMReport[i].incapable;
+			frm->MeasurementReport[i].refused =
+				pRRMReport[i].refused;
+			frm->MeasurementReport[i].present = 1;
+			break;
+		case SIR_MAC_RRM_STA_STATISTICS_TYPE:
+			populate_dot11f_rrm_sta_stats_report(
+				mac, &frm->MeasurementReport[i],
+				&pRRMReport[i].report.statistics_report);
 			frm->MeasurementReport[i].incapable =
 				pRRMReport[i].incapable;
 			frm->MeasurementReport[i].refused =
@@ -4926,8 +6864,9 @@ lim_send_radio_measure_report_action_frame(struct mac_context *mac,
 	qdf_mem_zero(pFrame, nBytes);
 
 	/* Copy necessary info to BD */
-	lim_populate_mac_header(mac, pFrame, SIR_MAC_MGMT_FRAME,
-		SIR_MAC_MGMT_ACTION, peer, pe_session->self_mac_addr);
+	lim_populate_mac_header(mac, pFrame, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ACTION, peer,
+				pe_session->self_mac_addr);
 
 	/* Update A3 with the BSSID */
 	pMacHdr = (tpSirMacMgmtHdr) pFrame;
@@ -4955,14 +6894,13 @@ lim_send_radio_measure_report_action_frame(struct mac_context *mac,
 			nStatus);
 	}
 
-	pe_nofl_info("TX: %s seq_no:%d dialog_token:%d no. of APs:%d is_last_rpt:%d num_report: %d peer:"QDF_MAC_ADDR_FMT,
-		     frm->MeasurementReport[0].type == SIR_MAC_RRM_BEACON_TYPE ?
-		     "[802.11 BCN_RPT]" : "[802.11 RRM]",
-		     (pMacHdr->seqControl.seqNumHi << HIGH_SEQ_NUM_OFFSET |
-		     pMacHdr->seqControl.seqNumLo),
-		     dialog_token, frm->num_MeasurementReport,
-		     is_last_report, num_report,
-		     QDF_MAC_ADDR_REF(peer));
+	pe_nofl_rl_info("TX: type:%d seq_no:%d token:%d no. of APs:%d is_last_rpt:%d num_report:%d peer:"QDF_MAC_ADDR_FMT,
+			frm->MeasurementReport[0].type,
+			(pMacHdr->seqControl.seqNumHi << HIGH_SEQ_NUM_OFFSET |
+			pMacHdr->seqControl.seqNumLo),
+			frm->MeasurementReport[0].token,
+			frm->num_MeasurementReport,
+			is_last_report, num_report, QDF_MAC_ADDR_REF(peer));
 
 	if (!wlan_reg_is_24ghz_ch_freq(pe_session->curr_op_freq) ||
 	    pe_session->opmode == QDF_P2P_CLIENT_MODE ||
@@ -4971,15 +6909,17 @@ lim_send_radio_measure_report_action_frame(struct mac_context *mac,
 
 	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_MGMT,
 			 pe_session->peSessionId, pMacHdr->fc.subType));
-	qdf_status = wma_tx_frame(mac, pPacket, (uint16_t)nBytes,
+	qdf_status = wma_tx_frameWithTxComplete(mac, pPacket, (uint16_t)nBytes,
 				  TXRX_FRM_802_11_MGMT, ANI_TXDIR_TODS,
-				  7, lim_tx_complete, pFrame, txFlag,
-				  smeSessionId, 0, RATEID_DEFAULT, 0);
+				  7, lim_tx_complete, pFrame,
+				  lim_mgmt_radio_measure_report_tx_complete,
+				  txFlag, smeSessionId, 0, 0,
+				  RATEID_DEFAULT, 0, 0);
 	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_COMPLETE,
 			 pe_session->peSessionId, qdf_status));
 	if (QDF_STATUS_SUCCESS != qdf_status) {
-		pe_nofl_err("TX: [802.11 RRM] Send FAILED! err_status [%d]",
-		       qdf_status);
+		pe_nofl_rl_err("TX: [802.11 RRM] Send FAILED! err_status [%d]",
+			       qdf_status);
 		status_code = QDF_STATUS_E_FAILURE;
 		/* Pkt will be freed up by the callback */
 	}
@@ -4993,7 +6933,7 @@ returnAfterError:
 	return status_code;
 }
 
-static bool
+bool
 lim_is_self_and_peer_ocv_capable(struct mac_context *mac,
 				 uint8_t *peer,
 				 struct pe_session *pe_session)
@@ -5015,10 +6955,12 @@ lim_is_self_and_peer_ocv_capable(struct mac_context *mac,
 	return false;
 }
 
-static void
+void
 lim_fill_oci_params(struct mac_context *mac, struct pe_session *session,
-		    tDot11fIEoci *oci)
+		    tDot11fIEoci *oci, uint8_t *peer, uint16_t *tx_chan_width)
 {
+	tpDphHashNode sta_ds;
+	uint16_t aid;
 	uint8_t ch_offset;
 	uint8_t prim_ch_num = wlan_reg_freq_to_chan(mac->pdev,
 						    session->curr_op_freq);
@@ -5042,11 +6984,37 @@ lim_fill_oci_params(struct mac_context *mac, struct pe_session *session,
 						    session->ch_width,
 						    ch_offset);
 	oci->prim_ch_num = prim_ch_num;
-	oci->freq_seg_1_ch_num = session->ch_center_freq_seg1;
+	if (session->ch_width == CH_WIDTH_80P80MHZ)
+		oci->freq_seg_1_ch_num = session->ch_center_freq_seg1;
+	else
+		oci->freq_seg_1_ch_num = 0;
 	oci->present = 1;
+	if (tx_chan_width)
+		*tx_chan_width = ch_width_in_mhz(session->ch_width);
+	if (LIM_IS_STA_ROLE(session))
+		return;
+
+	if (!peer || !tx_chan_width)
+		return;
+
+	sta_ds = dph_lookup_hash_entry(mac, peer, &aid,
+				       &session->dph.dphHashTable);
+	if (!sta_ds) {
+		pe_nofl_debug("no find sta ds "QDF_MAC_ADDR_FMT,
+			      QDF_MAC_ADDR_REF(peer));
+		return;
+	}
+	if (WLAN_REG_IS_24GHZ_CH_FREQ(session->curr_op_freq)) {
+		if (*tx_chan_width > 20 &&
+		    !sta_ds->htSupportedChannelWidthSet) {
+			*tx_chan_width = 20;
+			pe_nofl_debug("peer no support ht40 in 2g, %d :"QDF_MAC_ADDR_FMT,
+				      sta_ds->ch_width,
+				      QDF_MAC_ADDR_REF(peer));
+		}
+	}
 }
 
-#ifdef WLAN_FEATURE_11W
 /**
  * \brief Send SA query request action frame to peer
  *
@@ -5090,7 +7058,7 @@ QDF_STATUS lim_send_sa_query_request_frame(struct mac_context *mac, uint8_t *tra
 	qdf_mem_copy(&frm.TransactionId.transId[0], &transId[0], 2);
 
 	if (lim_is_self_and_peer_ocv_capable(mac, peer, pe_session))
-		lim_fill_oci_params(mac, pe_session, &frm.oci);
+		lim_fill_oci_params(mac, pe_session, &frm.oci, NULL, NULL);
 
 	nStatus = dot11f_get_packed_sa_query_req_size(mac, &frm, &nPayload);
 	if (DOT11F_FAILED(nStatus)) {
@@ -5115,8 +7083,9 @@ QDF_STATUS lim_send_sa_query_request_frame(struct mac_context *mac, uint8_t *tra
 	qdf_mem_zero(pFrame, nBytes);
 
 	/* Copy necessary info to BD */
-	lim_populate_mac_header(mac, pFrame, SIR_MAC_MGMT_FRAME,
-		SIR_MAC_MGMT_ACTION, peer, pe_session->self_mac_addr);
+	lim_populate_mac_header(mac, pFrame, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ACTION, peer,
+				pe_session->self_mac_addr);
 
 	/* Update A3 with the BSSID */
 	pMacHdr = (tpSirMacMgmtHdr) pFrame;
@@ -5144,10 +7113,9 @@ QDF_STATUS lim_send_sa_query_request_frame(struct mac_context *mac, uint8_t *tra
 			nStatus);
 	}
 
-	pe_debug("Sending an SA Query Request to");
-	lim_print_mac_addr(mac, peer, LOGD);
-	pe_debug("Sending an SA Query Request from ");
-	lim_print_mac_addr(mac, pe_session->self_mac_addr, LOGD);
+	pe_debug("Sending an SA Query Request from "QDF_MAC_ADDR_FMT" to "QDF_MAC_ADDR_FMT,
+		 QDF_MAC_ADDR_REF(pe_session->self_mac_addr),
+		 QDF_MAC_ADDR_REF(peer));
 
 	if (!wlan_reg_is_24ghz_ch_freq(pe_session->curr_op_freq) ||
 	    pe_session->opmode == QDF_P2P_CLIENT_MODE ||
@@ -5174,30 +7142,24 @@ QDF_STATUS lim_send_sa_query_request_frame(struct mac_context *mac, uint8_t *tra
 
 returnAfterError:
 	cds_packet_free((void *)pPacket);
+
 	return nSirStatus;
 } /* End lim_send_sa_query_request_frame */
 
 /**
- * \brief Send SA query response action frame to peer
+ * lim_send_sa_query_response_frame() - Send SA query response action frame to
+ * peer
+ * @mac: The global struct mac_context *object
+ * @transId: Transaction identifier received in SA query request action frame
+ * @peer:    The Mac address of the AP to which this action frame is addressed
+ * @pe_session: The PE session entry
  *
- * \sa lim_send_sa_query_response_frame
- *
- *
- * \param mac    The global struct mac_context *object
- *
- * \param transId Transaction identifier received in SA query request action frame
- *
- * \param peer    The Mac address of the AP to which this action frame is addressed
- *
- * \param pe_session The PE session entry
- *
- * \return QDF_STATUS_SUCCESS if setup completes successfully
+ * Return: QDF_STATUS_SUCCESS if setup completes successfully
  *         QDF_STATUS_E_FAILURE is some problem is encountered
  */
-
 QDF_STATUS lim_send_sa_query_response_frame(struct mac_context *mac,
-					       uint8_t *transId, tSirMacAddr peer,
-					       struct pe_session *pe_session)
+					    uint8_t *transId, tSirMacAddr peer,
+					    struct pe_session *pe_session)
 {
 
 	tDot11fSaQueryRsp frm;  /* SA query response action frame */
@@ -5222,7 +7184,7 @@ QDF_STATUS lim_send_sa_query_response_frame(struct mac_context *mac,
 	   SA query request transId */
 	qdf_mem_copy(&frm.TransactionId.transId[0], &transId[0], 2);
 	if (lim_is_self_and_peer_ocv_capable(mac, peer, pe_session))
-		lim_fill_oci_params(mac, pe_session, &frm.oci);
+		lim_fill_oci_params(mac, pe_session, &frm.oci, NULL, NULL);
 
 	nStatus = dot11f_get_packed_sa_query_rsp_size(mac, &frm, &nPayload);
 	if (DOT11F_FAILED(nStatus)) {
@@ -5246,8 +7208,9 @@ QDF_STATUS lim_send_sa_query_response_frame(struct mac_context *mac,
 	qdf_mem_zero(pFrame, nBytes);
 
 	/* Copy necessary info to BD */
-	lim_populate_mac_header(mac, pFrame, SIR_MAC_MGMT_FRAME,
-		SIR_MAC_MGMT_ACTION, peer, pe_session->self_mac_addr);
+	lim_populate_mac_header(mac, pFrame, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ACTION, peer,
+				pe_session->self_mac_addr);
 
 	/* Update A3 with the BSSID */
 	pMacHdr = (tpSirMacMgmtHdr) pFrame;
@@ -5309,10 +7272,8 @@ returnAfterError:
 	cds_packet_free((void *)pPacket);
 	return nSirStatus;
 } /* End lim_send_sa_query_response_frame */
-#endif
 
-#if defined(QCA_WIFI_QCA6290) || defined(QCA_WIFI_QCA6390) || \
-    defined(QCA_WIFI_QCA6490) || defined(QCA_WIFI_QCA6750)
+#if defined(CONFIG_LITHIUM) || defined(CONFIG_BERYLLIUM)
 #ifdef WLAN_FEATURE_11AX
 #define IS_PE_SESSION_HE_MODE(_session) ((_session)->he_capable)
 #else
@@ -5322,10 +7283,71 @@ returnAfterError:
 #define IS_PE_SESSION_HE_MODE(_session) false
 #endif
 
+#ifdef FEATURE_WLAN_TDLS
+static bool lim_tdls_peer_support_he(tpDphHashNode sta_ds)
+{
+	bool peer_he_cap = false;
+
+	if (sta_ds) {
+		peer_he_cap = lim_is_sta_he_capable(sta_ds);
+		if (sta_ds->staType == STA_ENTRY_TDLS_PEER && peer_he_cap)
+			return true;
+		else
+			return false;
+	} else {
+		return false;
+	}
+}
+#else
+static inline
+bool lim_tdls_peer_support_he(tpDphHashNode sta_ds)
+{
+	return false;
+}
+#endif
+
+#ifdef WLAN_FEATURE_11BE_MLO
+static
+void lim_update_addba_resp_mlo_params(struct pe_session *session,
+				      tSirMacAddr peer_mac,
+				      tSirMacAddr self_mac,
+				      uint16_t *action)
+{
+	uint8_t *mld_addr;
+
+	if (!sir_compare_mac_addr(session->bssId, peer_mac) &&
+	    wlan_mlo_get_tdls_link_vdev(session->vdev)) {
+		mld_addr = wlan_vdev_mlme_get_mldaddr(session->vdev);
+		sir_copy_mac_addr(self_mac, mld_addr);
+		*action = ACTION_CATEGORY_BACK << 8 | ADDBA_RESPONSE;
+	} else if (wlan_vdev_mlme_is_mlo_ap(session->vdev)) {
+		sir_copy_mac_addr(self_mac, session->self_mac_addr);
+		*action = ACTION_CATEGORY_BACK << 8 | ADDBA_RESPONSE;
+	} else {
+		sir_copy_mac_addr(self_mac, session->self_mac_addr);
+		*action = 0;
+	}
+}
+#else
+static
+void lim_update_addba_resp_mlo_params(struct pe_session *session,
+				      tSirMacAddr peer_mac,
+				      tSirMacAddr self_mac,
+				      uint16_t *action)
+{
+	sir_copy_mac_addr(self_mac, session->self_mac_addr);
+	*action = 0;
+}
+#endif
+
 QDF_STATUS lim_send_addba_response_frame(struct mac_context *mac_ctx,
-		tSirMacAddr peer_mac, uint16_t tid,
-		struct pe_session *session, uint8_t addba_extn_present,
-		uint8_t amsdu_support, uint8_t is_wep, uint16_t calc_buff_size)
+					 tSirMacAddr peer_mac, uint16_t tid,
+					 struct pe_session *session,
+					 uint8_t addba_extn_present,
+					 uint8_t amsdu_support, uint8_t is_wep,
+					 uint16_t calc_buff_size,
+					 tSirMacAddr bssid,
+					 uint8_t req_dialog_token)
 {
 
 	tDot11faddba_rsp frm;
@@ -5336,88 +7358,145 @@ QDF_STATUS lim_send_addba_response_frame(struct mac_context *mac_ctx,
 	QDF_STATUS qdf_status;
 	uint8_t tx_flag = 0;
 	uint8_t vdev_id = 0;
-	uint16_t buff_size, status_code, batimeout;
-	uint8_t dialog_token;
+	uint16_t buff_size = 0, status_code = 0, batimeout = 0;
+	uint16_t frm_buff_size = 0;
+	uint8_t dialog_token = 0;
 	void *soc = cds_get_context(QDF_MODULE_ID_SOC);
 	uint8_t he_frag = 0;
 	tpDphHashNode sta_ds = NULL;
 	uint16_t aid;
 	bool he_cap = false;
+	bool eht_cap = false;
 	struct wlan_mlme_qos *qos_aggr;
+	tSirMacAddr self_mac;
+	uint16_t action;
 
 	vdev_id = session->vdev_id;
 
-	cdp_addba_responsesetup(soc, peer_mac, vdev_id, tid,
-				&dialog_token, &status_code, &buff_size,
-				&batimeout);
+	sta_ds = dph_lookup_hash_entry(mac_ctx, peer_mac, &aid,
+				       &session->dph.dphHashTable);
 
 	qos_aggr = &mac_ctx->mlme_cfg->qos_mlme_params;
 	qdf_mem_zero((uint8_t *) &frm, sizeof(frm));
 	frm.Category.category = ACTION_CATEGORY_BACK;
 	frm.Action.action = ADDBA_RESPONSE;
 
+	if (!sta_ds && LIM_IS_PASSTHRU_ROLE(session)) {
+		/*
+		 * No local host/FW peer exists for this PASSTHRU vdev peer
+		 * (e.g. beyond the max supported passthru peer count).
+		 * cdp_addba_responsesetup()/cdp_tid_update_ba_win_size()
+		 * cannot be used since there is no DP peer either, so decline
+		 * outright instead of leaving the ADDBA req unanswered, which
+		 * makes the peer keep retrying and repeatedly stall Rx.
+		 */
+		frm.DialogToken.token = req_dialog_token;
+		frm.Status.status = STATUS_REQUEST_DECLINED;
+		frm.addba_param_set.tid = tid;
+		pe_err("vdev:%d refused addba req from " QDF_MAC_ADDR_FMT
+		       ": no passthru peer entry",
+		       vdev_id, QDF_MAC_ADDR_REF(peer_mac));
+		goto send_addba_rsp;
+	}
+
+	cdp_addba_responsesetup(soc, peer_mac, vdev_id, tid,
+				&dialog_token, &status_code, &buff_size,
+				&batimeout);
+
 	frm.DialogToken.token = dialog_token;
 	frm.Status.status = status_code;
 
-	if ((LIM_IS_STA_ROLE(session) && qos_aggr->rx_aggregation_size == 1 &&
-	    !mac_ctx->usr_cfg_ba_buff_size) || mac_ctx->reject_addba_req) {
+	if (sta_ds && lim_is_session_he_capable(session))
+		he_cap = lim_is_sta_he_capable(sta_ds);
+
+	if (sta_ds && lim_is_session_eht_capable(session))
+		eht_cap = lim_is_sta_eht_capable(sta_ds);
+
+	if (((LIM_IS_STA_ROLE(session) || LIM_IS_AP_ROLE(session)) &&
+	     qos_aggr->rx_aggregation_size == 1 &&
+	     !mac_ctx->usr_cfg_ba_buff_size) || mac_ctx->reject_addba_req) {
 		frm.Status.status = STATUS_REQUEST_DECLINED;
 		pe_err("refused addba req for rx_aggregation_size: %d mac_ctx->reject_addba_req: %d",
 		       qos_aggr->rx_aggregation_size, mac_ctx->reject_addba_req);
-	} else if (LIM_IS_STA_ROLE(session) && !mac_ctx->usr_cfg_ba_buff_size) {
-		frm.addba_param_set.buff_size =
+	} else if ((LIM_IS_STA_ROLE(session) || LIM_IS_AP_ROLE(session)) &&
+		   !mac_ctx->usr_cfg_ba_buff_size) {
+		frm_buff_size =
 			QDF_MIN(qos_aggr->rx_aggregation_size, calc_buff_size);
-	} else {
-		sta_ds = dph_lookup_hash_entry(mac_ctx, peer_mac, &aid,
-					       &session->dph.dphHashTable);
-		if (sta_ds && lim_is_session_he_capable(session))
-			he_cap = lim_is_sta_he_capable(sta_ds);
+		pe_debug("rx_aggregation_size %d, calc_buff_size %d",
+			 qos_aggr->rx_aggregation_size, calc_buff_size);
 
+		if (eht_cap) {
+			if (frm_buff_size > MAX_EHT_BA_BUFF_SIZE)
+				frm_buff_size = MAX_EHT_BA_BUFF_SIZE;
+		} else {
+			if (frm_buff_size > MAX_BA_BUFF_SIZE)
+				frm_buff_size = MAX_BA_BUFF_SIZE;
+		}
+	} else {
 		if (sta_ds && sta_ds->staType == STA_ENTRY_NDI_PEER)
-			frm.addba_param_set.buff_size = calc_buff_size;
+			frm_buff_size = calc_buff_size;
+		else if (eht_cap)
+			frm_buff_size = MAX_EHT_BA_BUFF_SIZE;
 		else if (he_cap)
-			frm.addba_param_set.buff_size = MAX_BA_BUFF_SIZE;
+			frm_buff_size = MAX_BA_BUFF_SIZE;
 		else
-			frm.addba_param_set.buff_size =
-					SIR_MAC_BA_DEFAULT_BUFF_SIZE;
+			frm_buff_size = SIR_MAC_BA_DEFAULT_BUFF_SIZE;
 
 		if (mac_ctx->usr_cfg_ba_buff_size)
-			frm.addba_param_set.buff_size =
-					mac_ctx->usr_cfg_ba_buff_size;
+			frm_buff_size = mac_ctx->usr_cfg_ba_buff_size;
 
-		if (frm.addba_param_set.buff_size > MAX_BA_BUFF_SIZE)
-			frm.addba_param_set.buff_size = MAX_BA_BUFF_SIZE;
+		if (eht_cap) {
+			if (frm_buff_size > MAX_EHT_BA_BUFF_SIZE)
+				frm_buff_size = MAX_EHT_BA_BUFF_SIZE;
+		} else {
+			if (frm_buff_size > MAX_BA_BUFF_SIZE)
+				frm_buff_size = MAX_BA_BUFF_SIZE;
+		}
 
-		if (frm.addba_param_set.buff_size > SIR_MAC_BA_DEFAULT_BUFF_SIZE) {
+		if (frm_buff_size > SIR_MAC_BA_DEFAULT_BUFF_SIZE) {
 			if (session->active_ba_64_session) {
-				frm.addba_param_set.buff_size =
-					SIR_MAC_BA_DEFAULT_BUFF_SIZE;
+				frm_buff_size = SIR_MAC_BA_DEFAULT_BUFF_SIZE;
 			}
 		} else if (!session->active_ba_64_session) {
 			session->active_ba_64_session = true;
 		}
-		if (buff_size && (frm.addba_param_set.buff_size > buff_size)) {
+		if (buff_size && frm_buff_size > buff_size) {
 			pe_debug("buff size: %d larger than peer's capability: %d",
-				 frm.addba_param_set.buff_size, buff_size);
-			frm.addba_param_set.buff_size = buff_size;
+				 frm_buff_size, buff_size);
+			frm_buff_size = buff_size;
 		}
 	}
 
+	/* In case where AP advertizes BA window size which is different
+	 * than our max supported BA window size.
+	 */
+	cdp_tid_update_ba_win_size(soc, peer_mac, vdev_id, tid, frm_buff_size);
+
 	frm.addba_param_set.tid = tid;
+	frm.addba_param_set.buff_size = frm_buff_size % MAX_EHT_BA_BUFF_SIZE;
+
 	/* Enable RX AMSDU only in HE mode if supported */
 	if (mac_ctx->is_usr_cfg_amsdu_enabled &&
 	    ((IS_PE_SESSION_HE_MODE(session) &&
 	      WLAN_REG_IS_24GHZ_CH_FREQ(session->curr_op_freq)) ||
-	     !WLAN_REG_IS_24GHZ_CH_FREQ(session->curr_op_freq)))
+	     !WLAN_REG_IS_24GHZ_CH_FREQ(session->curr_op_freq) ||
+	     lim_tdls_peer_support_he(sta_ds))) {
 		frm.addba_param_set.amsdu_supp = amsdu_support;
-	else
+	} else if (session->is_amsdu_2g_enabled) {
+		pe_debug("Enabling AMSDU for 2.4 GHz STA connection with OUI-matched AP");
+		frm.addba_param_set.amsdu_supp = amsdu_support;
+	} else {
 		frm.addba_param_set.amsdu_supp = 0;
+	}
 
+send_addba_rsp:
 	frm.addba_param_set.policy = SIR_MAC_BA_POLICY_IMMEDIATE;
 	frm.ba_timeout.timeout = batimeout;
 	if (addba_extn_present) {
 		frm.addba_extn_element.present = 1;
 		frm.addba_extn_element.no_fragmentation = 1;
+		frm.addba_extn_element.extd_buff_size =
+					frm_buff_size / MAX_EHT_BA_BUFF_SIZE;
 		if (lim_is_session_he_capable(session)) {
 			he_frag = lim_get_session_he_frag_cap(session);
 			if (he_frag != 0) {
@@ -5428,18 +7507,24 @@ QDF_STATUS lim_send_addba_response_frame(struct mac_context *mac_ctx,
 		}
 	}
 
+	/*
+	 * for TDLS MLO case, it needs to use MLD mac address for TA and
+	 * set action code to send out from specific vdev in fw.
+	 */
+	lim_update_addba_resp_mlo_params(session, peer_mac, self_mac, &action);
 	pe_debug("Sending a ADDBA Response from "QDF_MAC_ADDR_FMT" to "QDF_MAC_ADDR_FMT,
-		 QDF_MAC_ADDR_REF(session->self_mac_addr),
+		 QDF_MAC_ADDR_REF(self_mac),
 		 QDF_MAC_ADDR_REF(peer_mac));
 	pe_debug("tid %d dialog_token %d status %d buff_size %d amsdu_supp %d",
 		 tid, frm.DialogToken.token, frm.Status.status,
 		 frm.addba_param_set.buff_size,
 		 frm.addba_param_set.amsdu_supp);
-	pe_debug("addba_extn %d he_capable %d no_frag %d he_frag %d",
-		addba_extn_present,
-		lim_is_session_he_capable(session),
-		frm.addba_extn_element.no_fragmentation,
-		frm.addba_extn_element.he_frag_operation);
+	pe_debug("addba_extn %d he_capable %d no_frag %d he_frag %d, extend buff size %d",
+		 addba_extn_present,
+		 lim_is_session_he_capable(session),
+		 frm.addba_extn_element.no_fragmentation,
+		 frm.addba_extn_element.he_frag_operation,
+		 frm.addba_extn_element.extd_buff_size);
 
 	status = dot11f_get_packed_addba_rsp_size(mac_ctx, &frm, &payload_size);
 	if (DOT11F_FAILED(status)) {
@@ -5461,12 +7546,13 @@ QDF_STATUS lim_send_addba_response_frame(struct mac_context *mac_ctx,
 	}
 	qdf_mem_zero(frame_ptr, num_bytes);
 
-	lim_populate_mac_header(mac_ctx, frame_ptr, SIR_MAC_MGMT_FRAME,
-		SIR_MAC_MGMT_ACTION, peer_mac, session->self_mac_addr);
+	lim_populate_mac_header(mac_ctx, frame_ptr, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ACTION, peer_mac, self_mac);
 
 	/* Update A3 with the BSSID */
 	mgmt_hdr = (tpSirMacMgmtHdr) frame_ptr;
-	sir_copy_mac_addr(mgmt_hdr->bssId, session->bssId);
+
+	sir_copy_mac_addr(mgmt_hdr->bssId, bssid);
 
 	/* ADDBA Response is a robust mgmt action frame,
 	 * set the "protect" (aka WEP) bit in the FC
@@ -5507,7 +7593,8 @@ QDF_STATUS lim_send_addba_response_frame(struct mac_context *mac_ctx,
 						NULL, frame_ptr,
 						lim_addba_rsp_tx_complete_cnf,
 						tx_flag, vdev_id,
-						false, 0, RATEID_DEFAULT, 0);
+						false, 0, RATEID_DEFAULT, 0,
+						action);
 	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_COMPLETE,
 			 session->peSessionId, qdf_status));
 	if (QDF_STATUS_SUCCESS != qdf_status) {
@@ -5523,19 +7610,1068 @@ error_addba_rsp:
 	return qdf_status;
 }
 
+#ifdef WLAN_FEATURE_11BE_MLO
+QDF_STATUS
+lim_send_epcs_update_edca_params(struct wlan_objmgr_vdev *vdev,
+				 tSirMacEdcaParamRecord *edca, bool mu_edca)
+{
+	struct mac_context *mac_ctx;
+
+	mac_ctx = cds_get_context(QDF_MODULE_ID_PE);
+	if (!mac_ctx)
+		return QDF_STATUS_E_INVAL;
+
+	return lim_send_edca_params(mac_ctx, edca,
+				    wlan_vdev_get_id(vdev), mu_edca);
+}
+
+QDF_STATUS
+lim_send_epcs_restore_edca_params(struct wlan_objmgr_vdev *vdev)
+{
+	struct mac_context *mac_ctx;
+	struct pe_session *session;
+
+	mac_ctx = cds_get_context(QDF_MODULE_ID_PE);
+	if (!mac_ctx)
+		return QDF_STATUS_E_INVAL;
+
+	session = pe_find_session_by_vdev_id(mac_ctx, wlan_vdev_get_id(vdev));
+	if (!session)
+		return QDF_STATUS_E_INVAL;
+
+	lim_send_edca_params(mac_ctx, session->gLimEdcaParamsActive,
+			     session->vdev_id, false);
+
+	if (mac_ctx->usr_cfg_mu_edca_params)
+		lim_send_edca_params(mac_ctx, mac_ctx->usr_mu_edca_params,
+				     session->vdev_id, true);
+	else if (session->mu_edca_present)
+		lim_send_edca_params(mac_ctx, session->ap_mu_edca_params,
+				     session->vdev_id, true);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+lim_send_epcs_action_rsp_frame(struct wlan_objmgr_vdev *vdev,
+			       uint8_t *peer_mac,
+			       struct wlan_action_frame_args *args)
+{
+	struct mac_context *mac_ctx;
+	struct pe_session *session;
+	tDot11fepcs_neg_rsp frm;
+	uint8_t *frame_ptr;
+	tpSirMacMgmtHdr mgmt_hdr;
+	uint32_t num_bytes, payload_size, status;
+	void *pkt_ptr = NULL;
+	uint8_t vdev_id = 0;
+	uint8_t tx_flag = 0;
+	QDF_STATUS qdf_status;
+
+	mac_ctx = cds_get_context(QDF_MODULE_ID_PE);
+	if (!mac_ctx)
+		return QDF_STATUS_E_INVAL;
+
+	session = pe_find_session_by_vdev_id(mac_ctx, wlan_vdev_get_id(vdev));
+	if (!session)
+		return QDF_STATUS_E_INVAL;
+
+	frm.Category.category = args->category;
+	frm.Action.action = args->action;
+	frm.DialogToken.token = args->arg1;
+	frm.Status.status = args->arg2;
+
+	pe_debug("Sending a EPCS negotiation Response from " QDF_MAC_ADDR_FMT " to " QDF_MAC_ADDR_FMT,
+		 QDF_MAC_ADDR_REF(session->self_mac_addr),
+		 QDF_MAC_ADDR_REF(peer_mac));
+	pe_debug("Dialog token %d status %d", frm.DialogToken.token,
+		 frm.Status.status);
+
+	status = dot11f_get_packed_epcs_neg_rspSize(mac_ctx, &frm,
+						    &payload_size);
+	if (DOT11F_FAILED(status)) {
+		pe_err("Failed to calculate packed size for a EPCS negotiation Response (0x%08x).",
+		       status);
+		/* We'll fall back on the worst case scenario: */
+		payload_size = sizeof(tDot11fepcs_neg_rsp);
+	} else if (DOT11F_WARNED(status)) {
+		pe_warn("There were warnings while calculating packed size for a EPCS negotiation Response (0x%08x).",
+			status);
+	}
+
+	num_bytes = payload_size + sizeof(*mgmt_hdr);
+	qdf_status = cds_packet_alloc(num_bytes, (void **)&frame_ptr,
+				      (void **)&pkt_ptr);
+	if (!QDF_IS_STATUS_SUCCESS(qdf_status) || !pkt_ptr) {
+		pe_err("Failed to allocate %d bytes for a EPCS rsp action frm",
+		       num_bytes);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	qdf_mem_zero(frame_ptr, num_bytes);
+	lim_populate_mac_header(mac_ctx, frame_ptr, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ACTION, peer_mac,
+				session->self_mac_addr);
+
+	/* Update A3 with the BSSID */
+	mgmt_hdr = (tpSirMacMgmtHdr)frame_ptr;
+	mgmt_hdr->fc.moreFrag = 0;
+	sir_copy_mac_addr(mgmt_hdr->bssId, session->bssId);
+
+	lim_set_protected_bit(mac_ctx, session, peer_mac, mgmt_hdr);
+
+	status = dot11f_pack_epcs_neg_rsp(mac_ctx, &frm,
+					  frame_ptr + sizeof(tSirMacMgmtHdr),
+					  payload_size, &payload_size);
+
+	if (DOT11F_FAILED(status)) {
+		pe_err("Failed to pack a EPCS negotiation response (0x%08x)",
+		       status);
+		qdf_status = QDF_STATUS_E_FAILURE;
+		goto error_epcs_rsp;
+	} else if (DOT11F_WARNED(status)) {
+		pe_warn("There were warnings while packing EPCS rsp (0x%08x)",
+			status);
+	}
+
+	if (!wlan_reg_is_24ghz_ch_freq(session->curr_op_freq) ||
+	    session->opmode == QDF_P2P_CLIENT_MODE ||
+	    session->opmode == QDF_P2P_GO_MODE)
+		tx_flag |= HAL_USE_BD_RATE2_FOR_MANAGEMENT_FRAME;
+
+	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_MGMT,
+			 session->peSessionId, mgmt_hdr->fc.subType));
+
+	vdev_id = session->vdev_id;
+	qdf_status = wma_tx_frame(mac_ctx, pkt_ptr, (uint16_t)num_bytes,
+				  TXRX_FRM_802_11_MGMT, ANI_TXDIR_TODS, 7,
+				  lim_tx_complete, frame_ptr, tx_flag,
+				  vdev_id, 0, RATEID_DEFAULT, 0);
+	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_COMPLETE,
+			 session->peSessionId, qdf_status));
+	if (QDF_STATUS_SUCCESS != qdf_status) {
+		pe_err("wma_tx_frame FAILED! Status [%d]", qdf_status);
+		return QDF_STATUS_E_FAILURE;
+	} else {
+		return QDF_STATUS_SUCCESS;
+	}
+
+error_epcs_rsp:
+	cds_packet_free((void *)pkt_ptr);
+	return qdf_status;
+}
+
+QDF_STATUS
+lim_send_epcs_action_req_frame(struct wlan_objmgr_vdev *vdev,
+			       uint8_t *peer_mac,
+			       struct wlan_action_frame_args *args)
+{
+	tDot11fepcs_neg_req frm;
+	struct mac_context *mac_ctx;
+	struct pe_session *session;
+	uint8_t *frame_ptr;
+	tpSirMacMgmtHdr mgmt_hdr;
+	uint32_t num_bytes, payload_size, status;
+	void *pkt_ptr = NULL;
+	QDF_STATUS qdf_status;
+	uint8_t vdev_id = 0;
+	uint8_t tx_flag = 0;
+
+	mac_ctx = cds_get_context(QDF_MODULE_ID_PE);
+	if (!mac_ctx)
+		return QDF_STATUS_E_INVAL;
+
+	if (!vdev)
+		return QDF_STATUS_E_NULL_VALUE;
+
+	vdev_id = wlan_vdev_get_id(vdev);
+
+	session = pe_find_session_by_vdev_id(mac_ctx, vdev_id);
+	if (!session) {
+		pe_debug("session not found for given vdev_id %d ", vdev_id);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	frm.Category.category = args->category;
+	frm.Action.action = args->action;
+	frm.DialogToken.token = args->arg1;
+
+	pe_debug("Sending a EPCS negotiation Request token %d from " QDF_MAC_ADDR_FMT " to " QDF_MAC_ADDR_FMT,
+		 frm.DialogToken.token, QDF_MAC_ADDR_REF(session->self_mac_addr),
+		 QDF_MAC_ADDR_REF(peer_mac));
+
+	status = dot11f_get_packed_epcs_neg_reqSize(mac_ctx, &frm,
+						    &payload_size);
+	if (DOT11F_FAILED(status)) {
+		pe_err("Failed to calculate packed size for a EPCS negotiation Request (0x%08x).",
+		       status);
+		/* We'll fall back on the worst case scenario: */
+		payload_size = sizeof(tDot11fepcs_neg_req);
+	} else if (DOT11F_WARNED(status)) {
+		pe_warn("There were warnings while calculating packed size for a EPCS negotiation Request (0x%08x).",
+			status);
+	}
+
+	num_bytes = payload_size + sizeof(*mgmt_hdr);
+	qdf_status = cds_packet_alloc(num_bytes, (void **)&frame_ptr,
+				      (void **)&pkt_ptr);
+	if (!QDF_IS_STATUS_SUCCESS(qdf_status) || (!pkt_ptr)) {
+		pe_err("Failed to allocate %d bytes for a EPCS req action frm",
+		       num_bytes);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	qdf_mem_zero(frame_ptr, num_bytes);
+	lim_populate_mac_header(mac_ctx, frame_ptr, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ACTION, peer_mac,
+				session->self_mac_addr);
+
+	/* Update A3 with the BSSID */
+	mgmt_hdr = (tpSirMacMgmtHdr)frame_ptr;
+	sir_copy_mac_addr(mgmt_hdr->bssId, session->bssId);
+	lim_set_protected_bit(mac_ctx, session, peer_mac, mgmt_hdr);
+
+	status = dot11f_pack_epcs_neg_req(mac_ctx, &frm,
+					  frame_ptr + sizeof(tSirMacMgmtHdr),
+					  payload_size, &payload_size);
+
+	if (DOT11F_FAILED(status)) {
+		pe_err("Failed to pack a EPCS negotiation request (0x%08x)",
+		       status);
+		qdf_status = QDF_STATUS_E_FAILURE;
+		goto error_epcs_req;
+	} else if (DOT11F_WARNED(status)) {
+		pe_warn("There were warnings while packing EPCS req (0x%08x)",
+			status);
+	}
+
+	if (!wlan_reg_is_24ghz_ch_freq(session->curr_op_freq) ||
+	    session->opmode == QDF_P2P_CLIENT_MODE ||
+	    session->opmode == QDF_P2P_GO_MODE)
+		tx_flag |= HAL_USE_BD_RATE2_FOR_MANAGEMENT_FRAME;
+
+	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_MGMT,
+			 session->peSessionId, mgmt_hdr->fc.subType));
+	qdf_status = wma_tx_frame(mac_ctx, pkt_ptr, (uint16_t)num_bytes,
+				  TXRX_FRM_802_11_MGMT, ANI_TXDIR_TODS, 7,
+				  lim_tx_complete, frame_ptr, tx_flag,
+				  vdev_id, 0, RATEID_DEFAULT, 0);
+	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_COMPLETE,
+			 session->peSessionId, qdf_status));
+	if (qdf_status != QDF_STATUS_SUCCESS) {
+		pe_err("wma_tx_frame FAILED! Status [%d]", qdf_status);
+		return QDF_STATUS_E_FAILURE;
+	} else {
+		return QDF_STATUS_SUCCESS;
+	}
+
+error_epcs_req:
+	cds_packet_free((void *)pkt_ptr);
+	return qdf_status;
+}
+
+QDF_STATUS
+lim_send_epcs_action_teardown_frame(struct wlan_objmgr_vdev *vdev,
+				    uint8_t *peer_mac,
+				    struct wlan_action_frame_args *args)
+{
+	tDot11fepcs_teardown frm;
+	struct mac_context *mac_ctx;
+	struct pe_session *session;
+	uint8_t *frame_ptr;
+	tpSirMacMgmtHdr mgmt_hdr;
+	uint32_t num_bytes, payload_size, status;
+	void *pkt_ptr = NULL;
+	QDF_STATUS qdf_status;
+	uint8_t vdev_id = 0;
+	uint8_t tx_flag = 0;
+
+	mac_ctx = cds_get_context(QDF_MODULE_ID_PE);
+	if (!mac_ctx)
+		return QDF_STATUS_E_INVAL;
+
+	if (!vdev)
+		return QDF_STATUS_E_NULL_VALUE;
+
+	vdev_id = wlan_vdev_get_id(vdev);
+
+	session = pe_find_session_by_vdev_id(mac_ctx, vdev_id);
+	if (!session) {
+		pe_err("session not found for given vdev_id %d", vdev_id);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	frm.Category.category = args->category;
+	frm.Action.action = args->action;
+
+	pe_debug("Sending a EPCS tear down from " QDF_MAC_ADDR_FMT " to " QDF_MAC_ADDR_FMT,
+		 QDF_MAC_ADDR_REF(session->self_mac_addr),
+		 QDF_MAC_ADDR_REF(peer_mac));
+
+	status = dot11f_get_packed_epcs_teardownSize(mac_ctx, &frm,
+						     &payload_size);
+	if (DOT11F_FAILED(status)) {
+		pe_err("Failed to calculate packed size for a EPCS tear down (0x%08x).",
+		       status);
+		/* We'll fall back on the worst case scenario: */
+		payload_size = sizeof(tDot11fepcs_teardown);
+	} else if (DOT11F_WARNED(status)) {
+		pe_warn("There were warnings while calculating packed size for a EPCS tear down (0x%08x).",
+			status);
+	}
+
+	num_bytes = payload_size + sizeof(*mgmt_hdr);
+	qdf_status = cds_packet_alloc(num_bytes, (void **)&frame_ptr,
+				      (void **)&pkt_ptr);
+	if (!QDF_IS_STATUS_SUCCESS(qdf_status) || (!pkt_ptr)) {
+		pe_err("Failed to allocate %d bytes for a EPCS req action frm",
+		       num_bytes);
+		return QDF_STATUS_E_FAILURE;
+	}
+	qdf_mem_zero(frame_ptr, num_bytes);
+
+	lim_populate_mac_header(mac_ctx, frame_ptr, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ACTION, peer_mac,
+				session->self_mac_addr);
+
+	/* Update A3 with the BSSID */
+	mgmt_hdr = (tpSirMacMgmtHdr)frame_ptr;
+	sir_copy_mac_addr(mgmt_hdr->bssId, session->bssId);
+	lim_set_protected_bit(mac_ctx, session, peer_mac, mgmt_hdr);
+
+	status = dot11f_pack_epcs_teardown(mac_ctx, &frm,
+					   frame_ptr + sizeof(tSirMacMgmtHdr),
+					   payload_size, &payload_size);
+	if (DOT11F_FAILED(status)) {
+		pe_err("Failed to pack a EPCS tear down (0x%08x)",
+		       status);
+		qdf_status = QDF_STATUS_E_FAILURE;
+		goto error_epcs_td;
+	} else if (DOT11F_WARNED(status)) {
+		pe_warn("There were warnings while packing EPCS tear down(0x%08x)",
+			status);
+	}
+
+	if (!wlan_reg_is_24ghz_ch_freq(session->curr_op_freq) ||
+	    session->opmode == QDF_P2P_CLIENT_MODE ||
+	    session->opmode == QDF_P2P_GO_MODE)
+		tx_flag |= HAL_USE_BD_RATE2_FOR_MANAGEMENT_FRAME;
+
+	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_MGMT,
+			 session->peSessionId, mgmt_hdr->fc.subType));
+	qdf_status = wma_tx_frame(mac_ctx, pkt_ptr, (uint16_t)num_bytes,
+				  TXRX_FRM_802_11_MGMT, ANI_TXDIR_TODS, 7,
+				  lim_tx_complete, frame_ptr, tx_flag,
+				  vdev_id, 0, RATEID_DEFAULT, 0);
+	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_COMPLETE,
+			 session->peSessionId, qdf_status));
+	if (qdf_status != QDF_STATUS_SUCCESS) {
+		pe_err("wma_tx_frame FAILED! Status [%d]", qdf_status);
+		return QDF_STATUS_E_FAILURE;
+	} else {
+		return QDF_STATUS_SUCCESS;
+	}
+
+error_epcs_td:
+	cds_packet_free((void *)pkt_ptr);
+	return qdf_status;
+}
+
+static QDF_STATUS
+lim_mgmt_t2lm_rsp_tx_complete(void *context, qdf_nbuf_t buf,
+			      uint32_t tx_status, void *params)
+{
+	struct mac_context *mac_ctx = (struct mac_context *)context;
+	struct pe_session *pe_session;
+	struct wlan_frame_hdr *mac_hdr;
+	struct wmi_mgmt_params *mgmt_params;
+	tDot11ft2lm_neg_rsp rsp = {0};
+	enum qdf_dp_tx_rx_status qdf_tx_complete;
+	uint32_t extract_status;
+	uint8_t *frame_ptr;
+	uint8_t ff_offset;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+
+	if (!params) {
+		status = QDF_STATUS_E_FAILURE;
+		goto out;
+	}
+
+	frame_ptr = qdf_nbuf_data(buf);
+	mac_hdr = (struct wlan_frame_hdr *)frame_ptr;
+
+	ff_offset = sizeof(*mac_hdr);
+	if (wlan_crypto_is_data_protected(frame_ptr))
+		ff_offset += IEEE80211_CCMP_MICLEN;
+
+	if (qdf_nbuf_len(buf) < (ff_offset + sizeof(rsp))) {
+		status = QDF_STATUS_E_FAILURE;
+		goto out;
+	}
+
+	mgmt_params = params;
+	pe_session = pe_find_session_by_vdev_id(mac_ctx, mgmt_params->vdev_id);
+	if (!pe_session || pe_session->opmode != QDF_STA_MODE) {
+		status = QDF_STATUS_E_FAILURE;
+		goto out;
+	}
+
+	if (tx_status == WMI_MGMT_TX_COMP_TYPE_COMPLETE_OK)
+		qdf_tx_complete = QDF_TX_RX_STATUS_OK;
+	else if (tx_status  == WMI_MGMT_TX_COMP_TYPE_DISCARD)
+		qdf_tx_complete = QDF_TX_RX_STATUS_FW_DISCARD;
+	else
+		qdf_tx_complete = QDF_TX_RX_STATUS_NO_ACK;
+
+	extract_status =
+		dot11f_unpack_t2lm_neg_rsp(mac_ctx,
+					   frame_ptr + ff_offset,
+					   sizeof(rsp), &rsp, false);
+	if (DOT11F_FAILED(extract_status)) {
+		pe_err("Failed to unpack T2LM negotiation response (0x%08x)",
+		       extract_status);
+		status = QDF_STATUS_E_FAILURE;
+		goto out;
+	}
+
+	wlan_connectivity_t2lm_req_resp_event(pe_session->vdev,
+					      rsp.DialogToken.token,
+					      rsp.Status.status,
+					      qdf_tx_complete,
+					      mgmt_params->band, false,
+					      WLAN_CONN_DIAG_MLO_T2LM_REQ_EVENT);
+out:
+	qdf_nbuf_free(buf);
+
+	return status;
+}
+
+static QDF_STATUS
+lim_mgmt_t2lm_req_tx_complete(void *context, qdf_nbuf_t buf,
+			      uint32_t tx_status, void *params)
+{
+	struct mac_context *mac_ctx = (struct mac_context *)context;
+	struct pe_session *pe_session;
+	struct wlan_frame_hdr *mac_hdr;
+	struct wmi_mgmt_params *mgmt_params;
+	tDot11ft2lm_neg_req req = {0};
+	enum qdf_dp_tx_rx_status qdf_tx_complete;
+	uint32_t extract_status;
+	uint8_t *frame_ptr;
+	uint8_t ff_offset;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+
+	if (!params) {
+		status = QDF_STATUS_E_FAILURE;
+		goto out;
+	}
+
+	frame_ptr = qdf_nbuf_data(buf);
+	mac_hdr = (struct wlan_frame_hdr *)frame_ptr;
+
+	ff_offset = sizeof(*mac_hdr);
+	if (wlan_crypto_is_data_protected(frame_ptr))
+		ff_offset += IEEE80211_CCMP_MICLEN;
+
+	if (qdf_nbuf_len(buf) < (ff_offset + sizeof(struct action_frm_hdr))) {
+		status = QDF_STATUS_E_FAILURE;
+		goto out;
+	}
+
+	mgmt_params = params;
+	pe_session = pe_find_session_by_vdev_id(mac_ctx, mgmt_params->vdev_id);
+	if (!pe_session || pe_session->opmode != QDF_STA_MODE) {
+		status = QDF_STATUS_E_FAILURE;
+		goto out;
+	}
+
+	if (tx_status == WMI_MGMT_TX_COMP_TYPE_COMPLETE_OK)
+		qdf_tx_complete = QDF_TX_RX_STATUS_OK;
+	else if (tx_status  == WMI_MGMT_TX_COMP_TYPE_DISCARD)
+		qdf_tx_complete = QDF_TX_RX_STATUS_FW_DISCARD;
+	else
+		qdf_tx_complete = QDF_TX_RX_STATUS_NO_ACK;
+
+	extract_status =
+		dot11f_unpack_t2lm_neg_req(mac_ctx,
+					   frame_ptr + ff_offset,
+					   sizeof(req), &req, false);
+	if (DOT11F_FAILED(extract_status)) {
+		pe_err("Failed to unpack T2LM negotiation request (0x%08x)",
+		       extract_status);
+		status = QDF_STATUS_E_FAILURE;
+		goto out;
+	}
+
+	wlan_connectivity_t2lm_req_resp_event(pe_session->vdev,
+					      req.DialogToken.token,
+					      false,
+					      qdf_tx_complete,
+					      mgmt_params->band,
+					      false,
+					      WLAN_CONN_DIAG_MLO_T2LM_REQ_EVENT);
+out:
+	qdf_nbuf_free(buf);
+
+	return status;
+}
+
+QDF_STATUS
+lim_send_t2lm_action_rsp_frame(struct mac_context *mac_ctx,
+			       tSirMacAddr peer_mac,
+			       struct pe_session *session, uint8_t token,
+			       enum wlan_t2lm_resp_frm_type status_code)
+{
+	tDot11ft2lm_neg_rsp frm;
+	uint8_t session_id = 0;
+	uint8_t *frame_ptr;
+	tpSirMacMgmtHdr mgmt_hdr;
+	uint32_t num_bytes, payload_size, dot11f_status;
+	void *pkt_ptr = NULL;
+	QDF_STATUS status;
+	uint8_t vdev_id = 0;
+	uint8_t tx_flag = 0;
+
+	session_id = session->smeSessionId;
+	vdev_id = session->vdev_id;
+
+	qdf_mem_zero((uint8_t *)&frm, sizeof(frm));
+	frm.Category.category = ACTION_CATEGORY_PROTECTED_EHT;
+	frm.Action.action = EHT_T2LM_RESPONSE;
+
+	frm.DialogToken.token = token;
+	frm.Status.status = status_code;
+
+	pe_debug("Sending a T2LM negotiation Response from " QDF_MAC_ADDR_FMT " to " QDF_MAC_ADDR_FMT,
+		 QDF_MAC_ADDR_REF(session->self_mac_addr),
+		 QDF_MAC_ADDR_REF(peer_mac));
+	pe_debug("Dialog token %d status %d", frm.DialogToken.token,
+		 frm.Status.status);
+
+	dot11f_status = dot11f_get_packed_t2lm_neg_rspSize(mac_ctx, &frm,
+							   &payload_size);
+	if (DOT11F_FAILED(dot11f_status)) {
+		pe_err("Failed to calculate packed size for a T2LM negotiation Response (0x%08x).",
+		       dot11f_status);
+		/* We'll fall back on the worst case scenario: */
+		payload_size = sizeof(tDot11ft2lm_neg_rsp);
+	} else if (DOT11F_WARNED(dot11f_status)) {
+		pe_warn("There were warnings while calculating packed size for a T2LM negotiation Response (0x%08x).",
+			dot11f_status);
+	}
+
+	num_bytes = payload_size + sizeof(*mgmt_hdr);
+	status = cds_packet_alloc(num_bytes, (void **)&frame_ptr,
+				  (void **)&pkt_ptr);
+	if (!QDF_IS_STATUS_SUCCESS(status) || !pkt_ptr) {
+		pe_err("Failed to allocate %d bytes for a T2LM rsp action frm",
+		       num_bytes);
+		return QDF_STATUS_E_FAILURE;
+	}
+	qdf_mem_zero(frame_ptr, num_bytes);
+
+	lim_populate_mac_header(mac_ctx, frame_ptr, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ACTION, peer_mac,
+				session->self_mac_addr);
+
+	/* Update A3 with the BSSID */
+	mgmt_hdr = (tpSirMacMgmtHdr)frame_ptr;
+	sir_copy_mac_addr(mgmt_hdr->bssId, session->bssId);
+
+	lim_set_protected_bit(mac_ctx, session, peer_mac, mgmt_hdr);
+
+	status = dot11f_pack_t2lm_neg_rsp(mac_ctx, &frm,
+					  frame_ptr + sizeof(tSirMacMgmtHdr),
+					  payload_size, &payload_size);
+
+	if (DOT11F_FAILED(status)) {
+		pe_err("Failed to pack a T2LM negotiation response (0x%08x)",
+		       status);
+		status = QDF_STATUS_E_FAILURE;
+		goto error_t2lm_rsp;
+	} else if (DOT11F_WARNED(status)) {
+		pe_warn("There were warnings while packing T2LM rsp (0x%08x)",
+			status);
+	}
+
+	if (!wlan_reg_is_24ghz_ch_freq(session->curr_op_freq) ||
+	    session->opmode == QDF_P2P_CLIENT_MODE ||
+	    session->opmode == QDF_P2P_GO_MODE)
+		tx_flag |= HAL_USE_BD_RATE2_FOR_MANAGEMENT_FRAME;
+
+	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_MGMT,
+			 session->peSessionId, mgmt_hdr->fc.subType));
+	status = wma_tx_frameWithTxComplete(
+			mac_ctx, pkt_ptr, (uint16_t)num_bytes,
+			TXRX_FRM_802_11_MGMT, ANI_TXDIR_TODS, 7,
+			lim_tx_complete, frame_ptr,
+			lim_mgmt_t2lm_rsp_tx_complete,
+			tx_flag, vdev_id, 0, session->curr_op_freq,
+			RATEID_DEFAULT, 0, 0);
+	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_COMPLETE,
+			 session->peSessionId, status));
+	if (QDF_IS_STATUS_ERROR(status))
+		pe_err("wma_tx_frame FAILED! Status [%d]", status);
+
+	return status;
+
+error_t2lm_rsp:
+	cds_packet_free((void *)pkt_ptr);
+	return status;
+}
+
+QDF_STATUS
+lim_send_t2lm_action_req_frame(struct wlan_objmgr_vdev *vdev,
+			       uint8_t *peer_mac,
+			       struct wlan_action_frame_args *args,
+			       struct wlan_t2lm_onging_negotiation_info *t2lm_neg,
+			       uint8_t token)
+{
+	tDot11ft2lm_neg_req frm;
+	struct mac_context *mac_ctx;
+	struct pe_session *session;
+	uint8_t session_id = 0;
+	uint8_t *frame_ptr;
+	tpSirMacMgmtHdr mgmt_hdr;
+	uint32_t num_bytes, payload_size, status;
+	void *pkt_ptr = NULL;
+	QDF_STATUS qdf_status;
+	uint8_t vdev_id = 0;
+	uint8_t tx_flag = 0;
+	struct wlan_ie_tid_to_link_mapping *t2lm_ie;
+	struct wlan_ie_tid_to_link_mapping *ie_buf;
+	uint8_t *t2lm_frame;
+
+	mac_ctx = cds_get_context(QDF_MODULE_ID_PE);
+	if (!mac_ctx)
+		return QDF_STATUS_E_INVAL;
+
+	if (!vdev)
+		return QDF_STATUS_E_NULL_VALUE;
+
+	vdev_id = wlan_vdev_get_id(vdev);
+
+	session = pe_find_session_by_vdev_id(mac_ctx, vdev_id);
+	if (!session) {
+		pe_err("session not found for given vdev_id %d", vdev_id);
+		return QDF_STATUS_E_INVAL;
+	}
+	session_id = session->smeSessionId;
+
+	qdf_mem_zero((uint8_t *)&frm, sizeof(frm));
+
+	ie_buf = qdf_mem_malloc(sizeof(uint8_t) * T2LM_IE_ACTION_FRAME_MAX_LEN);
+
+	if (!ie_buf) {
+		pe_err("Malloc failed");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	t2lm_ie = (struct wlan_ie_tid_to_link_mapping *)&frm.t2lm_ie[0].data;
+	t2lm_frame = wlan_mlo_add_t2lm_ie((uint8_t *)ie_buf,
+					  t2lm_neg,
+					  vdev);
+	if (!t2lm_frame) {
+		pe_debug("Failed to populate T2LM IE");
+		qdf_mem_free(ie_buf);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	frm.t2lm_ie[0].num_data = ie_buf->elem_len - 1;
+	qdf_mem_copy(&frm.t2lm_ie[0].data, ie_buf->data,
+		     frm.t2lm_ie[0].num_data);
+
+	qdf_mem_free(ie_buf);
+
+	frm.Category.category = args->category;
+	frm.Action.action = args->action;
+	frm.DialogToken.token = args->arg1;
+	frm.num_t2lm_ie = 1;
+	frm.t2lm_ie[0].present = 1;
+
+	pe_debug("Sending a T2LM negotiation Request token %d from " QDF_MAC_ADDR_FMT " to " QDF_MAC_ADDR_FMT,
+		 frm.DialogToken.token, QDF_MAC_ADDR_REF(session->self_mac_addr),
+		 QDF_MAC_ADDR_REF(peer_mac));
+
+	status = dot11f_get_packed_t2lm_neg_reqSize(mac_ctx, &frm,
+						    &payload_size);
+	if (DOT11F_FAILED(status)) {
+		pe_err("Failed to calculate packed size for a T2LM negotiation Request (0x%08x).",
+		       status);
+		/* We'll fall back on the worst case scenario: */
+		payload_size = sizeof(tDot11ft2lm_neg_req);
+	} else if (DOT11F_WARNED(status)) {
+		pe_warn("There were warnings while calculating packed size for a T2LM negotiation Request (0x%08x).",
+			status);
+	}
+
+	num_bytes = payload_size + sizeof(*mgmt_hdr);
+	qdf_status = cds_packet_alloc(num_bytes, (void **)&frame_ptr,
+				      (void **)&pkt_ptr);
+	if (!QDF_IS_STATUS_SUCCESS(qdf_status) || (!pkt_ptr)) {
+		pe_err("Failed to allocate %d bytes for a T2LM req action frm",
+		       num_bytes);
+		return QDF_STATUS_E_FAILURE;
+	}
+	qdf_mem_zero(frame_ptr, num_bytes);
+
+	lim_populate_mac_header(mac_ctx, frame_ptr, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ACTION, peer_mac,
+				session->self_mac_addr);
+
+	/* Update A3 with the BSSID */
+	mgmt_hdr = (tpSirMacMgmtHdr)frame_ptr;
+	sir_copy_mac_addr(mgmt_hdr->bssId, session->bssId);
+	lim_set_protected_bit(mac_ctx, session, peer_mac, mgmt_hdr);
+
+	status = dot11f_pack_t2lm_neg_req(mac_ctx, &frm,
+					  frame_ptr + sizeof(tSirMacMgmtHdr),
+					  payload_size, &payload_size);
+
+	if (DOT11F_FAILED(status)) {
+		pe_err("Failed to pack a T2LM negotiation request (0x%08x)",
+		       status);
+		qdf_status = QDF_STATUS_E_FAILURE;
+		goto error_t2lm_req;
+	} else if (DOT11F_WARNED(status)) {
+		pe_warn("There were warnings while packing T2LM req (0x%08x)",
+			status);
+	}
+
+	if (!wlan_reg_is_24ghz_ch_freq(session->curr_op_freq) ||
+	    session->opmode == QDF_P2P_CLIENT_MODE ||
+	    session->opmode == QDF_P2P_GO_MODE)
+		tx_flag |= HAL_USE_BD_RATE2_FOR_MANAGEMENT_FRAME;
+
+	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_MGMT,
+			 session->peSessionId, mgmt_hdr->fc.subType));
+	qdf_status = wma_tx_frameWithTxComplete(
+			mac_ctx, pkt_ptr, (uint16_t)num_bytes,
+			 TXRX_FRM_802_11_MGMT, ANI_TXDIR_TODS, 7,
+			 lim_tx_complete, frame_ptr,
+			 lim_mgmt_t2lm_req_tx_complete, tx_flag,
+			 vdev_id, 0, session->curr_op_freq,
+			 RATEID_DEFAULT, 0, 0);
+	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_COMPLETE,
+			 session->peSessionId, qdf_status));
+	if (qdf_status != QDF_STATUS_SUCCESS) {
+		pe_err("wma_tx_frame FAILED! Status [%d]", qdf_status);
+		return QDF_STATUS_E_FAILURE;
+	} else {
+		return QDF_STATUS_SUCCESS;
+	}
+
+error_t2lm_req:
+	cds_packet_free((void *)pkt_ptr);
+	return qdf_status;
+}
+#endif
+
+#ifdef WLAN_FEATURE_11BE_MLO
+QDF_STATUS
+lim_send_ttlm_action_rsp_frame(uint8_t token,
+			       enum wlan_t2lm_resp_frm_type status_code,
+			       tSirMacAddr peer_mac)
+{
+	struct mac_context *mac_ctx;
+	struct pe_session *session;
+	uint8_t vdev_id = 0;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	struct wlan_objmgr_vdev *vdev;
+	struct wlan_objmgr_peer *peer;
+
+	mac_ctx = cds_get_context(QDF_MODULE_ID_PE);
+	if (!mac_ctx)
+		return QDF_STATUS_E_FAILURE;
+
+	peer = wlan_objmgr_get_peer_by_mac(mac_ctx->psoc, peer_mac,
+					   WLAN_LEGACY_MAC_ID);
+	if (!peer) {
+		pe_err("Peer is null");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	vdev = wlan_peer_get_vdev(peer);
+	if (!vdev) {
+		status = QDF_STATUS_E_FAILURE;
+		goto peer_release;
+	}
+
+	vdev_id = wlan_vdev_get_id(vdev);
+	session = pe_find_session_by_vdev_id(mac_ctx, vdev_id);
+	if (!session) {
+		pe_err("session not found for given vdev_id %d", vdev_id);
+		goto peer_release;
+	}
+
+	if (lim_send_t2lm_action_rsp_frame(mac_ctx, peer_mac, session, token,
+					   status_code) != QDF_STATUS_SUCCESS) {
+		pe_err("T2LM action response frame not sent");
+	} else {
+		wlan_send_peer_level_tid_to_link_mapping(vdev, peer);
+		wlan_connectivity_t2lm_status_event(vdev);
+	}
+
+peer_release:
+	wlan_objmgr_peer_release_ref(peer, WLAN_LEGACY_MAC_ID);
+
+	return status;
+}
+
+static QDF_STATUS
+lim_mgmt_link_recfg_req_tx_complete(void *context, qdf_nbuf_t buf,
+				    uint32_t tx_status, void *params)
+{
+	struct wlan_frame_hdr *mac_hdr;
+	uint8_t *frame_ptr;
+	uint8_t ff_offset;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+
+	if (!params) {
+		status = QDF_STATUS_E_FAILURE;
+		goto out;
+	}
+
+	frame_ptr = qdf_nbuf_data(buf);
+	mac_hdr = (struct wlan_frame_hdr *)frame_ptr;
+
+	ff_offset = sizeof(*mac_hdr);
+	if (wlan_crypto_is_data_protected(frame_ptr))
+		ff_offset += IEEE80211_CCMP_MICLEN;
+
+	if (qdf_nbuf_len(buf) < (ff_offset + sizeof(struct action_frm_hdr))) {
+		status = QDF_STATUS_E_FAILURE;
+		goto out;
+	}
+
+	pe_nofl_rl_info("Link Reconfiguration TX: %s (%d)",
+			(tx_status == WMI_MGMT_TX_COMP_TYPE_COMPLETE_OK) ?
+			"success" : "fail", tx_status);
+
+out:
+	qdf_nbuf_free(buf);
+	return status;
+}
+
+static QDF_STATUS
+lim_store_link_recfg_req_frame(struct mac_context *mac_ctx,
+			       uint8_t *frame_ptr, uint32_t num_bytes,
+			       uint8_t vdev_id)
+{
+	struct pe_session *pe_session;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	struct mlo_link_recfg_context *ctx;
+	struct wlan_objmgr_vdev *vdev;
+
+	if (!num_bytes || !frame_ptr)
+		return QDF_STATUS_E_NULL_VALUE;
+
+	pe_session = pe_find_session_by_vdev_id(mac_ctx, vdev_id);
+	if (!pe_session ||
+	    pe_session->opmode != QDF_STA_MODE ||
+	    !pe_session->vdev) {
+		status = QDF_STATUS_E_FAILURE;
+		goto out;
+	}
+	vdev = pe_session->vdev;
+	if (!vdev->mlo_dev_ctx) {
+		status = QDF_STATUS_E_FAILURE;
+		goto out;
+	}
+	ctx = vdev->mlo_dev_ctx->link_recfg_ctx;
+	if (!ctx) {
+		status = QDF_STATUS_E_FAILURE;
+		goto out;
+	}
+
+	ctx->req_frame.len = num_bytes;
+	if (!ctx->req_frame.len) {
+		pe_err("Link Recfg Frame len is 0");
+		status = QDF_STATUS_E_FAILURE;
+		goto out;
+	}
+
+	ctx->req_frame.ptr = qdf_mem_malloc(ctx->req_frame.len);
+	if (ctx->req_frame.ptr) {
+		qdf_mem_copy(ctx->req_frame.ptr,
+			     frame_ptr,
+			     ctx->req_frame.len);
+		pe_debug("Link Recfg Frame len is %d",
+			 ctx->req_frame.len);
+	}
+
+out:
+	return status;
+}
+
+QDF_STATUS
+lim_send_link_recfg_action_req_frame(uint8_t vdev_id,
+				     uint8_t *peer_mac,
+				     struct wlan_action_frame_args *args,
+				     struct mlo_link_recfg_state_req *req)
+{
+	tDot11flink_recfg_req frm;
+	struct mac_context *mac_ctx;
+	struct pe_session *session;
+	uint8_t session_id = 0;
+	QDF_STATUS qdf_status;
+	uint8_t tx_flag = 0;
+	uint16_t rv_mlie_len = 0;
+	tDot11fIEoci oci;
+	uint32_t num_bytes, payload_size, status;
+	uint8_t *frame_ptr;
+	tpSirMacMgmtHdr mgmt_hdr;
+	void *pkt_ptr = NULL;
+
+	mac_ctx = cds_get_context(QDF_MODULE_ID_PE);
+	if (!mac_ctx)
+		return QDF_STATUS_E_INVAL;
+
+	if (!req)
+		return QDF_STATUS_E_NULL_VALUE;
+
+	session = pe_find_session_by_vdev_id(mac_ctx, vdev_id);
+	if (!session) {
+		pe_err("session not found for given vdev_id %d", vdev_id);
+		return QDF_STATUS_E_INVAL;
+	}
+	session_id = session->smeSessionId;
+
+	qdf_mem_zero((uint8_t *)&frm, sizeof(frm));
+
+	session->mlo_ie_total_len = 0;
+	qdf_mem_zero(&session->mlo_ie, sizeof(session->mlo_ie));
+	qdf_status = populate_rv_mlo_ie(session->vdev,
+					session,
+					req);
+	if (QDF_IS_STATUS_ERROR(qdf_status)) {
+		pe_err("Failed to populate Recfg MLO IE");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	rv_mlie_len = lim_caculate_mlo_ie_length(&session->mlo_ie);
+	pe_debug("Reconfig ML IE len %d", rv_mlie_len);
+
+	session->mlo_ie_total_len = rv_mlie_len;
+	frm.Category.category = args->category;
+	frm.Action.action = args->action;
+	frm.DialogToken.token = args->arg1;
+
+	if (req->add_link_info.num_links &&
+	    lim_is_self_and_peer_ocv_capable(mac_ctx, peer_mac, session)) {
+		pe_debug("Add oci ie");
+		populate_oci_ie(mac_ctx, req->add_link_info.link[0].freq, &oci);
+		if (oci.present)
+			qdf_mem_copy(&frm.oci, &oci, sizeof(tDot11fIEoci));
+	}
+
+	pe_debug("Sending a Link Reconfiguration Request frame token %d from " QDF_MAC_ADDR_FMT " to " QDF_MAC_ADDR_FMT,
+		 frm.DialogToken.token,
+		 QDF_MAC_ADDR_REF(session->self_mac_addr),
+		 QDF_MAC_ADDR_REF(peer_mac));
+
+	status = dot11f_get_packed_link_recfg_reqSize(mac_ctx, &frm,
+						      &payload_size);
+	if (DOT11F_FAILED(status)) {
+		pe_err("Failed to calculate packed size for a Link Reconfig Request frame (0x%08x).",
+		       status);
+		/* We'll fall back on the worst case scenario: */
+		payload_size = sizeof(tDot11flink_recfg_req);
+	} else if (DOT11F_WARNED(status)) {
+		pe_warn("There were warnings while calculating packed size for a Link Reconfig Request frame (0x%08x).",
+			status);
+	}
+
+	num_bytes = payload_size + sizeof(*mgmt_hdr) + rv_mlie_len;
+	qdf_status = cds_packet_alloc(num_bytes, (void **)&frame_ptr,
+				      (void **)&pkt_ptr);
+	if (!QDF_IS_STATUS_SUCCESS(qdf_status) || !pkt_ptr) {
+		pe_err("Failed to allocate %d bytes for a Link Reconfig req action frm",
+		       num_bytes);
+		return QDF_STATUS_E_FAILURE;
+	}
+	qdf_mem_zero(frame_ptr, num_bytes);
+
+	lim_populate_mac_header(mac_ctx, frame_ptr, WLAN_FC0_TYPE_MGMT,
+				SIR_MAC_MGMT_ACTION, peer_mac,
+				session->self_mac_addr);
+
+	/* Update A3 with the BSSID */
+	mgmt_hdr = (tpSirMacMgmtHdr)frame_ptr;
+	sir_copy_mac_addr(mgmt_hdr->bssId, session->bssId);
+	lim_set_protected_bit(mac_ctx, session, peer_mac, mgmt_hdr);
+
+	status = dot11f_pack_link_recfg_req(mac_ctx, &frm,
+					    frame_ptr + sizeof(tSirMacMgmtHdr),
+					    payload_size, &payload_size);
+
+	if (DOT11F_FAILED(status)) {
+		pe_err("Failed to pack a Link Reconfig action request frm (0x%08x)",
+		       status);
+		qdf_status = QDF_STATUS_E_FAILURE;
+		goto error_link_recfg_req;
+	} else if (DOT11F_WARNED(status)) {
+		pe_warn("There were warnings while packing Link Reconfig req frm (0x%08x)",
+			status);
+	}
+
+	if (rv_mlie_len) {
+		qdf_status = lim_fill_complete_mlo_ie(session, rv_mlie_len,
+						      frame_ptr + sizeof(tSirMacMgmtHdr) +
+						      payload_size);
+		if (QDF_IS_STATUS_ERROR(qdf_status)) {
+			pe_debug("assemble rv ml ie error");
+			rv_mlie_len = 0;
+		}
+		payload_size = payload_size + rv_mlie_len;
+	}
+
+	if (!wlan_reg_is_24ghz_ch_freq(session->curr_op_freq) ||
+	    session->opmode == QDF_P2P_CLIENT_MODE ||
+	    session->opmode == QDF_P2P_GO_MODE)
+		tx_flag |= HAL_USE_BD_RATE2_FOR_MANAGEMENT_FRAME;
+
+	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_MGMT,
+			 session->peSessionId, mgmt_hdr->fc.subType));
+	pe_debug("Link Reconfig tx dump:");
+	QDF_TRACE_HEX_DUMP(QDF_MODULE_ID_PE, QDF_TRACE_LEVEL_DEBUG, frame_ptr,
+			   num_bytes);
+	lim_store_link_recfg_req_frame(mac_ctx, frame_ptr, num_bytes,
+				       vdev_id);
+	qdf_status = wma_tx_frameWithTxComplete(
+			mac_ctx, pkt_ptr, (uint16_t)num_bytes,
+			 TXRX_FRM_802_11_MGMT, ANI_TXDIR_TODS, 7,
+			 lim_tx_complete, frame_ptr,
+			 lim_mgmt_link_recfg_req_tx_complete, tx_flag,
+			 vdev_id, 0, session->curr_op_freq,
+			 RATEID_DEFAULT, 0, 0);
+	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_COMPLETE,
+			 session->peSessionId, qdf_status));
+
+	if (QDF_IS_STATUS_ERROR(qdf_status)) {
+		pe_err("wma_tx_frame FAILED! Status [%d]", qdf_status);
+		return QDF_STATUS_E_FAILURE;
+	} else {
+		return QDF_STATUS_SUCCESS;
+	}
+
+error_link_recfg_req:
+	cds_packet_free((void *)pkt_ptr);
+	return qdf_status;
+}
+#endif
+
 /**
  * lim_delba_tx_complete_cnf() - Confirmation for Delba OTA
  * @context: pointer to global mac
  * @buf: netbuf of Del BA frame
- * @tx_complete : Sent status
- * @params; tx completion params
+ * @tx_complete: Sent status
+ * @params: tx completion params
  *
  * Return: This returns QDF_STATUS
  */
-static QDF_STATUS lim_delba_tx_complete_cnf(void *context,
-					    qdf_nbuf_t buf,
-					    uint32_t tx_complete,
-					    void *params)
+static QDF_STATUS lim_delba_tx_complete_cnf(void *context, qdf_nbuf_t buf,
+					    uint32_t tx_complete, void *params)
 {
 	struct mac_context *mac_ctx = (struct mac_context *)context;
 	tSirMacMgmtHdr *mac_hdr;
@@ -5629,7 +8765,7 @@ QDF_STATUS lim_send_delba_action_frame(struct mac_context *mac_ctx,
 	}
 	qdf_mem_zero(frame_ptr, num_bytes);
 
-	lim_populate_mac_header(mac_ctx, frame_ptr, SIR_MAC_MGMT_FRAME,
+	lim_populate_mac_header(mac_ctx, frame_ptr, WLAN_FC0_TYPE_MGMT,
 				SIR_MAC_MGMT_ACTION, peer_macaddr,
 				session->self_mac_addr);
 
@@ -5668,7 +8804,7 @@ QDF_STATUS lim_send_delba_action_frame(struct mac_context *mac_ctx,
 						NULL, frame_ptr,
 						lim_delba_tx_complete_cnf,
 						tx_flag, vdev_id,
-						false, 0, RATEID_DEFAULT, 0);
+						false, 0, RATEID_DEFAULT, 0, 0);
 	if (qdf_status != QDF_STATUS_SUCCESS) {
 		pe_err("delba wma_tx_frame FAILED! Status [%d]", qdf_status);
 		return qdf_status;
@@ -5682,6 +8818,8 @@ error_delba:
 
 	return qdf_status;
 }
+
+#define MAC_AUTH_FRAME_STATUS_CODE_OFFSET 4
 
 /**
  * lim_tx_mgmt_frame() - Transmits Auth mgmt frame
@@ -5698,51 +8836,100 @@ static void lim_tx_mgmt_frame(struct mac_context *mac_ctx, uint8_t vdev_id,
 {
 	tpSirMacFrameCtl fc = (tpSirMacFrameCtl)frame;
 	QDF_STATUS qdf_status;
-	struct pe_session *session;
+	struct pe_session *session = NULL;
 	uint16_t auth_ack_status;
 	enum rateid min_rid = RATEID_DEFAULT;
-	qdf_freq_t *pre_auth_freq = NULL;
-	qdf_freq_t channel_freq = 0;
 	enum QDF_OPMODE opmode;
+	uint16_t session_id;
+	qdf_freq_t channel_freq = 0;
+	qdf_freq_t *pre_auth_freq = NULL;
 
-	session = pe_find_session_by_vdev_id(mac_ctx, vdev_id);
-	if (!session) {
-		cds_packet_free((void *)packet);
-		pe_err("session not found for given vdev_id %d",
-		       vdev_id);
-		return;
+	opmode = wlan_get_opmode_from_vdev_id(mac_ctx->pdev, vdev_id);
+	if (opmode != QDF_NAN_DISC_MODE) {
+		session = pe_find_session_by_vdev_id(mac_ctx, vdev_id);
+		if (!session) {
+			cds_packet_free((void *)packet);
+			pe_err("session not found for given vdev_id %d",
+			       vdev_id);
+			return;
+		}
+		session_id = session->peSessionId;
+	} else {
+		session_id = vdev_id;
 	}
 
 	qdf_mtrace(QDF_MODULE_ID_PE, QDF_MODULE_ID_WMA, TRACE_CODE_TX_MGMT,
-		   session->peSessionId, 0);
+		   session_id, 0);
 
-	opmode = wlan_get_opmode_from_vdev_id(mac_ctx->pdev, vdev_id);
-	if (opmode != QDF_NAN_DISC_MODE && fc->subType == SIR_MAC_MGMT_AUTH) {
+	if (opmode == QDF_NAN_DISC_MODE)
+		goto tx_frame;
+
+	if (fc->subType == SIR_MAC_MGMT_AUTH) {
 		tpSirFTPreAuthReq pre_auth_req;
 		uint16_t auth_algo = *(uint16_t *)(frame +
-						   sizeof(tSirMacMgmtHdr));
+				     sizeof(tSirMacMgmtHdr));
+		tpSirMacMgmtHdr mac_hdr = (tpSirMacMgmtHdr)frame;
+		struct scan_cache_entry *scan_entry;
+		struct action_oui_search_attr attr = {0};
+		struct qdf_mac_addr *bssid;
 
 		if (auth_algo == eSIR_AUTH_TYPE_SAE) {
+			if (wlan_cm_is_vdev_active(session->vdev)) {
+				bssid = (struct qdf_mac_addr *)mac_hdr->bssId;
+				/* Roaming Pre-auth frame */
+				scan_entry = wlan_scan_get_entry_by_bssid(mac_ctx->pdev,
+									  bssid);
+				if (!scan_entry) {
+					pe_debug(QDF_MAC_ADDR_FMT " scan entry not found",
+						 QDF_MAC_ADDR_REF(mac_hdr->bssId));
+					goto not_found;
+				}
+
+				channel_freq = scan_entry->channel.chan_freq;
+				if (WLAN_REG_IS_24GHZ_CH_FREQ(channel_freq)) {
+					attr.ie_data = util_scan_entry_ie_data(scan_entry);
+					attr.ie_length = util_scan_entry_ie_len(scan_entry);
+					attr.mac_addr = scan_entry->bssid.bytes;
+					if (wlan_action_oui_search(mac_ctx->psoc, &attr,
+								   ACTION_OUI_AUTH_ASSOC_6MBPS_2GHZ)) {
+						pe_debug("Send pre-auth with 6Mbps on freq %d",
+							 channel_freq);
+						min_rid = RATEID_6MBPS;
+						util_scan_free_cache_entry(scan_entry);
+						goto tx_frame;
+					}
+				}
+				util_scan_free_cache_entry(scan_entry);
+				goto set_freq;
+			}
+not_found:
 			if (session->ftPEContext.pFTPreAuthReq) {
 				pre_auth_req =
 					session->ftPEContext.pFTPreAuthReq;
 				channel_freq =
 					pre_auth_req->pre_auth_channel_freq;
 			}
-			pre_auth_freq = &channel_freq;
+set_freq:
+			if (channel_freq) {
+				pe_debug("TX SAE pre-auth frame on freq %d",
+					 channel_freq);
+				pre_auth_freq = &channel_freq;
+			}
 		}
-		pe_debug("TX SAE pre-auth frame on freq %d", channel_freq);
+
 	}
 	min_rid = lim_get_min_session_txrate(session, pre_auth_freq);
 
+tx_frame:
 	qdf_status = wma_tx_frameWithTxComplete(mac_ctx, packet,
 					 (uint16_t)msg_len,
 					 TXRX_FRM_802_11_MGMT, ANI_TXDIR_TODS,
 					 7, lim_tx_complete, frame,
 					 lim_auth_tx_complete_cnf,
-					 0, vdev_id, false, 0, min_rid, 0);
+					 0, vdev_id, false, channel_freq,
+					 min_rid, 0, 0);
 	MTRACE(qdf_trace(QDF_MODULE_ID_PE, TRACE_CODE_TX_COMPLETE,
-		session->peSessionId, qdf_status));
+		session_id, qdf_status));
 	if (!QDF_IS_STATUS_SUCCESS(qdf_status)) {
 		pe_err("Could not send Auth frame, retCode=%X", qdf_status);
 		mac_ctx->auth_ack_status = LIM_TX_FAILED;
@@ -5789,16 +8976,16 @@ lim_handle_sae_auth_retry(struct mac_context *mac_ctx, uint8_t vdev_id,
 		return;
 	}
 
-	if (sae_retry->sae_auth.data)
+	if (sae_retry->sae_auth.ptr)
 		lim_sae_auth_cleanup_retry(mac_ctx, vdev_id);
 
-	sae_retry->sae_auth.data = qdf_mem_malloc(frame_len);
-	if (!sae_retry->sae_auth.data)
+	sae_retry->sae_auth.ptr = qdf_mem_malloc(frame_len);
+	if (!sae_retry->sae_auth.ptr)
 		return;
 
 	pe_debug("SAE auth frame queued vdev_id %d seq_num %d",
 		 vdev_id, mac_ctx->mgmtSeqNum + 1);
-	qdf_mem_copy(sae_retry->sae_auth.data, frame, frame_len);
+	qdf_mem_copy(sae_retry->sae_auth.ptr, frame, frame_len);
 	mac_ctx->lim.lim_timers.g_lim_periodic_auth_retry_timer.sessionId =
 					session->peSessionId;
 	sae_retry->sae_auth.len = frame_len;
@@ -5806,17 +8993,125 @@ lim_handle_sae_auth_retry(struct mac_context *mac_ctx, uint8_t vdev_id,
 
 	val = mac_ctx->mlme_cfg->timeouts.sae_auth_failure_timeout;
 
-	tx_timer_change(
+	if (tx_timer_change(
 		&mac_ctx->lim.lim_timers.g_lim_periodic_auth_retry_timer,
-		SYS_MS_TO_TICKS(val), 0);
-	/* Activate Auth Retry timer */
-	if (tx_timer_activate(
+		SYS_MS_TO_TICKS(val), 0) != TX_SUCCESS) {
+		pe_err("failed to configure auth retry timer");
+		return;
+	} else if (tx_timer_activate(
 	    &mac_ctx->lim.lim_timers.g_lim_periodic_auth_retry_timer) !=
 	    TX_SUCCESS) {
 		pe_err("failed to start periodic auth retry timer");
 		lim_sae_auth_cleanup_retry(mac_ctx, vdev_id);
 	}
 }
+
+#ifdef WLAN_FEATURE_11BE_MLO
+static QDF_STATUS lim_update_mld_to_link_address(struct mac_context *mac_ctx,
+						 struct wlan_objmgr_vdev *vdev,
+						 tpSirMacMgmtHdr mac_hdr)
+{
+	struct qdf_mac_addr *self_link_addr;
+	struct tLimPreAuthNode *pre_auth_node;
+	struct qdf_mac_addr peer_link_addr;
+	struct wlan_objmgr_peer *bss_peer = NULL;
+	struct qdf_mac_addr *peer_roaming_link_addr;
+	enum QDF_OPMODE opmode;
+	uint8_t *peer_mld_addr = NULL;
+	QDF_STATUS status;
+
+	if (!wlan_cm_is_sae_auth_addr_conversion_required(vdev))
+		return QDF_STATUS_SUCCESS;
+
+	opmode = wlan_vdev_mlme_get_opmode(vdev);
+	self_link_addr = (struct qdf_mac_addr *)
+				wlan_vdev_mlme_get_linkaddr(vdev);
+
+	switch (opmode) {
+	case QDF_SAP_MODE:
+		pre_auth_node =
+			lim_search_pre_auth_list_by_mld_addr(mac_ctx,
+							     mac_hdr->da);
+		if (!pre_auth_node) {
+			/**
+			 * Using MLD address, if pre_auth_node is not present then
+			 * check for peer mac address due to legacy connection.
+			 */
+			pre_auth_node = lim_search_pre_auth_list(mac_ctx,
+								 mac_hdr->da);
+			if (!pre_auth_node) {
+				pe_err("pre_auth not found by MLD: "QDF_MAC_ADDR_FMT,
+				       QDF_MAC_ADDR_REF(mac_hdr->da));
+				return QDF_STATUS_E_INVAL;
+			} else {
+				return QDF_STATUS_SUCCESS;
+			}
+		}
+
+		qdf_mem_copy(mac_hdr->da, pre_auth_node->peerMacAddr,
+			     QDF_MAC_ADDR_SIZE);
+		qdf_mem_copy(mac_hdr->bssId, self_link_addr->bytes,
+			     QDF_MAC_ADDR_SIZE);
+		break;
+	case QDF_STA_MODE:
+		if (wlan_cm_is_vdev_active(vdev)) {
+			/* Roaming Pre-auth frame */
+			peer_roaming_link_addr =
+				wlan_cm_roaming_get_peer_link_addr(vdev);
+			if (!peer_roaming_link_addr)
+				return QDF_STATUS_E_FAILURE;
+
+			peer_link_addr = *peer_roaming_link_addr;
+			peer_mld_addr = (uint8_t *)
+					wlan_cm_roaming_get_peer_mld_addr(vdev);
+		} else {
+			/* Initial connection frame */
+			status = wlan_vdev_get_bss_peer_mac(vdev,
+							    &peer_link_addr);
+			if (QDF_IS_STATUS_ERROR(status))
+				return status;
+
+			bss_peer = wlan_objmgr_vdev_try_get_bsspeer(
+						vdev, WLAN_MLME_OBJMGR_ID);
+			if (bss_peer) {
+				peer_mld_addr =
+					wlan_peer_mlme_get_mldaddr(bss_peer);
+				wlan_objmgr_peer_release_ref(
+						bss_peer, WLAN_MLME_OBJMGR_ID);
+			}
+		}
+
+		if (!peer_mld_addr)
+			return QDF_STATUS_SUCCESS;
+
+		pe_debug("vdev:%d DA: " QDF_MAC_ADDR_FMT " mld addr: " QDF_MAC_ADDR_FMT " Link addr: " QDF_MAC_ADDR_FMT,
+			 wlan_vdev_get_id(vdev),
+			 QDF_MAC_ADDR_REF(mac_hdr->da),
+			 QDF_MAC_ADDR_REF(peer_mld_addr),
+			 QDF_MAC_ADDR_REF(peer_link_addr.bytes));
+		if (!qdf_mem_cmp(mac_hdr->da, peer_mld_addr, QDF_MAC_ADDR_SIZE))
+			qdf_mem_copy(mac_hdr->da, peer_link_addr.bytes,
+				     QDF_MAC_ADDR_SIZE);
+
+		qdf_mem_copy(mac_hdr->bssId, peer_link_addr.bytes,
+			     QDF_MAC_ADDR_SIZE);
+		break;
+	default:
+		return QDF_STATUS_SUCCESS;
+	}
+
+	qdf_mem_copy(mac_hdr->sa, self_link_addr->bytes, QDF_MAC_ADDR_SIZE);
+
+	return QDF_STATUS_SUCCESS;
+}
+#else
+static QDF_STATUS lim_update_mld_to_link_address(struct mac_context *mac_ctx,
+						 struct wlan_objmgr_vdev *vdev,
+						 tpSirMacMgmtHdr mac_hdr)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
 
 void lim_send_frame(struct mac_context *mac_ctx, uint8_t vdev_id, uint8_t *buf,
 		    uint16_t buf_len)
@@ -5826,9 +9121,29 @@ void lim_send_frame(struct mac_context *mac_ctx, uint8_t vdev_id, uint8_t *buf,
 	void *packet;
 	tpSirMacFrameCtl fc = (tpSirMacFrameCtl)buf;
 	tpSirMacMgmtHdr mac_hdr = (tpSirMacMgmtHdr)buf;
+	struct wlan_objmgr_vdev *vdev;
+	QDF_STATUS status;
 
-	pe_debug("sending fc->type: %d fc->subType: %d",
-		 fc->type, fc->subType);
+	pe_debug("sending fc->type: %d fc->subType: %d", fc->type, fc->subType);
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(mac_ctx->psoc, vdev_id,
+						    WLAN_LEGACY_MAC_ID);
+	if (!vdev)
+		return;
+
+	/* Case:
+	 * 1. In case of SAP, userspace will send MLD addresses in 2nd and 4th
+	 *    SAE auth frames. Driver needs to convert it into link address.
+	 * 2. In case of STA, userspace will send MLD addresses in 1st and 3rd
+	 *    SAE auth frames. Driver needs to convert it into link address.
+	 */
+	status = lim_update_mld_to_link_address(mac_ctx, vdev, mac_hdr);
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_MAC_ID);
+
+	if (QDF_IS_STATUS_ERROR(status)) {
+		pe_err("SAE address conversion failure with status:%d", status);
+		return;
+	}
 
 	lim_add_mgmt_seq_num(mac_ctx, mac_hdr);
 	qdf_status = cds_packet_alloc(buf_len, (void **)&frame,
@@ -5860,6 +9175,19 @@ void lim_send_mgmt_frame_tx(struct mac_context *mac_ctx,
 		if (auth_algo == eSIR_AUTH_TYPE_SAE)
 			lim_handle_sae_auth_retry(mac_ctx, vdev_id,
 						  mb_msg->data, msg_len);
+		if (auth_algo == eSIR_FT_AUTH) {
+			struct tLimPreAuthNode *sta_pre_auth_ctx;
+
+			sta_pre_auth_ctx = lim_search_pre_auth_list(mac_ctx,
+				((tpSirMacMgmtHdr)(mb_msg->data))->da);
+			pe_debug("FT Auth TX to " QDF_MAC_ADDR_FMT,
+				 QDF_MAC_ADDR_REF(((tpSirMacMgmtHdr)(mb_msg->data))->da));
+			if (sta_pre_auth_ctx) {
+				pe_debug("STA is AUTHENTICATED_STATE");
+				sta_pre_auth_ctx->mlmState =
+					eLIM_MLM_AUTHENTICATED_STATE;
+			}
+		}
 	}
 	mac_ctx->auth_ack_status = LIM_ACK_NOT_RCD;
 	lim_send_frame(mac_ctx, vdev_id, mb_msg->data, msg_len);

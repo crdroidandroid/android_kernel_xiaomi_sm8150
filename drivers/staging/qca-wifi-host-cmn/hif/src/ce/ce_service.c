@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2013-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2013-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -28,6 +29,7 @@
 #include "hif_debug.h"
 #include "hif_napi.h"
 #include "qdf_module.h"
+#include <qdf_tracepoint.h>
 
 #ifdef IPA_OFFLOAD
 #ifdef QCA_WIFI_3_0
@@ -85,7 +87,8 @@ void hif_ce_war_enable(void)
  * Note: For MCL, #if defined (HIF_CONFIG_SLUB_DEBUG_ON) needs to be checked
  * for defined here
  */
-#if defined(HIF_CONFIG_SLUB_DEBUG_ON) || defined(HIF_CE_DEBUG_DATA_BUF)
+#if defined(HIF_CONFIG_SLUB_DEBUG_ON) || defined(HIF_CE_DEBUG_DATA_BUF) ||\
+	defined(RECORD_DP_CE_EVTS)
 
 #define CE_DEBUG_PRINT_BUF_SIZE(x) (((x) * 3) - 1)
 #define CE_DEBUG_DATA_PER_ROW 16
@@ -166,6 +169,169 @@ void hif_ce_desc_record_rx_paddr(struct hif_softc *scn,
 }
 #endif /* HIF_RECORD_RX_PADDR */
 
+#if defined(HIF_CE_TX_DESC_DATA_DEBUG)
+/**
+ * hif_ce_tx_desc_data_next_record_index() - get the next record index into
+ *  the CE tx desc data debug history
+ * @table_index: atomic index variable to increment
+ *
+ * HIF_CE_TX_DESC_DATA_HIST_MAX is a power of 2, so masking the
+ * incremented value with (HIF_CE_TX_DESC_DATA_HIST_MAX - 1) always
+ * yields a result in [0, HIF_CE_TX_DESC_DATA_HIST_MAX), regardless of
+ * how large table_index grows or wraps around.
+ *
+ * Return: next record index in [0, HIF_CE_TX_DESC_DATA_HIST_MAX)
+ */
+static int hif_ce_tx_desc_data_next_record_index(qdf_atomic_t *table_index)
+{
+	return (((uint32_t)qdf_atomic_inc_return(table_index) - 1) &
+		(HIF_CE_TX_DESC_DATA_HIST_MAX - 1));
+}
+
+void hif_ce_tx_desc_data_record(struct hif_softc *scn,
+				qdf_dma_addr_t dma_addr,
+				qdf_nbuf_t nbuf)
+{
+	struct ce_tx_desc_data_hist *hist = &scn->ce_tx_desc_data_hist;
+	struct ce_tx_desc_data_event *event;
+	int record_index = hif_ce_tx_desc_data_next_record_index(&hist->index);
+	qdf_dma_addr_t pa;
+	void *va;
+
+	event = &hist->event[record_index];
+
+	qdf_mem_zero(event, sizeof(*event));
+
+	event->dma_addr = dma_addr;
+	pa = qdf_mem_paddr_from_dmaaddr(scn->qdf_dev, dma_addr);
+	event->pa = pa;
+
+	if (nbuf && qdf_nbuf_len(nbuf) >= sizeof(event->skb_data8))
+		qdf_mem_copy(event->skb_data8, qdf_nbuf_data(nbuf),
+			     sizeof(event->skb_data8));
+
+	/*
+	 * qdf_mem_paddr_from_dmaaddr() falls back to returning the dma_addr
+	 * as-is if it fails to resolve the smmu domain, so pa == dma_addr
+	 * indicates the lookup did not actually resolve a physical
+	 * address. Skip the VA derivation/read in that case.
+	 */
+	if (pa != dma_addr) {
+		va = phys_to_virt(pa);
+
+		qdf_mem_copy(event->va_data8, va, sizeof(event->va_data8));
+	}
+}
+#endif /* HIF_CE_TX_DESC_DATA_DEBUG */
+
+void hif_display_latest_desc_hist(struct hif_opaque_softc *hif_ctx)
+{
+	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
+	struct ce_desc_hist *ce_hist;
+	struct latest_evt_history *evt;
+	int i, j;
+
+	if (!scn)
+		return;
+
+	ce_hist = &scn->hif_ce_desc_hist;
+
+	for (i = 0; i < HIF_CE_MAX_LATEST_HIST; i++) {
+		if (!ce_hist->enable[i + HIF_CE_MAX_LATEST_HIST])
+			continue;
+
+		for (j = 0; j < HIF_CE_MAX_LATEST_EVTS; j++) {
+			evt = &ce_hist->latest_evts[i][j];
+			hif_err("CE_id:%d event_idx:%d cpu_id:%d irq_entry:0x%llx tasklet_entry:0x%llx tasklet_resched:0x%llx tasklet_exit:0x%llx ce_work:0x%llx hp:%x tp:%x",
+				(i + HIF_CE_MAX_LATEST_HIST), j, evt->cpu_id,
+				evt->irq_entry_ts, evt->bh_entry_ts,
+				evt->bh_resched_ts, evt->bh_exit_ts,
+				evt->bh_work_ts, evt->ring_hp, evt->ring_tp);
+		}
+	}
+}
+
+void hif_record_latest_evt(struct ce_desc_hist *ce_hist,
+			   uint8_t type,
+			   int ce_id, uint64_t time,
+			   uint32_t hp, uint32_t tp)
+{
+	struct latest_evt_history *latest_evts;
+	int idx = 0;
+
+	if (ce_id != 2 && ce_id != 3)
+		return;
+
+	latest_evts = &ce_hist->latest_evts[ce_id - HIF_CE_MAX_LATEST_HIST][idx];
+
+	switch (type) {
+	case HIF_IRQ_EVENT:
+		if (latest_evts[idx].irq_entry_ts >
+		    latest_evts[idx + 1].irq_entry_ts)
+			idx = 1;
+		latest_evts[idx].irq_entry_ts = time;
+		latest_evts[idx].cpu_id = qdf_get_cpu();
+		break;
+	case HIF_CE_TASKLET_ENTRY:
+		if (latest_evts[idx].bh_entry_ts >
+		    latest_evts[idx + 1].bh_entry_ts)
+			idx = 1;
+		latest_evts[idx].bh_entry_ts = time;
+		break;
+	case HIF_CE_TASKLET_RESCHEDULE:
+		if (latest_evts[idx].bh_resched_ts >
+		    latest_evts[idx + 1].bh_resched_ts)
+			idx = 1;
+		latest_evts[idx].bh_resched_ts = time;
+		break;
+	case HIF_CE_TASKLET_EXIT:
+		if (latest_evts[idx].bh_exit_ts >
+		    latest_evts[idx + 1].bh_exit_ts)
+			idx = 1;
+		latest_evts[idx].bh_exit_ts = time;
+		break;
+	case HIF_TX_DESC_COMPLETION:
+	case HIF_CE_DEST_STATUS_RING_REAP:
+		if (latest_evts[idx].bh_work_ts >
+		    latest_evts[idx + 1].bh_work_ts)
+			idx = 1;
+		latest_evts[idx].bh_work_ts = time;
+		latest_evts[idx].ring_hp = hp;
+		latest_evts[idx].ring_tp = tp;
+		break;
+	default:
+		break;
+	}
+}
+
+#ifdef RECORD_DP_CE_EVTS
+/**
+ * is_evt_hist_allowed() - check if event history is allowed basis on
+ * the event mask allowed for that ce id.
+ * @ce_hist: ce history member
+ * @ce_id: ce id on which event is occurring on
+ * @type: event type
+ * Return: true if event is allowed else false.
+ */
+static inline bool
+is_evt_hist_allowed(struct ce_desc_hist *ce_hist, int ce_id,
+		    enum hif_ce_event_type type)
+{
+	uint64_t evt_mask = ce_hist->evt_mask[ce_id];
+
+	if (evt_mask & (1ULL << type))
+		return true;
+	else
+		return false;
+}
+#else
+static inline bool
+is_evt_hist_allowed(struct ce_desc_hist *ce_hist, int ce_id,
+		    enum hif_ce_event_type type)
+{
+	return true;
+}
+#endif /* RECORD_DP_CE_EVTS */
 /**
  * hif_record_ce_desc_event() - record ce descriptor events
  * @scn: hif_softc
@@ -174,6 +340,7 @@ void hif_ce_desc_record_rx_paddr(struct hif_softc *scn,
  * @descriptor: pointer to the descriptor posted/completed
  * @memory: virtual address of buffer related to the descriptor
  * @index: index that the descriptor was/will be at.
+ * @len:
  */
 void hif_record_ce_desc_event(struct hif_softc *scn, int ce_id,
 				enum hif_ce_event_type type,
@@ -192,10 +359,7 @@ void hif_record_ce_desc_event(struct hif_softc *scn, int ce_id,
 	else
 		return;
 
-	if (ce_id >= CE_COUNT_MAX)
-		return;
-
-	if (!ce_hist->enable[ce_id])
+	if (!ce_hist->enable[ce_id] && is_evt_hist_allowed(ce_hist, ce_id, type))
 		return;
 
 	if (!hist_ev)
@@ -225,11 +389,16 @@ void hif_record_ce_desc_event(struct hif_softc *scn, int ce_id,
 
 	if (ce_hist->data_enable[ce_id])
 		hif_ce_desc_data_record(event, len);
+
+	hif_record_latest_evt(ce_hist, type, ce_id, event->time, 0, 0);
+	ce_trace_hif_hist_event((uint8_t)ce_id, 0, 0, event->cpu_id,
+				event->time, event->type);
 }
 qdf_export_symbol(hif_record_ce_desc_event);
 
 /**
  * ce_init_ce_desc_event_log() - initialize the ce event log
+ * @scn: HIF context
  * @ce_id: copy engine id for which we are initializing the log
  * @size: size of array to dedicate
  *
@@ -244,6 +413,7 @@ void ce_init_ce_desc_event_log(struct hif_softc *scn, int ce_id, int size)
 
 /**
  * ce_deinit_ce_desc_event_log() - deinitialize the ce event log
+ * @scn: HIF context
  * @ce_id: copy engine id for which we are deinitializing the log
  *
  */
@@ -254,7 +424,7 @@ inline void ce_deinit_ce_desc_event_log(struct hif_softc *scn, int ce_id)
 	qdf_mutex_destroy(&ce_hist->ce_dbg_datamem_lock[ce_id]);
 }
 
-#else /* (HIF_CONFIG_SLUB_DEBUG_ON) || defined(HIF_CE_DEBUG_DATA_BUF) */
+#else
 void hif_record_ce_desc_event(struct hif_softc *scn,
 		int ce_id, enum hif_ce_event_type type,
 		union ce_desc *descriptor, void *memory,
@@ -271,8 +441,7 @@ inline void ce_init_ce_desc_event_log(struct hif_softc *scn, int ce_id,
 void ce_deinit_ce_desc_event_log(struct hif_softc *scn, int ce_id)
 {
 }
-#endif /*defined(HIF_CONFIG_SLUB_DEBUG_ON) || defined(HIF_CE_DEBUG_DATA_BUF) */
-
+#endif
 #ifdef NAPI_YIELD_BUDGET_BASED
 bool hif_ce_service_should_yield(struct hif_softc *scn,
 				 struct CE_state *ce_state)
@@ -280,8 +449,8 @@ bool hif_ce_service_should_yield(struct hif_softc *scn,
 	bool yield =  hif_max_num_receives_reached(scn, ce_state->receive_count);
 
 	/* Setting receive_count to MAX_NUM_OF_RECEIVES when this count goes
-	 * beyond MAX_NUM_OF_RECEIVES for NAPI backet calulation issue. This
-	 * can happen in fast path handling as processing is happenning in
+	 * beyond MAX_NUM_OF_RECEIVES for NAPI backet calculation issue. This
+	 * can happen in fast path handling as processing is happening in
 	 * batches.
 	 */
 	if (yield)
@@ -302,16 +471,16 @@ bool hif_ce_service_should_yield(struct hif_softc *scn,
 {
 	bool yield, time_limit_reached, rxpkt_thresh_reached = 0;
 
-	time_limit_reached =
-		sched_clock() > ce_state->ce_service_yield_time ? 1 : 0;
+	time_limit_reached = qdf_time_sched_clock() >
+					ce_state->ce_service_yield_time ? 1 : 0;
 
 	if (!time_limit_reached)
 		rxpkt_thresh_reached = hif_max_num_receives_reached
 					(scn, ce_state->receive_count);
 
 	/* Setting receive_count to MAX_NUM_OF_RECEIVES when this count goes
-	 * beyond MAX_NUM_OF_RECEIVES for NAPI backet calulation issue. This
-	 * can happen in fast path handling as processing is happenning in
+	 * beyond MAX_NUM_OF_RECEIVES for NAPI backet calculation issue. This
+	 * can happen in fast path handling as processing is happening in
 	 * batches.
 	 */
 	if (rxpkt_thresh_reached)
@@ -331,6 +500,39 @@ bool hif_ce_service_should_yield(struct hif_softc *scn,
 }
 qdf_export_symbol(hif_ce_service_should_yield);
 #endif
+
+void ce_flush_tx_ring_write_idx(struct CE_handle *ce_tx_hdl, bool force_flush)
+{
+	struct CE_state *ce_state = (struct CE_state *)ce_tx_hdl;
+	struct CE_ring_state *src_ring = ce_state->src_ring;
+	struct hif_softc *scn = ce_state->scn;
+
+	if (force_flush)
+		ce_ring_set_event(src_ring, CE_RING_FLUSH_EVENT);
+
+	if (ce_ring_get_clear_event(src_ring, CE_RING_FLUSH_EVENT)) {
+		qdf_spin_lock_bh(&ce_state->ce_index_lock);
+		CE_SRC_RING_WRITE_IDX_SET(scn, ce_state->ctrl_addr,
+					  src_ring->write_index);
+		qdf_spin_unlock_bh(&ce_state->ce_index_lock);
+
+		src_ring->last_flush_ts = qdf_get_log_timestamp();
+		hif_debug("flushed");
+	}
+}
+
+/* Make sure this wrapper is called under ce_index_lock */
+void ce_tx_ring_write_idx_update_wrapper(struct CE_handle *ce_tx_hdl,
+					 int coalesce)
+{
+	struct CE_state *ce_state = (struct CE_state *)ce_tx_hdl;
+	struct CE_ring_state *src_ring = ce_state->src_ring;
+	struct hif_softc *scn = ce_state->scn;
+
+	if (!coalesce)
+		CE_SRC_RING_WRITE_IDX_SET(scn, ce_state->ctrl_addr,
+					  src_ring->write_index);
+}
 
 /*
  * Guts of ce_send, used by both ce_send and ce_sendlist_send.
@@ -667,7 +869,7 @@ QDF_STATUS ce_send_single(struct CE_handle *ce_tx_hdl, qdf_nbuf_t msdu,
 
 /**
  * ce_recv_buf_enqueue() - enqueue a recv buffer into a copy engine
- * @coyeng: copy engine handle
+ * @copyeng: copy engine handle
  * @per_recv_context: virtual address of the nbuf
  * @buffer: physical address of the nbuf
  *
@@ -839,7 +1041,7 @@ ce_completed_send_next(struct CE_handle *copyeng,
  * does receive and reaping of completed descriptor ,
  * This function only handles reaping of Tx complete descriptor.
  * The Function is called from threshold reap  poll routine
- * hif_send_complete_check so should not countain receive functionality
+ * hif_send_complete_check so should not contain receive functionality
  * within it .
  */
 
@@ -922,6 +1124,27 @@ void ce_per_engine_servicereap(struct hif_softc *scn, unsigned int ce_id)
 }
 
 #endif /*ATH_11AC_TXCOMPACT */
+
+#ifdef ENABLE_CE4_COMP_DISABLE_HTT_HTC_MISC_LIST
+static inline bool check_ce_id_and_epping_enabled(int CE_id, uint32_t mode)
+{
+	// QDF_IS_EPPING_ENABLED is pre lithium feature
+	// CE4 completion is enabled only lithium and later
+	// so no need to check for EPPING
+	return true;
+}
+
+#else /* ENABLE_CE4_COMP_DISABLE_HTT_HTC_MISC_LIST */
+
+static inline bool check_ce_id_and_epping_enabled(int CE_id, uint32_t mode)
+{
+	if (CE_id != CE_HTT_H2T_MSG || QDF_IS_EPPING_ENABLED(mode))
+		return true;
+	else
+		return false;
+}
+
+#endif /* ENABLE_CE4_COMP_DISABLE_HTT_HTC_MISC_LIST */
 
 /*
  * ce_engine_service_reg:
@@ -1006,8 +1229,7 @@ more_completions:
 			 &id, &sw_idx, &hw_idx,
 			 &toeplitz_hash_result) == QDF_STATUS_SUCCESS) {
 
-			if (CE_id != CE_HTT_H2T_MSG ||
-			    QDF_IS_EPPING_ENABLED(mode)) {
+			if (check_ce_id_and_epping_enabled(CE_id, mode)) {
 				qdf_spin_unlock(&CE_state->ce_index_lock);
 				CE_state->send_cb((struct CE_handle *)CE_state,
 						  CE_context, transfer_context,
@@ -1061,7 +1283,7 @@ more_watermarks:
 	 * more copy completions happened while the misc interrupts were being
 	 * handled.
 	 */
-	if (!ce_srng_based(scn)) {
+	if (!ce_srng_based(scn) && !CE_state->msi_supported) {
 		if (TARGET_REGISTER_ACCESS_ALLOWED(scn)) {
 			CE_ENGINE_INT_STATUS_CLEAR(scn, ctrl_addr,
 					   CE_WATERMARK_MASK |
@@ -1088,12 +1310,14 @@ more_watermarks:
 		    more_comp_cnt++ < CE_TXRX_COMP_CHECK_THRESHOLD) {
 			goto more_completions;
 		} else {
-			if (!ce_srng_based(scn)) {
-				hif_err(
-					"Potential infinite loop detected during Rx processing nentries_mask:0x%x sw read_idx:0x%x hw read_idx:0x%x",
+			if (!ce_srng_based(scn) &&
+			    !CE_state->batch_intr_supported) {
+				hif_err_rl(
+					"Potential infinite loop detected during Rx processing id:%u nentries_mask:0x%x sw read_idx:0x%x hw read_idx:0x%x",
+					CE_state->id,
 					CE_state->dest_ring->nentries_mask,
 					CE_state->dest_ring->sw_index,
-					CE_DEST_RING_READ_IDX_GET(scn,
+					(uint32_t)CE_DEST_RING_READ_IDX_GET(scn,
 							  CE_state->ctrl_addr));
 			}
 		}
@@ -1106,12 +1330,16 @@ more_watermarks:
 		    more_snd_comp_cnt++ < CE_TXRX_COMP_CHECK_THRESHOLD) {
 			goto more_completions;
 		} else {
-			if (!ce_srng_based(scn)) {
-				hif_err(
-					"Potential infinite loop detected during send completion nentries_mask:0x%x sw read_idx:0x%x hw read_idx:0x%x",
+			if (!ce_srng_based(scn) &&
+			    !CE_state->batch_intr_supported) {
+				hif_err_rl(
+					"Potential infinite loop detected during send completion id:%u mask:0x%x sw read_idx:0x%x hw_index:0x%x write_index: 0x%x hw read_idx:0x%x",
+					CE_state->id,
 					CE_state->src_ring->nentries_mask,
 					CE_state->src_ring->sw_index,
-					CE_SRC_RING_READ_IDX_GET(scn,
+					CE_state->src_ring->hw_index,
+					CE_state->src_ring->write_index,
+					(uint32_t)CE_SRC_RING_READ_IDX_GET(scn,
 							 CE_state->ctrl_addr));
 			}
 		}
@@ -1124,6 +1352,28 @@ more_watermarks:
 
 	qdf_atomic_set(&CE_state->rx_pending, 0);
 }
+
+#ifdef WLAN_TRACEPOINTS
+/**
+ * ce_trace_tasklet_sched_latency() - Trace ce tasklet scheduling
+ *  latency
+ * @ce_state: CE context
+ *
+ * Return: None
+ */
+static inline
+void ce_trace_tasklet_sched_latency(struct CE_state *ce_state)
+{
+	qdf_trace_dp_ce_tasklet_sched_latency(ce_state->id,
+					      ce_state->ce_service_start_time -
+					      ce_state->ce_tasklet_sched_time);
+}
+#else
+static inline
+void ce_trace_tasklet_sched_latency(struct CE_state *ce_state)
+{
+}
+#endif
 
 /*
  * Guts of interrupt handler for per-engine interrupts on a particular CE.
@@ -1148,11 +1398,13 @@ int ce_per_engine_service(struct hif_softc *scn, unsigned int CE_id)
 	/* Clear force_break flag and re-initialize receive_count to 0 */
 	CE_state->receive_count = 0;
 	CE_state->force_break = 0;
-	CE_state->ce_service_start_time = sched_clock();
+	CE_state->ce_service_start_time = qdf_time_sched_clock();
 	CE_state->ce_service_yield_time =
 		CE_state->ce_service_start_time +
 		hif_get_ce_service_max_yield_time(
 			(struct hif_opaque_softc *)scn);
+
+	ce_trace_tasklet_sched_latency(CE_state);
 
 	qdf_spin_lock(&CE_state->ce_index_lock);
 
@@ -1169,7 +1421,7 @@ qdf_export_symbol(ce_per_engine_service);
 /*
  * Handler for per-engine interrupts on ALL active CEs.
  * This is used in cases where the system is sharing a
- * single interrput for all CEs
+ * single interrupt for all CEs
  */
 
 void ce_per_engine_service_any(int irq, struct hif_softc *scn)
@@ -1263,7 +1515,8 @@ void ce_enable_any_copy_compl_intr_nolock(struct hif_softc *scn)
  * ce_send_cb_register(): register completion handler
  * @copyeng: CE_state representing the ce we are adding the behavior to
  * @fn_ptr: callback that the ce should use when processing tx completions
- * @disable_interrupts: if the interupts should be enabled or not.
+ * @ce_send_context: context to pass back in the callback
+ * @disable_interrupts: if the interrupts should be enabled or not.
  *
  * Caller should guarantee that no transactions are in progress before
  * switching the callback function.
@@ -1303,7 +1556,8 @@ qdf_export_symbol(ce_send_cb_register);
  * ce_recv_cb_register(): register completion handler
  * @copyeng: CE_state representing the ce we are adding the behavior to
  * @fn_ptr: callback that the ce should use when processing rx completions
- * @disable_interrupts: if the interupts should be enabled or not.
+ * @CE_recv_context: context to pass back in the callback
+ * @disable_interrupts: if the interrupts should be enabled or not.
  *
  * Registers the send context before the fn pointer so that if the cb is valid
  * the context should be valid.
@@ -1341,6 +1595,7 @@ qdf_export_symbol(ce_recv_cb_register);
  * ce_watermark_cb_register(): register completion handler
  * @copyeng: CE_state representing the ce we are adding the behavior to
  * @fn_ptr: callback that the ce should use when processing watermark events
+ * @CE_wm_context: context to pass back in the callback
  *
  * Caller should guarantee that no watermark events are being processed before
  * switching the callback function.
@@ -1360,6 +1615,53 @@ ce_watermark_cb_register(struct CE_handle *copyeng,
 	if (fn_ptr)
 		CE_state->misc_cbs = 1;
 }
+
+#ifdef CUSTOM_CB_SCHEDULER_SUPPORT
+void
+ce_register_custom_cb(struct CE_handle *copyeng, void (*custom_cb)(void *),
+		      void *custom_cb_context)
+{
+	struct CE_state *CE_state = (struct CE_state *)copyeng;
+
+	CE_state->custom_cb = custom_cb;
+	CE_state->custom_cb_context = custom_cb_context;
+	qdf_atomic_init(&CE_state->custom_cb_pending);
+}
+
+void
+ce_unregister_custom_cb(struct CE_handle *copyeng)
+{
+	struct CE_state *CE_state = (struct CE_state *)copyeng;
+
+	qdf_assert_always(!qdf_atomic_read(&CE_state->custom_cb_pending));
+	CE_state->custom_cb = NULL;
+	CE_state->custom_cb_context = NULL;
+}
+
+void
+ce_enable_custom_cb(struct CE_handle *copyeng)
+{
+	struct CE_state *CE_state = (struct CE_state *)copyeng;
+	int32_t custom_cb_pending;
+
+	qdf_assert_always(CE_state->custom_cb);
+	qdf_assert_always(CE_state->custom_cb_context);
+
+	custom_cb_pending = qdf_atomic_inc_return(&CE_state->custom_cb_pending);
+	qdf_assert_always(custom_cb_pending >= 1);
+}
+
+void
+ce_disable_custom_cb(struct CE_handle *copyeng)
+{
+	struct CE_state *CE_state = (struct CE_state *)copyeng;
+
+	qdf_assert_always(CE_state->custom_cb);
+	qdf_assert_always(CE_state->custom_cb_context);
+
+	qdf_atomic_dec_if_positive(&CE_state->custom_cb_pending);
+}
+#endif /* CUSTOM_CB_SCHEDULER_SUPPORT */
 
 bool ce_get_rx_pending(struct hif_softc *scn)
 {
@@ -1425,7 +1727,7 @@ static qdf_dma_addr_t ce_ipa_get_wr_index_addr(struct CE_state *CE_state)
  * Micro controller needs
  *  - Copy engine source descriptor base address
  *  - Copy engine source descriptor size
- *  - PCI BAR address to access copy engine regiser
+ *  - PCI BAR address to access copy engine register
  *
  * Return: None
  */
@@ -1517,7 +1819,8 @@ static uint32_t hif_dump_desc_data_buf(uint8_t *buf, ssize_t pos,
  * Note: For MCL, #if defined (HIF_CONFIG_SLUB_DEBUG_ON) needs to be checked
  * for defined here
  */
-#if defined(HIF_CONFIG_SLUB_DEBUG_ON) || defined(HIF_CE_DEBUG_DATA_BUF)
+#if defined(HIF_CONFIG_SLUB_DEBUG_ON) || defined(HIF_CE_DEBUG_DATA_BUF) ||\
+	defined(RECORD_DP_CE_EVTS)
 static const char *ce_event_type_to_str(enum hif_ce_event_type type)
 {
 	switch (type) {
@@ -1578,9 +1881,8 @@ static const char *ce_event_type_to_str(enum hif_ce_event_type type)
 
 /**
  * hif_dump_desc_event() - record ce descriptor events
+ * @scn: HIF context
  * @buf: Buffer to which to be copied
- * @ce_id: which ce is the event occurring on
- * @index: index that the descriptor was/will be at.
  */
 ssize_t hif_dump_desc_event(struct hif_softc *scn, char *buf)
 {
@@ -1684,7 +1986,9 @@ ssize_t hif_input_desc_trace_buf_index(struct hif_softc *scn,
 	return size;
 }
 
-#endif /*defined(HIF_CONFIG_SLUB_DEBUG_ON) || defined(HIF_CE_DEBUG_DATA_BUF) */
+#endif /* defined(HIF_CONFIG_SLUB_DEBUG_ON) || defined(HIF_CE_DEBUG_DATA_BUF) ||
+	* defined(RECORD_DP_CE_EVTS)
+	*/
 
 #ifdef HIF_CE_DEBUG_DATA_BUF
 /*
@@ -1947,7 +2251,14 @@ static uint8_t *hif_log_dest_ce_dump(struct CE_ring_state *dest_ring,
 }
 
 /**
- * hif_log_ce_dump() - Copy all the CE DEST ring to buf
+ * hif_log_dump_ce() - Copy all the CE DEST ring to buf
+ * @scn:
+ * @buf_cur:
+ * @buf_init:
+ * @buf_sz:
+ * @ce:
+ * @skb_sz:
+ *
  * Calls the respective function to dump all the CE SRC/DEST ring descriptors
  * and buffers pointed by them in to the given buf
  */

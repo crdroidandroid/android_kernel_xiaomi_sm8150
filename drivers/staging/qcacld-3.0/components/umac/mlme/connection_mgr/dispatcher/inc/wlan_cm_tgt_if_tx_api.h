@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2020, The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -27,6 +27,28 @@
 #include "wlan_cm_roam_public_struct.h"
 
 #ifdef WLAN_FEATURE_ROAM_OFFLOAD
+#ifdef WLAN_FEATURE_11BE_MLO
+/**
+ * wlan_cm_tgt_send_roam_mlo_config()  - Send roam mlo config to firmware
+ * @psoc:    psoc pointer
+ * @vdev_id: vdev id
+ * @req: roam mlo config parameter
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlan_cm_tgt_send_roam_mlo_config(struct wlan_objmgr_psoc *psoc,
+					    uint8_t vdev_id,
+					    struct wlan_roam_mlo_config *req);
+#else
+static inline
+QDF_STATUS wlan_cm_tgt_send_roam_mlo_config(struct wlan_objmgr_psoc *psoc,
+					    uint8_t vdev_id,
+					    struct wlan_roam_mlo_config *req)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
 /**
  * wlan_cm_roam_send_set_vdev_pcl()  - Send vdev set pcl command to firmware
  * @psoc:     PSOC pointer
@@ -82,14 +104,14 @@ wlan_cm_tgt_exclude_rm_partial_scan_freq(struct wlan_objmgr_psoc *psoc,
  * in roam full scan only on prior discovery of any 6 GHz support in the
  * environment.
  * @psoc: PSOC pointer
- * @roam_inc_6ghz_if_disc: Include the 6 GHz channels in roam full scan:
+ * @vdev_id: vdev ID
+ * @roam_full_scan_6ghz_on_disc: Include the 6 GHz channels in roam full scan:
  * 1 - Include only on prior discovery of any 6 GHz support in the environment
  * 0 - Include all the supported 6 GHz channels by default
  *
  * Return: QDF_STATUS
  */
-QDF_STATUS
-wlan_cm_tgt_send_roam_full_scan_6ghz_on_disc(
+QDF_STATUS wlan_cm_tgt_send_roam_full_scan_6ghz_on_disc(
 					struct wlan_objmgr_psoc *psoc,
 					uint8_t vdev_id,
 					uint8_t roam_full_scan_6ghz_on_disc);
@@ -107,6 +129,19 @@ QDF_STATUS
 wlan_cm_tgt_send_roam_scan_offload_rssi_params(
 		struct wlan_objmgr_vdev *vdev,
 		struct wlan_roam_offload_scan_rssi_params *roam_rssi_params);
+
+#ifdef FEATURE_RX_LINKSPEED_ROAM_TRIGGER
+/**
+ * wlan_cm_tgt_send_roam_linkspeed_state() - Send roam link speed state
+ * command to FW
+ * @psoc: psoc pointer
+ * @req: roam stats config parameter
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlan_cm_tgt_send_roam_linkspeed_state(struct wlan_objmgr_psoc *psoc,
+						 struct roam_disable_cfg *req);
+#endif
 #else
 static inline QDF_STATUS
 wlan_cm_roam_send_set_vdev_pcl(struct wlan_objmgr_psoc *psoc,
@@ -120,6 +155,14 @@ wlan_cm_tgt_send_roam_rt_stats_config(struct wlan_objmgr_psoc *psoc,
 				      struct roam_disable_cfg *req)
 {
 	return QDF_STATUS_E_FAILURE;
+}
+
+static inline
+QDF_STATUS wlan_cm_tgt_send_roam_mlo_config(struct wlan_objmgr_psoc *psoc,
+					    uint8_t vdev_id,
+					    struct wlan_roam_mlo_config *req)
+{
+	return QDF_STATUS_SUCCESS;
 }
 
 static inline QDF_STATUS
@@ -147,12 +190,26 @@ wlan_cm_tgt_send_roam_full_scan_6ghz_on_disc(
 }
 #endif /* WLAN_FEATURE_ROAM_OFFLOAD */
 
+#ifdef WLAN_VENDOR_HANDOFF_CONTROL
+/**
+ * wlan_cm_tgt_send_roam_vendor_handoff_config()  - Send vendor handoff config
+ * command to firmware
+ * @psoc: PSOC pointer
+ * @req: vendor handoff command params
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_cm_tgt_send_roam_vendor_handoff_config(struct wlan_objmgr_psoc *psoc,
+					    struct vendor_handoff_cfg *req);
+#endif
+
 #if defined(WLAN_FEATURE_HOST_ROAM) || defined(WLAN_FEATURE_ROAM_OFFLOAD)
 
 #define CFG_DISABLE_4WAY_HS_OFFLOAD_DEFAULT BIT(0)
 
 /**
- * wlan_cm_tgt_send_roam_offload_init()  - Send WMI_VDEV_PARAM_ROAM_FW_OFFLOAD
+ * wlan_cm_tgt_send_roam_offload_init()  - Send wmi_vdev_param_roam_fw_offload
  * to init/deinit roaming module at firmware
  * @psoc: PSOC pointer
  * @vdev_id: vdev id
@@ -188,7 +245,7 @@ QDF_STATUS wlan_cm_tgt_send_roam_stop_req(struct wlan_objmgr_psoc *psoc,
 					 struct wlan_roam_stop_config *req);
 
 /**
- * wlan_cm_tgt_send_roam_start_req()  - Send roam update command to firmware
+ * wlan_cm_tgt_send_roam_update_req()  - Send roam update command to firmware
  * @psoc:    psoc pointer
  * @vdev_id: vdev id
  * @req: roam update config parameter
@@ -198,6 +255,18 @@ QDF_STATUS wlan_cm_tgt_send_roam_stop_req(struct wlan_objmgr_psoc *psoc,
 QDF_STATUS wlan_cm_tgt_send_roam_update_req(struct wlan_objmgr_psoc *psoc,
 					   uint8_t vdev_id,
 					   struct wlan_roam_update_config *req);
+/**
+ * wlan_cm_tgt_send_roam_freqs()  - Send roam frequencies to firmware
+ * @psoc: psoc pointer
+ * @vdev_id: vdev id
+ * @req: roam frequency list to be sent to fw
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_cm_tgt_send_roam_freqs(struct wlan_objmgr_psoc *psoc,
+			    uint8_t vdev_id,
+			    struct wlan_roam_scan_channel_list *req);
 
 /**
  * wlan_cm_tgt_send_roam_abort_req()  - Send roam abort command to firmware
@@ -232,6 +301,66 @@ QDF_STATUS wlan_cm_tgt_send_roam_per_config(struct wlan_objmgr_psoc *psoc,
 QDF_STATUS wlan_cm_tgt_send_roam_triggers(struct wlan_objmgr_psoc *psoc,
 					  uint8_t vdev_id,
 					  struct wlan_roam_triggers *req);
+
+/**
+ * wlan_cm_tgt_send_idle_params()  - Send idle roam params command to FW
+ * @psoc: psoc pointer
+ * @vdev_id: vdev id
+ * @params: idle roam params
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlan_cm_tgt_send_idle_params(struct wlan_objmgr_psoc *psoc,
+					uint8_t vdev_id,
+					struct wlan_roam_idle_params *params);
+
+/**
+ * wlan_cm_tgt_send_roam_invoke_req()  - Send roam trigger command to FW
+ * @psoc: psoc pointer
+ * @roam_invoke_req: roam invoke parameter
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_cm_tgt_send_roam_invoke_req(struct wlan_objmgr_psoc *psoc,
+				 struct roam_invoke_req *roam_invoke_req);
+
+/**
+ * wlan_cm_tgt_send_roam_sync_complete_cmd()  - Send roam sync command to FW
+ * @psoc: psoc pointer
+ * @vdev_id: vdev id
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_cm_tgt_send_roam_sync_complete_cmd(struct wlan_objmgr_psoc *psoc,
+					uint8_t vdev_id);
+
+/**
+ * wlan_cm_tgt_allow_pm_after_roam_sync() - Allow Runtime PM after roam synch
+ * is complete
+ * @psoc: psoc pointer
+ * @vdev_id: vdev id
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_cm_tgt_allow_pm_after_roam_sync(struct wlan_objmgr_psoc *psoc,
+				     uint8_t vdev_id);
+
+/**
+ * wlan_cm_tgt_send_disconnect_roam_params() - Send disconnect params
+ * command to FW
+ * @psoc: psoc pointer
+ * @vdev_id: vdev id
+ * @params: disconnect params
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_cm_tgt_send_disconnect_roam_params(struct wlan_objmgr_psoc *psoc,
+					uint8_t vdev_id,
+					struct wlan_roam_disconnect_params *params);
 #endif
 
 /**

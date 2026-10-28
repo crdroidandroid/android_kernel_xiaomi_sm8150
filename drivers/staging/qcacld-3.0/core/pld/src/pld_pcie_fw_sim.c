@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2016-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -129,7 +130,6 @@ static int pld_pcie_fw_sim_idle_restart_cb(struct pci_dev *pdev,
 /**
  * pld_pcie_fw_sim_idle_shutdown_cb() - Perform idle shutdown
  * @pdev: PCIE device
- * @id: PCIE device ID
  *
  * This function will be called if there is an idle shutdown request
  *
@@ -229,7 +229,7 @@ static void pld_pcie_fw_sim_notify_handler(struct pci_dev *pdev, int state)
 /**
  * pld_pcie_fw_sim_uevent() - update wlan driver status callback function
  * @pdev: PCIE device
- * @status driver uevent status
+ * @status: driver uevent status
  *
  * This function will be called when platform driver wants to update wlan
  * driver's status.
@@ -405,7 +405,6 @@ static int pld_pcie_fw_sim_idle_restart_cb(struct pci_dev *pdev,
 /**
  * pld_pcie_fw_sim_idle_shutdown_cb() - Perform idle shutdown
  * @pdev: PCIE device
- * @id: PCIE device ID
  *
  * This function will be called if there is an idle shutdown request
  *
@@ -505,7 +504,7 @@ static void pld_pcie_fw_sim_notify_handler(struct pci_dev *pdev, int state)
 /**
  * pld_pcie_fw_sim_uevent() - update wlan driver status callback function
  * @pdev: PCIE device
- * @status driver uevent status
+ * @status: driver uevent status
  *
  * This function will be called when platform driver wants to update wlan
  * driver's status.
@@ -623,6 +622,23 @@ void pld_pcie_fw_sim_unregister_driver(void)
 	cnss_fw_sim_wlan_unregister_driver(&pld_pcie_fw_sim_ops);
 }
 
+#ifdef CONFIG_SHADOW_V3
+static inline void
+pld_pcie_fw_sim_populate_shadow_v3_cfg(struct cnss_wlan_enable_cfg *cfg,
+				       struct pld_wlan_enable_cfg *config)
+{
+	cfg->num_shadow_reg_v3_cfg = config->num_shadow_reg_v3_cfg;
+	cfg->shadow_reg_v3_cfg = (struct cnss_shadow_reg_v3_cfg *)
+				 config->shadow_reg_v3_cfg;
+}
+#else
+static inline void
+pld_pcie_fw_sim_populate_shadow_v3_cfg(struct cnss_wlan_enable_cfg *cfg,
+				       struct pld_wlan_enable_cfg *config)
+{
+}
+#endif
+
 /**
  * pld_pcie_fw_sim_wlan_enable() - Enable WLAN
  * @dev: device
@@ -663,6 +679,8 @@ int pld_pcie_fw_sim_wlan_enable(struct device *dev,
 		cfg.rri_over_ddr_cfg.base_addr_high =
 			 config->rri_over_ddr_cfg.base_addr_high;
 	}
+
+	pld_pcie_fw_sim_populate_shadow_v3_cfg(&cfg, config);
 
 	switch (mode) {
 	case PLD_FTM:
@@ -705,7 +723,7 @@ int pld_pcie_fw_sim_wlan_disable(struct device *dev, enum pld_driver_mode mode)
  */
 int pld_pcie_fw_sim_get_soc_info(struct device *dev, struct pld_soc_info *info)
 {
-	int ret = 0;
+	int ret = 0, i;
 	struct cnss_soc_info cnss_info = {0};
 
 	if (!info)
@@ -732,6 +750,10 @@ int pld_pcie_fw_sim_get_soc_info(struct device *dev, struct pld_soc_info *info)
 		cnss_info.device_version.major_version;
 	info->device_version.minor_version =
 		cnss_info.device_version.minor_version;
+	for (i = 0; i < PLD_MAX_DEV_MEM_NUM; i++) {
+		info->dev_mem_info[i].start = cnss_info.dev_mem_info[i].start;
+		info->dev_mem_info[i].size = cnss_info.dev_mem_info[i].size;
+	}
 
 	return 0;
 }
@@ -763,4 +785,34 @@ int pld_pcie_fw_sim_get_platform_cap(struct device *dev,
 	return 0;
 }
 
+/*
+ * pld_pcie_get_irq() - Get irq by ce_id
+ * @dev: device
+ * @ce_id: CE id for which irq is requested
+ *
+ * Return irq number.
+ *
+ * Return: irq number for success
+ *             Non zero failure code for errors
+ */
+int pld_pcie_fw_sim_get_irq(struct device *dev, int ce_id)
+{
+	uint32_t msi_data_start;
+	uint32_t msi_data_count;
+	uint32_t msi_irq_start;
+	uint32_t msi_data;
+	int ret;
+
+	ret = cnss_fw_sim_get_user_msi_assignment(dev, "CE",
+						  &msi_data_count,
+						  &msi_data_start,
+						  &msi_irq_start);
+	if (ret)
+		return ret;
+
+	msi_data = (ce_id % msi_data_count) + msi_irq_start;
+	ret = cnss_fw_sim_get_msi_irq(dev, msi_data);
+
+	return ret;
+}
 #endif

@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -28,8 +28,19 @@
 
 #define IS_FEATURE_SUPPORTED_BY_FW(feat_enum_value) \
 				wma_get_fw_wlan_feat_caps(feat_enum_value)
+#ifdef WLAN_FEATURE_11BE
+#define IS_FEATURE_11BE_SUPPORTED_BY_FW IS_FEATURE_SUPPORTED_BY_FW(DOT11BE)
+#else
+#define IS_FEATURE_11BE_SUPPORTED_BY_FW 0
+#endif
 
 #define DPU_FEEDBACK_UNPROTECTED_ERROR 0x0F
+
+#define WMA_GET_QDF_NBUF(pRxMeta) \
+	(((t_packetmeta *)pRxMeta)->pkt_qdf_buf)
+
+#define WMA_GET_RX_MAC_HEADER_LEN(pRxMeta) \
+	(((t_packetmeta *)pRxMeta)->mpdu_hdr_len)
 
 #define WMA_GET_RX_MAC_HEADER(pRxMeta) \
 	(tpSirMacMgmtHdr)(((t_packetmeta *)pRxMeta)->mpdu_hdr_ptr)
@@ -112,7 +123,6 @@
 enum wmamsgtype {
 	WMA_MSG_TYPES_BEGIN = SIR_HAL_MSG_TYPES_BEGIN,
 	WMA_ITC_MSG_TYPES_BEGIN = SIR_HAL_ITC_MSG_TYPES_BEGIN,
-	WMA_RADAR_DETECTED_IND = SIR_HAL_RADAR_DETECTED_IND,
 
 	WMA_ADD_STA_REQ = SIR_HAL_ADD_STA_REQ,
 	WMA_ADD_STA_RSP = SIR_HAL_ADD_STA_RSP,
@@ -126,7 +136,6 @@ enum wmamsgtype {
 	WMA_SEND_BEACON_REQ = SIR_HAL_SEND_BEACON_REQ,
 	WMA_SEND_BCN_RSP = SIR_HAL_SEND_BCN_RSP,
 	WMA_SEND_PROBE_RSP_TMPL = SIR_HAL_SEND_PROBE_RSP_TMPL,
-	WMA_ROAM_BLACLIST_MSG = SIR_HAL_ROAM_BLACKLIST_MSG,
 	WMA_SEND_PEER_UNMAP_CONF = SIR_HAL_SEND_PEER_UNMAP_CONF,
 
 	WMA_SET_BSSKEY_RSP = SIR_HAL_SET_BSSKEY_RSP,
@@ -134,31 +143,14 @@ enum wmamsgtype {
 	WMA_UPDATE_EDCA_PROFILE_IND = SIR_HAL_UPDATE_EDCA_PROFILE_IND,
 
 	WMA_UPDATE_BEACON_IND = SIR_HAL_UPDATE_BEACON_IND,
-	WMA_CHNL_SWITCH_REQ = SIR_HAL_CHNL_SWITCH_REQ,
 	WMA_ADD_TS_REQ = SIR_HAL_ADD_TS_REQ,
 	WMA_DEL_TS_REQ = SIR_HAL_DEL_TS_REQ,
 
 	WMA_MISSED_BEACON_IND = SIR_HAL_MISSED_BEACON_IND,
-
-	WMA_SWITCH_CHANNEL_RSP = SIR_HAL_SWITCH_CHANNEL_RSP,
-	WMA_P2P_NOA_ATTR_IND = SIR_HAL_P2P_NOA_ATTR_IND,
 	WMA_PWR_SAVE_CFG = SIR_HAL_PWR_SAVE_CFG,
-
-	WMA_IBSS_STA_ADD = SIR_HAL_IBSS_STA_ADD,
-	WMA_TIMER_ADJUST_ADAPTIVE_THRESHOLD_IND =
-				SIR_HAL_TIMER_ADJUST_ADAPTIVE_THRESHOLD_IND,
 	WMA_SET_LINK_STATE = SIR_HAL_SET_LINK_STATE,
 	WMA_SET_STA_BCASTKEY_RSP = SIR_HAL_SET_STA_BCASTKEY_RSP,
 	WMA_ADD_TS_RSP = SIR_HAL_ADD_TS_RSP,
-	WMA_DPU_MIC_ERROR = SIR_HAL_DPU_MIC_ERROR,
-	WMA_TIMER_CHIP_MONITOR_TIMEOUT = SIR_HAL_TIMER_CHIP_MONITOR_TIMEOUT,
-	WMA_TIMER_TRAFFIC_ACTIVITY_REQ = SIR_HAL_TIMER_TRAFFIC_ACTIVITY_REQ,
-	WMA_TIMER_ADC_RSSI_STATS = SIR_HAL_TIMER_ADC_RSSI_STATS,
-	WMA_TIMER_TRAFFIC_STATS_IND = SIR_HAL_TRAFFIC_STATS_IND,
-#ifdef WLAN_FEATURE_11W
-	WMA_EXCLUDE_UNENCRYPTED_IND = SIR_HAL_EXCLUDE_UNENCRYPTED_IND,
-#endif
-
 #ifdef FEATURE_WLAN_ESE
 	WMA_TSM_STATS_REQ = SIR_HAL_TSM_STATS_REQ,
 	WMA_TSM_STATS_RSP = SIR_HAL_TSM_STATS_RSP,
@@ -173,25 +165,13 @@ enum wmamsgtype {
 	WMA_SYS_READY_IND =  SIR_HAL_SYS_READY_IND,
 	WMA_SET_TX_POWER_REQ = SIR_HAL_SET_TX_POWER_REQ,
 	WMA_SET_TX_POWER_RSP = SIR_HAL_SET_TX_POWER_RSP,
-	WMA_GET_TX_POWER_REQ = SIR_HAL_GET_TX_POWER_REQ,
-
 	WMA_ENABLE_UAPSD_REQ = SIR_HAL_ENABLE_UAPSD_REQ,
 	WMA_DISABLE_UAPSD_REQ = SIR_HAL_DISABLE_UAPSD_REQ,
-
-	WMA_SET_KEY_DONE = SIR_HAL_SET_KEY_DONE,
-
-
-	/* PE <-> HAL BTC messages */
-	WMA_BTC_SET_CFG = SIR_HAL_BTC_SET_CFG,
-	WMA_HANDLE_FW_MBOX_RSP = SIR_HAL_HANDLE_FW_MBOX_RSP,
-
 	WMA_SET_MAX_TX_POWER_REQ = SIR_HAL_SET_MAX_TX_POWER_REQ,
 	WMA_SET_MAX_TX_POWER_RSP = SIR_HAL_SET_MAX_TX_POWER_RSP,
 	WMA_SET_DTIM_PERIOD = SIR_HAL_SET_DTIM_PERIOD,
-
 	WMA_SET_MAX_TX_POWER_PER_BAND_REQ =
 	SIR_HAL_SET_MAX_TX_POWER_PER_BAND_REQ,
-
 	/* PE <-> HAL Host Offload message */
 	WMA_SET_HOST_OFFLOAD = SIR_HAL_SET_HOST_OFFLOAD,
 
@@ -201,15 +181,6 @@ enum wmamsgtype {
 #ifdef WLAN_NS_OFFLOAD
 	WMA_SET_NS_OFFLOAD = SIR_HAL_SET_NS_OFFLOAD,
 #endif /* WLAN_NS_OFFLOAD */
-
-#ifdef FEATURE_WLAN_TDLS
-	WMA_SET_TDLS_LINK_ESTABLISH_REQ = SIR_HAL_TDLS_LINK_ESTABLISH_REQ,
-	WMA_SET_TDLS_LINK_ESTABLISH_REQ_RSP =
-				SIR_HAL_TDLS_LINK_ESTABLISH_REQ_RSP,
-#endif
-
-	WMA_WLAN_SUSPEND_IND = SIR_HAL_WLAN_SUSPEND_IND,
-	WMA_WLAN_RESUME_REQ = SIR_HAL_WLAN_RESUME_REQ,
 	WMA_MSG_TYPES_END = SIR_HAL_MSG_TYPES_END,
 
 	WMA_AGGR_QOS_REQ = SIR_HAL_AGGR_QOS_REQ,
@@ -220,63 +191,21 @@ enum wmamsgtype {
 #ifdef FEATURE_WLAN_ESE
 	WMA_SET_PLM_REQ = SIR_HAL_SET_PLM_REQ,
 #endif
-
 	WMA_ROAM_PRE_AUTH_STATUS = SIR_HAL_ROAM_PRE_AUTH_STATUS_IND,
-
-#ifdef WLAN_FEATURE_ROAM_OFFLOAD
-	WMA_ROAM_OFFLOAD_SYNCH_IND = SIR_HAL_ROAM_OFFLOAD_SYNCH_IND,
-	WMA_ROAM_OFFLOAD_SYNCH_FAIL = SIR_HAL_ROAM_OFFLOAD_SYNCH_FAIL,
-#endif
-
 	WMA_8023_MULTICAST_LIST_REQ = SIR_HAL_8023_MULTICAST_LIST_REQ,
-
-#ifdef WLAN_FEATURE_PACKET_FILTERING
-	WMA_RECEIVE_FILTER_SET_FILTER_REQ =
-				SIR_HAL_RECEIVE_FILTER_SET_FILTER_REQ,
-	WMA_PACKET_COALESCING_FILTER_MATCH_COUNT_REQ =
-			SIR_HAL_PACKET_COALESCING_FILTER_MATCH_COUNT_REQ,
-	WMA_PACKET_COALESCING_FILTER_MATCH_COUNT_RSP =
-			SIR_HAL_PACKET_COALESCING_FILTER_MATCH_COUNT_RSP,
-	WMA_RECEIVE_FILTER_CLEAR_FILTER_REQ =
-				SIR_HAL_RECEIVE_FILTER_CLEAR_FILTER_REQ,
-#endif /* WLAN_FEATURE_PACKET_FILTERING */
-
 	WMA_DHCP_START_IND = SIR_HAL_DHCP_START_IND,
 	WMA_DHCP_STOP_IND = SIR_HAL_DHCP_STOP_IND,
-
-#ifdef WLAN_FEATURE_GTK_OFFLOAD
-	WMA_GTK_OFFLOAD_REQ = SIR_HAL_GTK_OFFLOAD_REQ,
-	WMA_GTK_OFFLOAD_GETINFO_REQ = SIR_HAL_GTK_OFFLOAD_GETINFO_REQ,
-	WMA_GTK_OFFLOAD_GETINFO_RSP = SIR_HAL_GTK_OFFLOAD_GETINFO_RSP,
-#endif /* WLAN_FEATURE_GTK_OFFLOAD */
-
 	WMA_SET_TM_LEVEL_REQ = SIR_HAL_SET_TM_LEVEL_REQ,
-
 	WMA_UPDATE_OP_MODE = SIR_HAL_UPDATE_OP_MODE,
 	WMA_UPDATE_RX_NSS = SIR_HAL_UPDATE_RX_NSS,
 	WMA_UPDATE_MEMBERSHIP = SIR_HAL_UPDATE_MEMBERSHIP,
 	WMA_UPDATE_USERPOS = SIR_HAL_UPDATE_USERPOS,
-
-#ifdef WLAN_FEATURE_NAN
-	WMA_NAN_REQUEST = SIR_HAL_NAN_REQUEST,
-#endif
-
-	WMA_START_SCAN_OFFLOAD_REQ = SIR_HAL_START_SCAN_OFFLOAD_REQ,
-	WMA_STOP_SCAN_OFFLOAD_REQ = SIR_HAL_STOP_SCAN_OFFLOAD_REQ,
 	WMA_UPDATE_CHAN_LIST_REQ = SIR_HAL_UPDATE_CHAN_LIST_REQ,
-	WMA_RX_SCAN_EVENT = SIR_HAL_RX_SCAN_EVENT,
-	WMA_RX_CHN_STATUS_EVENT = SIR_HAL_RX_CHN_STATUS_EVENT,
-
 	WMA_CLI_SET_CMD = SIR_HAL_CLI_SET_CMD,
 
 #ifndef REMOVE_PKT_LOG
 	WMA_PKTLOG_ENABLE_REQ = SIR_HAL_PKTLOG_ENABLE_REQ,
 #endif
-
-#ifdef FEATURE_WLAN_LPHB
-	WMA_LPHB_CONF_REQ =  SIR_HAL_LPHB_CONF_IND,
-#endif /* FEATURE_WLAN_LPHB */
-
 #ifdef FEATURE_WLAN_CH_AVOID
 	WMA_CH_AVOID_UPDATE_REQ = SIR_HAL_CH_AVOID_UPDATE_REQ,
 #endif /* FEATURE_WLAN_CH_AVOID */
@@ -296,13 +225,9 @@ enum wmamsgtype {
 	WMA_INIT_THERMAL_INFO_CMD = SIR_HAL_INIT_THERMAL_INFO_CMD,
 	WMA_SET_THERMAL_LEVEL = SIR_HAL_SET_THERMAL_LEVEL,
 
-	WMA_INIT_BAD_PEER_TX_CTL_INFO_CMD = SIR_HAL_BAD_PEER_TX_CTL_INI_CMD,
-
 #ifdef FEATURE_WLAN_TDLS
 	WMA_UPDATE_TDLS_PEER_STATE = SIR_HAL_UPDATE_TDLS_PEER_STATE,
-	WMA_TDLS_SHOULD_DISCOVER_CMD = SIR_HAL_TDLS_SHOULD_DISCOVER,
-	WMA_TDLS_SHOULD_TEARDOWN_CMD = SIR_HAL_TDLS_SHOULD_TEARDOWN,
-	WMA_TDLS_PEER_DISCONNECTED_CMD = SIR_HAL_TDLS_PEER_DISCONNECTED,
+	WMA_UPDATE_TDLS_OFF_CHAN = SIR_HAL_UPDATE_TDLS_OFF_CHAN_MODE,
 #endif
 	WMA_SET_SAP_INTRABSS_DIS = SIR_HAL_SET_SAP_INTRABSS_DIS,
 
@@ -373,18 +298,8 @@ enum wmamsgtype {
 	WMA_UPDATE_Q2Q_IE_IND = SIR_HAL_UPDATE_Q2Q_IE_IND,
 #endif  /* FEATURE_AP_MCC_CH_AVOIDANCE */
 	WMA_SET_RSSI_MONITOR_REQ = SIR_HAL_SET_RSSI_MONITOR_REQ,
-
-	WMA_OCB_SET_CONFIG_CMD = SIR_HAL_OCB_SET_CONFIG_CMD,
-	WMA_OCB_SET_UTC_TIME_CMD = SIR_HAL_OCB_SET_UTC_TIME_CMD,
-	WMA_OCB_START_TIMING_ADVERT_CMD = SIR_HAL_OCB_START_TIMING_ADVERT_CMD,
-	WMA_OCB_STOP_TIMING_ADVERT_CMD = SIR_HAL_OCB_STOP_TIMING_ADVERT_CMD,
-	WMA_OCB_GET_TSF_TIMER_CMD = SIR_HAL_OCB_GET_TSF_TIMER_CMD,
-	WMA_DCC_GET_STATS_CMD = SIR_HAL_DCC_GET_STATS_CMD,
-	WMA_DCC_CLEAR_STATS_CMD = SIR_HAL_DCC_CLEAR_STATS_CMD,
-	WMA_DCC_UPDATE_NDL_CMD = SIR_HAL_DCC_UPDATE_NDL_CMD,
 	WMA_SET_IE_INFO = SIR_HAL_SET_IE_INFO,
 
-	WMA_LRO_CONFIG_CMD = SIR_HAL_LRO_CONFIG_CMD,
 	WMA_GW_PARAM_UPDATE_REQ = SIR_HAL_GATEWAY_PARAM_UPDATE_REQ,
 	WMA_ADD_BCN_FILTER_CMDID = SIR_HAL_ADD_BCN_FILTER_CMDID,
 	WMA_REMOVE_BCN_FILTER_CMDID = SIR_HAL_REMOVE_BCN_FILTER_CMDID,
@@ -392,14 +307,11 @@ enum wmamsgtype {
 					SIR_HAL_SET_ADAPT_DWELLTIME_PARAMS,
 
 	WDA_APF_GET_CAPABILITIES_REQ = SIR_HAL_APF_GET_CAPABILITIES_REQ,
-	WMA_ROAM_SYNC_TIMEOUT = SIR_HAL_WMA_ROAM_SYNC_TIMEOUT,
-
 	WMA_SET_PDEV_IE_REQ = SIR_HAL_SET_PDEV_IE_REQ,
 	WMA_SEND_FREQ_RANGE_CONTROL_IND = SIR_HAL_SEND_FREQ_RANGE_CONTROL_IND,
 	WMA_POWER_DEBUG_STATS_REQ = SIR_HAL_POWER_DEBUG_STATS_REQ,
 	WMA_BEACON_DEBUG_STATS_REQ = SIR_HAL_BEACON_DEBUG_STATS_REQ,
 	WMA_GET_RCPI_REQ = SIR_HAL_GET_RCPI_REQ,
-	WMA_ROAM_BLACKLIST_MSG = SIR_HAL_ROAM_BLACKLIST_MSG,
 	WMA_SET_DBS_SCAN_SEL_CONF_PARAMS = SIR_HAL_SET_DBS_SCAN_SEL_PARAMS,
 
 	WMA_SET_WOW_PULSE_CMD = SIR_HAL_SET_WOW_PULSE_CMD,
@@ -441,6 +353,12 @@ enum wmamsgtype {
 	WMA_TWT_RESUME_DIALOG_REQUEST =  SIR_HAL_TWT_RESUME_DIALOG_REQUEST,
 	WMA_PEER_CREATE_REQ = SIR_HAL_PEER_CREATE_REQ,
 	WMA_TWT_NUDGE_DIALOG_REQUEST = SIR_HAL_TWT_NUDGE_DIALOG_REQUEST,
+	WMA_PASN_PEER_DELETE_REQUEST = SIR_HAL_PASN_PEER_DELETE_REQUEST,
+	WMA_UPDATE_EDCA_PIFS_PARAM_IND = SIR_HAL_UPDATE_EDCA_PIFS_PARAM_IND,
+#ifdef FEATURE_WLAN_APF
+	WMA_ENABLE_ACTIVE_APF_MODE_IND = SIR_HAL_ENABLE_ACTIVE_APF_MODE_IND,
+	WMA_DISABLE_ACTIVE_APF_MODE_IND = SIR_HAL_DISABLE_ACTIVE_APF_MODE_IND,
+#endif
 };
 
 /* Bit 6 will be used to control BD rate for Management frames */
@@ -463,11 +381,12 @@ enum wmamsgtype {
 		      (false), \
 		      (channel_freq), \
 		      (rid), \
-		      (peer_rssi)))
+		      (peer_rssi), \
+		      (0)))
 
 #define wma_tx_frameWithTxComplete(hHal, pFrmBuf, frmLen, frmType, txDir, tid, \
-	 pCompFunc, pData, pCBackFnTxComp, txFlag, sessionid, tdlsflag, \
-	 channel_freq, rid, peer_rssi) \
+	 pCompFunc, pData, pCBackFnTxComp, txFlag, sessionid, \
+	 tdlsflag, channel_freq, rid, peer_rssi, action) \
 	(QDF_STATUS)( wma_tx_packet( \
 		      cds_get_context(QDF_MODULE_ID_WMA), \
 		      (pFrmBuf), \
@@ -483,7 +402,8 @@ enum wmamsgtype {
 		      (tdlsflag), \
 		      (channel_freq), \
 		      (rid), \
-		      (peer_rssi)))
+		      (peer_rssi), \
+		      (action)))
 
 /**
  * struct sUapsd_Params - Powersave Offload Changes
@@ -586,6 +506,17 @@ typedef QDF_STATUS (*wma_tx_ota_comp_callback)(void *context, qdf_nbuf_t buf,
 /* generic callback for updating parameters from target to HDD */
 typedef int (*wma_tgt_cfg_cb)(hdd_handle_t handle, struct wma_tgt_cfg *cfg);
 
+typedef void (*wma_get_tsf_timer_cb)(void *ctx, void *response_ptr);
+
+/**
+ * typedef wma_chan_hop_status_cb - Channel hop status callback
+ * @ctx: Callback context
+ * @response: Response structure pointer
+ *
+ * Callback function type for channel hop status response.
+ */
+typedef void (*wma_chan_hop_status_cb)(void *ctx, void *response);
+
 /**
  * struct wma_cli_set_cmd_t - set command parameters
  * @param_id: parameter id
@@ -646,9 +577,16 @@ void wma_get_rx_retry_cnt(struct mac_context *mac, uint8_t vdev_id,
 QDF_STATUS wma_set_wlm_latency_level(void *wma_ptr,
 			struct wlm_latency_level_param *latency_params);
 
-QDF_STATUS
-wma_ds_peek_rx_packet_info
-	(cds_pkt_t *vosDataBuff, void **ppRxHeader, bool bSwap);
+/**
+ * wma_ds_peek_rx_packet_info() - peek rx packet info
+ * @pkt: packet
+ * @pkt_meta: packet meta
+ *
+ * Function fills the rx packet meta info from the the cds packet
+ *
+ * Return: QDF status
+ */
+QDF_STATUS wma_ds_peek_rx_packet_info(cds_pkt_t *pkt, void **pkt_meta);
 
 /**
  * wma_tx_abort() - abort tx
@@ -666,17 +604,18 @@ void wma_tx_abort(uint8_t vdev_id);
  * @tx_frame: frame buffer
  * @frmLen: frame length
  * @frmType: frame type
- * @txDir: tx diection
+ * @txDir: tx direction
  * @tid: TID
  * @tx_frm_download_comp_cb: tx download callback handler
  * @pData: tx packet
- * @tx_frm_ota_comp_cb: OTA complition handler
+ * @tx_frm_ota_comp_cb: OTA completion handler
  * @tx_flag: tx flag
  * @vdev_id: vdev id
  * @tdls_flag: tdls flag
  * @channel_freq: channel frequency
  * @rid: rate id
  * @peer_rssi: peer RSSI value
+ * @action: action code
  *
  * This function sends the frame corresponding to the
  * given vdev id.
@@ -691,7 +630,7 @@ QDF_STATUS wma_tx_packet(void *wma_context, void *tx_frame, uint16_t frmLen,
 			 wma_tx_ota_comp_callback tx_frm_ota_comp_cb,
 			 uint8_t tx_flag, uint8_t vdev_id, bool tdls_flag,
 			 uint16_t channel_freq, enum rateid rid,
-			 int8_t peer_rssi);
+			 int8_t peer_rssi, uint16_t action);
 
 /**
  * wma_open() - Allocate wma context and initialize it.
@@ -727,38 +666,32 @@ QDF_STATUS wma_register_mgmt_frm_client(void);
 QDF_STATUS wma_de_register_mgmt_frm_client(void);
 #ifdef WLAN_FEATURE_ROAM_OFFLOAD
 QDF_STATUS wma_register_roaming_callbacks(
-		csr_roam_synch_fn_t csr_roam_synch_cb,
 		QDF_STATUS (*csr_roam_auth_event_handle_cb)(
 			struct mac_context *mac,
 			uint8_t vdev_id,
-			struct qdf_mac_addr bssid),
+			struct qdf_mac_addr bssid,
+			uint32_t akm),
 		pe_roam_synch_fn_t pe_roam_synch_cb,
 		QDF_STATUS (*pe_disconnect_cb) (struct mac_context *mac,
 			uint8_t vdev_id,
 			uint8_t *deauth_disassoc_frame,
 			uint16_t deauth_disassoc_frame_len,
 			uint16_t reason_code),
-		csr_roam_pmkid_req_fn_t csr_roam_pmkid_req_cb,
-		QDF_STATUS (*csr_roam_candidate_event_cb)(struct mac_context *mac,
-							  uint8_t *frame,
-							  uint32_t len));
+		set_ies_fn_t pe_roam_set_ie_cb);
 #else
 static inline QDF_STATUS wma_register_roaming_callbacks(
-		csr_roam_synch_fn_t csr_roam_synch_cb,
 		QDF_STATUS (*csr_roam_auth_event_handle_cb)(
 			struct mac_context *mac,
 			uint8_t vdev_id,
-			struct qdf_mac_addr bssid),
+			struct qdf_mac_addr bssid,
+			uint32_t akm),
 		pe_roam_synch_fn_t pe_roam_synch_cb,
 		QDF_STATUS (*pe_disconnect_cb) (struct mac_context *mac,
 			uint8_t vdev_id,
 			uint8_t *deauth_disassoc_frame,
 			uint16_t deauth_disassoc_frame_len,
 			uint16_t reason_code),
-		csr_roam_pmkid_req_fn_t csr_roam_pmkid_req_cb,
-		QDF_STATUS (*csr_roam_candidate_event_cb)(struct mac_context *mac,
-							  uint8_t *frame,
-							  uint32_t len))
+		set_ies_fn_t pe_roam_set_ie_cb)
 {
 	return QDF_STATUS_E_NOSUPPORT;
 }

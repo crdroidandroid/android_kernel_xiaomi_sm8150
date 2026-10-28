@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2012-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -31,7 +32,11 @@
 #include <qdf_trace.h>
 
 #ifdef CNSS_GENL
+#ifdef CONFIG_CNSS_OUT_OF_TREE
+#include "cnss_nl.h"
+#else
 #include <net/cnss_nl.h>
+#endif
 #include <wlan_cfg80211.h>
 #endif
 
@@ -148,9 +153,9 @@ int ptt_sock_send_msg_to_app(tAniHdr *wmsg, int radio, int src_mod, int pid)
 	}
 	wnl = (tAniNlHdr *) nlh;
 	wnl->radio = radio;
-	/* wmsg is the header of a variable-length message */
-	unsafe_memcpy(&wnl->wmsg, wmsg, wmsg_length,
-		      /* nlmsg_put() sized the skb for it */);
+
+	/* Offset of data buffer from nlmsg_hdr + sizeof(int) radio */
+	memcpy(nlmsg_data(nlh) + sizeof(wnl->radio), wmsg, wmsg_length);
 #ifdef PTT_SOCK_DEBUG_VERBOSE
 	ptt_sock_dump_buf((const unsigned char *)skb->data, skb->len);
 #endif
@@ -160,7 +165,7 @@ int ptt_sock_send_msg_to_app(tAniHdr *wmsg, int radio, int src_mod, int pid)
 	else
 		err = nl_srv_bcast_ptt(skb);
 
-	if (err)
+	if ((err < 0) && (err != -ESRCH))
 		PTT_TRACE(QDF_TRACE_LEVEL_INFO,
 			  "%s:Failed sending Msg Type [0x%X] to pid[%d]\n",
 			  __func__, be16_to_cpu(wmsg->type), pid);

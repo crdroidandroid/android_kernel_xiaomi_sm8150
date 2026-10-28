@@ -1,6 +1,7 @@
 /*
- * Copyright (c) 2016-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
  * Copyright (c) 2002-2006, Atheros Communications Inc.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -28,17 +29,19 @@
 #include "wlan_dfs_tgt_api.h"
 #include "../dfs_internal.h"
 #include "../dfs_filter_init.h"
-#include "../dfs_full_offload.h"
 #include <wlan_objmgr_vdev_obj.h>
 #include "wlan_dfs_utils_api.h"
 #include "../dfs_process_radar_found_ind.h"
 #include "../dfs_partial_offload_radar.h"
+#ifdef CONFIG_REG_CLIENT
+#include "wlan_mlme_api.h"
+#endif
 
 /* Disable NOL in FW. */
 #define DISABLE_NOL_FW 0
 
 #ifndef WLAN_DFS_STATIC_MEM_ALLOC
-/*
+/**
  * dfs_alloc_wlan_dfs() - allocate wlan_dfs buffer
  *
  * Return: buffer, null on failure.
@@ -48,7 +51,7 @@ static inline struct wlan_dfs *dfs_alloc_wlan_dfs(void)
 	return qdf_mem_malloc(sizeof(struct wlan_dfs));
 }
 
-/*
+/**
  * dfs_free_wlan_dfs() - Free wlan_dfs buffer
  * @dfs: wlan_dfs buffer pointer
  *
@@ -59,7 +62,7 @@ static inline void dfs_free_wlan_dfs(struct wlan_dfs *dfs)
 	qdf_mem_free(dfs);
 }
 
-/*
+/**
  * dfs_alloc_dfs_curchan() - allocate dfs_channel buffer
  *
  * Return: buffer, null on failure.
@@ -74,7 +77,7 @@ static inline struct dfs_channel *dfs_alloc_dfs_prevchan(void)
 	return qdf_mem_malloc(sizeof(struct dfs_channel));
 }
 
-/*
+/**
  * dfs_free_dfs_chan() - Free dfs_channel buffer
  * @dfs_chan: dfs_channel buffer pointer
  *
@@ -116,12 +119,15 @@ static inline void dfs_free_dfs_chan(struct dfs_channel *dfs_chan)
 }
 #endif
 
-/**
+/*
  * dfs_testtimer_task() - Sends CSA in the current channel.
  *
  * When the user sets usenol to 0 and inject the RADAR, AP does not mark the
  * channel as RADAR and does not add the channel to NOL. It sends the CSA in
  * the current channel.
+ *
+ * NB: not using kernel-doc format since the kernel-doc script doesn't
+ *     handle the os_timer_func() macro
  */
 #ifdef CONFIG_CHAN_FREQ_API
 static os_timer_func(dfs_testtimer_task)
@@ -143,28 +149,6 @@ static os_timer_func(dfs_testtimer_task)
 				    dfs->dfs_curchan->dfs_ch_mhz_freq_seg2,
 				    dfs->dfs_curchan->dfs_ch_flags);
 }
-#else
-#ifdef CONFIG_CHAN_NUM_API
-static os_timer_func(dfs_testtimer_task)
-{
-	struct wlan_dfs *dfs = NULL;
-
-	OS_GET_TIMER_ARG(dfs, struct wlan_dfs *);
-	dfs->wlan_dfstest = 0;
-
-	/*
-	 * Flip the channel back to the original channel.
-	 * Make sure this is done properly with a CSA.
-	 */
-	dfs_debug(dfs, WLAN_DEBUG_DFS_ALWAYS, "go back to channel %d",
-		  dfs->wlan_dfstest_ieeechan);
-	dfs_mlme_start_csa(dfs->dfs_pdev_obj,
-			dfs->wlan_dfstest_ieeechan,
-			dfs->dfs_curchan->dfs_ch_freq,
-			dfs->dfs_curchan->dfs_ch_vhtop_ch_freq_seg2,
-			dfs->dfs_curchan->dfs_ch_flags);
-}
-#endif
 #endif
 
 int dfs_get_debug_info(struct wlan_dfs *dfs, void *data)
@@ -206,13 +190,37 @@ int dfs_create_object(struct wlan_dfs **dfs)
 	return 0;
 }
 
-#if defined(QCA_SUPPORT_DFS_CHAN_POSTNOL)
-static void dfs_postnol_attach(struct wlan_dfs *dfs)
+#if defined(QCA_DFS_BW_PUNCTURE)
+#if defined(CONFIG_REG_CLIENT)
+static void dfs_puncture_init(struct wlan_dfs *dfs)
 {
-	dfs->dfs_chan_postnol_mode = CH_WIDTH_INVALID;
+	struct wlan_objmgr_psoc *psoc = dfs->dfs_soc_obj->psoc;
+	bool is_sap_dfs_punct_enabled;
+
+	/*
+	 * Enable NOL sub chan marking if SAP DFS puncture enabled, or all
+	 * bonded operation freq will be affected and disabled for NOL,
+	 * puncture can't work, always need to switch freq.
+	 */
+
+	is_sap_dfs_punct_enabled = wlan_mlme_get_sap_dfs_puncture(psoc);
+	dfs_set_nol_subchannel_marking(dfs, is_sap_dfs_punct_enabled);
+	dfs->dfs_use_puncture = is_sap_dfs_punct_enabled;
 }
 #else
-static inline void dfs_postnol_attach(struct wlan_dfs *dfs)
+static void dfs_puncture_init(struct wlan_dfs *dfs)
+{
+	uint8_t i;
+	struct dfs_punc_obj *dfs_punc_obj;
+
+	for (i = 0 ; i < N_MAX_PUNC_SM; i++) {
+		dfs_punc_obj = &dfs->dfs_punc_lst.dfs_punc_arr[i];
+		dfs_punc_cac_timer_attach(dfs, dfs_punc_obj);
+	}
+}
+#endif
+#else
+static inline void dfs_puncture_init(struct wlan_dfs *dfs)
 {
 }
 #endif
@@ -247,6 +255,9 @@ int dfs_attach(struct wlan_dfs *dfs)
 	 * and full offload, indicating test mode timer initialization for both.
 	 */
 	dfs_main_task_testtimer_init(dfs);
+
+	dfs_puncture_init(dfs);
+
 	return 0;
 }
 
@@ -291,6 +302,7 @@ void dfs_reset(struct wlan_dfs *dfs)
 void dfs_timer_detach(struct wlan_dfs *dfs)
 {
 	dfs_cac_timer_detach(dfs);
+	dfs_puncture_cac_timer_detach(dfs);
 	dfs_zero_cac_timer_detach(dfs->dfs_soc_obj);
 
 	if (!dfs->dfs_is_offload_enabled) {
@@ -299,7 +311,6 @@ void dfs_timer_detach(struct wlan_dfs *dfs)
 	}
 
 	dfs_task_testtimer_detach(dfs);
-	dfs_nol_timer_detach(dfs);
 }
 
 void dfs_detach(struct wlan_dfs *dfs)
@@ -347,48 +358,7 @@ bool dfs_get_disable_radar_marking(struct wlan_dfs *dfs)
 {
 	return dfs->dfs_disable_radar_marking;
 }
-#else
-static inline bool dfs_get_disable_radar_marking(struct wlan_dfs *dfs)
-{
-	return QDF_STATUS_SUCCESS;
-}
 #endif
-
-static QDF_STATUS
-dfs_check_bangradar_sanity(struct wlan_dfs *dfs,
-			   struct dfs_bangradar_params *bangradar_params)
-{
-	if (!bangradar_params) {
-		dfs_debug(dfs, WLAN_DEBUG_DFS_ALWAYS,
-			  "bangradar params is NULL");
-		return -EINVAL;
-	}
-	if (dfs_is_true_160mhz_supported(dfs)) {
-		if (abs(bangradar_params->freq_offset) >
-		    FREQ_OFFSET_BOUNDARY_FOR_160MHZ) {
-			dfs_debug(dfs, WLAN_DEBUG_DFS_ALWAYS,
-				  "Frequency Offset out of bound");
-			return -EINVAL;
-		}
-	} else if (abs(bangradar_params->freq_offset) >
-		   FREQ_OFFSET_BOUNDARY_FOR_80MHZ) {
-		dfs_debug(dfs, WLAN_DEBUG_DFS_ALWAYS,
-			  "Frequency Offset out of bound");
-		return -EINVAL;
-	}
-	if (bangradar_params->seg_id > SEG_ID_SECONDARY) {
-		dfs_debug(dfs, WLAN_DEBUG_DFS_ALWAYS, "Invalid segment ID");
-		return -EINVAL;
-	}
-	if ((bangradar_params->detector_id > dfs_get_agile_detector_id(dfs)) ||
-	    ((bangradar_params->detector_id ==
-	      dfs_get_agile_detector_id(dfs)) &&
-	      !dfs->dfs_is_offload_enabled)) {
-		dfs_debug(dfs, WLAN_DEBUG_DFS_ALWAYS, "Invalid detector ID");
-		return -EINVAL;
-	}
-	return QDF_STATUS_SUCCESS;
-}
 
 int dfs_control(struct wlan_dfs *dfs,
 		u_int id,
@@ -399,7 +369,6 @@ int dfs_control(struct wlan_dfs *dfs,
 {
 	struct wlan_dfs_phyerr_param peout;
 	struct dfs_ioctl_params *dfsparams;
-	struct dfs_bangradar_params *bangradar_params;
 	int error = 0;
 	uint32_t val = 0;
 	struct dfsreq_nolinfo *nol;
@@ -452,51 +421,7 @@ int dfs_control(struct wlan_dfs *dfs,
 			error = -EINVAL;
 		break;
 	case DFS_BANGRADAR:
-		/*
-		 * Handle all types of Bangradar here.
-		 * Bangradar arguments:
-		 * seg_id      : Segment ID where radar should be injected.
-		 * is_chirp    : Is chirp radar or non chirp radar.
-		 * freq_offset : Frequency offset from center frequency.
-		 *
-		 * Type 1 (DFS_BANGRADAR_FOR_ALL_SUBCHANS): To add all subchans.
-		 * Type 2 (DFS_BANGRADAR_FOR_ALL_SUBCHANS_OF_SEGID): To add all
-		 *               subchans of given segment_id.
-		 * Type 3 (DFS_BANGRADAR_FOR_SPECIFIC_SUBCHANS): To add specific
-		 *               subchans based on the arguments.
-		 *
-		 * The arguments will already be filled in the indata structure
-		 * based on the type.
-		 * If an argument is not specified by user, it will be set to
-		 * default (0) in the indata already and correspondingly,
-		 * the type will change.
-		 */
-		if (insize < sizeof(struct dfs_bangradar_params) ||
-		    !indata) {
-			dfs_debug(dfs, WLAN_DEBUG_DFS1,
-				  "insize = %d, expected = %zu bytes, indata = %pK",
-				  insize,
-				  sizeof(struct dfs_bangradar_params),
-				  indata);
-			error = -EINVAL;
-			break;
-		}
-		bangradar_params = (struct dfs_bangradar_params *)indata;
-		error = dfs_check_bangradar_sanity(dfs, bangradar_params);
-		if (error != QDF_STATUS_SUCCESS)
-			break;
-		dfs->dfs_bangradar_type = bangradar_params->bangradar_type;
-		dfs->dfs_seg_id = bangradar_params->seg_id;
-		dfs->dfs_is_chirp = bangradar_params->is_chirp;
-		dfs->dfs_freq_offset = bangradar_params->freq_offset;
-
-		if (dfs->dfs_is_offload_enabled) {
-			error = dfs_fill_emulate_bang_radar_test(
-					dfs,
-					bangradar_params);
-		} else {
-			error = dfs_start_host_based_bangradar(dfs);
-		}
+		error = dfs_bang_radar(dfs, indata, insize);
 		break;
 	case DFS_GET_THRESH:
 		if (!outdata || !outsize ||
@@ -799,6 +724,21 @@ bad:
 	return error;
 }
 
+#ifdef WLAN_FEATURE_11BE
+static inline bool
+dfs_is_chan_punc_same_as_given_punc(struct dfs_channel *dfs_curchan,
+				    uint16_t dfs_chan_punc_pattern)
+{
+	return (dfs_curchan->dfs_ch_punc_pattern == dfs_chan_punc_pattern);
+}
+#else
+static inline bool
+dfs_is_chan_punc_same_as_given_punc(struct dfs_channel *dfs_curchan,
+				    uint16_t dfs_chan_punc_pattern)
+{
+	return true;
+}
+#endif
 /**
  * dfs_is_curchan_same_as_given_chan() - Find if dfs_curchan has the same
  * channel parameters provided.
@@ -808,6 +748,7 @@ bad:
  * @dfs_ch_flagext: New curchan's channel flags extension.
  * @dfs_ch_vhtop_ch_freq_seg1: New curchan's primary centre IEEE.
  * @dfs_ch_vhtop_ch_freq_seg2: New curchan's secondary centre IEEE.
+ * @dfs_chan_punc_pattern: Channel puncture pattern
  *
  * Return: True if curchan has the same channel parameters of the given channel,
  * else false.
@@ -818,7 +759,8 @@ dfs_is_curchan_same_as_given_chan(struct dfs_channel *dfs_curchan,
 				  uint64_t dfs_ch_flags,
 				  uint16_t dfs_ch_flagext,
 				  uint8_t dfs_ch_vhtop_ch_freq_seg1,
-				  uint8_t dfs_ch_vhtop_ch_freq_seg2)
+				  uint8_t dfs_ch_vhtop_ch_freq_seg2,
+				  uint16_t dfs_chan_punc_pattern)
 {
 	if ((dfs_curchan->dfs_ch_freq == dfs_ch_freq) &&
 	    (dfs_curchan->dfs_ch_flags == dfs_ch_flags) &&
@@ -826,55 +768,26 @@ dfs_is_curchan_same_as_given_chan(struct dfs_channel *dfs_curchan,
 	    (dfs_curchan->dfs_ch_vhtop_ch_freq_seg1 ==
 	     dfs_ch_vhtop_ch_freq_seg1) &&
 	    (dfs_curchan->dfs_ch_vhtop_ch_freq_seg2 ==
-	     dfs_ch_vhtop_ch_freq_seg2))
+	     dfs_ch_vhtop_ch_freq_seg2) &&
+	    (dfs_is_chan_punc_same_as_given_punc(dfs_curchan,
+						 dfs_chan_punc_pattern)))
 		return true;
 
 	return false;
 }
 
-#ifdef CONFIG_CHAN_NUM_API
-void dfs_set_current_channel(struct wlan_dfs *dfs,
-		uint16_t dfs_ch_freq,
-		uint64_t dfs_ch_flags,
-		uint16_t dfs_ch_flagext,
-		uint8_t dfs_ch_ieee,
-		uint8_t dfs_ch_vhtop_ch_freq_seg1,
-		uint8_t dfs_ch_vhtop_ch_freq_seg2)
+#ifdef WLAN_FEATURE_11BE
+static inline void
+dfs_set_cur_chan_punc_pattern(struct wlan_dfs *dfs,
+			      uint16_t dfs_ch_punc_pattern)
 {
-	if (!dfs) {
-		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,  "dfs is NULL");
-		return;
-	}
-
-	if (!dfs->dfs_curchan) {
-		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,  "dfs_curchan is NULL");
-		return;
-	}
-
-	/* Check if the input parameters are the same as that of dfs_curchan */
-	if (dfs_is_curchan_same_as_given_chan(dfs->dfs_curchan,
-					      dfs_ch_freq,
-					      dfs_ch_flags,
-					      dfs_ch_flagext,
-					      dfs_ch_vhtop_ch_freq_seg1,
-					      dfs_ch_vhtop_ch_freq_seg2)) {
-		dfs_info(dfs, WLAN_DEBUG_DFS_ALWAYS,
-			 "dfs_curchan already updated");
-		return;
-	}
-
-	/* Update dfs previous channel with the old dfs_curchan, if it exists */
-	if (dfs->dfs_curchan->dfs_ch_freq)
-		qdf_mem_copy(dfs->dfs_prevchan,
-			     dfs->dfs_curchan,
-			     sizeof(struct dfs_channel));
-
-	dfs->dfs_curchan->dfs_ch_freq = dfs_ch_freq;
-	dfs->dfs_curchan->dfs_ch_flags = dfs_ch_flags;
-	dfs->dfs_curchan->dfs_ch_flagext = dfs_ch_flagext;
-	dfs->dfs_curchan->dfs_ch_ieee = dfs_ch_ieee;
-	dfs->dfs_curchan->dfs_ch_vhtop_ch_freq_seg1 = dfs_ch_vhtop_ch_freq_seg1;
-	dfs->dfs_curchan->dfs_ch_vhtop_ch_freq_seg2 = dfs_ch_vhtop_ch_freq_seg2;
+	dfs->dfs_curchan->dfs_ch_punc_pattern = dfs_ch_punc_pattern;
+}
+#else
+static inline void
+dfs_set_cur_chan_punc_pattern(struct wlan_dfs *dfs,
+			      uint16_t dfs_ch_punc_pattern)
+{
 }
 #endif
 
@@ -888,6 +801,7 @@ void dfs_set_current_channel_for_freq(struct wlan_dfs *dfs,
 				      uint8_t dfs_chan_vhtop_freq_seg2,
 				      uint16_t dfs_chan_mhz_freq_seg1,
 				      uint16_t dfs_chan_mhz_freq_seg2,
+				      uint16_t dfs_ch_punc_pattern,
 				      bool *is_channel_updated)
 {
 	if (is_channel_updated)
@@ -904,7 +818,8 @@ void dfs_set_current_channel_for_freq(struct wlan_dfs *dfs,
 					      dfs_chan_flags,
 					      dfs_chan_flagext,
 					      dfs_chan_vhtop_freq_seg1,
-					      dfs_chan_vhtop_freq_seg2)) {
+					      dfs_chan_vhtop_freq_seg2,
+					      dfs_ch_punc_pattern)) {
 		dfs_info(dfs, WLAN_DEBUG_DFS_ALWAYS,
 			 "dfs_curchan already updated");
 		return;
@@ -924,9 +839,12 @@ void dfs_set_current_channel_for_freq(struct wlan_dfs *dfs,
 	dfs->dfs_curchan->dfs_ch_vhtop_ch_freq_seg2 = dfs_chan_vhtop_freq_seg2;
 	dfs->dfs_curchan->dfs_ch_mhz_freq_seg1 = dfs_chan_mhz_freq_seg1;
 	dfs->dfs_curchan->dfs_ch_mhz_freq_seg2 = dfs_chan_mhz_freq_seg2;
+	dfs_set_cur_chan_punc_pattern(dfs, dfs_ch_punc_pattern);
 
 	if (is_channel_updated)
 		*is_channel_updated = true;
+	if (dfs->dfs_use_puncture)
+		dfs_handle_dfs_puncture_unpuncture(dfs);
 }
 #endif
 
@@ -942,7 +860,6 @@ int dfs_reinit_timers(struct wlan_dfs *dfs)
 {
 	dfs_cac_timer_attach(dfs);
 	dfs_zero_cac_timer_init(dfs->dfs_soc_obj);
-	dfs_nol_timer_init(dfs);
 	dfs_main_task_testtimer_init(dfs);
 	return 0;
 }
@@ -950,29 +867,6 @@ int dfs_reinit_timers(struct wlan_dfs *dfs)
 void dfs_reset_dfs_prevchan(struct wlan_dfs *dfs)
 {
 	qdf_mem_zero(dfs->dfs_prevchan, sizeof(struct dfs_channel));
-}
-
-bool dfs_is_hw_mode_switch_in_progress(struct wlan_dfs *dfs)
-{
-	return lmac_dfs_is_hw_mode_switch_in_progress(dfs->dfs_pdev_obj);
-}
-
-void dfs_complete_deferred_tasks(struct wlan_dfs *dfs)
-{
-	if (dfs->dfs_defer_params.is_radar_detected) {
-		/* Handle radar event that was deferred and free the temporary
-		 * storage of the radar event parameters.
-		 */
-		dfs_process_radar_ind(dfs, dfs->dfs_defer_params.radar_params);
-		qdf_mem_free(dfs->dfs_defer_params.radar_params);
-		dfs->dfs_defer_params.is_radar_detected = false;
-	} else if (dfs->dfs_defer_params.is_cac_completed) {
-		/* Handle CAC completion event that was deferred for HW mode
-		 * switch.
-		 */
-		dfs_process_cac_completion(dfs);
-		dfs->dfs_defer_params.is_cac_completed = false;
-	}
 }
 
 #ifdef WLAN_DFS_TRUE_160MHZ_SUPPORT
@@ -994,8 +888,16 @@ bool dfs_is_true_160mhz_supported(struct wlan_dfs *dfs)
 	    tgt_tx_ops->tgt_is_tgt_type_qcn9000(target_type))
 		return true;
 
-	if (tgt_tx_ops->tgt_is_tgt_type_qcn9100 &&
-	    tgt_tx_ops->tgt_is_tgt_type_qcn9100(target_type))
+	if (tgt_tx_ops->tgt_is_tgt_type_qcn6122 &&
+	    tgt_tx_ops->tgt_is_tgt_type_qcn6122(target_type))
+		return true;
+
+	if (tgt_tx_ops->tgt_is_tgt_type_qcn9160 &&
+	    tgt_tx_ops->tgt_is_tgt_type_qcn9160(target_type))
+		return true;
+
+	if (tgt_tx_ops->tgt_is_tgt_type_qcn6432 &&
+	    tgt_tx_ops->tgt_is_tgt_type_qcn6432(target_type))
 		return true;
 
 	return false;
@@ -1015,73 +917,32 @@ uint8_t dfs_get_agile_detector_id(struct wlan_dfs *dfs)
 }
 #endif
 
-#ifdef QCA_SUPPORT_DFS_CHAN_POSTNOL
-void dfs_set_postnol_freq(struct wlan_dfs *dfs, qdf_freq_t postnol_freq)
+/**
+ * dfs_chan_to_ch_width() - Outputs the channel width in MHz of the given input
+ * dfs_channel.
+ * @chan: Pointer to the input dfs_channel structure.
+ *
+ * Return: Channel width in MHz. BW_INVALID(0MHz) on invalid channel.
+ */
+uint16_t dfs_chan_to_ch_width(struct dfs_channel *chan)
 {
-	dfs_info(dfs, WLAN_DEBUG_DFS_ALWAYS,
-		 "dfs_chan_postnol_freq configured as %d", postnol_freq);
+	uint16_t ch_width;
 
-	dfs->dfs_chan_postnol_freq = postnol_freq;
+	if (!chan)
+		return BW_INVALID;
+
+	if (WLAN_IS_CHAN_MODE_320(chan))
+		ch_width = BW_320;
+	else if (WLAN_IS_CHAN_MODE_160(chan))
+		ch_width = BW_160;
+	else if (WLAN_IS_CHAN_MODE_80(chan))
+		ch_width = BW_80;
+	else if (WLAN_IS_CHAN_MODE_40(chan))
+		ch_width = BW_40;
+	else if (WLAN_IS_CHAN_MODE_20(chan))
+		ch_width = BW_20;
+	else
+		ch_width = BW_INVALID;
+
+	return ch_width;
 }
-
-void dfs_set_postnol_mode(struct wlan_dfs *dfs, uint8_t postnol_mode)
-{
-	if (dfs->dfs_chan_postnol_cfreq2) {
-		dfs_info(dfs, WLAN_DEBUG_DFS_ALWAYS,
-			 "postNOL cfreq2 has been set,reset it to change mode");
-		return;
-	}
-
-	switch (postnol_mode) {
-	case DFS_CHWIDTH_20_VAL:
-		dfs->dfs_chan_postnol_mode = CH_WIDTH_20MHZ;
-		break;
-	case DFS_CHWIDTH_40_VAL:
-		dfs->dfs_chan_postnol_mode = CH_WIDTH_40MHZ;
-		break;
-	case DFS_CHWIDTH_80_VAL:
-		dfs->dfs_chan_postnol_mode = CH_WIDTH_80MHZ;
-		break;
-	case DFS_CHWIDTH_160_VAL:
-		dfs->dfs_chan_postnol_mode = CH_WIDTH_160MHZ;
-		break;
-	default:
-		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,
-			"Invalid postNOL mode configured");
-		return;
-	}
-
-	dfs_info(dfs, WLAN_DEBUG_DFS_ALWAYS,
-		 "DFS postnol mode configured as %d",
-		 dfs->dfs_chan_postnol_mode);
-}
-
-void dfs_set_postnol_cfreq2(struct wlan_dfs *dfs, qdf_freq_t postnol_cfreq2)
-{
-	dfs_info(dfs, WLAN_DEBUG_DFS_ALWAYS,
-		 "dfs_chan_postnol_cfreq2 configured as %d", postnol_cfreq2);
-
-	dfs->dfs_chan_postnol_cfreq2 = postnol_cfreq2;
-
-	if (postnol_cfreq2) {
-		dfs_info(dfs, WLAN_DEBUG_DFS_ALWAYS,
-			 "postNOL cfreq2 is set, changing mode to 80P80");
-		dfs->dfs_chan_postnol_mode = CH_WIDTH_80P80MHZ;
-	}
-}
-
-void dfs_get_postnol_freq(struct wlan_dfs *dfs, qdf_freq_t *postnol_freq)
-{
-	*postnol_freq = dfs->dfs_chan_postnol_freq;
-}
-
-void dfs_get_postnol_mode(struct wlan_dfs *dfs, uint8_t *postnol_mode)
-{
-	*postnol_mode = dfs->dfs_chan_postnol_mode;
-}
-
-void dfs_get_postnol_cfreq2(struct wlan_dfs *dfs, qdf_freq_t *postnol_cfreq2)
-{
-	*postnol_cfreq2 = dfs->dfs_chan_postnol_cfreq2;
-}
-#endif

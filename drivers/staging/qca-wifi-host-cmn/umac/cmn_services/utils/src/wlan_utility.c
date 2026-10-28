@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -27,6 +27,9 @@
 #include <qdf_module.h>
 #include <wlan_vdev_mlme_api.h>
 #include "cfg_ucfg_api.h"
+#include <wlan_serialization_api.h>
+#include "wlan_cm_api.h"
+#include "host_diag_core_event.h"
 
 /* CRC polynomial 0xedb88320 */
 static unsigned long const wlan_shortssid_table[] = {
@@ -108,28 +111,36 @@ uint32_t wlan_chan_to_freq(uint8_t chan)
 		return WLAN_5_GHZ_BASE_FREQ + chan * WLAN_CHAN_SPACING_5MHZ;
 }
 
-uint8_t wlan_freq_to_chan(uint32_t freq)
+void
+wlan_get_320_center_freq(qdf_freq_t freq,
+			 qdf_freq_t *center_freq1,
+			 qdf_freq_t *center_freq2)
 {
-	uint8_t chan;
+	*center_freq1 = 0;
+	*center_freq2 = 0;
 
-	if (freq == 0)
-		return 0;
-
-	if (freq > WLAN_24_GHZ_BASE_FREQ && freq < WLAN_CHAN_14_FREQ)
-		chan = ((freq - WLAN_24_GHZ_BASE_FREQ) /
-			WLAN_CHAN_SPACING_5MHZ);
-	else if (freq == WLAN_CHAN_14_FREQ)
-		chan = WLAN_24_GHZ_CHANNEL_14;
-	else if ((freq > WLAN_24_GHZ_BASE_FREQ) &&
-		(freq < WLAN_5_GHZ_BASE_FREQ))
-		chan = (((freq - WLAN_CHAN_15_FREQ) /
-			WLAN_CHAN_SPACING_20MHZ) +
-			WLAN_24_GHZ_CHANNEL_15);
-	else
-		chan = (freq - WLAN_5_GHZ_BASE_FREQ) /
-			WLAN_CHAN_SPACING_5MHZ;
-
-	return chan;
+	if ((freq >= 5500) && (freq <= 5800)) {
+		*center_freq1 = 5650;
+	} else if ((freq >= 5955) && (freq <= 6095)) {
+		*center_freq1 = 6105;
+	} else if ((freq >= 6115) && (freq <= 6255)) {
+		*center_freq1 = 6105;
+		*center_freq2 = 6265;
+	} else if ((freq >= 6275) && (freq <= 6415)) {
+		*center_freq1 = 6265;
+		*center_freq2 = 6425;
+	} else if ((freq >= 6435) && (freq <= 6575)) {
+		*center_freq1 = 6425;
+		*center_freq2 = 6585;
+	} else if ((freq >= 6595) && (freq <= 6735)) {
+		*center_freq1 = 6585;
+		*center_freq2 = 6745;
+	} else if ((freq >= 6755) && (freq <= 6895)) {
+		*center_freq1 = 6745;
+		*center_freq2 = 6905;
+	} else if ((freq >= 6915) && (freq <= 7055)) {
+		*center_freq1 = 6905;
+	}
 }
 
 bool wlan_is_ie_valid(const uint8_t *ie, size_t ie_len)
@@ -194,6 +205,83 @@ static const uint8_t *wlan_get_ie_ptr_from_eid_n_oui(uint8_t eid,
 	return NULL;
 }
 
+void wlan_iecap_set(uint8_t *iecap,
+		    uint8_t bit_pos,
+		    uint8_t tot_bits,
+		    uint32_t value)
+{
+	uint8_t fit_bits;
+	uint8_t byte_cnt;
+	uint8_t prev_fit_bits = 0;
+	uint32_t shift_value;
+
+	/* calculate byte position of the field in IE capability */
+	byte_cnt = bit_pos / 8;
+	/* calculate the bit position in the start byte that needs to be set */
+	bit_pos = bit_pos % 8;
+	fit_bits = 8 - bit_pos;
+	fit_bits = (tot_bits > fit_bits) ? 8 - bit_pos : tot_bits;
+
+	while ((bit_pos + tot_bits) > 8) {
+		/* clear the target bit */
+		QDF_SET_BITS(iecap[byte_cnt], bit_pos, fit_bits, value);
+		tot_bits = tot_bits - fit_bits;
+		bit_pos = bit_pos + fit_bits;
+		if (bit_pos == 8) {
+			bit_pos = 0;
+			byte_cnt++;
+		}
+		prev_fit_bits = prev_fit_bits + fit_bits;
+		fit_bits = 8 - bit_pos;
+		fit_bits = (tot_bits > fit_bits) ? 8 - bit_pos : tot_bits;
+	}
+
+	if ((bit_pos + tot_bits) <= 8) {
+		/* clear the target bit */
+		shift_value = value >> prev_fit_bits;
+		QDF_SET_BITS(iecap[byte_cnt], bit_pos, fit_bits, shift_value);
+	}
+}
+
+uint32_t wlan_iecap_get(uint8_t *iecap,
+			uint8_t bit_pos,
+			uint32_t tot_bits)
+{
+	uint8_t fit_bits;
+	uint8_t byte_cnt;
+	uint8_t temp_val;
+	uint8_t cur_bit_pos = 0;
+	uint32_t val = 0;
+
+	/* calculate byte position of the field in IE capability */
+	byte_cnt = bit_pos / 8;
+	temp_val = *(iecap + byte_cnt);
+	/* calculate the bit position in the start byte */
+	bit_pos = bit_pos % 8;
+	fit_bits = 8 - bit_pos;
+	fit_bits = (tot_bits > fit_bits) ? 8 - bit_pos : tot_bits;
+
+	while ((tot_bits + bit_pos) > 8) {
+		val |= QDF_GET_BITS(temp_val, bit_pos, fit_bits) << cur_bit_pos;
+		tot_bits = tot_bits - fit_bits;
+		bit_pos = bit_pos + fit_bits;
+		if (bit_pos == 8) {
+			bit_pos = 0;
+			byte_cnt++;
+			temp_val = *(iecap + byte_cnt);
+		}
+		cur_bit_pos = cur_bit_pos + fit_bits;
+
+		fit_bits = 8 - bit_pos;
+		fit_bits = (tot_bits > fit_bits) ? 8 - bit_pos : tot_bits;
+	}
+
+	if ((bit_pos + tot_bits) <= 8)
+		val |= QDF_GET_BITS(temp_val, bit_pos, fit_bits) << cur_bit_pos;
+
+	return val;
+}
+
 const uint8_t *wlan_get_ie_ptr_from_eid(uint8_t eid,
 					const uint8_t *ie,
 					int ie_len)
@@ -217,6 +305,1241 @@ const uint8_t *wlan_get_ext_ie_ptr_from_ext_id(const uint8_t *oui,
 {
 	return wlan_get_ie_ptr_from_eid_n_oui(WLAN_MAC_EID_EXT,
 					      oui, oui_size, ie, ie_len);
+}
+
+static inline
+QDF_STATUS wlan_get_elemunit_info(bool is_subelem,
+				  uint8_t subelemfragid,
+				  uint8_t *elemunit_fragid,
+				  qdf_size_t *elemunit_hdrlen,
+				  qdf_size_t *elemunit_maxpayloadlen,
+				  int *elemunit_id_pos,
+				  int *elemunit_len_pos,
+				  int *elemunit_idext_pos)
+{
+	/* Helper function to populate information about the given element unit.
+	 * Here, an 'element unit' refers to either an 802.11 element or a
+	 * 802.11 subelement.
+	 *
+	 * Populating this information in a central helper here allows for
+	 * better control over handling of future variances, and also for common
+	 * code for handling different types of element units.
+	 */
+
+	if (is_subelem) {
+		/* Populate the subelement header length */
+		if (elemunit_hdrlen)
+			*elemunit_hdrlen = sizeof(struct subelem_header);
+
+		/* Populate the subelement's max payload length */
+		if (elemunit_maxpayloadlen)
+			*elemunit_maxpayloadlen = WLAN_MAX_SUBELEM_LEN;
+
+		/* Populate the index position for the subelement ID */
+		if (elemunit_id_pos)
+			*elemunit_id_pos = qdf_offsetof(struct subelem_header,
+							subelem_id);
+
+		/* Populate the index position for the subelement length */
+		if (elemunit_len_pos)
+			*elemunit_len_pos = qdf_offsetof(struct subelem_header,
+							 subelem_len);
+
+		/* Mark that there is (currently) no valid value for subelement
+		 * ID extension.
+		 */
+		if (elemunit_idext_pos)
+			*elemunit_idext_pos = -1;
+
+		/* Populate the subelement fragment ID (which can vary by
+		 * protocol area). This could also have been directly populated
+		 * by the caller, but we populate it here for uniformity and
+		 * future control of variability.
+		 */
+		if (elemunit_fragid)
+			*elemunit_fragid = subelemfragid;
+	} else {
+		/* Populate the element header length */
+		if (elemunit_hdrlen)
+			*elemunit_hdrlen = sizeof(struct ie_header);
+
+		/* Populate the element's max payload length */
+		if (elemunit_maxpayloadlen)
+			*elemunit_maxpayloadlen = WLAN_MAX_IE_LEN;
+
+		/* Populate the index position for the element ID */
+		if (elemunit_id_pos)
+			*elemunit_id_pos = qdf_offsetof(struct ie_header,
+							ie_id);
+
+		/* Populate the index position for the element length */
+		if (elemunit_len_pos)
+			*elemunit_len_pos = qdf_offsetof(struct ie_header,
+							 ie_len);
+
+		/* Populate the index position for the element ID extension
+		 */
+		if (elemunit_idext_pos)
+			*elemunit_idext_pos =
+				qdf_offsetof(struct extn_ie_header, ie_extn_id);
+
+		/* Populate the element fragment ID. */
+		if (elemunit_fragid)
+			*elemunit_fragid = WLAN_ELEMID_FRAGMENT;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+static QDF_STATUS
+wlan_get_elemsubelem_fragseq_creationparams(bool is_subelem,
+					    uint8_t id,
+					    qdf_size_t payloadlen,
+					    bool *is_frag_required,
+					    qdf_size_t *expected_fragseqlen,
+					    qdf_size_t *prepayload_leadbytes,
+					    uint32_t *num_maxsizefrags,
+					    qdf_size_t *smallerfrag_size,
+					    qdf_size_t *extrahdrbytes)
+{
+	/* elemunit, i.e. 'element unit' here refers to either an 802.11 element
+	 * or a 802.11 subelement.
+	 */
+	qdf_size_t elemunit_hdrlen;
+	qdf_size_t elemunit_maxpayloadlen;
+
+	qdf_size_t tmp_expected_fragseqlen;
+	qdf_size_t tmp_prepayload_leadbytes;
+	uint32_t tmp_num_maxsizefrags;
+	qdf_size_t tmp_smallerfrag_size;
+	qdf_size_t tmp_extrahdrbytes;
+
+	QDF_STATUS ret;
+
+	/* Helper function to determine element or subelement fragment sequence
+	 * creation parameters. Currently, this helper determines the following
+	 * parameters (it is mandatory for the caller to provide the pointer
+	 * for the first parameter, those for the remaining are optional):
+	 *
+	 * - Whether fragmentation is required
+	 * If fragmentation is required then the following are determined, else
+	 * they should be ignored by the caller:
+	 * - Expected fragment sequence length (inclusive of payload and all
+	 *   headers)
+	 * - The lead bytes that occur before the payload (i.e. the lead
+	 *   element/subelement's header, and if applicable, the element's
+	 *   element ID extension)
+	 * - The number of max sized fragments (inclusive of the lead element)
+	 * - The size of the smaller sized fragment at the end (non-zero if such
+	 *   a fragment would be present, zero if it would be absent)
+	 * - The number of extra header bytes that would be introduced (not
+	 *   inclusive of the header of the lead fragment).
+	 */
+
+	if (!is_frag_required) {
+		qdf_nofl_err("Pointer to indication of whether fragmentation is required or not is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	ret = wlan_get_elemunit_info(is_subelem,
+				     0,
+				     NULL,
+				     &elemunit_hdrlen,
+				     &elemunit_maxpayloadlen,
+				     NULL,
+				     NULL,
+				     NULL);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		qdf_rl_nofl_err("Get elem unit info: Error %d",
+				ret);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (!is_subelem && (id == WLAN_ELEMID_EXTN_ELEM)) {
+		if (payloadlen <= (elemunit_maxpayloadlen - 1)) {
+			*is_frag_required = false;
+			return QDF_STATUS_SUCCESS;
+		}
+	} else {
+		if (payloadlen <= elemunit_maxpayloadlen) {
+			*is_frag_required = false;
+			return QDF_STATUS_SUCCESS;
+		}
+	}
+
+	*is_frag_required = true;
+
+	if (!expected_fragseqlen &&
+	    !prepayload_leadbytes && !num_maxsizefrags &&
+	    !smallerfrag_size && !extrahdrbytes)
+		return QDF_STATUS_SUCCESS;
+
+	tmp_expected_fragseqlen = 0;
+	tmp_prepayload_leadbytes = 0;
+	tmp_num_maxsizefrags = 0;
+	tmp_smallerfrag_size = 0;
+	tmp_extrahdrbytes = 0;
+
+	/* As per the standard, the information to be fragmented is divided into
+	 * M + N portions, where the following define each variable:
+	 *
+	 * I)For an element without an Element ID Extension field, or for a
+	 * subelement:
+	 * L is the size of the information in octets (this does not include the
+	 * element/subelement header)
+	 * M is L/255 floored
+	 * N is equal to 1 if L mod 255 > 0 and equal to 0 otherwise.
+	 * The size of each of the M fragments is 255 octets
+	 * If N is 1, then the size of this single fragment is L mod 255 octets
+	 *
+	 * II) For an element with an Element ID Extension field:
+	 * L is the size of the information in octets (this does not include the
+	 * element header and the element ID extension field)
+	 * M is (L + 1)/255 floored
+	 * N is equal to 1 if (L - 254) mod 255 > 0 and equal to 0 otherwise.
+	 * The size of each of the M fragments is 255 octets
+	 * If N is 1, then the size of this single fragment is (L - 254) mod 255
+	 * octets.
+	 *
+	 * For both I and II above, the mapping of code variables is as follows:
+	 * payloadlen = L
+	 * tmp_num_maxsizefrags = M
+	 * tmp_smallerfrag_size = Size of N if N is 1, else 0
+	 * Additionally, elemunit_maxpayloadlen is used to denote the value
+	 * 255 for future extensibility if and when required.
+	 */
+
+	if (!is_subelem && (id == WLAN_ELEMID_EXTN_ELEM)) {
+		tmp_num_maxsizefrags = (payloadlen + 1) /
+						elemunit_maxpayloadlen;
+		tmp_smallerfrag_size =
+				(payloadlen - (elemunit_maxpayloadlen - 1)) %
+						elemunit_maxpayloadlen;
+	} else {
+		tmp_num_maxsizefrags = payloadlen / elemunit_maxpayloadlen;
+		tmp_smallerfrag_size = payloadlen %
+						elemunit_maxpayloadlen;
+	}
+
+	/* Determine the number of extra bytes introduced due to the headers of
+	 * non-leading fragments.
+	 */
+	tmp_extrahdrbytes = (tmp_num_maxsizefrags - 1) * elemunit_hdrlen;
+	if (tmp_smallerfrag_size)
+		tmp_extrahdrbytes += elemunit_hdrlen;
+
+	if (!is_subelem && (id == WLAN_ELEMID_EXTN_ELEM))
+		tmp_prepayload_leadbytes = elemunit_hdrlen + 1;
+	else
+		tmp_prepayload_leadbytes = elemunit_hdrlen;
+
+	tmp_expected_fragseqlen = tmp_prepayload_leadbytes +
+					payloadlen + tmp_extrahdrbytes;
+
+	if (expected_fragseqlen)
+		*expected_fragseqlen = tmp_expected_fragseqlen;
+
+	if (prepayload_leadbytes)
+		*prepayload_leadbytes = tmp_prepayload_leadbytes;
+
+	if (num_maxsizefrags)
+		*num_maxsizefrags = tmp_num_maxsizefrags;
+
+	if (smallerfrag_size)
+		*smallerfrag_size = tmp_smallerfrag_size;
+
+	if (extrahdrbytes)
+		*extrahdrbytes = tmp_extrahdrbytes;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+static QDF_STATUS
+wlan_create_elemsubelem_fragseq(bool inline_frag,
+				bool is_subelem,
+				uint8_t id,
+				uint8_t idext,
+				uint8_t subelemfragid,
+				uint8_t *payloadbuff,
+				qdf_size_t payloadbuff_maxsize,
+				qdf_size_t payloadlen,
+				uint8_t *fragbuff,
+				qdf_size_t fragbuff_maxsize,
+				qdf_size_t *fragseqlen)
+{
+	/* elemunit, i.e. 'element unit' here refers to either an 802.11 element
+	 * or a 802.11 subelement.
+	 */
+	uint8_t elemunit_fragid;
+	qdf_size_t elemunit_hdrlen;
+	qdf_size_t elemunit_maxpayloadlen;
+	int elemunit_id_pos;
+	int elemunit_len_pos;
+	int elemunit_idext_pos;
+	uint8_t *curr_elemunit_ptr;
+
+	/* Whether fragmentation is required */
+	bool is_frag_required;
+
+	 /*Fragment sequence length (inclusive of payload and all headers) */
+	qdf_size_t expected_fragseqlen;
+
+	/* Number of fragments with the maximum size */
+	uint32_t num_maxsizefrags;
+	/* Size of the last fragment which is smaller than the maximum (if
+	 * present). If such a fragment is not present, this size will be zero.
+	 */
+	qdf_size_t smallerfrag_size;
+
+	 /* The number of extra header bytes that would be introduced (not
+	  * inclusive of the header of the lead fragment).
+	  */
+	qdf_size_t extrahdrbytes;
+	/* The number of extra header bytes remaining to be introduced */
+	qdf_size_t extrahdrbytes_remaining;
+
+	 /* The lead bytes that occur before the payload */
+	qdf_size_t prepayload_leadbytes;
+
+	 /* used for inline copy, the extra bytes needed in the payload buffer
+	  * due to difference in destination and source.
+	  * Note that the caller should ensure there is enough bytes beyond
+	  * valid data until payloadbuff_maxsize*/
+	qdf_size_t payloadbuff_shiftsize;
+
+	/* Miscellaneous variables */
+	uint8_t *src;
+	uint8_t *dst;
+	uint16_t i;
+	qdf_size_t bytes_to_transfer;
+
+	QDF_STATUS ret;
+
+	/* Helper function to create an element or subelement fragment sequence.
+	 * Refer to the documentation of the public APIs which call this helper,
+	 * for more information. These APIs are mainly wrappers over this
+	 * helper.
+	 */
+
+	ret = wlan_get_elemunit_info(is_subelem,
+				     subelemfragid,
+				     &elemunit_fragid,
+				     &elemunit_hdrlen,
+				     &elemunit_maxpayloadlen,
+				     &elemunit_id_pos,
+				     &elemunit_len_pos,
+				     &elemunit_idext_pos);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		qdf_rl_nofl_err("Get elem unit info: Error %d",
+				ret);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	ret = wlan_get_elemsubelem_fragseq_creationparams(is_subelem,
+							  id,
+							  payloadlen,
+							  &is_frag_required,
+							  &expected_fragseqlen,
+							  &prepayload_leadbytes,
+							  &num_maxsizefrags,
+							  &smallerfrag_size,
+							  &extrahdrbytes);
+	if (QDF_IS_STATUS_ERROR(ret))
+		return ret;
+
+	if (!is_frag_required) {
+		/* We treat this as an error since the caller is expected to
+		 * have first determined requirements related to fragmentation,
+		 * including whether fragmentation is required or not.
+		 */
+		if (!is_subelem && (id == WLAN_ELEMID_EXTN_ELEM))
+			qdf_nofl_err("Fragmentation inapplicable for elem with elem ID ext and post elem ID ext payload len %zu",
+				     payloadlen);
+		else
+			qdf_nofl_err("Fragmentation inapplicable for subelem/elem without elem ID ext and with payload len %zu",
+				     payloadlen);
+
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (!payloadbuff) {
+		qdf_nofl_err("Payload buff is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (payloadbuff_maxsize == 0) {
+		qdf_nofl_err("Payload buff max size is 0");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (payloadbuff_maxsize < payloadlen) {
+		qdf_nofl_err("Payload buff max size %zu < payload len %zu",
+			     payloadbuff_maxsize,
+			     payloadlen);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (inline_frag) {
+		if (payloadbuff_maxsize < expected_fragseqlen) {
+			qdf_nofl_err("Inline frag buff max size %zu < frag sequence expected len %zu",
+				     payloadbuff_maxsize,
+				     expected_fragseqlen);
+			return QDF_STATUS_E_INVAL;
+		}
+	} else {
+		if (!fragbuff) {
+			qdf_nofl_err("Frag sequence buff is NULL");
+			return QDF_STATUS_E_NULL_VALUE;
+		}
+
+		if (fragbuff_maxsize == 0) {
+			qdf_nofl_err("Frag sequence buff max size is 0");
+			return QDF_STATUS_E_INVAL;
+		}
+
+		if (fragbuff_maxsize < expected_fragseqlen) {
+			qdf_nofl_err("Frag sequence buff max size %zu < frag sequence expected len %zu",
+				     fragbuff_maxsize,
+				     expected_fragseqlen);
+			return QDF_STATUS_E_INVAL;
+		}
+	}
+
+	if (!fragseqlen) {
+		qdf_nofl_err("Pointer to location of frag sequence len is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	/* Preferably, ensure that error checks (if any) for future changes are
+	 * executed before this point. We wouldn't want to touch the destination
+	 * buffer unless we are sure we can successfully execute (especially for
+	 * the inline mode).
+	 */
+
+	/* We rely on wlan_get_elemsubelem_fragseq_creationparams() to give us
+	 * sane values for extrahdrbytes and other parameters.
+	 */
+
+	extrahdrbytes_remaining = extrahdrbytes;
+
+	/* We need to accommodate elemunit_hdrlen bytes for each non-leading
+	 * fragment by moving the non-leading fragment to a higher location.
+	 * Shift bytes and form fragment elements/subelements starting with the
+	 * last fragment and going backwards from there.
+	 */
+
+	/* First move/copy the smaller sized fragment if present */
+	if (smallerfrag_size) {
+		/* The source for the copy/move is just after the end of all the
+		 * max sized fragments (including the lead fragment). The
+		 * element unit header is present for the lead fragment alone.
+		 */
+		src = payloadbuff + elemunit_hdrlen +
+				(num_maxsizefrags * elemunit_maxpayloadlen);
+
+		/* The destination for the copy/move is computed to reflect a
+		 * shift by extrahdrbytes_remaining to accommodate the headers
+		 * for the smaller fragment and all the non-lead max sized
+		 * fragments.
+		 */
+		if (inline_frag)
+			dst = src + extrahdrbytes_remaining;
+		else
+			dst = fragbuff + elemunit_hdrlen +
+				(num_maxsizefrags * elemunit_maxpayloadlen) +
+				extrahdrbytes_remaining;
+
+		bytes_to_transfer = smallerfrag_size;
+
+		/* Account for increased size due to shift in data */
+		if (inline_frag && (dst > src))
+			payloadbuff_shiftsize = (dst - src);
+		else
+			payloadbuff_shiftsize = 0;
+
+		/* In the case of inline fragmentation, if the payload buffer
+		 * has additional contents beyond the payload, include those
+		 * contents in the move/copy.
+		 */
+		if (inline_frag &&
+		    (payloadbuff_maxsize > (prepayload_leadbytes + payloadlen)))
+			bytes_to_transfer += (payloadbuff_maxsize -
+					      prepayload_leadbytes -
+					      payloadlen -
+					      payloadbuff_shiftsize);
+
+		if (inline_frag)
+			qdf_mem_move(dst, src, bytes_to_transfer);
+		else
+			qdf_mem_copy(dst, src, bytes_to_transfer);
+
+		/* Copy/move of payload done. Set fragment ID and length in
+		 * element unit header.
+		 */
+		curr_elemunit_ptr = dst - elemunit_hdrlen;
+		curr_elemunit_ptr[elemunit_id_pos] = elemunit_fragid;
+		curr_elemunit_ptr[elemunit_len_pos] = smallerfrag_size;
+
+		extrahdrbytes_remaining -= elemunit_hdrlen;
+	}
+
+	/* Next, move/copy the non-lead max-sized fragments, if present.
+	 * Fragments at higher memory locations are processed first.
+	 */
+	for (i = num_maxsizefrags; i > 1; i--) {
+		/* Process the 'i'th max-sized fragment. The lead max-sized
+		 * fragment has i=1 and is not processed in this 'for' loop.
+		 * Also note that 'previous .* fragments' in comments for this
+		 * 'for' loop refers to fragments in lower memory locations as
+		 * compared to the current, i.e. 'i'th max-sized fragment.
+		 */
+
+		/* The source for the copy/move is just after the end of all the
+		 * previous max-sized fragments (including the lead fragment).
+		 * The element unit header is present for the lead fragment
+		 * alone.
+		 */
+		src = payloadbuff + elemunit_hdrlen +
+			((i - 1) * elemunit_maxpayloadlen);
+
+		/* The destination for the copy/move is computed to reflect a
+		 * shift by extrahdrbytes_remaining to accommodate the headers
+		 * for the current non-lead max-sized fragment and all the
+		 * previous max-sized non-lead fragments.
+		 */
+		if (inline_frag)
+			dst = src + extrahdrbytes_remaining;
+		else
+			dst = fragbuff + elemunit_hdrlen +
+				((i - 1) * elemunit_maxpayloadlen) +
+				extrahdrbytes_remaining;
+
+		bytes_to_transfer = elemunit_maxpayloadlen;
+
+		/* Account for increased size due to shift in data */
+		if (inline_frag && (dst > src))
+			payloadbuff_shiftsize = (dst - src);
+		else
+			payloadbuff_shiftsize = 0;
+
+		/* In the case of inline fragmentation, if this is the last
+		 * non-lead max-sized fragment (i.e. at the highest memory
+		 * location), if the payload buffer has additional contents
+		 * beyond the payload, and these additional contents have not
+		 * already been taken care of by the presence (and processing)
+		 * of a smaller fragment, include the additional contents in the
+		 * move/copy.
+		 */
+		if (inline_frag &&
+		    (i == num_maxsizefrags) &&
+		    (payloadbuff_maxsize > (prepayload_leadbytes +
+					    payloadlen)) &&
+			!smallerfrag_size)
+			bytes_to_transfer += (payloadbuff_maxsize -
+					      prepayload_leadbytes -
+					      payloadlen -
+					      payloadbuff_shiftsize);
+
+		if (inline_frag)
+			qdf_mem_move(dst, src, bytes_to_transfer);
+		else
+			qdf_mem_copy(dst, src, bytes_to_transfer);
+
+		/* Copy/move of payload done. Set fragment ID and length in
+		 * element unit header.
+		 */
+		curr_elemunit_ptr = dst - elemunit_hdrlen;
+		curr_elemunit_ptr[elemunit_id_pos] = elemunit_fragid;
+		curr_elemunit_ptr[elemunit_len_pos] = elemunit_maxpayloadlen;
+
+		extrahdrbytes_remaining -= elemunit_hdrlen;
+	}
+
+	/* Update the element unit pointer for the lead max-sized fragment.
+	 *
+	 * Copy the payload of the lead max-sized fragment if inline
+	 * fragmentation is not being used.
+	 */
+	if (inline_frag) {
+		curr_elemunit_ptr = payloadbuff;
+	} else {
+		qdf_mem_copy(fragbuff + elemunit_hdrlen,
+			     payloadbuff + elemunit_hdrlen,
+			     elemunit_maxpayloadlen);
+		curr_elemunit_ptr = fragbuff;
+	}
+
+	/* Set IDs and length in the header for the leading fragment */
+	curr_elemunit_ptr[elemunit_id_pos] = id;
+	curr_elemunit_ptr[elemunit_len_pos] = elemunit_maxpayloadlen;
+	if (!is_subelem && (id == WLAN_ELEMID_EXTN_ELEM))
+		curr_elemunit_ptr[elemunit_idext_pos] = idext;
+
+	*fragseqlen = expected_fragseqlen;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline QDF_STATUS
+wlan_get_elemsubelem_successorfrag(bool is_subelem,
+				   uint8_t subelemfragid,
+				   uint8_t *curr_elemunit_ptr,
+				   uint8_t *buff,
+				   qdf_size_t buff_maxsize,
+				   uint8_t **successorfrag,
+				   qdf_size_t *successorfrag_totallen,
+				   qdf_size_t *successorfrag_payloadlen)
+{
+	/* elemunit, i.e. 'element unit' here refers to either an 802.11 element
+	 * or a 802.11 subelement.
+	 */
+	uint8_t elemunit_fragid;
+	qdf_size_t elemunit_hdrlen;
+	qdf_size_t elemunit_maxpayloadlen;
+	int elemunit_id_pos;
+	int elemunit_len_pos;
+
+	qdf_size_t curr_elemunit_totallen;
+
+	uint8_t *next_elemunit_ptr;
+	qdf_size_t next_elemunit_totallen;
+
+	QDF_STATUS ret;
+
+	/* This helper checks if the very next element unit after the current
+	 * one is a valid fragment element unit and that there is sufficient
+	 * space in the buffer for this next element, and if so, it returns a
+	 * pointer to this fragment element unit as well as the total length of
+	 * this fragment element unit and the length of the payload of this
+	 * fragment element unit.
+	 */
+
+	ret = wlan_get_elemunit_info(is_subelem,
+				     subelemfragid,
+				     &elemunit_fragid,
+				     &elemunit_hdrlen,
+				     &elemunit_maxpayloadlen,
+				     &elemunit_id_pos,
+				     &elemunit_len_pos,
+				     NULL);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		qdf_rl_nofl_err("Get elem unit info: Error %d",
+				ret);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (!curr_elemunit_ptr) {
+		qdf_nofl_err("Ptr to curr elem unit is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (!buff) {
+		qdf_nofl_err("Elem unit buff is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (buff_maxsize == 0) {
+		qdf_nofl_err("Max size of elem unit buff is 0");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (!successorfrag) {
+		qdf_nofl_err("Double ptr to successor frag is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (!successorfrag_totallen) {
+		qdf_nofl_err("Ptr to successor frag total len is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (!successorfrag_payloadlen) {
+		qdf_nofl_err("Ptr to successor frag payload len is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if ((buff + buff_maxsize) < (curr_elemunit_ptr + elemunit_hdrlen)) {
+		qdf_rl_nofl_err("(Space %zu after curr elem unit offset %zu in elem unit buff) < (header size of elem unit %zu)",
+				buff_maxsize - (curr_elemunit_ptr - buff),
+				curr_elemunit_ptr - buff,
+				elemunit_hdrlen);
+		return QDF_STATUS_E_PROTO;
+	}
+
+	curr_elemunit_totallen =
+		elemunit_hdrlen + curr_elemunit_ptr[elemunit_len_pos];
+
+	if ((buff + buff_maxsize) <
+		(curr_elemunit_ptr + curr_elemunit_totallen)) {
+		qdf_rl_nofl_err("(Space %zu after curr elem unit offset %zu in elem unit buff) < (indicated total len of elem unit %zu)",
+				buff_maxsize - (curr_elemunit_ptr - buff),
+				curr_elemunit_ptr - buff,
+				curr_elemunit_totallen);
+		return QDF_STATUS_E_PROTO;
+	}
+
+	if ((buff + buff_maxsize) ==
+		(curr_elemunit_ptr + curr_elemunit_totallen)) {
+		/* We have reached the end of the buffer. There is no successor
+		 * fragment.
+		 */
+		*successorfrag = NULL;
+		return QDF_STATUS_SUCCESS;
+	}
+
+	next_elemunit_ptr = curr_elemunit_ptr + curr_elemunit_totallen;
+
+	if ((buff + buff_maxsize) < (next_elemunit_ptr + elemunit_hdrlen)) {
+		qdf_rl_nofl_err("(Space %zu after next elem unit offset %zu in elem unit buff) < (header size of elem unit %zu)",
+				buff_maxsize - (next_elemunit_ptr - buff),
+				next_elemunit_ptr - buff,
+				elemunit_hdrlen);
+		return QDF_STATUS_E_PROTO;
+	}
+
+	next_elemunit_totallen =
+		elemunit_hdrlen + next_elemunit_ptr[elemunit_len_pos];
+
+	if ((buff + buff_maxsize) <
+		(next_elemunit_ptr + next_elemunit_totallen)) {
+		qdf_rl_nofl_err("(Space %zu after next elem unit offset %zu in elem unit buff) < (indicated total len of elem unit %zu)",
+				buff_maxsize - (next_elemunit_ptr - buff),
+				next_elemunit_ptr - buff,
+				next_elemunit_totallen);
+		return QDF_STATUS_E_PROTO;
+	}
+
+	if (next_elemunit_ptr[elemunit_id_pos] != elemunit_fragid) {
+		*successorfrag = NULL;
+		return QDF_STATUS_SUCCESS;
+	}
+
+	/* We should not be seeing a successor fragment if the length of the
+	 * current element unit is lesser than the max.
+	 */
+	if (curr_elemunit_ptr[elemunit_len_pos] != elemunit_maxpayloadlen) {
+		qdf_rl_nofl_err("Potential successor frag found though (len %u of payload of curr elem unit) != (max payload len %zu)",
+				curr_elemunit_ptr[elemunit_len_pos],
+				elemunit_maxpayloadlen);
+		return QDF_STATUS_E_PROTO;
+	}
+
+	if (next_elemunit_ptr[elemunit_len_pos] == 0) {
+		qdf_rl_nofl_err("Potential successor frag len is 0");
+		return QDF_STATUS_E_PROTO;
+	}
+
+	*successorfrag = next_elemunit_ptr;
+	*successorfrag_totallen = next_elemunit_totallen;
+	*successorfrag_payloadlen = next_elemunit_ptr[elemunit_len_pos];
+
+	return QDF_STATUS_SUCCESS;
+}
+
+static QDF_STATUS
+wlan_get_elemsubelem_fragseq_info(bool is_subelem,
+				  uint8_t subelemfragid,
+				  uint8_t *buff,
+				  qdf_size_t buff_maxsize,
+				  bool *is_fragseq,
+				  qdf_size_t *fragseq_totallen,
+				  qdf_size_t *fragseq_payloadlen)
+{
+	/* elemunit, i.e. 'element unit' here refers to either an 802.11 element
+	 * or a 802.11 subelement.
+	 */
+	qdf_size_t elemunit_hdrlen;
+	int elemunit_id_pos;
+	int elemunit_len_pos;
+
+	uint8_t *curr_elemunit_ptr;
+	qdf_size_t curr_elemunit_totallen;
+
+	qdf_size_t fragseq_currtotallen;
+	qdf_size_t fragseq_currpayloadlen;
+
+	uint8_t *successorfrag;
+	qdf_size_t successorfrag_totallen;
+	qdf_size_t successorfrag_payloadlen;
+
+	QDF_STATUS ret;
+
+	/* Helper function to get element or subelement fragment sequence
+	 * information. Refer to the documentation of the public APIs which
+	 * call this helper, for more information. These APIs are mainly
+	 * wrappers over this helper.
+	 *
+	 * If this helper reports that an element fragment sequence is present,
+	 * it also serves to check for the sanity of various lengths and
+	 * protocol requirements related to the fragment sequence (either by
+	 * itself or though other helpers).
+	 */
+
+	ret = wlan_get_elemunit_info(is_subelem,
+				     0,
+				     NULL,
+				     &elemunit_hdrlen,
+				     NULL,
+				     &elemunit_id_pos,
+				     &elemunit_len_pos,
+				     NULL);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		qdf_rl_nofl_err("Get elem unit info: Error %d",
+				ret);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (!buff) {
+		qdf_nofl_err("Elem unit buff is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (buff_maxsize == 0) {
+		qdf_nofl_err("Max size of elem unit buff is 0");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (!is_fragseq) {
+		qdf_nofl_err("Ptr to status of frag seq presence is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (!fragseq_totallen) {
+		qdf_nofl_err("Ptr to total len of frag seq is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (!fragseq_payloadlen) {
+		qdf_nofl_err("Ptr to payload len of frag seq is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	curr_elemunit_ptr = buff;
+	fragseq_currtotallen = 0;
+	fragseq_currpayloadlen = 0;
+
+	if ((buff + buff_maxsize) < (curr_elemunit_ptr + elemunit_hdrlen)) {
+		qdf_rl_nofl_err("(Space %zu after curr elem unit offset %zu in elem unit buff) < (header size of elem unit %zu)",
+				buff_maxsize - (curr_elemunit_ptr - buff),
+				curr_elemunit_ptr - buff,
+				elemunit_hdrlen);
+		return QDF_STATUS_E_PROTO;
+	}
+
+	curr_elemunit_totallen =
+		elemunit_hdrlen + curr_elemunit_ptr[elemunit_len_pos];
+
+	if ((buff + buff_maxsize) <
+		(curr_elemunit_ptr + curr_elemunit_totallen)) {
+		qdf_rl_nofl_err("(Space %zu after curr elem unit offset %zu in elem unit buff) < (indicated total len of elem unit %zu)",
+				buff_maxsize - (curr_elemunit_ptr - buff),
+				curr_elemunit_ptr - buff,
+				curr_elemunit_totallen);
+		return QDF_STATUS_E_PROTO;
+	}
+
+	successorfrag = NULL;
+
+	ret = wlan_get_elemsubelem_successorfrag(is_subelem,
+						 subelemfragid,
+						 curr_elemunit_ptr,
+						 buff,
+						 buff_maxsize,
+						 &successorfrag,
+						 &successorfrag_totallen,
+						 &successorfrag_payloadlen);
+	if (QDF_IS_STATUS_ERROR(ret))
+		return ret;
+
+	if (!successorfrag) {
+		*is_fragseq = false;
+		*fragseq_totallen = 0;
+		*fragseq_payloadlen = 0;
+		return QDF_STATUS_SUCCESS;
+	}
+
+	fragseq_currtotallen += curr_elemunit_totallen;
+
+	if (!is_subelem &&
+	    (curr_elemunit_ptr[elemunit_id_pos] == WLAN_ELEMID_EXTN_ELEM)) {
+		fragseq_currpayloadlen +=
+			(curr_elemunit_ptr[elemunit_len_pos] - 1);
+	} else {
+		fragseq_currpayloadlen +=
+			curr_elemunit_ptr[elemunit_len_pos];
+	}
+
+	while (successorfrag) {
+		/* wlan_get_elemsubelem_successorfrag() has already validated
+		 * the length values for the successor fragment.
+		 */
+		fragseq_currtotallen += successorfrag_totallen;
+		fragseq_currpayloadlen += successorfrag_payloadlen;
+
+		curr_elemunit_ptr = successorfrag;
+		successorfrag = NULL;
+
+		ret = wlan_get_elemsubelem_successorfrag(is_subelem,
+							 subelemfragid,
+							 curr_elemunit_ptr,
+							 buff,
+							 buff_maxsize,
+							 &successorfrag,
+							 &successorfrag_totallen,
+							 &successorfrag_payloadlen);
+		if (QDF_IS_STATUS_ERROR(ret))
+			return ret;
+	}
+
+	*is_fragseq = true;
+	*fragseq_totallen = fragseq_currtotallen;
+	*fragseq_payloadlen = fragseq_currpayloadlen;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+static QDF_STATUS wlan_defrag_elemsubelem_fragseq(bool inline_defrag,
+						  bool is_subelem,
+						  uint8_t subelemfragid,
+						  uint8_t *fragbuff,
+						  qdf_size_t fragbuff_maxsize,
+						  uint8_t *defragbuff,
+						  qdf_size_t defragbuff_maxsize,
+						  qdf_size_t *defragpayload_len)
+{
+	/* elemunit, i.e. 'element unit' here refers to either an 802.11 element
+	 * or a 802.11 subelement.
+	 */
+	uint8_t elemunit_fragid;
+	qdf_size_t elemunit_hdrlen;
+	int elemunit_id_pos;
+	int elemunit_len_pos;
+	int elemunit_idext_pos;
+
+	bool is_fragseq;
+	qdf_size_t fragseq_totallen;
+	qdf_size_t fragseq_payloadlen;
+
+	uint8_t *curr_elemunit_ptr;
+	qdf_size_t curr_elemunit_payloadlen;
+	qdf_size_t curr_elemunit_totallen;
+
+	uint8_t *src;
+	uint8_t *dst;
+
+	/* Current length of the defragmented payload */
+	qdf_size_t defragpayload_currlen;
+
+	/* Remaining length available in the source buffer containing the
+	 * fragment sequence, after element units processed so far.
+	 */
+	qdf_size_t fragbuff_remlen;
+
+	QDF_STATUS ret;
+
+	/* Helper function to de-fragment element or subelement fragment
+	 * sequence. Refer to the documentation of the public APIs which call
+	 * this helper, for more information. Those APIs are mainly wrappers
+	 * over this helper.
+	 */
+
+	ret = wlan_get_elemunit_info(is_subelem,
+				     subelemfragid,
+				     &elemunit_fragid,
+				     &elemunit_hdrlen,
+				     NULL,
+				     &elemunit_id_pos,
+				     &elemunit_len_pos,
+				     &elemunit_idext_pos);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		qdf_rl_nofl_err("Get elem unit info: Error %d",
+				ret);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (!fragbuff) {
+		qdf_nofl_err("Src buff for frag seq is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (fragbuff_maxsize == 0) {
+		qdf_nofl_err("Size of src buff for frag seq is 0");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (!inline_defrag) {
+		if (!defragbuff) {
+			qdf_nofl_err("Dest buff for defragged payload is NULL");
+			return QDF_STATUS_E_NULL_VALUE;
+		}
+
+		if (defragbuff_maxsize == 0) {
+			qdf_nofl_err("Size of dest buff for defragged payload is 0");
+			return QDF_STATUS_E_INVAL;
+		}
+	}
+
+	if (!defragpayload_len) {
+		qdf_nofl_err("Ptr to len of defragged payload is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	ret = wlan_get_elemsubelem_fragseq_info(is_subelem,
+						subelemfragid,
+						fragbuff,
+						fragbuff_maxsize,
+						&is_fragseq,
+						&fragseq_totallen,
+						&fragseq_payloadlen);
+	if (QDF_IS_STATUS_ERROR(ret))
+		return ret;
+
+	if (!is_fragseq) {
+		/* We treat this as an error since the caller is supposed to
+		 * check this.
+		 */
+		qdf_rl_nofl_err("Frag seq not found at start of src buff for frag seq");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	/* fragseq_totallen is known to be smaller than or equal to
+	 * fragbuff_maxsize since wlan_get_elemsubelem_fragseq_info() is bound
+	 * by fragbuff_maxsize in the search for a fragment sequence and it's
+	 * total length.
+	 */
+
+	if (!inline_defrag && (defragbuff_maxsize < fragseq_payloadlen)) {
+		qdf_rl_nofl_err("(Size of dest buff for defragged payload %zu) < (size of frag seq payload %zu)",
+				defragbuff_maxsize, fragseq_payloadlen);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	defragpayload_currlen = 0;
+	fragbuff_remlen = fragbuff_maxsize;
+
+	/* We have already validated through wlan_get_elemsubelem_fragseq_info()
+	 * that the elements we are about to access below are within the bounds
+	 * of fragbuff.
+	 */
+
+	curr_elemunit_ptr = fragbuff;
+
+	if (!is_subelem &&
+	    (curr_elemunit_ptr[elemunit_id_pos] == WLAN_ELEMID_EXTN_ELEM)) {
+		curr_elemunit_payloadlen =
+			curr_elemunit_ptr[elemunit_len_pos] - 1;
+		src = curr_elemunit_ptr + elemunit_hdrlen + 1;
+	} else {
+		curr_elemunit_payloadlen = curr_elemunit_ptr[elemunit_len_pos];
+		src = curr_elemunit_ptr + elemunit_hdrlen;
+	}
+
+	curr_elemunit_totallen =
+		elemunit_hdrlen + curr_elemunit_ptr[elemunit_len_pos];
+
+	if (inline_defrag) {
+		/* There is no need to move any bytes in the lead element. Set
+		 * dst=src so that the next update for dst can happen in a
+		 * manner uniform with the non-inlined defrag case.
+		 */
+		dst = src;
+	} else {
+		dst = defragbuff;
+		qdf_mem_copy(dst, src, curr_elemunit_payloadlen);
+	}
+
+	defragpayload_currlen += curr_elemunit_payloadlen;
+
+	fragbuff_remlen -= curr_elemunit_totallen;
+
+	dst += curr_elemunit_payloadlen;
+
+	curr_elemunit_ptr += curr_elemunit_totallen;
+
+	/* We have already validated through wlan_get_elemsubelem_fragseq_info()
+	 * that at least one non-lead fragment element is present as required in
+	 * the standard.
+	 */
+	while (curr_elemunit_ptr[elemunit_id_pos] == elemunit_fragid) {
+		curr_elemunit_payloadlen = curr_elemunit_ptr[elemunit_len_pos];
+		curr_elemunit_totallen =
+			elemunit_hdrlen + curr_elemunit_ptr[elemunit_len_pos];
+		src = curr_elemunit_ptr + elemunit_hdrlen;
+
+		if (inline_defrag)
+			qdf_mem_move(dst, src, curr_elemunit_payloadlen);
+		else
+			qdf_mem_copy(dst, src, curr_elemunit_payloadlen);
+
+		defragpayload_currlen += curr_elemunit_payloadlen;
+
+		fragbuff_remlen -= curr_elemunit_totallen;
+
+		if (fragbuff_remlen == 0)
+			break;
+
+		dst += curr_elemunit_payloadlen;
+
+		curr_elemunit_ptr += curr_elemunit_totallen;
+	}
+
+	if (inline_defrag && (fragbuff_remlen != 0)) {
+		/* Move the residual content after the fragments, in the source
+		 * buffer.
+		 */
+		src = curr_elemunit_ptr;
+		qdf_mem_move(dst, src, fragbuff_remlen);
+	}
+
+	*defragpayload_len = defragpayload_currlen;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+wlan_get_elem_fragseq_requirements(uint8_t elemid,
+				   qdf_size_t payloadlen,
+				   bool *is_frag_required,
+				   qdf_size_t *required_fragbuff_size)
+{
+	return wlan_get_elemsubelem_fragseq_creationparams(false,
+							   elemid,
+							   payloadlen,
+							   is_frag_required,
+							   required_fragbuff_size,
+							   NULL,
+							   NULL,
+							   NULL,
+							   NULL);
+}
+
+QDF_STATUS wlan_create_elem_fragseq(bool inline_frag,
+				    uint8_t elemid,
+				    uint8_t elemidext,
+				    uint8_t *payloadbuff,
+				    qdf_size_t payloadbuff_maxsize,
+				    qdf_size_t payloadlen,
+				    uint8_t *fragbuff,
+				    qdf_size_t fragbuff_maxsize,
+				    qdf_size_t *fragseqlen)
+{
+	return  wlan_create_elemsubelem_fragseq(inline_frag,
+						false,
+						elemid,
+						elemidext,
+						0,
+						payloadbuff,
+						payloadbuff_maxsize,
+						payloadlen,
+						fragbuff,
+						fragbuff_maxsize,
+						fragseqlen);
+}
+
+QDF_STATUS
+wlan_get_subelem_fragseq_requirements(uint8_t subelemid,
+				      qdf_size_t payloadlen,
+				      bool *is_frag_required,
+				      qdf_size_t *required_fragbuff_size)
+{
+	return wlan_get_elemsubelem_fragseq_creationparams(true,
+							   subelemid,
+							   payloadlen,
+							   is_frag_required,
+							   required_fragbuff_size,
+							   NULL,
+							   NULL,
+							   NULL,
+							   NULL);
+}
+
+QDF_STATUS wlan_create_subelem_fragseq(bool inline_frag,
+				       uint8_t subelemid,
+				       uint8_t subelemfragid,
+				       uint8_t *payloadbuff,
+				       qdf_size_t payloadbuff_maxsize,
+				       qdf_size_t payloadlen,
+				       uint8_t *fragbuff,
+				       qdf_size_t fragbuff_maxsize,
+				       qdf_size_t *fragseqlen)
+{
+	return  wlan_create_elemsubelem_fragseq(inline_frag,
+						true,
+						subelemid,
+						0,
+						subelemfragid,
+						payloadbuff,
+						payloadbuff_maxsize,
+						payloadlen,
+						fragbuff,
+						fragbuff_maxsize,
+						fragseqlen);
+}
+
+QDF_STATUS wlan_get_elem_fragseq_info(uint8_t *elembuff,
+				      qdf_size_t elembuff_maxsize,
+				      bool *is_fragseq,
+				      qdf_size_t *fragseq_totallen,
+				      qdf_size_t *fragseq_payloadlen)
+{
+	return wlan_get_elemsubelem_fragseq_info(false,
+						 0,
+						 elembuff,
+						 elembuff_maxsize,
+						 is_fragseq,
+						 fragseq_totallen,
+						 fragseq_payloadlen);
+}
+
+QDF_STATUS wlan_defrag_elem_fragseq(bool inline_defrag,
+				    uint8_t *fragbuff,
+				    qdf_size_t fragbuff_maxsize,
+				    uint8_t *defragbuff,
+				    qdf_size_t defragbuff_maxsize,
+				    qdf_size_t *defragpayload_len)
+{
+	return wlan_defrag_elemsubelem_fragseq(inline_defrag,
+					       false,
+					       0,
+					       fragbuff,
+					       fragbuff_maxsize,
+					       defragbuff,
+					       defragbuff_maxsize,
+					       defragpayload_len);
+}
+
+QDF_STATUS wlan_get_subelem_fragseq_info(uint8_t subelemfragid,
+					 uint8_t *subelembuff,
+					 qdf_size_t subelembuff_maxsize,
+					 bool *is_fragseq,
+					 qdf_size_t *fragseq_totallen,
+					 qdf_size_t *fragseq_payloadlen)
+{
+	return wlan_get_elemsubelem_fragseq_info(true,
+						 subelemfragid,
+						 subelembuff,
+						 subelembuff_maxsize,
+						 is_fragseq,
+						 fragseq_totallen,
+						 fragseq_payloadlen);
+}
+
+QDF_STATUS wlan_defrag_subelem_fragseq(bool inline_defrag,
+				       uint8_t subelemfragid,
+				       uint8_t *fragbuff,
+				       qdf_size_t fragbuff_maxsize,
+				       uint8_t *defragbuff,
+				       qdf_size_t defragbuff_maxsize,
+				       qdf_size_t *defragpayload_len)
+{
+	return wlan_defrag_elemsubelem_fragseq(inline_defrag,
+					       true,
+					       subelemfragid,
+					       fragbuff,
+					       fragbuff_maxsize,
+					       defragbuff,
+					       defragbuff_maxsize,
+					       defragpayload_len);
 }
 
 bool wlan_is_emulation_platform(uint32_t phy_version)
@@ -250,6 +1573,32 @@ uint32_t wlan_get_pdev_id_from_vdev_id(struct wlan_objmgr_psoc *psoc,
 	return pdev_id;
 }
 qdf_export_symbol(wlan_get_pdev_id_from_vdev_id);
+
+QDF_STATUS
+wlan_get_self_macaddr_from_vdev_id(struct wlan_objmgr_psoc *psoc,
+				   uint8_t vdev_id,
+				   wlan_objmgr_ref_dbgid dbg_id,
+				   struct qdf_mac_addr *self_mac_addr)
+{
+	struct wlan_objmgr_vdev *vdev;
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc,
+						    vdev_id, dbg_id);
+	if (vdev) {
+		wlan_vdev_obj_lock(vdev);
+		qdf_mem_copy(self_mac_addr->bytes,
+			     wlan_vdev_mlme_get_macaddr(vdev),
+			     QDF_MAC_ADDR_SIZE);
+		wlan_vdev_obj_unlock(vdev);
+		wlan_objmgr_vdev_release_ref(vdev, dbg_id);
+
+		return QDF_STATUS_SUCCESS;
+	}
+
+	return QDF_STATUS_E_FAILURE;
+}
+
+qdf_export_symbol(wlan_get_self_macaddr_from_vdev_id);
 
 static void wlan_vdev_active(struct wlan_objmgr_pdev *pdev, void *object,
 			     void *arg)
@@ -355,13 +1704,19 @@ static void wlan_vdev_down_pending(struct wlan_objmgr_pdev *pdev,
 	unsigned long *vdev_id_map = (unsigned long *)arg;
 	uint8_t id = 0;
 	struct wlan_objmgr_psoc *psoc;
+	enum wlan_serialization_cmd_type cmd_type;
 
 	psoc = wlan_pdev_get_psoc(pdev);
 	if (!psoc)
 		return;
 
+	if (wlan_vdev_mlme_is_mlo_bridge_vdev(vdev))
+		return;
+
+	cmd_type = wlan_serialization_get_vdev_active_cmd_type(vdev);
 	wlan_vdev_obj_lock(vdev);
-	if (wlan_vdev_mlme_is_init_state(vdev) != QDF_STATUS_SUCCESS) {
+	if ((wlan_vdev_mlme_is_init_state(vdev) != QDF_STATUS_SUCCESS) ||
+	    (cmd_type == WLAN_SER_CMD_VDEV_START_BSS)) {
 		id = wlan_vdev_get_id(vdev);
 		/* Invalid vdev id */
 		if (id >= wlan_psoc_get_max_vdev_count(psoc)) {
@@ -381,6 +1736,7 @@ static void wlan_vdev_ap_down_pending(struct wlan_objmgr_pdev *pdev,
 	unsigned long *vdev_id_map = (unsigned long *)arg;
 	uint8_t id = 0;
 	struct wlan_objmgr_psoc *psoc;
+	enum wlan_serialization_cmd_type cmd_type;
 
 	psoc = wlan_pdev_get_psoc(pdev);
 	if (!psoc)
@@ -389,8 +1745,13 @@ static void wlan_vdev_ap_down_pending(struct wlan_objmgr_pdev *pdev,
 	if (wlan_vdev_mlme_get_opmode(vdev) != QDF_SAP_MODE)
 		return;
 
+	if (wlan_vdev_mlme_is_mlo_bridge_vdev(vdev))
+		return;
+
+	cmd_type = wlan_serialization_get_vdev_active_cmd_type(vdev);
 	wlan_vdev_obj_lock(vdev);
-	if (wlan_vdev_mlme_is_init_state(vdev) != QDF_STATUS_SUCCESS) {
+	if ((wlan_vdev_mlme_is_init_state(vdev) != QDF_STATUS_SUCCESS) ||
+	    (cmd_type == WLAN_SER_CMD_VDEV_START_BSS)) {
 		id = wlan_vdev_get_id(vdev);
 		/* Invalid vdev id */
 		if (id >= wlan_psoc_get_max_vdev_count(psoc)) {
@@ -433,10 +1794,28 @@ QDF_STATUS wlan_pdev_chan_change_pending_ap_vdevs_down(
 	return QDF_STATUS_SUCCESS;
 }
 
+#ifdef WLAN_FEATURE_11BE
+static inline bool
+wlan_chan_puncture_eq(struct wlan_channel *chan1, struct wlan_channel *chan2)
+{
+	if (chan1->puncture_bitmap == chan2->puncture_bitmap)
+		return true;
+
+	return false;
+}
+#else
+static inline bool
+wlan_chan_puncture_eq(struct wlan_channel *chan1, struct wlan_channel *chan2)
+{
+	return true;
+}
+#endif /* WLAN_FEATURE_11BE */
+
 QDF_STATUS wlan_chan_eq(struct wlan_channel *chan1, struct wlan_channel *chan2)
 {
 	if ((chan1->ch_ieee == chan2->ch_ieee) &&
-	    (chan1->ch_freq_seg2 == chan2->ch_freq_seg2))
+	    (chan1->ch_freq_seg2 == chan2->ch_freq_seg2) &&
+	    wlan_chan_puncture_eq(chan1, chan2))
 		return QDF_STATUS_SUCCESS;
 
 	return QDF_STATUS_E_FAILURE;
@@ -498,11 +1877,14 @@ static void wlan_get_connected_vdev_handler(struct wlan_objmgr_psoc *psoc,
 
 	if (context->connected)
 		return;
+
 	op_mode = wlan_vdev_mlme_get_opmode(vdev);
 	if (op_mode != QDF_STA_MODE && op_mode != QDF_P2P_CLIENT_MODE)
 		return;
-	if (wlan_vdev_is_up(vdev) != QDF_STATUS_SUCCESS)
+
+	if (wlan_cm_is_vdev_disconnected(vdev))
 		return;
+
 	if (wlan_vdev_get_bss_peer_mac(vdev, &bss_peer_mac) !=
 	    QDF_STATUS_SUCCESS)
 		return;
@@ -512,25 +1894,137 @@ static void wlan_get_connected_vdev_handler(struct wlan_objmgr_psoc *psoc,
 	}
 }
 
-bool wlan_get_connected_vdev_by_bssid(struct wlan_objmgr_pdev *pdev,
-				      uint8_t *bssid, uint8_t *vdev_id)
+bool wlan_get_connected_vdev_from_psoc_by_bssid(struct wlan_objmgr_psoc *psoc,
+						uint8_t *bssid,
+						uint8_t *vdev_id)
 {
-	struct wlan_objmgr_psoc *psoc;
 	struct wlan_check_bssid_context context;
 
-	psoc = wlan_pdev_get_psoc(pdev);
 	qdf_mem_zero(&context, sizeof(struct wlan_check_bssid_context));
 	qdf_mem_copy(context.bssid.bytes, bssid, QDF_MAC_ADDR_SIZE);
 	wlan_objmgr_iterate_obj_list(psoc, WLAN_VDEV_OP,
 				     wlan_get_connected_vdev_handler,
-				     &context, true, WLAN_OSIF_ID);
+				     &context, true, WLAN_OSIF_SCAN_ID);
 	if (context.connected)
 		*vdev_id = context.vdev_id;
 
 	return context.connected;
 }
 
+qdf_export_symbol(wlan_get_connected_vdev_from_psoc_by_bssid);
+
+bool wlan_get_connected_vdev_by_bssid(struct wlan_objmgr_pdev *pdev,
+				      uint8_t *bssid, uint8_t *vdev_id)
+{
+	return wlan_get_connected_vdev_from_psoc_by_bssid(
+			wlan_pdev_get_psoc(pdev), bssid, vdev_id);
+}
+
 qdf_export_symbol(wlan_get_connected_vdev_by_bssid);
+
+#ifdef WLAN_FEATURE_11BE_MLO
+/**
+ * struct wlan_check_mld_addr_context - mld mac addr check context
+ * @mld_addr: mld_addrto be checked
+ * @connected: connected by vdev or not
+ * @vdev_id: vdev id of connected vdev
+ */
+struct wlan_check_mld_addr_context {
+	struct qdf_mac_addr mld_addr;
+	bool connected;
+	uint8_t vdev_id;
+};
+
+/**
+ * wlan_get_connected_mlo_dev_ctx_handler() - check vdev connected on mld mac
+ * @psoc: psoc object
+ * @obj: vdev object
+ * @args: handler context
+ *
+ * This function will check whether vdev is connected on mld mac or not and
+ * update the result to handler context accordingly.
+ *
+ * Return: void
+ */
+static void wlan_get_connected_mlo_dev_ctx_handler(
+			struct wlan_objmgr_psoc *psoc,
+			void *obj, void *args)
+{
+	struct wlan_objmgr_vdev *vdev = (struct wlan_objmgr_vdev *)obj;
+	struct wlan_check_mld_addr_context *context =
+				(struct wlan_check_mld_addr_context *)args;
+	struct qdf_mac_addr bss_peer_mld_mac;
+	enum QDF_OPMODE op_mode;
+
+	if (context->connected)
+		return;
+	op_mode = wlan_vdev_mlme_get_opmode(vdev);
+	if (op_mode != QDF_STA_MODE && op_mode != QDF_P2P_CLIENT_MODE)
+		return;
+	if (wlan_vdev_is_up(vdev) != QDF_STATUS_SUCCESS)
+		return;
+	if (QDF_IS_STATUS_ERROR(wlan_vdev_get_bss_peer_mld_mac(
+					vdev, &bss_peer_mld_mac)))
+		return;
+	if (qdf_is_macaddr_equal(&bss_peer_mld_mac, &context->mld_addr)) {
+		context->connected = true;
+		context->vdev_id = wlan_vdev_get_id(vdev);
+	}
+}
+
+bool wlan_get_connected_vdev_by_mld_addr(struct wlan_objmgr_psoc *psoc,
+					 uint8_t *mld_mac, uint8_t *vdev_id)
+{
+	struct wlan_check_mld_addr_context context;
+
+	qdf_mem_zero(&context, sizeof(struct wlan_check_mld_addr_context));
+	qdf_copy_macaddr(&context.mld_addr, (struct qdf_mac_addr *)mld_mac);
+	wlan_objmgr_iterate_obj_list(psoc, WLAN_VDEV_OP,
+				     wlan_get_connected_mlo_dev_ctx_handler,
+				     &context, true, WLAN_MLME_OBJMGR_ID);
+
+	if (context.connected)
+		*vdev_id = context.vdev_id;
+
+	return context.connected;
+}
+#endif
+
+#if defined(WLAN_FEATURE_11BE)
+enum wlan_phymode
+wlan_eht_chan_phy_mode(uint32_t freq,
+		       uint16_t bw_val,
+		       enum phy_ch_width chan_width)
+{
+	if (wlan_reg_is_24ghz_ch_freq(freq)) {
+		if (bw_val == 20)
+			return WLAN_PHYMODE_11BEG_EHT20;
+		else if (bw_val == 40)
+			return WLAN_PHYMODE_11BEG_EHT40;
+	} else {
+		if (bw_val == 20)
+			return WLAN_PHYMODE_11BEA_EHT20;
+		else if (bw_val == 40)
+			return WLAN_PHYMODE_11BEA_EHT40;
+		else if (bw_val == 80)
+			return WLAN_PHYMODE_11BEA_EHT80;
+		else if (chan_width == CH_WIDTH_160MHZ)
+			return WLAN_PHYMODE_11BEA_EHT160;
+		else if (chan_width == CH_WIDTH_320MHZ)
+			return WLAN_PHYMODE_11BEA_EHT320;
+	}
+	return WLAN_PHYMODE_AUTO;
+}
+#else
+enum wlan_phymode
+wlan_eht_chan_phy_mode(uint32_t freq,
+		       uint16_t bw_val,
+		       enum phy_ch_width chan_width)
+{
+	return WLAN_PHYMODE_AUTO;
+}
+
+#endif
 
 static void wlan_pdev_chan_match(struct wlan_objmgr_pdev *pdev, void *object,
 				 void *arg)
@@ -560,23 +2054,23 @@ static void wlan_pdev_chan_match(struct wlan_objmgr_pdev *pdev, void *object,
 	if (wlan_chan_eq(&vdev_chan, iter_vdev_chan)
 		!= QDF_STATUS_SUCCESS) {
 		ch_filter->flag = 1;
-		qdf_nofl_err("==> iter vdev id: %d: ieee %d, mode %d",
-			     wlan_vdev_get_id(comp_vdev),
-			     vdev_chan.ch_ieee,
-			     vdev_chan.ch_phymode);
-		qdf_nofl_err("fl %016llx, fl-ext %08x, s1 %d, s2 %d ",
-			     vdev_chan.ch_flags, vdev_chan.ch_flagext,
-			     vdev_chan.ch_freq_seg1,
-			     vdev_chan.ch_freq_seg2);
-		qdf_nofl_err("==> base vdev id: %d: ieee %d mode %d",
-			     wlan_vdev_get_id(ch_filter->vdev),
-			     iter_vdev_chan->ch_ieee,
-			     iter_vdev_chan->ch_phymode);
-		qdf_nofl_err("fl %016llx, fl-ext %08x s1 %d, s2 %d",
-			     iter_vdev_chan->ch_flags,
-			     iter_vdev_chan->ch_flagext,
-			     iter_vdev_chan->ch_freq_seg1,
-			     iter_vdev_chan->ch_freq_seg2);
+		qdf_debug("==> iter vdev id: %d: ieee %d, mode %d",
+			  wlan_vdev_get_id(comp_vdev),
+			  vdev_chan.ch_ieee,
+			  vdev_chan.ch_phymode);
+		qdf_debug("fl %016llx, fl-ext %08x, s1 %d, s2 %d ",
+			  vdev_chan.ch_flags, vdev_chan.ch_flagext,
+			  vdev_chan.ch_freq_seg1,
+			  vdev_chan.ch_freq_seg2);
+		qdf_debug("==> base vdev id: %d: ieee %d mode %d",
+			  wlan_vdev_get_id(ch_filter->vdev),
+			  iter_vdev_chan->ch_ieee,
+			  iter_vdev_chan->ch_phymode);
+		qdf_debug("fl %016llx, fl-ext %08x s1 %d, s2 %d",
+			  iter_vdev_chan->ch_flags,
+			  iter_vdev_chan->ch_flagext,
+			  iter_vdev_chan->ch_freq_seg1,
+			  iter_vdev_chan->ch_freq_seg2);
 	}
 	wlan_vdev_obj_unlock(ch_filter->vdev);
 }
@@ -740,13 +2234,179 @@ uint16_t wlan_util_get_peer_count_for_mode(struct wlan_objmgr_pdev *pdev,
 }
 
 #ifdef CONFIG_QCA_MINIDUMP
-void wlan_minidump_log(void *start_addr, size_t size,
+static bool wlan_minidump_log_enabled(struct wlan_objmgr_psoc *psoc,
+				      enum wlan_minidump_host_data type)
+{
+	bool setval = false;
+
+	switch (type) {
+	case WLAN_MD_CP_EXT_PDEV:
+		if (cfg_get(psoc, CFG_OL_MD_CP_EXT_PDEV))
+			setval = true;
+		break;
+	case WLAN_MD_CP_EXT_PSOC:
+		if (cfg_get(psoc, CFG_OL_MD_CP_EXT_PSOC))
+			setval = true;
+		break;
+	case WLAN_MD_CP_EXT_VDEV:
+		if (cfg_get(psoc, CFG_OL_MD_CP_EXT_VDEV))
+			setval = true;
+		break;
+	case WLAN_MD_CP_EXT_PEER:
+		if (cfg_get(psoc, CFG_OL_MD_CP_EXT_PEER))
+			setval = true;
+		break;
+	case WLAN_MD_CP_MLO_DEV_CTX:
+	case WLAN_MD_CP_MLO_AP:
+	case WLAN_MD_CP_MLO_STA:
+	case WLAN_MD_CP_MLO_BRG_STA:
+	case WLAN_MD_CP_MLO_MGR_CTX:
+		if (cfg_get(psoc, CFG_OL_MD_CP_MLO))
+			setval = true;
+		break;
+	case WLAN_MD_CP_MLO_PEER_CTX:
+		if (cfg_get(psoc, CFG_OL_MD_CP_MLO_PEER))
+			setval = true;
+		break;
+	case WLAN_MD_CP_MGMT_TXRX_PDEV_CTX:
+	case WLAN_MD_CP_MGMT_TXRX_STATS:
+		if (cfg_get(psoc, CFG_OL_MD_CP_MGMT_TXRX))
+			setval = true;
+		break;
+	case WLAN_MD_CP_MGMT_RX_REO_PDEV:
+		if (cfg_get(psoc, CFG_OL_MD_CP_MGMT_RX))
+			setval = true;
+		break;
+	case WLAN_MD_DP_SOC:
+		if (cfg_get(psoc, CFG_OL_MD_DP_SOC))
+			setval = true;
+		break;
+	case WLAN_MD_DP_PDEV:
+		if (cfg_get(psoc, CFG_OL_MD_DP_PDEV))
+			setval = true;
+		break;
+	case WLAN_MD_DP_VDEV:
+		if (cfg_get(psoc, CFG_OL_MD_DP_VDEV))
+			setval = true;
+		break;
+	case WLAN_MD_DP_CFG_PDEV_CTXT:
+	case WLAN_MD_DP_CFG_SOC_CTXT:
+		if (cfg_get(psoc, CFG_OL_MD_DP_CFG))
+			setval = true;
+		break;
+	case WLAN_MD_DP_PEER:
+		if (cfg_get(psoc, CFG_OL_MD_DP_PEER))
+			setval = true;
+		break;
+	case WLAN_MD_DP_MLO_DEV_CTX:
+	case WLAN_MD_DP_MLO_CTX:
+		if (cfg_get(psoc, CFG_OL_MD_DP_MLO))
+			setval = true;
+		break;
+	case WLAN_MD_DP_SRNG_REO_DEST:
+	case WLAN_MD_DP_SRNG_REO_EXCEPTION:
+	case WLAN_MD_DP_SRNG_RX_REL:
+	case WLAN_MD_DP_SRNG_REO_REINJECT:
+	case WLAN_MD_DP_SRNG_REO_CMD:
+	case WLAN_MD_DP_SRNG_REO_STATUS:
+		if (cfg_get(psoc, CFG_OL_MD_DP_SRNG_REO))
+			setval = true;
+		break;
+	case WLAN_MD_DP_SRNG_TCL_DATA:
+	case WLAN_MD_DP_SRNG_TCL_CMD:
+	case WLAN_MD_DP_SRNG_TCL_STATUS:
+	case WLAN_MD_DP_SRNG_TX_COMP:
+		if (cfg_get(psoc, CFG_OL_MD_DP_SRNG_TCL))
+			setval = true;
+		break;
+	case WLAN_MD_DP_SRNG_WBM_DESC_REL:
+	case WLAN_MD_DP_SRNG_WBM_IDLE_LINK:
+		if (cfg_get(psoc, CFG_OL_MD_DP_SRNG_WBM))
+			setval = true;
+		break;
+	case WLAN_MD_DP_LINK_DESC_BANK:
+		if (cfg_get(psoc, CFG_OL_MD_DP_LINK_DESC_BANK))
+			setval = true;
+		break;
+	case WLAN_MD_DP_SRNG_RXDMA_MON_BUF:
+	case WLAN_MD_DP_SRNG_RXDMA_MON_DST:
+	case WLAN_MD_DP_SRNG_RXDMA_MON_DESC:
+	case WLAN_MD_DP_SRNG_RXDMA_ERR_DST:
+	case WLAN_MD_DP_SRNG_RXDMA_MON_STATUS:
+		if (cfg_get(psoc, CFG_OL_MD_DP_SRNG_RXDMA))
+			setval = true;
+		break;
+	case WLAN_MD_DP_HAL_SOC:
+		if (cfg_get(psoc, CFG_OL_MD_DP_HAL_SOC))
+			setval = true;
+		break;
+	case WLAN_MD_DP_MON_SOC:
+	case WLAN_MD_DP_MON_PDEV:
+	case WLAN_MD_DP_MON_VDEV:
+		if (cfg_get(psoc, CFG_OL_MD_DP_MON))
+			setval = true;
+		break;
+	case WLAN_MD_DP_MON_PEER:
+		if (cfg_get(psoc, CFG_OL_MD_DP_MON_PEER))
+			setval = true;
+		break;
+	case WLAN_MD_DP_TXRX_PEER:
+		if (cfg_get(psoc, CFG_OL_MD_DP_TXRX_PEER))
+			setval = true;
+		break;
+	case WLAN_MD_OBJMGR_GLOBAL:
+		if (cfg_get(psoc, CFG_OL_MD_OBJMGR_GLOBAL))
+			setval = true;
+		break;
+	case WLAN_MD_DP_GLOBAL_CTX:
+		if (cfg_get(psoc, CFG_OL_MD_DP_GLOBAL_CTX))
+			setval = true;
+		break;
+	case WLAN_MD_OBJMGR_PSOC:
+	case WLAN_MD_OBJMGR_PSOC_TGT_INFO:
+	case WLAN_MD_OBJMGR_PSOC_MLME:
+	case WLAN_MD_OBJMGR_PSOC_SER:
+		if (cfg_get(psoc, CFG_OL_MD_OBJMGR_PSOC))
+			setval = true;
+		break;
+	case WLAN_MD_OBJMGR_PDEV:
+	case WLAN_MD_OBJMGR_PDEV_MLME:
+	case WLAN_MD_OBJMGR_PDEV_AFC_REG:
+	case WLAN_MD_OBJMGR_PDEV_TGT_INFO:
+	case WLAN_MD_OBJMGR_PDEV_SER:
+		if (cfg_get(psoc, CFG_OL_MD_OBJMGR_PDEV))
+			setval = true;
+		break;
+	case WLAN_MD_OBJMGR_VDEV_MLME:
+	case WLAN_MD_OBJMGR_VDEV_SM:
+	case WLAN_MD_OBJMGR_VDEV:
+	case WLAN_MD_OBJMGR_VDEV_SER:
+		if (cfg_get(psoc, CFG_OL_MD_OBJMGR_VDEV))
+			setval = true;
+		break;
+	case WLAN_MD_OBJMGR_PEER:
+		if (cfg_get(psoc, CFG_OL_MD_OBJMGR_PEER))
+			setval = true;
+		break;
+	default:
+		qdf_debug("Minidump: Type not implemented");
+	}
+
+	return setval;
+}
+#else /* CONFIG_QCA_MINIDUMP */
+static bool wlan_minidump_log_enabled(struct wlan_objmgr_psoc *psoc,
+				      enum wlan_minidump_host_data type)
+{
+	return false;
+}
+#endif
+
+void wlan_minidump_log(void *start_addr, const size_t size,
 		       void *psoc_obj,
 		       enum wlan_minidump_host_data type,
 		       const char *name)
 {
-	int setval = 0;
-
 	struct wlan_objmgr_psoc *psoc;
 
 	if (!psoc_obj) {
@@ -756,108 +2416,105 @@ void wlan_minidump_log(void *start_addr, size_t size,
 
 	psoc = (struct wlan_objmgr_psoc *)psoc_obj;
 
-	switch (type) {
-	case WLAN_MD_CP_EXT_PDEV:
-		if (cfg_get(psoc, CFG_OL_MD_CP_EXT_PDEV))
-			setval = 1;
-		break;
-	case WLAN_MD_CP_EXT_PSOC:
-		if (cfg_get(psoc, CFG_OL_MD_CP_EXT_PSOC))
-			setval = 1;
-		break;
-	case WLAN_MD_CP_EXT_VDEV:
-		if (cfg_get(psoc, CFG_OL_MD_CP_EXT_VDEV))
-			setval = 1;
-		break;
-	case WLAN_MD_CP_EXT_PEER:
-		if (cfg_get(psoc, CFG_OL_MD_CP_EXT_PEER))
-			setval = 1;
-		break;
-	case WLAN_MD_DP_SOC:
-		if (cfg_get(psoc, CFG_OL_MD_DP_SOC))
-			setval = 1;
-		break;
-	case WLAN_MD_DP_PDEV:
-		if (cfg_get(psoc, CFG_OL_MD_DP_PDEV))
-			setval = 1;
-		break;
-	case WLAN_MD_DP_PEER:
-		if (cfg_get(psoc, CFG_OL_MD_DP_PEER))
-			setval = 1;
-		break;
-	case WLAN_MD_DP_SRNG_REO_DEST:
-	case WLAN_MD_DP_SRNG_REO_EXCEPTION:
-	case WLAN_MD_DP_SRNG_RX_REL:
-	case WLAN_MD_DP_SRNG_REO_REINJECT:
-	case WLAN_MD_DP_SRNG_REO_CMD:
-	case WLAN_MD_DP_SRNG_REO_STATUS:
-		if (cfg_get(psoc, CFG_OL_MD_DP_SRNG_REO))
-			setval = 1;
-		break;
-	case WLAN_MD_DP_SRNG_TCL_DATA:
-	case WLAN_MD_DP_SRNG_TCL_CMD:
-	case WLAN_MD_DP_SRNG_TCL_STATUS:
-	case WLAN_MD_DP_SRNG_TX_COMP:
-		if (cfg_get(psoc, CFG_OL_MD_DP_SRNG_TCL))
-			setval = 1;
-		break;
-	case WLAN_MD_DP_SRNG_WBM_DESC_REL:
-	case WLAN_MD_DP_SRNG_WBM_IDLE_LINK:
-		if (cfg_get(psoc, CFG_OL_MD_DP_SRNG_WBM))
-			setval = 1;
-		break;
-	case WLAN_MD_DP_LINK_DESC_BANK:
-		if (cfg_get(psoc, CFG_OL_MD_DP_LINK_DESC_BANK))
-			setval = 1;
-		break;
-	case WLAN_MD_DP_SRNG_RXDMA_MON_BUF:
-	case WLAN_MD_DP_SRNG_RXDMA_MON_DST:
-	case WLAN_MD_DP_SRNG_RXDMA_MON_DESC:
-	case WLAN_MD_DP_SRNG_RXDMA_ERR_DST:
-	case WLAN_MD_DP_SRNG_RXDMA_MON_STATUS:
-		if (cfg_get(psoc, CFG_OL_MD_DP_SRNG_RXDMA))
-			setval = 1;
-		break;
-	case WLAN_MD_DP_HAL_SOC:
-		if (cfg_get(psoc, CFG_OL_MD_DP_HAL_SOC))
-			setval = 1;
-		break;
-	case WLAN_MD_OBJMGR_PSOC:
-	case WLAN_MD_OBJMGR_PSOC_TGT_INFO:
-		if (cfg_get(psoc, CFG_OL_MD_OBJMGR_PSOC))
-			setval = 1;
-		break;
-	case WLAN_MD_OBJMGR_PDEV:
-	case WLAN_MD_OBJMGR_PDEV_MLME:
-		if (cfg_get(psoc, CFG_OL_MD_OBJMGR_PDEV))
-			setval = 1;
-		break;
-	case WLAN_MD_OBJMGR_VDEV_MLME:
-	case WLAN_MD_OBJMGR_VDEV_SM:
-	case WLAN_MD_OBJMGR_VDEV:
-		if (cfg_get(psoc, CFG_OL_MD_OBJMGR_VDEV))
-			setval = 1;
-		break;
-	default:
-		qdf_debug("Minidump: Type not implemented");
-	}
-	if (setval)
+	if (psoc && wlan_minidump_log_enabled(psoc, type))
 		qdf_minidump_log(start_addr, size, name);
 }
 qdf_export_symbol(wlan_minidump_log);
 
-void wlan_minidump_remove(void *addr)
+void wlan_minidump_remove(void *start_addr, const size_t size,
+			  void *psoc_obj,
+			  enum wlan_minidump_host_data type,
+			  const char *name)
 {
-	qdf_minidump_remove(addr);
+	struct wlan_objmgr_psoc *psoc;
+
+	if (!psoc_obj) {
+		qdf_debug("Minidump: Psoc is NULL");
+		return;
+	}
+
+	psoc = (struct wlan_objmgr_psoc *)psoc_obj;
+
+	if (psoc && wlan_minidump_log_enabled(psoc, type))
+		qdf_minidump_remove(start_addr, size, name);
 }
 qdf_export_symbol(wlan_minidump_remove);
-#else
-void wlan_minidump_log(void *start_addr, size_t size,
-		       void *psoc_obj,
-		       enum wlan_minidump_host_data type,
-		       const char *name) {}
-qdf_export_symbol(wlan_minidump_log);
 
-void wlan_minidump_remove(void *addr) {}
-qdf_export_symbol(wlan_minidump_remove);
-#endif /* CONFIG_QCA_MINIDUMP */
+static void vdev_cac_in_progress(struct wlan_objmgr_pdev *pdev,
+				 void *object, void *arg)
+{
+	struct wlan_objmgr_vdev *vdev = (struct wlan_objmgr_vdev *)object;
+	bool *cac_is_in_progress = (bool *)arg;
+
+	if (*cac_is_in_progress)
+		return;
+
+	if (wlan_vdev_is_dfs_cac_wait(vdev) == QDF_STATUS_SUCCESS)
+		*cac_is_in_progress = true;
+}
+
+bool wlan_util_is_vdev_in_cac_wait(struct wlan_objmgr_pdev *pdev,
+				   wlan_objmgr_ref_dbgid dbg_id)
+{
+	bool cac_is_in_progress = false;
+
+	wlan_objmgr_pdev_iterate_obj_list(pdev, WLAN_VDEV_OP,
+					  vdev_cac_in_progress,
+					  &cac_is_in_progress, 0,
+					  dbg_id);
+
+	return cac_is_in_progress;
+}
+
+qdf_export_symbol(wlan_util_is_vdev_in_cac_wait);
+
+const uint8_t *wlan_get_rsn_data_from_ie_ptr(const uint8_t *ie_ptr,
+					     int ie_len)
+{
+	return wlan_get_ie_ptr_from_eid(WLAN_ELEMID_RSN, ie_ptr, ie_len);
+}
+
+const uint8_t *wlan_get_rsnxe_data_from_ie_ptr(const uint8_t *ie_ptr,
+					       int ie_len)
+{
+	const uint8_t *rsnx_ie;
+	const uint8_t rsno_gen = wlan_is_rsn_override_present(ie_ptr, ie_len);
+
+	/* RSNX override IE is valid only if there is a RSN override IE */
+	rsnx_ie = wlan_get_vendor_ie_ptr_from_oui(RSNO_OUI_RSNXE, RSNO_OUI_SIZE,
+						  ie_ptr, ie_len);
+	if (rsnx_ie && rsno_gen)
+		return rsnx_ie;
+
+	rsnx_ie = wlan_get_ie_ptr_from_eid(WLAN_ELEMID_RSNXE, ie_ptr, ie_len);
+	if (rsnx_ie)
+		return rsnx_ie;
+
+	return NULL;
+}
+
+uint8_t wlan_is_rsn_override_present(const uint8_t *ie, int len)
+{
+	const uint8_t *rsno = NULL;
+
+	if (!ie || len <= RSNO_OUI_SIZE)
+		return 0;
+
+	rsno = wlan_get_vendor_ie_ptr_from_oui(RSNO_OUI_WIFI7_RSN,
+					       RSNO_OUI_SIZE, ie, len);
+	if (rsno)
+		return RSNO_GEN_WIFI7;
+
+	rsno = wlan_get_vendor_ie_ptr_from_oui(RSNO_OUI_WIFI6_RSN,
+					       RSNO_OUI_SIZE, ie, len);
+	if (rsno)
+		return RSNO_GEN_WIFI6;
+
+	return 0;
+}
+
+const uint8_t *wlan_get_rsn_sel_ie_from_ie_ptr(const uint8_t *ie, int len)
+{
+	return wlan_get_vendor_ie_ptr_from_oui(RSNO_OUI_SELECTION,
+					       RSNO_OUI_SIZE, ie, len);
+}

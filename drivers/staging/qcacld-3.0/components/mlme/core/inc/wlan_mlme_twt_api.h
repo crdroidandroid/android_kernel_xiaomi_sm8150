@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -84,7 +85,7 @@ bool mlme_is_twt_setup_done(struct wlan_objmgr_psoc *psoc,
 /**
  * mlme_set_twt_session_state() - Set the TWT session state for the given dialog
  * id in TWT context
- * @peer: Pointer to peer object
+ * @psoc: Pointer to psoc object
  * @peer_mac: Pointer to peer mac address
  * @dialog_id: Dialog id
  * @state: TWT session state
@@ -123,13 +124,11 @@ uint8_t mlme_get_twt_peer_capabilities(struct wlan_objmgr_psoc *psoc,
  * context
  * @psoc: Pointer to psoc object
  * @peer_mac: Pointer to peer mac address
- * @he_cap: Pointer to HE capabilities IE
- * @he_op: Pointer to HE operations IE
+ * @caps: Bitmap of enum wlan_twt_capabilities
  */
 void mlme_set_twt_peer_capabilities(struct wlan_objmgr_psoc *psoc,
 				    struct qdf_mac_addr *peer_mac,
-				    tDot11fIEhe_cap *he_cap,
-				    tDot11fIEhe_op *he_op);
+				    uint8_t caps);
 
 /**
  * mlme_twt_any_peer_cmd_in_progress() - Iterate through the list of peers
@@ -220,6 +219,7 @@ void mlme_twt_set_wait_for_notify(struct wlan_objmgr_psoc *psoc,
 bool mlme_is_twt_notify_in_progress(struct wlan_objmgr_psoc *psoc,
 				    uint32_t vdev_id);
 
+#ifdef WLAN_FEATURE_11AX
 /**
  * mlme_is_flexible_twt_enabled() - Check if flexible TWT is enabled.
  * @psoc: Pointer to psoc object
@@ -227,25 +227,13 @@ bool mlme_is_twt_notify_in_progress(struct wlan_objmgr_psoc *psoc,
  * Return: True if flexible TWT is supported
  */
 bool mlme_is_flexible_twt_enabled(struct wlan_objmgr_psoc *psoc);
-
-/**
- * mlme_sap_set_twt_command_in_progress() - Set TWT command is in progress.
- * @psoc: Pointer to psoc object
- * @vdev_id: vdev id
- * @peer_mac: Pointer to peer mac address
- * @dialog_id: Dialog id
- * @cmd: TWT command
- *
- * if the broadcast MAC address is passed, then
- * set TWT command is in progress for all the peers
- *
- * Return: QDF_STATUS
- */
-QDF_STATUS mlme_sap_set_twt_command_in_progress(struct wlan_objmgr_psoc *psoc,
-						uint8_t vdev_id,
-						struct qdf_mac_addr *peer_mac,
-						uint8_t dialog_id,
-						enum wlan_twt_commands cmd);
+#else
+static inline
+bool mlme_is_flexible_twt_enabled(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+#endif /* WLAN_FEATURE_11AX */
 
 /**
  * mlme_set_twt_command_in_progress() - Set TWT command is in progress.
@@ -302,7 +290,7 @@ bool mlme_twt_is_command_in_progress(struct wlan_objmgr_psoc *psoc,
  *
  * Check if the number of active TWT sessions is equal to the maximum number
  * of TWT sessions supported. Only count the TWT session slot if it not
- * WLAN_ALL_SESSIONS_DIALOG_ID and dialog id is different from input dialog_id,
+ * TWT_ALL_SESSIONS_DIALOG_ID and dialog id is different from input dialog_id,
  * because if same dialog_id already exists in the TWT sessions, we should
  * return false since re-negotiation is supported on existing dialog_id.
  *
@@ -320,12 +308,27 @@ bool mlme_is_max_twt_sessions_reached(struct wlan_objmgr_psoc *psoc,
  */
 bool mlme_is_24ghz_twt_enabled(struct wlan_objmgr_psoc *psoc);
 
+#ifdef WLAN_TWT_CONV_SUPPORTED
+/**
+ * mlme_is_twt_disable_info_frame() - Get if TWT info frame enabled/disabled
+ * @psoc: Pointer to psoc object
+ *
+ * Return: True if TWT info frame is disabled.
+ */
+bool mlme_is_twt_disable_info_frame(struct wlan_objmgr_psoc *psoc);
+#else
+static inline bool
+mlme_is_twt_disable_info_frame(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+
+#endif
 #else
 static inline
 void mlme_set_twt_peer_capabilities(struct wlan_objmgr_psoc *psoc,
 				    struct qdf_mac_addr *peer_mac,
-				    tDot11fIEhe_cap *he_cap,
-				    tDot11fIEhe_op *he_op)
+				    uint8_t caps)
 {}
 
 static inline
@@ -335,5 +338,24 @@ QDF_STATUS mlme_init_twt_context(struct wlan_objmgr_psoc *psoc,
 {
 	return QDF_STATUS_E_NOSUPPORT;
 }
+
+static inline
+bool mlme_is_flexible_twt_enabled(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+
+static inline bool
+mlme_is_24ghz_twt_enabled(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+
+static inline bool
+mlme_is_twt_disable_info_frame(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+
 #endif /* WLAN_SUPPORT_TWT */
 #endif /* _WLAN_MLME_TWT_API_H_ */

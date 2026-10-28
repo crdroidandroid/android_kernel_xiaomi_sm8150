@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2011, 2016-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2011, 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  * Copyright (c) 2010, Atheros Communications Inc.
  * All Rights Reserved.
  *
@@ -95,9 +96,16 @@ struct dfsreq_nolelem {
 	uint32_t        nol_timeout_ms;
 };
 
+/**
+ * struct dfsreq_nolinfo - NOL information.
+ * @dfs_ch_nchans:     Number of channels present in NOL list.
+ * @dfs_nol:           Array of NOL elements.
+ * @cc:                CC of NOL detection.
+ */
 struct dfsreq_nolinfo {
 	uint32_t  dfs_ch_nchans;
 	struct dfsreq_nolelem dfs_nol[DFS_CHAN_MAX];
+	uint16_t cc;
 };
 
 /*
@@ -168,6 +176,7 @@ enum dfs_bangradar_types {
  * @is_chirp:       Chirp radar or not.
  * @freq_offset:    Frequency offset at which radar was found.
  * @detector_id:    Detector ID corresponding to primary/agile detectors.
+ * @is_fh_radar:    Frequency Hopping Radar type or not.
  */
 struct dfs_bangradar_params {
 	enum dfs_bangradar_types bangradar_type;
@@ -175,6 +184,7 @@ struct dfs_bangradar_params {
 	uint8_t is_chirp;
 	int32_t freq_offset;
 	uint8_t detector_id;
+	uint8_t is_fh_radar;
 };
 #define DFS_IOCTL_PARAM_NOVAL  65535
 #define DFS_IOCTL_PARAM_ENABLE 0x8000
@@ -204,7 +214,7 @@ struct dfs_bangradar_params {
 /* Flag to enable Reduced BW Agile DFS */
 #define DFS_RANDOM_CH_FLAG_ENABLE_REDUCED_BW    0x0080 /* 0000 0000 1000 0000 */
 
-/* Flag to exclude Japan W53 channnels */
+/* Flag to exclude Japan W53 channels */
 #define DFS_RANDOM_CH_FLAG_NO_JAPAN_W53_CH      0x0100 /* 0000 0001 0000 0000 */
 
 /* Restricted 80P80 MHz is enabled */
@@ -214,6 +224,9 @@ struct dfs_bangradar_params {
 /* Flag to exclude all 6GHz channels */
 #define DFS_RANDOM_CH_FLAG_NO_6GHZ_CH          0x00400 /* 0000 0100 0000 0000 */
 
+/* Flag to exclude spruce spur adjacent channels */
+#define DFS_RANDOM_CH_FLAG_NO_SPRUCE_SPUR_ADJ_CH \
+		0x0800 /* 0000 1000 0000 0000 */
 /**
  * struct wlan_dfs_caps - DFS capability structure.
  * @wlan_dfs_ext_chan_ok:         Can radar be detected on the extension chan?
@@ -280,24 +293,30 @@ struct wlan_dfs_phyerr_param {
 /**
  * enum WLAN_DFS_EVENTS - DFS Events that will be sent to userspace
  * @WLAN_EV_RADAR_DETECTED: Radar is detected
+ * @WLAN_EV_CAC_RESET:      CAC started or CAC completed status is reset
  * @WLAN_EV_CAC_STARTED:    CAC timer has started
  * @WLAN_EV_CAC_COMPLETED:  CAC timer completed
  * @WLAN_EV_NOL_STARTED:    NOL started
  * @WLAN_EV_NOL_FINISHED:   NOL Completed
+ * @WLAN_EV_PCAC_STARTED:   PreCAC Started
+ * @WLAN_EV_PCAC_COMPLETED: PreCAC Completed
  *
  * DFS events such as radar detected, CAC started,
  * CAC completed, NOL started, NOL finished
  */
 enum WLAN_DFS_EVENTS {
 	WLAN_EV_RADAR_DETECTED,
+	WLAN_EV_CAC_RESET,
 	WLAN_EV_CAC_STARTED,
 	WLAN_EV_CAC_COMPLETED,
 	WLAN_EV_NOL_STARTED,
 	WLAN_EV_NOL_FINISHED,
+	WLAN_EV_PCAC_STARTED,
+	WLAN_EV_PCAC_COMPLETED,
 };
 
 #if defined(WLAN_DFS_PARTIAL_OFFLOAD) && defined(WLAN_DFS_SYNTHETIC_RADAR)
-/**
+/*
  * Structure of Pulse to be injected into the DFS Module
  * ******************************************************
  * Header
@@ -346,7 +365,7 @@ struct synthetic_pulse {
 struct synthetic_seq {
 	uint8_t num_pulses;
 	uint32_t total_len_seq;
-	struct synthetic_pulse *pulse[0];
+	struct synthetic_pulse *pulse[];
 };
 
 /**
@@ -358,14 +377,14 @@ struct synthetic_seq {
 
 struct seq_store {
 	uint8_t num_sequence;
-	struct synthetic_seq *seq_arr[0];
+	struct synthetic_seq *seq_arr[];
 };
 #endif /* WLAN_DFS_PARTIAL_OFFLOAD && WLAN_DFS_SYNTHETIC_RADAR */
 
 /**
  * enum dfs_agile_sm_evt - DFS Agile SM events.
  * @DFS_AGILE_SM_EV_AGILE_START: Event to start AGILE PreCAC/RCAC.
- * @DFS_AGILE_SM_EV_AGILE_DOWN:  Event to stop AGILE PreCAC/RCAC..
+ * @DFS_AGILE_SM_EV_AGILE_STOP:  Event to stop AGILE PreCAC/RCAC..
  * @DFS_AGILE_SM_EV_AGILE_DONE:  Event to complete AGILE PreCAC/RCAC..
  * @DFS_AGILE_SM_EV_ADFS_RADAR: Event to restart AGILE PreCAC/RCAC after radar.
  */

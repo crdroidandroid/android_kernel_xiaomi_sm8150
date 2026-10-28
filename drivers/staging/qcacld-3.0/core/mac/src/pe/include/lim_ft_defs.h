@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2013-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2013-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -31,10 +32,9 @@
 /*--------------------------------------------------------------------------
    Preprocessor definitions and constants
    ------------------------------------------------------------------------*/
-#define MAX_FTIE_SIZE             384   /* Max size limited to 384, on acct. of IW custom events */
-
 /* Time to dwell on preauth channel during roaming, in milliseconds */
-#define LIM_FT_PREAUTH_SCAN_TIME 50
+#define LIM_FT_PREAUTH_ACTIVE_SCAN_TIME 50
+#define LIM_FT_PREAUTH_PASSIVE_SCAN_TIME 150
 
 /*--------------------------------------------------------------------------
    Type declarations
@@ -73,8 +73,6 @@ typedef struct sSirFTPreAuthRsp {
 	QDF_STATUS status;
 	uint16_t ft_ies_length;
 	uint8_t ft_ies[MAX_FTIE_SIZE];
-	uint16_t ric_ies_length;
-	uint8_t ric_ies[MAX_FTIE_SIZE];
 } tSirFTPreAuthRsp, *tpSirFTPreAuthRsp;
 
 /*--------------------------------------------------------------------------
@@ -85,7 +83,6 @@ typedef struct sSirFTUpdateKeyInfo {
 	uint16_t length;
 	uint32_t vdev_id;
 	struct qdf_mac_addr bssid;
-	tSirKeyMaterial keyMaterial;
 } tSirFTUpdateKeyInfo, *tpSirFTUpdateKeyInfo;
 
 /*-------------------------------------------------------------------------

@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2016-2017, 2019 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2017, 2019, 2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -17,8 +18,8 @@
  */
 
 /**
- * @file cdp_txrx_raw.h
- * @brief Define the host data path raw mode API functions
+ * DOC: cdp_txrx_raw.h
+ * Define the host data path raw mode API functions
  * called by the host control SW and the OS interface module
  */
 #ifndef _CDP_TXRX_RAW_H_
@@ -26,35 +27,19 @@
 
 #include "cdp_txrx_handle.h"
 #include "cdp_txrx_ops.h"
-/* TODO: adf need to be replaced with qdf */
-static inline int cdp_get_nwifi_mode(ol_txrx_soc_handle soc,
-	uint8_t vdev_id)
-{
-	if (!soc || !soc->ops) {
-		QDF_TRACE(QDF_MODULE_ID_CDP, QDF_TRACE_LEVEL_DEBUG,
-				"%s: Invalid Instance", __func__);
-		QDF_BUG(0);
-		return 0;
-	}
-
-	if (!soc->ops->raw_ops ||
-	    !soc->ops->raw_ops->txrx_get_nwifi_mode)
-		return 0;
-
-	return soc->ops->raw_ops->txrx_get_nwifi_mode(soc, vdev_id);
-}
+#include <cdp_txrx_cmn.h>
 
 /**
- * @brief finds the ast entry for the packet
- * @details: Finds the ast entry i.e 4th address for the packet based on the
- *               details in the netbuf.
+ * cdp_rawsim_get_astentry() - finds the ast entry for the packet
+ * @soc: soc handle
+ * @vdev_id: id of the data virtual device object
+ * @pnbuf: pointer to nbuf
+ * @raw_ast: pointer to fill ast information
  *
- * @param soc - soc handle
- * @param vdev_id - id of the data virtual device object
- * @param pnbuf - pointer to nbuf
- * @param raw_ast - pointer to fill ast information
+ * Finds the ast entry i.e 4th address for the packet based on the
+ * details in the netbuf.
  *
- * @return - 0 on success, -1 on error, 1 if more nbufs need to be consumed.
+ * Return: 0 on success, -1 on error, 1 if more nbufs need to be consumed.
  */
 
 static inline QDF_STATUS
@@ -63,8 +48,7 @@ cdp_rawsim_get_astentry(ol_txrx_soc_handle soc, uint8_t vdev_id,
 {
 
 	if (!soc || !soc->ops) {
-		QDF_TRACE(QDF_MODULE_ID_CDP, QDF_TRACE_LEVEL_DEBUG,
-				"%s: Invalid Instance", __func__);
+		dp_cdp_debug("Invalid Instance");
 		QDF_BUG(0);
 		return QDF_STATUS_E_FAILURE;
 	}

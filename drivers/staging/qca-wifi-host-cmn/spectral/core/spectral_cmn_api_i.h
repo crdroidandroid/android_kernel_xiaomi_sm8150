@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2017-2019 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  *
  * Permission to use, copy, modify, and/or distribute this software for
@@ -21,6 +22,8 @@
 #define _SPECTRAL_CMN_API_I_H_
 
 #include "spectral_defs_i.h"
+
+extern qdf_dentry_t spectral_dir;
 
 /**
  * wlan_spectral_psoc_obj_create_handler() - handler for psoc object create
@@ -118,12 +121,12 @@ int spectral_control_ol(
 /**
  * spectral_get_spectral_ctx_from_pdev() - API to get spectral context object
  *                                         from pdev
- * @pdev : Reference to pdev global object
+ * @pdev: Reference to pdev global object
  *
  * This API used to get spectral context object from global pdev reference.
  * Null check should be done before invoking this inline function.
  *
- * Return : Reference to spectral_context object
+ * Return: Reference to spectral_context object
  */
 static inline struct spectral_context *
 spectral_get_spectral_ctx_from_pdev(struct wlan_objmgr_pdev *pdev)
@@ -142,14 +145,14 @@ spectral_get_spectral_ctx_from_pdev(struct wlan_objmgr_pdev *pdev)
 }
 
 /**
- * spectral_get_spectral_ctx_from_pscoc() - API to get spectral context object
+ * spectral_get_spectral_ctx_from_psoc() - API to get spectral context object
  *                                         from psoc
- * @psoc : Reference to psoc global object
+ * @psoc: Reference to psoc global object
  *
  * This API used to get spectral context object from global psoc reference.
  * Null check should be done before invoking this inline function.
  *
- * Return : Reference to spectral_context object
+ * Return: Reference to spectral_context object
  */
 static inline struct spectral_context *
 spectral_get_spectral_ctx_from_psoc(struct wlan_objmgr_psoc *psoc)
@@ -168,12 +171,12 @@ spectral_get_spectral_ctx_from_psoc(struct wlan_objmgr_psoc *psoc)
 /**
  * spectral_get_spectral_ctx_from_vdev() - API to get spectral context object
  *                                         from vdev
- * @vdev : Reference to vdev global object
+ * @vdev: Reference to vdev global object
  *
  * This API used to get spectral context object from global vdev reference.
  * Null check should be done before invoking this inline function.
  *
- * Return : Reference to spectral_context object
+ * Return: Reference to spectral_context object
  */
 static inline struct spectral_context *
 spectral_get_spectral_ctx_from_vdev(struct wlan_objmgr_vdev *vdev)
@@ -190,4 +193,14 @@ spectral_get_spectral_ctx_from_vdev(struct wlan_objmgr_vdev *vdev)
 
 	return sc;
 }
+
+/**
+ * wlan_get_spectral_directory() - API to get spectral directory
+ *
+ * This API used to get spectral directory created during module init.
+ *
+ * Return: spectral directory dentry
+ */
+qdf_dentry_t
+wlan_get_spectral_directory(void);
 #endif				/* _SPECTRAL_CMN_API_I_H_ */

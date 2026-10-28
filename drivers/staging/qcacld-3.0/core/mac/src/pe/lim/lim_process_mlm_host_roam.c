@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2016-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022, 2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -43,6 +44,7 @@
 #include "wma_if.h"
 #include "rrm_api.h"
 #include "wma.h"
+#include <lim_mlo.h>
 
 static void lim_handle_sme_reaasoc_result(struct mac_context *, tSirResultCodes,
 		uint16_t, struct pe_session *);
@@ -87,7 +89,8 @@ void lim_process_mlm_reassoc_req(struct mac_context *mac_ctx,
 		 * parameters code.
 		 */
 
-		pe_warn("unexpect msg state: %X role: %d MAC" QDF_MAC_ADDR_FMT,
+		pe_warn("unexpected msg state: %X role: %d MAC "
+			QDF_MAC_ADDR_FMT,
 			session->limMlmState, GET_LIM_SYSTEM_ROLE(session),
 			QDF_MAC_ADDR_REF(reassoc_req->peerMacAddr));
 		lim_print_mlm_state(mac_ctx, LOGW, session->limMlmState);
@@ -142,7 +145,7 @@ void lim_process_mlm_reassoc_req(struct mac_context *mac_ctx,
 	return;
 end:
 	reassoc_cnf.protStatusCode = STATUS_UNSPECIFIED_FAILURE;
-	/* Update PE sessio Id */
+	/* Update PE session Id */
 	reassoc_cnf.sessionId = reassoc_req->sessionId;
 	/* Free up buffer allocated for reassocReq */
 	qdf_mem_free(reassoc_req);
@@ -187,6 +190,7 @@ static void lim_handle_sme_reaasoc_result(struct mac_context *mac,
 				eLIM_JOIN_FAILURE;
 			sta->mlmStaContext.resultCode = resultCode;
 			sta->mlmStaContext.protStatusCode = protStatusCode;
+			lim_mlo_notify_peer_disconn(pe_session, sta);
 			lim_cleanup_rx_path(mac, sta, pe_session, true);
 			/* Cleanup if add bss failed */
 			if (pe_session->add_bss_failed) {
@@ -206,7 +210,7 @@ error:
 			pe_session = NULL;
 		}
 	}
-	lim_send_sme_join_reassoc_rsp(mac, eWNI_SME_REASSOC_RSP, resultCode,
+	lim_send_sme_join_reassoc_rsp(mac, true, resultCode,
 		protStatusCode, pe_session, smesessionId);
 }
 
@@ -227,6 +231,7 @@ void lim_process_mlm_reassoc_cnf(struct mac_context *mac_ctx, uint32_t *msg_buf)
 	tLimMlmReassocCnf *lim_mlm_reassoc_cnf;
 	struct reassoc_params param;
 	QDF_STATUS status;
+	enum wlan_vdev_state sub_state;
 
 	if (!msg_buf) {
 		pe_err("Buffer is Pointing to NULL");
@@ -277,8 +282,9 @@ void lim_process_mlm_reassoc_cnf(struct mac_context *mac_ctx, uint32_t *msg_buf)
 	}
 #endif
 
-	pe_debug("Rcv MLM_REASSOC_CNF with result code: %d",
-		 lim_mlm_reassoc_cnf->resultCode);
+	sub_state = wlan_vdev_mlme_get_substate(session->vdev);
+	pe_debug("Rcv MLM_REASSOC_CNF with result code: %d vdev SS %d",
+		 lim_mlm_reassoc_cnf->resultCode, sub_state);
 	if (lim_mlm_reassoc_cnf->resultCode == eSIR_SME_SUCCESS) {
 		/* Successful Reassociation */
 		pe_debug("*** Reassociated with new BSS ***");
@@ -294,7 +300,19 @@ void lim_process_mlm_reassoc_cnf(struct mac_context *mac_ctx, uint32_t *msg_buf)
 
 		/* Need to send Reassoc rsp with Reassoc success to Host. */
 		lim_send_sme_join_reassoc_rsp(
-					mac_ctx, eWNI_SME_REASSOC_RSP,
+					mac_ctx, true,
+					lim_mlm_reassoc_cnf->resultCode,
+					lim_mlm_reassoc_cnf->protStatusCode,
+					session, session->smeSessionId);
+	} else if (sub_state == WLAN_VDEV_SS_START_CONN_PROGRESS ||
+		   sub_state == WLAN_VDEV_SS_START_RESTART_PROGRESS) {
+		session->limSmeState = eLIM_SME_LINK_EST_STATE;
+		/*
+		 * Need to send Reassoc rsp with re-Assoc failure to CM
+		 * so that disconnect can be initiated.
+		 */
+		lim_send_sme_join_reassoc_rsp(
+					mac_ctx, true,
 					lim_mlm_reassoc_cnf->resultCode,
 					lim_mlm_reassoc_cnf->protStatusCode,
 					session, session->smeSessionId);
@@ -305,8 +323,7 @@ void lim_process_mlm_reassoc_cnf(struct mac_context *mac_ctx, uint32_t *msg_buf)
 
 		mlme_set_connection_fail(session->vdev, true);
 
-		if (wlan_vdev_mlme_get_substate(session->vdev) ==
-		    WLAN_VDEV_SS_START_START_PROGRESS)
+		if (sub_state == WLAN_VDEV_SS_START_START_PROGRESS)
 			status = wlan_vdev_mlme_sm_deliver_evt(session->vdev,
 						WLAN_VDEV_SM_EV_START_REQ_FAIL,
 						sizeof(param), &param);
@@ -333,10 +350,8 @@ QDF_STATUS lim_sta_reassoc_error_handler(struct reassoc_params *param)
 	}
 
 	mac_ctx = cds_get_context(QDF_MODULE_ID_PE);
-	if (!mac_ctx) {
-		pe_err("mac_ctx is NULL");
+	if (!mac_ctx)
 		return QDF_STATUS_E_INVAL;
-	}
 
 	session = param->session;
 	if (param->result_code
@@ -352,7 +367,7 @@ QDF_STATUS lim_sta_reassoc_error_handler(struct reassoc_params *param)
 
 		/* Need to send Reassoc rsp with Assoc failure to Host. */
 		lim_send_sme_join_reassoc_rsp(
-					mac_ctx, eWNI_SME_REASSOC_RSP,
+					mac_ctx, true,
 					param->result_code,
 					param->prot_status_code,
 					session, session->smeSessionId);
@@ -475,7 +490,7 @@ void lim_process_sta_mlm_add_bss_rsp_ft(struct mac_context *mac,
 		bss_desc = &pe_session->lim_join_req->bssDescription;
 
 	lim_populate_peer_rate_set(mac, &pAddStaParams->supportedRates, NULL,
-				   false, pe_session, NULL, NULL, NULL,
+				   false, pe_session, NULL, NULL, NULL, NULL,
 				   bss_desc);
 
 	if (pe_session->htCapability) {
@@ -531,6 +546,39 @@ end:
 			     (uint32_t *) &mlmReassocCnf);
 }
 
+/**
+ * lim_update_rmf_for_ft_reassoc() - Update reassoc rmf
+ * @mac_ctx: Global MAC context
+ * @pe_session: PE Session
+ *
+ * This function is used to update reassoc rmf when roaming
+ * occur between wpa2/wpa3.
+ *
+ *  Return: None
+ */
+static void
+lim_update_rmf_for_ft_reassoc(struct mac_context *mac_ctx,
+			      struct pe_session *session)
+{
+	struct bss_params *add_bss;
+
+	session->limRmfEnabled =
+			lim_get_vdev_rmf_capable(mac_ctx, session);
+
+	if (session->ftPEContext.pAddBssReq) {
+		add_bss = (struct bss_params *)
+			session->ftPEContext.pAddBssReq;
+
+		if (session->limRmfEnabled) {
+			add_bss->rmfEnabled = 1;
+			add_bss->staContext.rmfEnabled = 1;
+		} else {
+			add_bss->rmfEnabled = 0;
+			add_bss->staContext.rmfEnabled = 0;
+		}
+	}
+}
+
 void lim_process_mlm_ft_reassoc_req(struct mac_context *mac,
 				    tLimMlmReassocReq *reassoc_req)
 {
@@ -571,6 +619,8 @@ void lim_process_mlm_ft_reassoc_req(struct mac_context *mac,
 		return;
 	}
 
+	lim_update_rmf_for_ft_reassoc(mac, session);
+
 	qdf_mem_copy(reassoc_req->peerMacAddr,
 		     session->bssId, sizeof(tSirMacAddr));
 
@@ -599,12 +649,6 @@ void lim_process_mlm_ft_reassoc_req(struct mac_context *mac,
 		val = mac->mlme_cfg->sap_cfg.tele_bcn_max_li;
 	else
 		val = mac->mlme_cfg->sap_cfg.listen_interval;
-
-	status = wma_add_bss_peer_sta(session->vdev_id, session->bssId, false);
-	if (QDF_IS_STATUS_ERROR(status)) {
-		qdf_mem_free(reassoc_req);
-		return;
-	}
 
 	reassoc_req->listenInterval = (uint16_t) val;
 

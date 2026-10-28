@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2011-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -29,10 +30,12 @@
 #include <wlan_cfg80211_mc_cp_stats.h>
 #include "wlan_osif_request_manager.h"
 #include "wlan_objmgr_peer_obj.h"
+#include "wlan_mlme_twt_ucfg_api.h"
 #include "cds_utils.h"
 #include "wlan_hdd_main.h"
 #include "wlan_hdd_stats.h"
-#include "wlan_mlme_twt_ucfg_api.h"
+#include "../../core/src/wlan_cp_stats_obj_mgr_handler.h"
+
 
 /* max time in ms, caller may wait for stats request get serviced */
 #define CP_STATS_WAIT_TIME_STAT 800
@@ -70,6 +73,19 @@ static void wlan_cfg80211_infra_cp_stats_twt_dealloc(void *priv)
 }
 #endif /* WLAN_SUPPORT_TWT */
 
+#ifdef CONFIG_WLAN_BMISS
+static void wlan_cfg80211_infra_cp_stats_bmiss_dealloc(void *priv)
+{
+	struct infra_cp_stats_event *stats = priv;
+
+	qdf_mem_free(stats->bmiss_infra_cp_stats);
+	stats->bmiss_infra_cp_stats = NULL;
+}
+#else /* CONFIG_WLAN_BMISS */
+static void wlan_cfg80211_infra_cp_stats_bmiss_dealloc(void *priv)
+{
+}
+#endif /* CONFIG_WLAN_BMISS */
 /**
  * wlan_cfg80211_mc_infra_cp_stats_dealloc() - callback to free priv
  * allocations for infra cp stats
@@ -87,8 +103,40 @@ void wlan_cfg80211_mc_infra_cp_stats_dealloc(void *priv)
 		return;
 	}
 	wlan_cfg80211_infra_cp_stats_twt_dealloc(priv);
+	wlan_cfg80211_infra_cp_stats_bmiss_dealloc(priv);
 }
 #endif /* WLAN_SUPPORT_INFRA_CTRL_PATH_STATS */
+
+/**
+ * wlan_cfg80211_mc_cp_stats_free_peer_stats_info_ext() - API to free peer stats
+ * info ext structure
+ * @ev: structure from where peer stats info ext needs to be freed
+ *
+ * Return: none
+ */
+static void wlan_cfg80211_mc_cp_stats_free_peer_stats_info_ext(
+							struct stats_event *ev)
+{
+	struct peer_stats_info_ext_event *peer_stats_info =
+							ev->peer_stats_info_ext;
+	uint16_t i;
+
+	if (!ev->peer_stats_info_ext) {
+		ev->num_peer_stats_info_ext = 0;
+		return;
+	}
+	for (i = 0; i < ev->num_peer_stats_info_ext; i++) {
+		qdf_mem_free(peer_stats_info->tx_pkt_per_mcs);
+		peer_stats_info->tx_pkt_per_mcs = NULL;
+		qdf_mem_free(peer_stats_info->rx_pkt_per_mcs);
+		peer_stats_info->tx_pkt_per_mcs = NULL;
+		peer_stats_info++;
+	}
+
+	qdf_mem_free(ev->peer_stats_info_ext);
+	ev->peer_stats_info_ext = NULL;
+	ev->num_peer_stats_info_ext = 0;
+}
 
 /**
  * wlan_cfg80211_mc_cp_stats_dealloc() - callback to free priv
@@ -107,13 +155,16 @@ static void wlan_cfg80211_mc_cp_stats_dealloc(void *priv)
 	}
 
 	qdf_mem_free(stats->pdev_stats);
+	qdf_mem_free(stats->pdev_extd_stats);
 	qdf_mem_free(stats->peer_stats);
 	qdf_mem_free(stats->cca_stats);
 	qdf_mem_free(stats->vdev_summary_stats);
 	qdf_mem_free(stats->vdev_chain_rssi);
 	qdf_mem_free(stats->peer_adv_stats);
-	qdf_mem_free(stats->peer_stats_info_ext);
+	wlan_cfg80211_mc_cp_stats_free_peer_stats_info_ext(stats);
 	wlan_free_mib_stats(stats);
+	qdf_mem_free(stats->vdev_extd_stats);
+	qdf_mem_free(stats->bcn_stats);
 }
 
 #define QCA_WLAN_VENDOR_ATTR_TOTAL_DRIVER_FW_LOCAL_WAKE \
@@ -146,7 +197,7 @@ static int wlan_cfg80211_mc_cp_stats_send_wake_lock_stats(struct wiphy *wiphy,
 	skb = wlan_cfg80211_vendor_cmd_alloc_reply_skb(wiphy, nl_buf_len);
 
 	if (!skb) {
-		osif_err("cfg80211_vendor_cmd_alloc_reply_skb failed");
+		osif_err("wlan_cfg80211_vendor_cmd_alloc_reply_skb failed");
 		return -ENOMEM;
 	}
 
@@ -537,7 +588,8 @@ static void get_station_stats_cb(struct stats_event *ev, void *cookie)
 {
 	struct stats_event *priv;
 	struct osif_request *request;
-	uint32_t summary_size, rssi_size, peer_adv_size;
+	uint32_t summary_size, rssi_size, peer_adv_size = 0, pdev_size;
+	uint32_t vdev_extd_size, recv_bcn_size;
 
 	request = osif_request_get(cookie);
 	if (!request) {
@@ -546,9 +598,17 @@ static void get_station_stats_cb(struct stats_event *ev, void *cookie)
 	}
 
 	priv = osif_request_priv(request);
+
+	if (!ev->vdev_summary_stats || !ev->vdev_chain_rssi) {
+		osif_debug("Invalid stats");
+		goto station_stats_cb_fail;
+	}
+
 	summary_size = sizeof(*ev->vdev_summary_stats) * ev->num_summary_stats;
 	rssi_size = sizeof(*ev->vdev_chain_rssi) * ev->num_chain_rssi_stats;
-	peer_adv_size = sizeof(*ev->peer_adv_stats) * ev->num_peer_adv_stats;
+	if (ev->peer_adv_stats && ev->num_peer_adv_stats)
+		peer_adv_size =
+			sizeof(*ev->peer_adv_stats) * ev->num_peer_adv_stats;
 
 	if (summary_size == 0 || rssi_size == 0) {
 		osif_err("Invalid stats, summary %d rssi %d",
@@ -577,6 +637,36 @@ static void get_station_stats_cb(struct stats_event *ev, void *cookie)
 
 		qdf_mem_copy(priv->peer_adv_stats, ev->peer_adv_stats,
 			     peer_adv_size);
+	}
+
+	if (ev->num_pdev_stats && ev->pdev_stats) {
+		pdev_size = sizeof(*ev->pdev_stats) * ev->num_pdev_stats;
+		priv->pdev_stats = qdf_mem_malloc(pdev_size);
+		if (!priv->pdev_stats)
+			goto station_stats_cb_fail;
+
+		qdf_mem_copy(priv->pdev_stats, ev->pdev_stats, pdev_size);
+	}
+
+	if (ev->num_vdev_extd_stats && ev->vdev_extd_stats) {
+		vdev_extd_size =
+			sizeof(*ev->vdev_extd_stats) * ev->num_vdev_extd_stats;
+		priv->vdev_extd_stats = qdf_mem_malloc(vdev_extd_size);
+		if (!priv->vdev_extd_stats)
+			goto station_stats_cb_fail;
+
+		qdf_mem_copy(priv->vdev_extd_stats, ev->vdev_extd_stats,
+			     vdev_extd_size);
+	}
+
+	if (ev->num_recv_bcn_stats && ev->bcn_stats) {
+		recv_bcn_size = sizeof(*ev->bcn_stats) * ev->num_recv_bcn_stats;
+		priv->bcn_stats = qdf_mem_malloc(recv_bcn_size);
+		if (!priv->bcn_stats)
+			goto station_stats_cb_fail;
+
+		priv->num_recv_bcn_stats = ev->num_recv_bcn_stats;
+		qdf_mem_copy(priv->bcn_stats, ev->bcn_stats, recv_bcn_size);
 	}
 
 	priv->num_summary_stats = ev->num_summary_stats;
@@ -621,6 +711,10 @@ static void get_twt_infra_cp_stats(struct infra_cp_stats_event *ev,
 				ev->twt_infra_cp_stats->tx_bytes_per_sp;
 	priv->twt_infra_cp_stats->rx_bytes_per_sp =
 				ev->twt_infra_cp_stats->rx_bytes_per_sp;
+	priv->twt_infra_cp_stats->avg_eosp_sp_dur_us =
+				ev->twt_infra_cp_stats->avg_eosp_sp_dur_us;
+	priv->twt_infra_cp_stats->eosp_sp_count =
+				ev->twt_infra_cp_stats->eosp_sp_count;
 }
 
 static void
@@ -640,6 +734,21 @@ wlan_cfg80211_mc_infra_cp_free_twt_stats(struct infra_cp_stats_event *stats)
 }
 #endif /* WLAN_SUPPORT_TWT */
 
+#ifdef CONFIG_WLAN_BMISS
+static void
+wlan_cfg80211_mc_infra_cp_free_bmiss_stats(struct infra_cp_stats_event *stats)
+{
+	if (stats->bmiss_infra_cp_stats) {
+		qdf_mem_free(stats->bmiss_infra_cp_stats);
+		stats->bmiss_infra_cp_stats = NULL;
+	}
+}
+#else /* CONFIG_WLAN_BMISS */
+static void
+wlan_cfg80211_mc_infra_cp_free_bmiss_stats(struct infra_cp_stats_event *stats)
+{
+}
+#endif/* CONFIG_WLAN_BMISS */
 static inline void
 wlan_cfg80211_mc_infra_cp_stats_free_stats_event(
 					struct infra_cp_stats_event *stats)
@@ -647,6 +756,7 @@ wlan_cfg80211_mc_infra_cp_stats_free_stats_event(
 	if (!stats)
 		return;
 	wlan_cfg80211_mc_infra_cp_free_twt_stats(stats);
+	wlan_cfg80211_mc_infra_cp_free_bmiss_stats(stats);
 	qdf_mem_free(stats);
 }
 
@@ -698,6 +808,8 @@ wlan_cfg80211_mc_twt_get_infra_cp_stats(struct wlan_objmgr_vdev *vdev,
 	struct wlan_objmgr_peer *peer;
 	struct osif_request *request;
 	struct infra_cp_stats_cmd_info info = {0};
+	get_infra_cp_stats_cb resp_cb = NULL;
+	void *context = NULL;
 	static const struct osif_request_params params = {
 		.priv_size = sizeof(*priv),
 		.timeout_ms = 2 * CP_STATS_WAIT_TIME_STAT,
@@ -705,24 +817,34 @@ wlan_cfg80211_mc_twt_get_infra_cp_stats(struct wlan_objmgr_vdev *vdev,
 	};
 
 	osif_debug("Enter");
-
+	status = wlan_cp_stats_infra_cp_get_context(wlan_vdev_get_psoc(vdev),
+						    &resp_cb, &context);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		*errno = -EFAULT;
+		return NULL;
+	}
+	if (resp_cb) {
+		osif_debug("another request already in progress");
+		*errno = -EBUSY;
+		return NULL;
+	}
 	out = qdf_mem_malloc(sizeof(*out));
 	if (!out) {
 		*errno = -ENOMEM;
 		return NULL;
 	}
-
 	out->twt_infra_cp_stats =
 			qdf_mem_malloc(sizeof(*out->twt_infra_cp_stats));
 	if (!out->twt_infra_cp_stats) {
+		qdf_mem_free(out);
 		*errno = -ENOMEM;
 		return NULL;
 	}
 
 	request = osif_request_alloc(&params);
 	if (!request) {
-		qdf_mem_free(out);
 		*errno = -ENOMEM;
+		wlan_cfg80211_mc_infra_cp_stats_free_stats_event(out);
 		return NULL;
 	}
 
@@ -733,7 +855,7 @@ wlan_cfg80211_mc_twt_get_infra_cp_stats(struct wlan_objmgr_vdev *vdev,
 			qdf_mem_malloc(sizeof(*priv->twt_infra_cp_stats));
 	if (!priv->twt_infra_cp_stats) {
 		*errno = -ENOMEM;
-		return NULL;
+		goto free_stats_event;
 	}
 	twt_event = priv->twt_infra_cp_stats;
 
@@ -754,7 +876,7 @@ wlan_cfg80211_mc_twt_get_infra_cp_stats(struct wlan_objmgr_vdev *vdev,
 	if (!peer) {
 		osif_err("peer is null");
 		*errno = -EINVAL;
-		goto get_twt_stats_fail;
+		goto free_stats_event;
 	}
 	wlan_objmgr_peer_release_ref(peer, WLAN_CP_STATS_ID);
 
@@ -763,7 +885,7 @@ wlan_cfg80211_mc_twt_get_infra_cp_stats(struct wlan_objmgr_vdev *vdev,
 	if (QDF_IS_STATUS_ERROR(status)) {
 		osif_err("Failed to register resp callback: %d", status);
 		*errno = qdf_status_to_os_return(status);
-		goto get_twt_stats_fail;
+		goto free_stats_event;
 	}
 
 	status = ucfg_send_infra_cp_stats_request(vdev, &info);
@@ -792,15 +914,28 @@ wlan_cfg80211_mc_twt_get_infra_cp_stats(struct wlan_objmgr_vdev *vdev,
 	out->twt_infra_cp_stats->rx_mpdu_per_sp = twt_event->rx_mpdu_per_sp;
 	out->twt_infra_cp_stats->tx_bytes_per_sp = twt_event->tx_bytes_per_sp;
 	out->twt_infra_cp_stats->rx_bytes_per_sp = twt_event->rx_bytes_per_sp;
+	out->twt_infra_cp_stats->avg_eosp_sp_dur_us =
+						twt_event->avg_eosp_sp_dur_us;
+	out->twt_infra_cp_stats->eosp_sp_count = twt_event->eosp_sp_count;
 	qdf_mem_copy(&out->twt_infra_cp_stats->peer_macaddr, twt_peer_mac,
 		     QDF_MAC_ADDR_SIZE);
 	osif_request_put(request);
 
+	status = ucfg_infra_cp_stats_deregister_resp_cb(
+						wlan_vdev_get_psoc(vdev));
+	if (QDF_IS_STATUS_ERROR(status))
+		hdd_err("Failed to deregister resp callback: %d", status);
 	osif_debug("Exit");
 
 	return out;
 
 get_twt_stats_fail:
+	status = ucfg_infra_cp_stats_deregister_resp_cb(
+						wlan_vdev_get_psoc(vdev));
+	if (QDF_IS_STATUS_ERROR(status))
+		hdd_err("Failed to deregister resp callback: %d", status);
+
+free_stats_event:
 	osif_request_put(request);
 	wlan_cfg80211_mc_infra_cp_stats_free_stats_event(out);
 
@@ -840,7 +975,7 @@ static void infra_cp_stats_reset_cb(struct infra_cp_stats_event *ev,
 }
 
 /**
- * @wlan_cfg80211_mc_twt_clear_infra_cp_stats() - send clear twt statistics
+ * wlan_cfg80211_mc_twt_clear_infra_cp_stats() - send clear twt statistics
  * request to firmware
  * @vdev: vdev id
  * @dialog_id: dialog id of the twt session.
@@ -862,6 +997,8 @@ wlan_cfg80211_mc_twt_clear_infra_cp_stats(
 	struct wlan_objmgr_peer *peer;
 	struct osif_request *request;
 	struct infra_cp_stats_cmd_info info = {0};
+	get_infra_cp_stats_cb resp_cb = NULL;
+	void *context = NULL;
 	static const struct osif_request_params params = {
 		.priv_size = sizeof(*priv),
 		.timeout_ms = 2 * CP_STATS_WAIT_TIME_STAT,
@@ -874,6 +1011,14 @@ wlan_cfg80211_mc_twt_clear_infra_cp_stats(
 	if (!psoc)
 		return -EINVAL;
 
+	status = wlan_cp_stats_infra_cp_get_context(psoc, &resp_cb, &context);
+	if (QDF_IS_STATUS_ERROR(status))
+		return -EINVAL;
+
+	if (resp_cb) {
+		osif_debug("another request already in progress");
+		return -EINVAL;
+	}
 	request = osif_request_alloc(&params);
 	if (!request)
 		return -ENOMEM;
@@ -927,12 +1072,18 @@ wlan_cfg80211_mc_twt_clear_infra_cp_stats(
 		osif_err("Failed to send twt stats request status: %d",
 			 status);
 		ret = qdf_status_to_os_return(status);
-		goto clear_twt_stats_fail;
+		goto deregister_cb;
 	}
 
 	ret = osif_request_wait_for_response(request);
 	if (ret)
 		osif_err("wait failed or timed out ret: %d", ret);
+
+deregister_cb:
+	status = ucfg_infra_cp_stats_deregister_resp_cb(
+						wlan_vdev_get_psoc(vdev));
+	if (QDF_IS_STATUS_ERROR(status))
+		hdd_err("Failed to deregister resp callback: %d", status);
 
 clear_twt_stats_fail:
 	ucfg_mlme_set_twt_command_in_progress(psoc,
@@ -1031,7 +1182,17 @@ wlan_cfg80211_mc_cp_stats_get_station_stats(struct wlan_objmgr_vdev *vdev,
 	if (priv->peer_adv_stats)
 		out->peer_adv_stats = priv->peer_adv_stats;
 	priv->peer_adv_stats = NULL;
+	if (priv->pdev_stats)
+		out->pdev_stats = priv->pdev_stats;
+	priv->pdev_stats = NULL;
+	if (priv->vdev_extd_stats)
+		out->vdev_extd_stats = priv->vdev_extd_stats;
+	priv->vdev_extd_stats = NULL;
+
 	out->bcn_protect_stats = priv->bcn_protect_stats;
+	out->num_recv_bcn_stats = priv->num_recv_bcn_stats;
+	out->bcn_stats = priv->bcn_stats;
+	priv->bcn_stats = NULL;
 	osif_request_put(request);
 
 	osif_debug("Exit");
@@ -1258,6 +1419,81 @@ get_mib_stats_fail:
 #endif
 
 /**
+ * copy_peer_stats_info_ext - Copy peer ext stats info from stats event to
+ * destination peer stats info
+ * @dst_peer_stats_info: Destination peer ext stats pointer where peer ext info
+ * needs to be copied.
+ * @ev: Stats event pointer from where peers stats info needs to be copied
+ *
+ * Return: Void
+ */
+static void
+copy_peer_stats_info_ext(struct peer_stats_info_ext_event *dst_peer_stats_info,
+			 struct stats_event *ev)
+{
+	uint32_t i, j;
+	struct peer_stats_info_ext_event *src_peer_stats_info =
+							ev->peer_stats_info_ext;
+	struct peer_stats_info_ext_event *peer_stats_info = dst_peer_stats_info;
+
+	for (i = 0; i < ev->num_peer_stats_info_ext; i++) {
+		qdf_mem_copy(&peer_stats_info->peer_macaddr,
+			     &src_peer_stats_info->peer_macaddr,
+			     sizeof(peer_stats_info->peer_macaddr));
+		peer_stats_info->tx_packets = src_peer_stats_info->tx_packets;
+		peer_stats_info->tx_bytes = src_peer_stats_info->tx_bytes;
+		peer_stats_info->rx_packets = src_peer_stats_info->rx_packets;
+		peer_stats_info->rx_bytes = src_peer_stats_info->rx_bytes;
+		peer_stats_info->tx_retries = src_peer_stats_info->tx_retries;
+		peer_stats_info->tx_failed = src_peer_stats_info->tx_failed;
+		peer_stats_info->tx_succeed = src_peer_stats_info->tx_succeed;
+		peer_stats_info->rssi = src_peer_stats_info->rssi;
+		peer_stats_info->tx_rate = src_peer_stats_info->tx_rate;
+		peer_stats_info->tx_rate_code =
+					src_peer_stats_info->tx_rate_code;
+		peer_stats_info->rx_rate = src_peer_stats_info->rx_rate;
+		peer_stats_info->rx_rate_code =
+					src_peer_stats_info->rx_rate_code;
+		for (j = 0; j < WMI_MAX_CHAINS; j++)
+			peer_stats_info->peer_rssi_per_chain[j] =
+				src_peer_stats_info->peer_rssi_per_chain[j];
+
+		if (src_peer_stats_info->num_tx_rate_counts) {
+			peer_stats_info->tx_pkt_per_mcs =
+				qdf_mem_malloc(
+				src_peer_stats_info->num_tx_rate_counts *
+				sizeof(uint32_t));
+			if (!peer_stats_info->tx_pkt_per_mcs)
+				return;
+
+			peer_stats_info->num_tx_rate_counts =
+					src_peer_stats_info->num_tx_rate_counts;
+			qdf_mem_copy(peer_stats_info->tx_pkt_per_mcs,
+				     src_peer_stats_info->tx_pkt_per_mcs,
+				     peer_stats_info->num_tx_rate_counts *
+				     sizeof(uint32_t));
+		}
+		if (src_peer_stats_info->num_rx_rate_counts) {
+			peer_stats_info->rx_pkt_per_mcs =
+				qdf_mem_malloc(
+				src_peer_stats_info->num_rx_rate_counts *
+				sizeof(uint32_t));
+			if (!peer_stats_info->rx_pkt_per_mcs)
+				return;
+
+			peer_stats_info->num_rx_rate_counts =
+					src_peer_stats_info->num_rx_rate_counts;
+			qdf_mem_copy(peer_stats_info->rx_pkt_per_mcs,
+				     src_peer_stats_info->rx_pkt_per_mcs,
+				     peer_stats_info->num_rx_rate_counts *
+				     sizeof(uint32_t));
+		}
+		src_peer_stats_info++;
+		peer_stats_info++;
+	}
+}
+
+/**
  * get_peer_stats_cb() - get_peer_stats_cb callback function
  * @ev: peer stats buffer
  * @cookie: a cookie for the request context
@@ -1290,8 +1526,8 @@ static void get_peer_stats_cb(struct stats_event *ev, void *cookie)
 	if (!priv->peer_stats_info_ext)
 		goto peer_stats_cb_fail;
 
-	qdf_mem_copy(priv->peer_stats_info_ext, ev->peer_stats_info_ext,
-		     peer_stats_info_size);
+	copy_peer_stats_info_ext(priv->peer_stats_info_ext, ev);
+
 	priv->num_peer_stats_info_ext = ev->num_peer_stats_info_ext;
 
 peer_stats_cb_fail:
@@ -1319,6 +1555,11 @@ static void get_station_adv_stats_cb(struct stats_event *ev, void *cookie)
 	}
 
 	priv = osif_request_priv(request);
+	if (!ev->peer_adv_stats || ev->num_peer_adv_stats == 0) {
+		osif_debug("Invalid stats");
+		goto station_adv_stats_cb_fail;
+	}
+
 	peer_adv_size = sizeof(*ev->peer_adv_stats) * ev->num_peer_adv_stats;
 
 	if (peer_adv_size) {
@@ -1337,33 +1578,42 @@ station_adv_stats_cb_fail:
 }
 
 struct stats_event *
-wlan_cfg80211_mc_cp_stats_get_peer_stats(struct wlan_objmgr_vdev *vdev,
-					 const uint8_t *mac_addr,
-					 int *errno)
+wlan_cfg80211_mc_cp_stats_get_peer_stats_ext(struct wlan_objmgr_vdev *vdev,
+					     const uint8_t *mac_addr)
 {
 	void *cookie;
 	QDF_STATUS status;
 	struct stats_event *priv, *out;
 	struct osif_request *request;
 	struct request_info info = {0};
+	bool pending;
+	int errno = 0;
+	struct wlan_objmgr_psoc *psoc = NULL;
 	static const struct osif_request_params params = {
 		.priv_size = sizeof(*priv),
 		.timeout_ms = 2 * CP_STATS_WAIT_TIME_STAT,
 		.dealloc = wlan_cfg80211_mc_cp_stats_dealloc,
 	};
 
-	osif_debug("Enter");
+	if (!vdev) {
+		osif_err("VDEV is NULL");
+		return NULL;
+	}
+
+	psoc = wlan_vdev_get_psoc(vdev);
+	if (!psoc) {
+		osif_err("Failed to get psoc");
+		return NULL;
+	}
 
 	out = qdf_mem_malloc(sizeof(*out));
 	if (!out) {
-		*errno = -ENOMEM;
 		return NULL;
 	}
 
 	request = osif_request_alloc(&params);
 	if (!request) {
 		qdf_mem_free(out);
-		*errno = -ENOMEM;
 		return NULL;
 	}
 
@@ -1379,13 +1629,14 @@ wlan_cfg80211_mc_cp_stats_get_peer_stats(struct wlan_objmgr_vdev *vdev,
 						     &info);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		osif_err("Failed to send stats request status: %d", status);
-		*errno = qdf_status_to_os_return(status);
 		goto get_peer_stats_fail;
 	}
 
-	*errno = osif_request_wait_for_response(request);
-	if (*errno) {
-		osif_err("wait failed or timed out ret: %d", *errno);
+	errno = osif_request_wait_for_response(request);
+	if (errno) {
+		osif_err("wait failed or timed out ret: %d", errno);
+		ucfg_mc_cp_stats_reset_pending_req(psoc, TYPE_PEER_STATS_INFO_EXT,
+						   &info, &pending);
 		goto get_peer_stats_fail;
 	}
 
@@ -1394,7 +1645,6 @@ wlan_cfg80211_mc_cp_stats_get_peer_stats(struct wlan_objmgr_vdev *vdev,
 		osif_err("Peer stats info ext %d:%pK",
 			 priv->num_peer_stats_info_ext,
 			 priv->peer_stats_info_ext);
-		*errno = -EINVAL;
 		goto get_peer_stats_fail;
 	}
 
@@ -1402,6 +1652,38 @@ wlan_cfg80211_mc_cp_stats_get_peer_stats(struct wlan_objmgr_vdev *vdev,
 	out->peer_stats_info_ext = priv->peer_stats_info_ext;
 	priv->peer_stats_info_ext = NULL;
 	osif_request_put(request);
+	return out;
+
+get_peer_stats_fail:
+	osif_request_put(request);
+	wlan_cfg80211_mc_cp_stats_free_stats_event(out);
+
+	return NULL;
+}
+
+struct stats_event *
+wlan_cfg80211_mc_cp_stats_get_peer_stats(struct wlan_objmgr_vdev *vdev,
+					 const uint8_t *mac_addr,
+					 int *errno)
+{
+	void *cookie;
+	QDF_STATUS status;
+	struct stats_event *priv, *out;
+	struct osif_request *request;
+	struct request_info info = {0};
+	static const struct osif_request_params params = {
+		.priv_size = sizeof(*priv),
+		.timeout_ms = 2 * CP_STATS_WAIT_TIME_STAT,
+		.dealloc = wlan_cfg80211_mc_cp_stats_dealloc,
+	};
+
+	out = wlan_cfg80211_mc_cp_stats_get_peer_stats_ext(vdev, mac_addr);
+
+	if (!out) {
+		hdd_err_rl("Failed to get peer_stats");
+		*errno = -EINVAL;
+		return NULL;
+	}
 
 	request = osif_request_alloc(&params);
 	if (!request) {
@@ -1414,6 +1696,8 @@ wlan_cfg80211_mc_cp_stats_get_peer_stats(struct wlan_objmgr_vdev *vdev,
 	priv = osif_request_priv(request);
 	info.cookie = cookie;
 	info.u.get_station_stats_cb = get_station_adv_stats_cb;
+
+	qdf_mem_copy(info.peer_mac_addr, mac_addr, QDF_MAC_ADDR_SIZE);
 	status = ucfg_mc_cp_stats_send_stats_request(vdev, TYPE_STATION_STATS,
 						     &info);
 	if (QDF_IS_STATUS_ERROR(status)) {
@@ -1428,20 +1712,19 @@ wlan_cfg80211_mc_cp_stats_get_peer_stats(struct wlan_objmgr_vdev *vdev,
 		goto get_peer_stats_fail;
 	}
 
+	if (!priv->peer_adv_stats || priv->num_peer_adv_stats == 0) {
+		osif_debug("Invalid stats");
+		goto get_peer_stats_fail;
+	}
+
 	out->num_peer_adv_stats = priv->num_peer_adv_stats;
 	out->peer_adv_stats = priv->peer_adv_stats;
 	priv->peer_adv_stats = NULL;
 	osif_request_put(request);
-
-	osif_debug("Exit");
-
 	return out;
-
 get_peer_stats_fail:
 	osif_request_put(request);
 	wlan_cfg80211_mc_cp_stats_free_stats_event(out);
-
-	osif_debug("Exit");
 
 	return NULL;
 }
@@ -1458,7 +1741,9 @@ void wlan_cfg80211_mc_cp_stats_free_stats_event(struct stats_event *stats)
 	qdf_mem_free(stats->vdev_chain_rssi);
 	qdf_mem_free(stats->peer_adv_stats);
 	wlan_free_mib_stats(stats);
-	qdf_mem_free(stats->peer_stats_info_ext);
+	wlan_cfg80211_mc_cp_stats_free_peer_stats_info_ext(stats);
+	qdf_mem_free(stats->vdev_extd_stats);
+	qdf_mem_free(stats->bcn_stats);
 	qdf_mem_free(stats);
 }
 
@@ -1473,3 +1758,232 @@ wlan_cfg80211_mc_cp_stats_free_big_data_stats_event(
 	qdf_mem_free(stats);
 }
 #endif
+
+#ifdef CONFIG_WLAN_BMISS
+static void get_bmiss_infra_cp_stats(struct infra_cp_stats_event *ev,
+				     struct infra_cp_stats_event *priv)
+
+{
+	int idx = 0;
+
+	if (!ev || !ev->bmiss_infra_cp_stats) {
+		osif_err("got bmiss_infra_cp_stats as NULL");
+		return;
+	}
+	priv->bmiss_infra_cp_stats->num_pre_bmiss =
+					ev->bmiss_infra_cp_stats->num_pre_bmiss;
+	for (idx = 0; idx < BMISS_STATS_RSSI_SAMPLES_MAX; idx++) {
+		priv->bmiss_infra_cp_stats->rssi_samples[idx].rssi =
+			ev->bmiss_infra_cp_stats->rssi_samples[idx].rssi;
+		priv->bmiss_infra_cp_stats->rssi_samples[idx].sample_time =
+			ev->bmiss_infra_cp_stats->rssi_samples[idx].sample_time;
+	}
+	priv->bmiss_infra_cp_stats->rssi_sample_curr_index =
+			ev->bmiss_infra_cp_stats->rssi_sample_curr_index;
+	priv->bmiss_infra_cp_stats->num_first_bmiss =
+			ev->bmiss_infra_cp_stats->num_first_bmiss;
+	priv->bmiss_infra_cp_stats->num_final_bmiss =
+			ev->bmiss_infra_cp_stats->num_final_bmiss;
+	priv->bmiss_infra_cp_stats->num_null_sent_in_first_bmiss =
+		ev->bmiss_infra_cp_stats->num_null_sent_in_first_bmiss;
+	priv->bmiss_infra_cp_stats->num_null_failed_in_first_bmiss =
+		ev->bmiss_infra_cp_stats->num_null_failed_in_first_bmiss;
+	priv->bmiss_infra_cp_stats->num_null_sent_in_final_bmiss =
+		ev->bmiss_infra_cp_stats->num_null_sent_in_final_bmiss;
+	priv->bmiss_infra_cp_stats->num_null_failed_in_final_bmiss =
+		ev->bmiss_infra_cp_stats->num_null_failed_in_final_bmiss;
+	priv->bmiss_infra_cp_stats->cons_bmiss_stats.num_of_bmiss_sequences =
+	ev->bmiss_infra_cp_stats->cons_bmiss_stats.num_of_bmiss_sequences;
+	priv->bmiss_infra_cp_stats->cons_bmiss_stats.num_bitmask_wraparound =
+	ev->bmiss_infra_cp_stats->cons_bmiss_stats.num_bitmask_wraparound;
+	priv->bmiss_infra_cp_stats->cons_bmiss_stats.num_bcn_hist_lost =
+	ev->bmiss_infra_cp_stats->cons_bmiss_stats.num_bcn_hist_lost;
+}
+
+/**
+ * infra_cp_stats_bmiss_response_cb() - callback function to handle stats event
+ * @ev: stats event buffer
+ * @cookie: a cookie for the request context
+ *
+ * Return: None
+ */
+static inline
+void infra_cp_stats_bmiss_response_cb(struct infra_cp_stats_event *ev,
+				      void *cookie)
+{
+	struct infra_cp_stats_event *priv;
+	struct osif_request *request;
+
+	osif_debug("Enter");
+
+	request = osif_request_get(cookie);
+	if (!request) {
+		osif_err("Obsolete request");
+		return;
+	}
+
+	priv = osif_request_priv(request);
+
+	priv->action = ev->action;
+	priv->request_id = ev->request_id;
+	priv->status = ev->status;
+	get_bmiss_infra_cp_stats(ev, priv);
+
+	osif_request_complete(request);
+	osif_request_put(request);
+}
+
+#define MAX_BMISS_STAT_VDEV_ENTRIES 1
+#define MAX_BMISS_STAT_MAC_ADDR_ENTRIES 1
+
+struct infra_cp_stats_event *
+wlan_cfg80211_mc_bmiss_get_infra_cp_stats(struct wlan_objmgr_vdev *vdev,
+					  uint8_t mac[QDF_MAC_ADDR_SIZE],
+					  int *errno)
+{
+	void *cookie;
+	int idx = 0;
+	QDF_STATUS status;
+	struct infra_cp_stats_event *priv, *out;
+	struct bmiss_infra_cp_stats_event *bmiss_event;
+	struct osif_request *request;
+	struct infra_cp_stats_cmd_info info = {0};
+	get_infra_cp_stats_cb resp_cb = NULL;
+	void *context = NULL;
+	static const struct osif_request_params params = {
+		.priv_size = sizeof(*priv),
+		.timeout_ms = 2 * CP_STATS_WAIT_TIME_STAT,
+		.dealloc = wlan_cfg80211_mc_infra_cp_stats_dealloc,
+	};
+
+	osif_debug("Enter");
+	status = wlan_cp_stats_infra_cp_get_context(wlan_vdev_get_psoc(vdev),
+						    &resp_cb, &context);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		*errno = -EFAULT;
+		return NULL;
+	}
+	if (resp_cb) {
+		osif_debug("another request already in progress");
+		*errno = -EBUSY;
+		return NULL;
+	}
+
+	out = qdf_mem_malloc(sizeof(*out));
+	if (!out) {
+		*errno = -ENOMEM;
+		return NULL;
+	}
+
+	out->bmiss_infra_cp_stats =
+			qdf_mem_malloc(sizeof(*out->bmiss_infra_cp_stats));
+	if (!out->bmiss_infra_cp_stats) {
+		qdf_mem_free(out);
+		*errno = -ENOMEM;
+		return NULL;
+	}
+
+	request = osif_request_alloc(&params);
+	if (!request) {
+		qdf_mem_free(out->bmiss_infra_cp_stats);
+		qdf_mem_free(out);
+		*errno = -ENOMEM;
+		return NULL;
+	}
+
+	cookie = osif_request_cookie(request);
+	priv = osif_request_priv(request);
+
+	priv->bmiss_infra_cp_stats =
+			qdf_mem_malloc(sizeof(*priv->bmiss_infra_cp_stats));
+	if (!priv->bmiss_infra_cp_stats) {
+		qdf_mem_free(out->bmiss_infra_cp_stats);
+		qdf_mem_free(out);
+		*errno = -ENOMEM;
+		return NULL;
+	}
+	bmiss_event = priv->bmiss_infra_cp_stats;
+	info.request_cookie = cookie;
+	info.stats_id = TYPE_REQ_CTRL_PATH_BMISS_STAT;
+	info.action = ACTION_REQ_CTRL_PATH_STAT_GET;
+	info.infra_cp_stats_resp_cb = infra_cp_stats_bmiss_response_cb;
+	info.num_pdev_ids = 0;
+	info.num_vdev_ids = MAX_BMISS_STAT_VDEV_ENTRIES;
+	info.vdev_id[0] = wlan_vdev_get_id(vdev);
+	info.num_mac_addr_list = MAX_TWT_STAT_MAC_ADDR_ENTRIES;
+	info.num_pdev_ids = 0;
+
+	qdf_mem_copy(&info.peer_mac_addr[0], mac, QDF_MAC_ADDR_SIZE);
+	status = ucfg_infra_cp_stats_register_resp_cb(wlan_vdev_get_psoc(vdev),
+						      &info);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		osif_err("Failed to register resp callback: %d", status);
+		*errno = qdf_status_to_os_return(status);
+		goto free_stats;
+	}
+
+	status = ucfg_send_infra_cp_stats_request(vdev, &info);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		osif_err("Failed to send bmiss stats request status: %d",
+			 status);
+		*errno = qdf_status_to_os_return(status);
+		goto get_bmiss_stats_fail;
+	}
+
+	*errno = osif_request_wait_for_response(request);
+	if (*errno) {
+		osif_err("wait failed or timed out ret: %d", *errno);
+		goto get_bmiss_stats_fail;
+	}
+
+	out->request_id = priv->request_id;
+	out->bmiss_infra_cp_stats->num_pre_bmiss = bmiss_event->num_pre_bmiss;
+	out->bmiss_infra_cp_stats->num_pre_bmiss =
+					bmiss_event->num_pre_bmiss;
+	for (idx = 0; idx < BMISS_STATS_RSSI_SAMPLES_MAX; idx++) {
+		out->bmiss_infra_cp_stats->rssi_samples[idx].rssi =
+			bmiss_event->rssi_samples[idx].rssi;
+		out->bmiss_infra_cp_stats->rssi_samples[idx].sample_time =
+			bmiss_event->rssi_samples[idx].sample_time;
+	}
+	out->bmiss_infra_cp_stats->rssi_sample_curr_index =
+					bmiss_event->rssi_sample_curr_index;
+	out->bmiss_infra_cp_stats->num_first_bmiss =
+					bmiss_event->num_first_bmiss;
+	out->bmiss_infra_cp_stats->num_null_sent_in_first_bmiss =
+				bmiss_event->num_null_sent_in_first_bmiss;
+	out->bmiss_infra_cp_stats->num_null_failed_in_first_bmiss =
+				bmiss_event->num_null_failed_in_first_bmiss;
+	out->bmiss_infra_cp_stats->num_null_sent_in_final_bmiss =
+				bmiss_event->num_null_sent_in_final_bmiss;
+	out->bmiss_infra_cp_stats->num_null_failed_in_final_bmiss =
+				bmiss_event->num_null_failed_in_final_bmiss;
+	out->bmiss_infra_cp_stats->cons_bmiss_stats.num_of_bmiss_sequences =
+			bmiss_event->cons_bmiss_stats.num_of_bmiss_sequences;
+	out->bmiss_infra_cp_stats->cons_bmiss_stats.num_bitmask_wraparound =
+			bmiss_event->cons_bmiss_stats.num_bitmask_wraparound;
+	out->bmiss_infra_cp_stats->cons_bmiss_stats.num_bcn_hist_lost =
+			bmiss_event->cons_bmiss_stats.num_bcn_hist_lost;
+
+	qdf_mem_copy(&out->bmiss_infra_cp_stats->peer_macaddr, mac,
+		     QDF_MAC_ADDR_SIZE);
+	osif_request_put(request);
+	status = ucfg_infra_cp_stats_deregister_resp_cb(
+					wlan_vdev_get_psoc(vdev));
+	if (QDF_IS_STATUS_ERROR(status))
+		hdd_err("Failed to deregister resp callback: %d", status);
+	osif_debug("Exit");
+	return out;
+get_bmiss_stats_fail:
+	status = ucfg_infra_cp_stats_deregister_resp_cb(
+					wlan_vdev_get_psoc(vdev));
+	if (QDF_IS_STATUS_ERROR(status))
+		hdd_err("Failed to deregister resp callback: %d", status);
+free_stats:
+	osif_request_put(request);
+	wlan_cfg80211_mc_infra_cp_stats_free_stats_event(out);
+	osif_debug("Exit");
+	return NULL;
+}
+#endif /* CONFIG_WLAN_BMISS */
+

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2015-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -34,17 +35,19 @@
 #include "pld_common.h"
 #include "hif_debug.h"
 #include "hif_napi.h"
+#include "hif_main.h"
 
 /**
  * struct tasklet_work
  *
  * @id: ce_id
- * @work: work
+ * @data: data
+ * @reg_work: work
  */
 struct tasklet_work {
 	enum ce_id_type id;
 	void *data;
-	struct work_struct work;
+	qdf_work_t reg_work;
 };
 
 
@@ -70,8 +73,10 @@ static inline void ce_tasklet_schedule(struct ce_tasklet_entry *tasklet_entry)
  */
 static void reschedule_ce_tasklet_work_handler(struct work_struct *work)
 {
-	struct tasklet_work *ce_work = container_of(work, struct tasklet_work,
-						    work);
+	qdf_work_t *reg_work = qdf_container_of(work, qdf_work_t, work);
+	struct tasklet_work *ce_work = qdf_container_of(reg_work,
+							struct tasklet_work,
+							reg_work);
 	struct hif_softc *scn = ce_work->data;
 	struct HIF_CE_state *hif_ce_state;
 
@@ -91,7 +96,6 @@ static void reschedule_ce_tasklet_work_handler(struct work_struct *work)
 }
 
 static struct tasklet_work tasklet_workers[CE_ID_MAX];
-static bool work_initialized;
 
 /**
  * init_tasklet_work() - init_tasklet_work
@@ -107,22 +111,19 @@ static void init_tasklet_work(struct work_struct *work,
 }
 
 /**
- * init_tasklet_workers() - init_tasklet_workers
+ * init_tasklet_worker_by_ceid() - init_tasklet_workers
  * @scn: HIF Context
+ * @ce_id: copy engine ID
  *
  * Return: N/A
  */
-void init_tasklet_workers(struct hif_opaque_softc *scn)
+void init_tasklet_worker_by_ceid(struct hif_opaque_softc *scn, int ce_id)
 {
-	uint32_t id;
 
-	for (id = 0; id < CE_ID_MAX; id++) {
-		tasklet_workers[id].id = id;
-		tasklet_workers[id].data = scn;
-		init_tasklet_work(&tasklet_workers[id].work,
-				  reschedule_ce_tasklet_work_handler);
-	}
-	work_initialized = true;
+	tasklet_workers[ce_id].id = ce_id;
+	tasklet_workers[ce_id].data = scn;
+	init_tasklet_work(&tasklet_workers[ce_id].reg_work.work,
+			  reschedule_ce_tasklet_work_handler);
 }
 
 /**
@@ -136,9 +137,7 @@ void deinit_tasklet_workers(struct hif_opaque_softc *scn)
 	u32 id;
 
 	for (id = 0; id < CE_ID_MAX; id++)
-		cancel_work_sync(&tasklet_workers[id].work);
-
-	work_initialized = false;
+		qdf_cancel_work(&tasklet_workers[id].reg_work);
 }
 
 #ifdef CE_TASKLET_DEBUG_ENABLE
@@ -240,10 +239,8 @@ hif_ce_latency_stats(struct hif_softc *hif_ctx)
 /**
  * ce_tasklet_update_bucket() - update ce execution and scehduled time latency
  *                              in corresponding time buckets
- * @stats: struct ce_stats
+ * @hif_ce_state: HIF CE state
  * @ce_id: ce_id_type
- * @entry_us: timestamp when tasklet is started to execute
- * @exit_us: timestamp when tasklet is completed execution
  *
  * Return: N/A
  */
@@ -344,43 +341,67 @@ hif_ce_latency_stats(struct hif_softc *hif_ctx)
 }
 #endif /*CE_TASKLET_DEBUG_ENABLE*/
 
-#ifdef HIF_DETECTION_LATENCY_ENABLE
-static inline
-void hif_latency_detect_tasklet_sched(
-	struct hif_softc *scn,
-	struct ce_tasklet_entry *tasklet_entry)
+#if defined(CE_TASKLET_DEBUG_ENABLE) && defined(CE_TASKLET_SCHEDULE_ON_FULL)
+/**
+ * hif_reset_ce_full_count() - Reset ce full count
+ * @scn: hif_softc
+ * @ce_id: ce_id
+ *
+ * Return: None
+ */
+static inline void
+hif_reset_ce_full_count(struct hif_softc *scn, uint8_t ce_id)
 {
-	if (tasklet_entry->ce_id != CE_ID_2)
-		return;
+	struct HIF_CE_state *hif_ce_state = HIF_GET_CE_STATE(scn);
 
-	scn->latency_detect.ce2_tasklet_sched_cpuid = qdf_get_cpu();
-	scn->latency_detect.ce2_tasklet_sched_time = qdf_system_ticks();
-}
-
-static inline
-void hif_latency_detect_tasklet_exec(
-	struct hif_softc *scn,
-	struct ce_tasklet_entry *tasklet_entry)
-{
-	if (tasklet_entry->ce_id != CE_ID_2)
-		return;
-
-	scn->latency_detect.ce2_tasklet_exec_time = qdf_system_ticks();
-	hif_check_detection_latency(scn, false, BIT(HIF_DETECT_TASKLET));
+	hif_ce_state->stats.ce_ring_full_count[ce_id] = 0;
 }
 #else
-static inline
-void hif_latency_detect_tasklet_sched(
-	struct hif_softc *scn,
-	struct ce_tasklet_entry *tasklet_entry)
-{}
-
-static inline
-void hif_latency_detect_tasklet_exec(
-	struct hif_softc *scn,
-	struct ce_tasklet_entry *tasklet_entry)
-{}
+static inline void
+hif_reset_ce_full_count(struct hif_softc *scn, uint8_t ce_id)
+{
+}
 #endif
+
+#ifdef CUSTOM_CB_SCHEDULER_SUPPORT
+/**
+ * ce_get_custom_cb_pending() - Helper API to check whether the custom
+ * callback is pending
+ * @CE_state: Pointer to CE state
+ *
+ * return: bool
+ */
+static bool
+ce_get_custom_cb_pending(struct CE_state *CE_state)
+{
+	return (qdf_atomic_dec_if_positive(&CE_state->custom_cb_pending) >= 0);
+}
+
+/**
+ * ce_execute_custom_cb() - Helper API to execute custom callback
+ * @CE_state: Pointer to CE state
+ *
+ * return: void
+ */
+static void
+ce_execute_custom_cb(struct CE_state *CE_state)
+{
+	while (ce_get_custom_cb_pending(CE_state) && CE_state->custom_cb &&
+	       CE_state->custom_cb_context)
+		CE_state->custom_cb(CE_state->custom_cb_context);
+}
+#else
+/**
+ * ce_execute_custom_cb() - Helper API to execute custom callback
+ * @CE_state: Pointer to CE state
+ *
+ * return: void
+ */
+static void
+ce_execute_custom_cb(struct CE_state *CE_state)
+{
+}
+#endif /* CUSTOM_CB_SCHEDULER_SUPPORT */
 
 /**
  * ce_tasklet() - ce_tasklet
@@ -396,19 +417,21 @@ static void ce_tasklet(unsigned long data)
 	struct hif_softc *scn = HIF_GET_SOFTC(hif_ce_state);
 	struct CE_state *CE_state = scn->ce_id_to_state[tasklet_entry->ce_id];
 
-	if (scn->ce_latency_stats)
-		hif_record_tasklet_exec_entry_ts(scn, tasklet_entry->ce_id);
-
 	hif_record_ce_desc_event(scn, tasklet_entry->ce_id,
 				 HIF_CE_TASKLET_ENTRY, NULL, NULL, -1, 0);
 
-	hif_latency_detect_tasklet_exec(scn, tasklet_entry);
+	if (scn->ce_latency_stats)
+		hif_record_tasklet_exec_entry_ts(scn, tasklet_entry->ce_id);
+
+	hif_tasklet_latency_record_exec(scn, tasklet_entry->ce_id);
 
 	if (qdf_atomic_read(&scn->link_suspended)) {
 		hif_err("ce %d tasklet fired after link suspend",
 			tasklet_entry->ce_id);
 		QDF_BUG(0);
 	}
+
+	ce_execute_custom_cb(CE_state);
 
 	ce_per_engine_service(scn, tasklet_entry->ce_id);
 
@@ -418,22 +441,40 @@ static void ce_tasklet(unsigned long data)
 		 * Enable the interrupt only when there is no pending frames in
 		 * any of the Copy Engine pipes.
 		 */
+		if (qdf_atomic_test_bit(TASKLET_STATE_SCHED,
+					&tasklet_entry->intr_tq.state)) {
+			hif_info("ce_id%d tasklet was scheduled, return",
+				 tasklet_entry->ce_id);
+			qdf_atomic_dec(&scn->active_tasklet_cnt);
+			return;
+		}
+
 		hif_record_ce_desc_event(scn, tasklet_entry->ce_id,
-				HIF_CE_TASKLET_RESCHEDULE, NULL, NULL, -1, 0);
+					 HIF_CE_TASKLET_RESCHEDULE,
+					 NULL, NULL, -1, 0);
 
 		ce_tasklet_schedule(tasklet_entry);
-		hif_latency_detect_tasklet_sched(scn, tasklet_entry);
+		hif_tasklet_latency_record_sched(scn, tasklet_entry->ce_id);
+
+		hif_reset_ce_full_count(scn, tasklet_entry->ce_id);
+		if (scn->ce_latency_stats) {
+			ce_tasklet_update_bucket(hif_ce_state,
+						 tasklet_entry->ce_id);
+			hif_record_tasklet_sched_entry_ts(scn,
+							  tasklet_entry->ce_id);
+		}
 		return;
 	}
-
-	if (scn->target_status != TARGET_STATUS_RESET)
-		hif_irq_enable(scn, tasklet_entry->ce_id);
 
 	hif_record_ce_desc_event(scn, tasklet_entry->ce_id, HIF_CE_TASKLET_EXIT,
 				NULL, NULL, -1, 0);
 
 	if (scn->ce_latency_stats)
 		ce_tasklet_update_bucket(hif_ce_state, tasklet_entry->ce_id);
+
+	if ((scn->target_status != TARGET_STATUS_RESET) &&
+	    !scn->free_irq_done)
+		hif_irq_enable(scn, tasklet_entry->ce_id);
 
 	qdf_atomic_dec(&scn->active_tasklet_cnt);
 }
@@ -470,7 +511,7 @@ void ce_tasklet_init(struct HIF_CE_state *hif_ce_state, uint32_t mask)
 }
 /**
  * ce_tasklet_kill() - ce_tasklet_kill
- * @hif_ce_state: hif_ce_state
+ * @scn: HIF context
  *
  * Context: Non-Atomic context
  * Return: N/A
@@ -479,8 +520,6 @@ void ce_tasklet_kill(struct hif_softc *scn)
 {
 	int i;
 	struct HIF_CE_state *hif_ce_state = HIF_GET_CE_STATE(scn);
-
-	work_initialized = false;
 
 	for (i = 0; i < CE_COUNT_MAX; i++) {
 		if (hif_ce_state->tasklets[i].inited) {
@@ -493,11 +532,38 @@ void ce_tasklet_kill(struct hif_softc *scn)
 			 * completes. Even if tasklet_schedule() happens
 			 * tasklet_disable() will take care of that.
 			 */
-			cancel_work_sync(&tasklet_workers[i].work);
+			qdf_cancel_work(&tasklet_workers[i].reg_work);
 			tasklet_kill(&hif_ce_state->tasklets[i].intr_tq);
 		}
 	}
 	qdf_atomic_set(&scn->active_tasklet_cnt, 0);
+}
+
+/**
+ * ce_tasklet_entry_dump() - dump tasklet entries info
+ * @hif_ce_state: ce state
+ *
+ * This function will dump all tasklet entries info
+ *
+ * Return: None
+ */
+static void ce_tasklet_entry_dump(struct HIF_CE_state *hif_ce_state)
+{
+	struct ce_tasklet_entry *tasklet_entry;
+	int i;
+
+	if (hif_ce_state) {
+		for (i = 0; i < CE_COUNT_MAX; i++) {
+			tasklet_entry = &hif_ce_state->tasklets[i];
+
+			hif_info("%02d: ce_id=%d, inited=%d, hi_tasklet_ce=%d hif_ce_state=%pK",
+				 i,
+				 tasklet_entry->ce_id,
+				 tasklet_entry->inited,
+				 tasklet_entry->hi_tasklet_ce,
+				 tasklet_entry->hif_ce_state);
+		}
+	}
 }
 
 #define HIF_CE_DRAIN_WAIT_CNT          20
@@ -505,7 +571,7 @@ void ce_tasklet_kill(struct hif_softc *scn)
  * hif_drain_tasklets(): wait until no tasklet is pending
  * @scn: hif context
  *
- * Let running tasklets clear pending trafic.
+ * Let running tasklets clear pending traffic.
  *
  * Return: 0 if no bottom half is in progress when it returns.
  *   -EFAULT if it times out.
@@ -595,7 +661,7 @@ hif_ce_increment_interrupt_count(struct HIF_CE_state *hif_ce_state, int ce_id)
 
 /**
  * hif_display_ce_stats() - display ce stats
- * @hif_ce_state: ce state
+ * @hif_ctx: HIF context
  *
  * Return: none
  */
@@ -638,6 +704,29 @@ void hif_clear_ce_stats(struct HIF_CE_state *hif_ce_state)
 	qdf_mem_zero(&hif_ce_state->stats, sizeof(struct ce_stats));
 }
 
+#ifdef WLAN_TRACEPOINTS
+/**
+ * hif_set_ce_tasklet_sched_time() - Set tasklet schedule time for
+ *  CE with matching ce_id
+ * @scn: hif context
+ * @ce_id: CE id
+ *
+ * Return: None
+ */
+static inline
+void hif_set_ce_tasklet_sched_time(struct hif_softc *scn, uint8_t ce_id)
+{
+	struct CE_state *ce_state = scn->ce_id_to_state[ce_id];
+
+	ce_state->ce_tasklet_sched_time = qdf_time_sched_clock();
+}
+#else
+static inline
+void hif_set_ce_tasklet_sched_time(struct hif_softc *scn, uint8_t ce_id)
+{
+}
+#endif
+
 /**
  * hif_tasklet_schedule() - schedule tasklet
  * @hif_ctx: hif context
@@ -650,23 +739,29 @@ static inline bool hif_tasklet_schedule(struct hif_opaque_softc *hif_ctx,
 {
 	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
 
-	if (test_bit(TASKLET_STATE_SCHED, &tasklet_entry->intr_tq.state)) {
+	if (qdf_atomic_test_bit(TASKLET_STATE_SCHED,
+				&tasklet_entry->intr_tq.state)) {
 		hif_debug("tasklet scheduled, return");
 		qdf_atomic_dec(&scn->active_tasklet_cnt);
 		return false;
 	}
+
+	hif_set_ce_tasklet_sched_time(scn, tasklet_entry->ce_id);
 	/* keep it before tasklet_schedule, this is to happy whunt.
 	 * in whunt, tasklet may run before finished hif_tasklet_schedule.
 	 */
-	hif_latency_detect_tasklet_sched(scn, tasklet_entry);
+	hif_tasklet_latency_record_sched(scn, tasklet_entry->ce_id);
 	ce_tasklet_schedule(tasklet_entry);
 
+	hif_reset_ce_full_count(scn, tasklet_entry->ce_id);
 	if (scn->ce_latency_stats)
 		hif_record_tasklet_sched_entry_ts(scn, tasklet_entry->ce_id);
 
 	return true;
 }
 
+#ifdef WLAN_FEATURE_WMI_DIAG_OVER_CE7
+#define CE_LOOP_MAX_COUNT	(32 + 1)
 /**
  * ce_poll_reap_by_id() - reap the available frames from CE by polling per ce_id
  * @scn: hif context
@@ -681,6 +776,7 @@ static int ce_poll_reap_by_id(struct hif_softc *scn, enum ce_id_type ce_id)
 {
 	struct HIF_CE_state *hif_ce_state = (struct HIF_CE_state *)scn;
 	struct CE_state *CE_state = scn->ce_id_to_state[ce_id];
+	int i;
 
 	if (scn->ce_latency_stats)
 		hif_record_tasklet_exec_entry_ts(scn, ce_id);
@@ -688,14 +784,26 @@ static int ce_poll_reap_by_id(struct hif_softc *scn, enum ce_id_type ce_id)
 	hif_record_ce_desc_event(scn, ce_id, HIF_CE_REAP_ENTRY,
 				 NULL, NULL, -1, 0);
 
-	ce_per_engine_service(scn, ce_id);
+	for (i = 0; i < CE_LOOP_MAX_COUNT; i++) {
+		ce_per_engine_service(scn, ce_id);
+
+		if (ce_check_rx_pending(CE_state))
+			hif_record_ce_desc_event(scn, ce_id,
+						 HIF_CE_TASKLET_REAP_REPOLL,
+						 NULL, NULL, -1, 0);
+		else
+			break;
+	}
 
 	/*
 	 * In an unlikely case, if frames are still pending to reap,
 	 * could be an infinite loop, so return -EBUSY.
 	 */
-	if (ce_check_rx_pending(CE_state))
-		return -EBUSY;
+	if (ce_check_rx_pending(CE_state) &&
+	    i == CE_LOOP_MAX_COUNT) {
+		hif_info("Max drain count reached, abort suspend");
+		return -EAGAIN;
+	}
 
 	hif_record_ce_desc_event(scn, ce_id, HIF_CE_REAP_EXIT,
 				 NULL, NULL, -1, 0);
@@ -718,12 +826,76 @@ static int ce_poll_reap_by_id(struct hif_softc *scn, enum ce_id_type ce_id)
 int hif_drain_fw_diag_ce(struct hif_softc *scn)
 {
 	uint8_t ce_id;
+	struct HIF_CE_state *hif_ce_state = (struct HIF_CE_state *)scn;
+	struct ce_tasklet_entry *tasklet_entry;
 
 	if (hif_get_fw_diag_ce_id(scn, &ce_id))
 		return 0;
 
+	tasklet_entry = &hif_ce_state->tasklets[ce_id];
+
+	hif_info("before drain CE");
+	hif_print_ce(scn, DIAG_PRINT);
+
+	/* If CE7 tasklet is triggered, no need to poll CE explicitly,
+	 * CE7 SIRQ could reschedule until there is no pending entries
+	 */
+	if (qdf_atomic_test_bit(TASKLET_STATE_SCHED,
+				&tasklet_entry->intr_tq.state) ||
+	    qdf_atomic_test_bit(TASKLET_STATE_RUN,
+				&tasklet_entry->intr_tq.state))
+		return -EBUSY;
+
 	return ce_poll_reap_by_id(scn, ce_id);
 }
+#endif
+
+#ifdef CE_TASKLET_SCHEDULE_ON_FULL
+static inline int ce_check_tasklet_status(int ce_id,
+					  struct ce_tasklet_entry *entry)
+{
+	struct HIF_CE_state *hif_ce_state = entry->hif_ce_state;
+	struct hif_softc *scn = HIF_GET_SOFTC(hif_ce_state);
+	struct hif_opaque_softc *hif_hdl = GET_HIF_OPAQUE_HDL(scn);
+
+	if (hif_napi_enabled(hif_hdl, ce_id)) {
+		struct qca_napi_info *napi;
+
+		napi = scn->napi_data.napis[ce_id];
+		if (qdf_atomic_test_bit(NAPI_STATE_SCHED, &napi->napi.state))
+			return -EBUSY;
+	} else {
+		if (qdf_atomic_test_bit(TASKLET_STATE_SCHED,
+				&hif_ce_state->tasklets[ce_id].intr_tq.state))
+			return -EBUSY;
+	}
+	return 0;
+}
+
+static inline void ce_interrupt_lock(struct CE_state *ce_state)
+{
+	qdf_spin_lock_irqsave(&ce_state->ce_interrupt_lock);
+}
+
+static inline void ce_interrupt_unlock(struct CE_state *ce_state)
+{
+	qdf_spin_unlock_irqrestore(&ce_state->ce_interrupt_lock);
+}
+#else
+static inline int ce_check_tasklet_status(int ce_id,
+					  struct ce_tasklet_entry *entry)
+{
+	return 0;
+}
+
+static inline void ce_interrupt_lock(struct CE_state *ce_state)
+{
+}
+
+static inline void ce_interrupt_unlock(struct CE_state *ce_state)
+{
+}
+#endif
 
 /**
  * ce_dispatch_interrupt() - dispatch an interrupt to a processing context
@@ -738,10 +910,19 @@ irqreturn_t ce_dispatch_interrupt(int ce_id,
 	struct HIF_CE_state *hif_ce_state = tasklet_entry->hif_ce_state;
 	struct hif_softc *scn = HIF_GET_SOFTC(hif_ce_state);
 	struct hif_opaque_softc *hif_hdl = GET_HIF_OPAQUE_HDL(scn);
+	struct CE_state *ce_state;
 
 	if (tasklet_entry->ce_id != ce_id) {
-		hif_err("ce_id (expect %d, received %d) does not match",
-			tasklet_entry->ce_id, ce_id);
+		bool rl;
+
+		rl = hif_err_rl("ce_id (expect %d, received %d) does not match, inited=%d, ce_count=%u",
+				tasklet_entry->ce_id, ce_id,
+				tasklet_entry->inited,
+				scn->ce_count);
+
+		if (!rl)
+			ce_tasklet_entry_dump(hif_ce_state);
+
 		return IRQ_NONE;
 	}
 	if (unlikely(ce_id >= CE_COUNT_MAX)) {
@@ -750,10 +931,20 @@ irqreturn_t ce_dispatch_interrupt(int ce_id,
 		return IRQ_NONE;
 	}
 
-	hif_irq_disable(scn, ce_id);
+	ce_state = scn->ce_id_to_state[ce_id];
 
-	if (!TARGET_REGISTER_ACCESS_ALLOWED(scn))
+	ce_interrupt_lock(ce_state);
+	if (ce_check_tasklet_status(ce_id, tasklet_entry)) {
+		ce_interrupt_unlock(ce_state);
+		return IRQ_NONE;
+	}
+
+	if (!TARGET_REGISTER_ACCESS_ALLOWED(scn)) {
+		ce_interrupt_unlock(ce_state);
 		return IRQ_HANDLED;
+	}
+
+	hif_irq_disable(scn, ce_id);
 
 	hif_record_ce_desc_event(scn, ce_id, HIF_IRQ_EVENT,
 				NULL, NULL, 0, 0);
@@ -762,6 +953,7 @@ irqreturn_t ce_dispatch_interrupt(int ce_id,
 	if (unlikely(hif_interrupt_is_ut_resume(scn, ce_id))) {
 		hif_ut_fw_resume(scn);
 		hif_irq_enable(scn, ce_id);
+		ce_interrupt_unlock(ce_state);
 		return IRQ_HANDLED;
 	}
 
@@ -772,15 +964,12 @@ irqreturn_t ce_dispatch_interrupt(int ce_id,
 	else
 		hif_tasklet_schedule(hif_hdl, tasklet_entry);
 
+	ce_interrupt_unlock(ce_state);
+
 	return IRQ_HANDLED;
 }
 
-/**
- * const char *ce_name
- *
- * @ce_name: ce_name
- */
-const char *ce_name[] = {
+const char *ce_name[CE_COUNT_MAX] = {
 	"WLAN_CE_0",
 	"WLAN_CE_1",
 	"WLAN_CE_2",
@@ -793,11 +982,17 @@ const char *ce_name[] = {
 	"WLAN_CE_9",
 	"WLAN_CE_10",
 	"WLAN_CE_11",
+#ifdef QCA_WIFI_QCN9224
+	"WLAN_CE_12",
+	"WLAN_CE_13",
+	"WLAN_CE_14",
+	"WLAN_CE_15",
+#endif
 };
 /**
  * ce_unregister_irq() - ce_unregister_irq
  * @hif_ce_state: hif_ce_state copy engine device handle
- * @mask: which coppy engines to unregister for.
+ * @mask: which copy engines to unregister for.
  *
  * Unregisters copy engine irqs matching mask.  If a 1 is set at bit x,
  * unregister for copy engine x.
@@ -845,7 +1040,7 @@ QDF_STATUS ce_unregister_irq(struct HIF_CE_state *hif_ce_state, uint32_t mask)
 /**
  * ce_register_irq() - ce_register_irq
  * @hif_ce_state: hif_ce_state
- * @mask: which coppy engines to unregister for.
+ * @mask: which copy engines to unregister for.
  *
  * Registers copy engine irqs matching mask.  If a 1 is set at bit x,
  * Register for copy engine x.

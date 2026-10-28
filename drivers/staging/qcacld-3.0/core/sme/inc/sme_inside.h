@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2012-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021, 2023 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -68,6 +69,7 @@ typedef struct sGenericQosCmd {
  * @next_action: Action to be taken after nss update
  * @reason: reason for nss update
  * @original_vdev_id: original request hwmode change vdev id
+ * @request_id: request id for connection manager
  */
 struct s_nss_update_cmd {
 	uint32_t new_nss;
@@ -78,15 +80,23 @@ struct s_nss_update_cmd {
 	uint8_t next_action;
 	enum policy_mgr_conn_update_reason reason;
 	uint32_t original_vdev_id;
+	uint32_t request_id;
 };
 
 /**
- * struct sir_disconnect_stats_cmd: command structure to get disconnect stats
- * @peer_mac_addr: MAC address of the peer disconnected
- *
+ * struct sir_sap_ch_width_update_cmd - Format of ch_width update request
+ * @ch_width: new channel width
+ * @vdev_id: vdev ID
+ * @reason: reason for ch_width update
+ * @conc_vdev_id: Concurrent connection vdev_id that is causing ch_width update
+ * @request_id: request id for connection manager
  */
-struct sir_disconnect_stats_cmd {
-	struct qdf_mac_addr peer_mac_addr;
+struct sir_sap_ch_width_update_cmd {
+	uint32_t ch_width;
+	uint32_t vdev_id;
+	enum policy_mgr_conn_update_reason reason;
+	uint32_t conc_vdev_id;
+	uint32_t request_id;
 };
 
 typedef struct tagSmeCmd {
@@ -98,12 +108,11 @@ typedef struct tagSmeCmd {
 		struct roam_cmd roamCmd;
 		struct wmstatus_changecmd wmStatusChangeCmd;
 		tGenericQosCmd qosCmd;
-		struct delstafor_sessionCmd delStaSessionCmd;
 		struct policy_mgr_hw_mode set_hw_mode_cmd;
 		struct s_nss_update_cmd nss_update_cmd;
 		struct policy_mgr_dual_mac_config set_dual_mac_cmd;
 		struct sir_antenna_mode_param set_antenna_mode_cmd;
-		struct sir_disconnect_stats_cmd disconnect_stats_cmd;
+		struct sir_sap_ch_width_update_cmd bw_update_cmd;
 	} u;
 } tSmeCmd;
 
@@ -120,6 +129,15 @@ typedef struct tagSmeCmd {
  * Return: serialization cmd type based on sme command type
  */
 enum wlan_serialization_cmd_type csr_get_cmd_type(tSmeCmd *sme_cmd);
+
+/**
+ * csr_is_sme_umac_ser_cmd_type() - Check if cmd is sme umac initiated cmd
+ * @cmd: ser command pointer
+ *
+ * Return: true if its sme umac cmd type
+ */
+bool csr_is_sme_umac_ser_cmd_type(struct wlan_serialization_command *cmd);
+
 /**
  * csr_set_serialization_params_to_cmd() - take sme params and create new
  *						serialization command
@@ -155,27 +173,6 @@ void csr_roam_wm_status_change_complete(struct mac_context *mac_ctx,
 void csr_roam_process_wm_status_change_command(struct mac_context *mac,
 		tSmeCmd *pCommand);
 
-/**
- * csr_roam_get_disconnect_stats_complete() - Remove get disconnect stats
- * command from SME active command list
- * @mac_ctx: global mac context
- * This API removes get disconnect stats command from SME active command list
- * if present.
- *
- * Return: void
- */
-void csr_roam_get_disconnect_stats_complete(struct mac_context *mac_ctx);
-
-/**
- * csr_roam_process_get_disconnect_stats_command() - Process get disconnect
- * stats
- * @mac_ctx: global mac context
- * @pCommand: Command to be processed
- *
- * Return: void
- */
-void csr_roam_process_get_disconnect_stats_command(struct mac_context *mac,
-						   tSmeCmd *cmd);
 void csr_reinit_roam_cmd(struct mac_context *mac, tSmeCmd *pCommand);
 void csr_reinit_wm_status_change_cmd(struct mac_context *mac,
 				     tSmeCmd *pCommand);
@@ -183,39 +180,10 @@ void csr_reinit_wm_status_change_cmd(struct mac_context *mac,
 QDF_STATUS sme_acquire_global_lock(struct sme_context *sme);
 QDF_STATUS sme_release_global_lock(struct sme_context *sme);
 
-/**
- * csr_flush_cfg_bg_scan_roam_channel_list() - Flush the channel list
- * @channel_info: Channel list to be flushed
- *
- * Return: None
- */
-void csr_flush_cfg_bg_scan_roam_channel_list(tCsrChannelInfo *channel_info);
-
-/**
- * csr_create_bg_scan_roam_channel_list() - Create roam scan chan list
- * @mac: global mac context
- * @channel_info: Channel list to be populated for roam scan
- * @chan_freq_list: Channel list to be populated from
- * @num_chan: Number of channels
- *
- * Return: QDF_STATUS_SUCCESS or QDF_STATUS_E_FAILURE
- */
-QDF_STATUS csr_create_bg_scan_roam_channel_list(struct mac_context *mac,
-						tCsrChannelInfo *channel_info,
-						const uint32_t *chan_freq_list,
-						const uint8_t num_chan);
-
-#ifdef FEATURE_WLAN_ESE
-QDF_STATUS csr_create_roam_scan_channel_list(struct mac_context *mac,
-		uint8_t sessionId,
-		uint32_t *chan_freq_list,
-		uint8_t numChannels,
-		const enum band_info band);
-#endif
-
 ePhyChanBondState csr_convert_cb_ini_value_to_phy_cb_state(uint32_t cbIniValue);
 void csr_process_set_dual_mac_config(struct mac_context *mac, tSmeCmd *command);
 void csr_process_set_antenna_mode(struct mac_context *mac, tSmeCmd *command);
 void csr_process_set_hw_mode(struct mac_context *mac, tSmeCmd *command);
 void csr_process_nss_update_req(struct mac_context *mac, tSmeCmd *command);
+void csr_process_sap_ch_width_update(struct mac_context *mac, tSmeCmd *command);
 #endif /* #if !defined( __SMEINSIDE_H ) */

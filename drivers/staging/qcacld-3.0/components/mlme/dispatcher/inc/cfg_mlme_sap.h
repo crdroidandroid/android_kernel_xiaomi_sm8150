@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2012-2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -23,16 +23,6 @@
 
 #ifndef __CFG_MLME_SAP_H
 #define __CFG_MLME_SAP_H
-
-#define STR_SSID_DEFAULT "1234567890"
-#define STR_SSID_DEFAULT_LEN sizeof(STR_SSID_DEFAULT)
-
-#define CFG_SSID CFG_STRING( \
-			"cfg_ssid", \
-			0, \
-			STR_SSID_DEFAULT_LEN, \
-			STR_SSID_DEFAULT, \
-			"CFG_SSID")
 
 #define CFG_BEACON_INTERVAL CFG_INI_UINT( \
 			"gBeaconInterval", \
@@ -462,7 +452,7 @@
  * gCountryCodePriority - Priority to set country code
  * @Min: 0
  * @Max: 1
- * @Default: 0
+ * @Default: 1
  *
  * This ini is used to set default gCountryCodePriority
  *
@@ -470,13 +460,13 @@
  *
  * Supported Feature: SAP
  *
- * Usage: Internal/External
+ * Usage: Internal
  *
  * </ini>
  */
 #define CFG_COUNTRY_CODE_PRIORITY CFG_INI_BOOL( \
 			"gCountryCodePriority", \
-			0, \
+			1, \
 			"Country code priority")
 
 /*
@@ -558,7 +548,7 @@
 
 /*
  * <ini>
- * gEnableApRandomBssid - Create ramdom BSSID
+ * gEnableApRandomBssid - Create random BSSID
  * @Min: 0
  * @Max: 1
  * @Default: 0
@@ -577,7 +567,7 @@
 #define CFG_AP_ENABLE_RANDOM_BSSID CFG_INI_BOOL( \
 	"gEnableApRandomBssid", \
 	0, \
-	"Create ramdom BSSID")
+	"Create random BSSID")
 
 /*
  * <ini>
@@ -636,7 +626,7 @@
  * gGO11ACOverride - Override bw to 11ac for P2P GO
  * @Min: 0
  * @Max: 1
- * @Default: 1
+ * @Default: 0
  *
  * This ini is used to enable/disable 11AC override for GO.
  * P2P GO also follows start_bss and since P2P GO could not be
@@ -653,7 +643,7 @@
  */
 #define CFG_GO_11AC_OVERRIDE CFG_INI_BOOL( \
 				"gGO11ACOverride", \
-				1, \
+				0, \
 				"Override bw to 11ac for P2P GO")
 
 /*
@@ -733,10 +723,110 @@
 					1, \
 					"Enable/Disable fils discovery for SAP")
 
+/*
+ * <ini>
+ * disable_mcs13_support - Disable mcs13 support.
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This ini is used to disable mcs13 if SAP works on 80p80MHZ/160MHZ/320MHZ
+ * and he_mcs_12_13_support enabled.
+ *
+ * Related: he_mcs_12_13_support
+ *
+ * Supported Feature: Concurrency
+ *
+ * Usage: Internal
+ *
+ * </ini>
+ */
+#define CFG_DISABLE_MCS13_SUPPORT CFG_INI_BOOL( \
+			"disable_mcs13_support", \
+			0, \
+			"disable mcs13 support")
+
+/*
+ * <ini>
+ * disable_sap_bcn_prot - Disable beacon protection for SAP
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This ini is used to disable beacon protection in SAP only
+ * for non-6 GHz or non-11be cases where BP is not mandatory.
+ *
+ * Related: None
+ *
+ * Supported Feature: SAP
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_DISABLE_SAP_BCN_PROT CFG_INI_BOOL(\
+				"disable_sap_bcn_prot", \
+				false, \
+				"Disable beacon protection for SAP")
+
+/*
+ * <ini>
+ * g_sap_ps_with_twt_enable - enable/disable power save between successive TWT
+ * SPs for SAP
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This ini is used to enable/disable power save between successive
+ * TWT SPs for SAP
+ *
+ * Related: None
+ *
+ * Supported Feature: SAP
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_SAP_PS_WITH_TWT CFG_INI_BOOL(\
+				"g_sap_ps_with_twt_enable", \
+				false, \
+				"Enable/Disable SAP power save with twt")
+
+#ifdef WLAN_FEATURE_MULTI_LINK_SAP
+/*
+ * <ini>
+ * mlo_sap_support_link_num - Set support number of multi link sap
+ * @Min: 1
+ * @Max: 2
+ * @Default: 1
+ *
+ * This ini is used to configure supported link number of multi link sap
+ *
+ * Related: None
+ *
+ * Supported Feature: SAP
+ *
+ * Usage: Internal/External
+ *
+ * </ini>
+ */
+#define CFG_MLO_SAP_SUPPORT_LINK_NUM CFG_INI_UINT( \
+				"mlo_sap_support_link_num", \
+				1, \
+				2, \
+				1, \
+				CFG_VALUE_OR_DEFAULT, \
+				"supported mlo sap link number")
+
+#define CFG_MLO_SAP_SUPPORT_LINK_NUM_CFG CFG(CFG_MLO_SAP_SUPPORT_LINK_NUM)
+#else
+#define CFG_MLO_SAP_SUPPORT_LINK_NUM_CFG
+#endif
+
 #define CFG_SAP_ALL \
 	CFG_SAP_SAE \
 	CFG(CFG_AP_ENABLE_RANDOM_BSSID) \
-	CFG(CFG_SSID) \
 	CFG(CFG_BEACON_INTERVAL) \
 	CFG(CFG_DTIM_PERIOD) \
 	CFG(CFG_LISTEN_INTERVAL) \
@@ -767,6 +857,10 @@
 	CFG(CFG_GO_FORCE_11N_FOR_11AC) \
 	CFG(CFG_GO_11AC_OVERRIDE) \
 	CFG(CFG_IS_SAP_BCAST_DEAUTH_ENABLED) \
-	CFG(CFG_6G_SAP_FILS_DISCOVERY_ENABLED)
+	CFG(CFG_6G_SAP_FILS_DISCOVERY_ENABLED) \
+	CFG(CFG_DISABLE_MCS13_SUPPORT) \
+	CFG(CFG_DISABLE_SAP_BCN_PROT) \
+	CFG(CFG_SAP_PS_WITH_TWT) \
+	CFG_MLO_SAP_SUPPORT_LINK_NUM_CFG
 
 #endif /* __CFG_MLME_SAP_H */

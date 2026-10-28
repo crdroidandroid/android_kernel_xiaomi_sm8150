@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2017-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -30,7 +31,7 @@
 #include <wlan_dfs_tgt_api.h>
 #include "wlan_dfs_mlme_api.h"
 #include "../dfs_internal.h"
-/**
+/*
  * TODO: The code is not according to the following description needs
  * modification and correction. Code always adds left and right channels to
  * NOL even if it is not a chirp radar.
@@ -160,7 +161,7 @@ dfs_radar_add_channel_list_to_nol_for_freq(struct wlan_dfs *dfs,
 	uint16_t last_chan_freq = 0;
 	uint8_t num_ch = 0;
 
-	if (*num_channels > NUM_CHANNELS_160MHZ) {
+	if (*num_channels > MAX_20MHZ_SUBCHANS) {
 		dfs_err(dfs, WLAN_DEBUG_DFS,
 			"Invalid num channels: %d", *num_channels);
 		return QDF_STATUS_E_FAILURE;
@@ -176,6 +177,7 @@ dfs_radar_add_channel_list_to_nol_for_freq(struct wlan_dfs *dfs,
 				 freq_list[i]);
 			continue;
 		}
+
 		last_chan_freq = freq_list[i];
 		DFS_NOL_ADD_CHAN_LOCKED(dfs,
 					freq_list[i],
@@ -195,15 +197,19 @@ dfs_radar_add_channel_list_to_nol_for_freq(struct wlan_dfs *dfs,
 	}
 	*num_channels = num_ch;
 
-	utils_dfs_reg_update_nol_chan_for_freq(dfs->dfs_pdev_obj,
-					     nol_freq_list, num_ch,
-					     DFS_NOL_SET);
+	dfs_update_cac_elements(dfs, nol_freq_list, num_ch, NULL, WLAN_EV_NOL_STARTED);
 
-	if (dfs->dfs_is_stadfs_enabled)
-		if (dfs_mlme_is_opmode_sta(dfs->dfs_pdev_obj))
-			utils_dfs_reg_update_nol_history_chan_for_freq(
+	if (!dfs_get_disable_radar_marking(dfs)) {
+		utils_dfs_reg_update_nol_chan_for_freq(dfs->dfs_pdev_obj,
+						       nol_freq_list, num_ch,
+						       DFS_NOL_SET);
+
+		if (dfs->dfs_is_stadfs_enabled)
+			if (dfs_mlme_is_opmode_sta(dfs->dfs_pdev_obj))
+				utils_dfs_reg_update_nol_history_chan_for_freq(
 					dfs->dfs_pdev_obj, nol_freq_list,
 					num_ch, DFS_NOL_HISTORY_SET);
+	}
 
 	dfs_nol_update(dfs);
 	utils_dfs_save_nol(dfs->dfs_pdev_obj);
@@ -211,106 +217,76 @@ dfs_radar_add_channel_list_to_nol_for_freq(struct wlan_dfs *dfs,
 	return QDF_STATUS_SUCCESS;
 }
 #endif
+
 /**
- * dfs_radar_chan_for_80()- Find frequency offsets for 80MHz
+ * dfs_find_20mhz_subchans_from_offsets()- Find frequency offsets
+ * that aligns with 20MHz sub-channel centers.
+ *
  * @freq_offset: freq offset
  * @center_freq: center frequency
- *
+ * @ch_width: Channel Width value: 20/40/80/160/320MHz.
  * Find frequency offsets for 80MHz
  *
  * Return: None
  */
-static void dfs_radar_chan_for_80(struct freqs_offsets *freq_offset,
-				  uint32_t center_freq)
+static void
+dfs_find_20mhz_subchans_from_offsets(struct freqs_offsets *freq_offset,
+				     uint32_t center_freq,
+				     uint16_t ch_width)
 {
-	int i;
+	uint16_t first_chan20_cen = center_freq - (ch_width / 2) + BW_10;
+	uint16_t i, j;
+	uint8_t num_20mhz_subchans = ch_width / BW_20;
 
 	for (i = 0; i < DFS_NUM_FREQ_OFFSET; i++) {
-		if (freq_offset->offset[i] < DFS_OFFSET_SECOND_LOWER)
-			freq_offset->freq[i] =
-				DFS_THIRD_LOWER_CHANNEL(center_freq);
-		else if ((freq_offset->offset[i] > DFS_OFFSET_SECOND_LOWER) &&
-			 (freq_offset->offset[i] < DFS_OFFSET_FIRST_LOWER))
-			freq_offset->freq[i] =
-				DFS_SECOND_LOWER_CHANNEL(center_freq);
-		else if ((freq_offset->offset[i] > DFS_OFFSET_FIRST_LOWER) &&
-			 (freq_offset->offset[i] < 0))
-			freq_offset->freq[i] =
-				DFS_FIRST_LOWER_CHANNEL(center_freq);
-		else if ((freq_offset->offset[i] > 0) &&
-			  (freq_offset->offset[i] < DFS_OFFSET_FIRST_UPPER))
-			freq_offset->freq[i] =
-				DFS_FIRST_UPPER_CHANNEL(center_freq);
-		else if ((freq_offset->offset[i] > DFS_OFFSET_FIRST_UPPER) &&
-			 (freq_offset->offset[i] < DFS_OFFSET_SECOND_UPPER))
-			freq_offset->freq[i] =
-				DFS_SECOND_UPPER_CHANNEL(center_freq);
-		else if (freq_offset->offset[i] > DFS_OFFSET_SECOND_UPPER)
-			freq_offset->freq[i] =
-				DFS_THIRD_UPPER_CHANNEL(center_freq);
-	}
-}
+		uint16_t radar_found_freq =
+					center_freq + freq_offset->offset[i];
+		uint16_t chan20_cen = first_chan20_cen;
 
-/**
- * dfs_radar_chan_for_40()- Find frequency offsets for 40MHz
- * @freq_offset: freq offset
- * @center_freq: center frequency
- *
- * Find frequency offsets for 40MHz
- *
- * Return: None
- */
-static void dfs_radar_chan_for_40(struct freqs_offsets *freq_offset,
-				  uint32_t center_freq)
-{
-	int i;
-
-	for (i = 0; i < DFS_NUM_FREQ_OFFSET; i++) {
-		if (freq_offset->offset[i] < DFS_OFFSET_FIRST_LOWER)
-			freq_offset->freq[i] =
-				DFS_SECOND_LOWER_CHANNEL(center_freq);
-		else if ((freq_offset->offset[i] > DFS_OFFSET_FIRST_LOWER) &&
-			 (freq_offset->offset[i] < 0))
-			freq_offset->freq[i] =
-				DFS_FIRST_LOWER_CHANNEL(center_freq);
-		else if ((freq_offset->offset[i] > 0) &&
-			 (freq_offset->offset[i] < DFS_OFFSET_FIRST_UPPER))
-			freq_offset->freq[i] =
-				DFS_FIRST_UPPER_CHANNEL(center_freq);
-		else if (freq_offset->offset[i] > DFS_OFFSET_FIRST_UPPER)
-			freq_offset->freq[i] =
-				DFS_SECOND_UPPER_CHANNEL(center_freq);
-	}
-}
-
-/**
- * dfs_radar_chan_for_20()- Find frequency offsets for 20MHz
- * @freq_offset: freq offset
- * @center_freq: center frequency
- *
- * Find frequency offsets for 20MHz
- *
- * Return: None
- */
-static void dfs_radar_chan_for_20(struct freqs_offsets *freq_offset,
-				  uint32_t center_freq)
-{
-	int i;
-
-	for (i = 0; i < DFS_NUM_FREQ_OFFSET; i++) {
-		if (freq_offset->offset[i] <= DFS_20MZ_OFFSET_LOWER)
-			freq_offset->freq[i] =
-				DFS_20MHZ_LOWER_CHANNEL(center_freq);
-		else if ((freq_offset->offset[i] > DFS_20MZ_OFFSET_LOWER) &&
-			  (freq_offset->offset[i] < DFS_20MZ_OFFSET_UPPER))
-			freq_offset->freq[i] = center_freq;
-		else if (freq_offset->offset[i] >= DFS_20MZ_OFFSET_UPPER)
-			freq_offset->freq[i] =
-				DFS_20MHZ_UPPER_CHANNEL(center_freq);
+		for (j = 0; j < num_20mhz_subchans; j++) {
+			if ((radar_found_freq > chan20_cen - BW_10) &&
+			    (radar_found_freq < chan20_cen + BW_10)) {
+				freq_offset->freq[i] = chan20_cen;
+				break;
+			}
+			chan20_cen += BW_20;
+		}
 	}
 }
 
 #ifdef CONFIG_CHAN_FREQ_API
+#ifdef MOBILE_DFS_SUPPORT
+/**
+ * dfs_radar_detect_center_freq_adjust() - Helper function to adjust center
+ * frequency of Radar detected.
+ *
+ * @curchan: Pointer to current DFS channel structure
+ * @freq_center: Pointer to center frequency to be adjusted
+ *
+ * For mobile device platform only has one Radar detector so segment id always
+ * set 0, when bandwidth greater than 80 MHz, center frequency should adjust
+ * from center frequency of primary segment to center frequency of whole
+ * bandwidth.
+ */
+static inline void
+dfs_radar_detect_center_freq_adjust(struct dfs_channel *curchan,
+				    uint32_t *freq_center)
+{
+	if (WLAN_IS_CHAN_MODE_160(curchan) || WLAN_IS_CHAN_MODE_320(curchan)) {
+		dfs_debug(NULL, WLAN_DEBUG_DFS_ALWAYS,
+			  "center freq %d override to %d",
+			  *freq_center, curchan->dfs_ch_mhz_freq_seg2);
+		*freq_center = curchan->dfs_ch_mhz_freq_seg2;
+	}
+}
+#else
+static inline void
+dfs_radar_detect_center_freq_adjust(struct dfs_channel *curchan,
+				    uint32_t *freq_center)
+{
+}
+#endif
+
 void
 dfs_compute_radar_found_cfreq(struct wlan_dfs *dfs,
 			      struct radar_found_info *radar_found,
@@ -318,108 +294,68 @@ dfs_compute_radar_found_cfreq(struct wlan_dfs *dfs,
 {
 	struct dfs_channel *curchan = dfs->dfs_curchan;
 
+	/* In case of 11BE Chipsets, radar found center frequency is
+	 * directly obtained from WMI.
+	 */
+	if (dfs->dfs_is_radar_found_chan_freq_eq_center_freq) {
+		*freq_center = radar_found->chan_freq;
+		return;
+	}
+
 	/* Radar found on agile detector ID.
 	 * Applicable to chips that have a separate agile radar detector
 	 * engine.
 	 */
 	if (radar_found->detector_id == dfs_get_agile_detector_id(dfs)) {
 		*freq_center = dfs->dfs_agile_precac_freq_mhz;
-	} else if (!radar_found->segment_id) {
-		*freq_center = curchan->dfs_ch_mhz_freq_seg1;
-	} else {
-	    /* Radar found on secondary segment by the HW when
-	     * preCAC was running. It (dfs_precac_enable) is specific to
-	     * legacy chips.
-	     */
-		if (dfs_is_precac_timer_running(dfs) &&
-			dfs_is_legacy_precac_enabled(dfs)) {
-			*freq_center = dfs->dfs_precac_secondary_freq_mhz;
-		} else {
-		    /* Radar found on secondary segment by the HW, when preCAC
-		     * was not running in legacy chips or preCAC was running
-		     * in Lithium chips.
-		     */
-			*freq_center = curchan->dfs_ch_mhz_freq_seg2;
-			if (WLAN_IS_CHAN_MODE_160(curchan)) {
-				/* If center frequency of entire 160 band
-				 * is less than center frequency of primary
-				 * segment, then the center frequency of
-				 * secondary segment is -40 of center
-				 * frequency of entire 160 segment.
-				 */
-				if (curchan->dfs_ch_mhz_freq_seg2 <
-				    curchan->dfs_ch_mhz_freq_seg1)
-					*freq_center -=
-						DFS_160MHZ_SECOND_SEG_OFFSET;
-				else
-					*freq_center +=
-						DFS_160MHZ_SECOND_SEG_OFFSET;
-			}
-		}
-	}
-}
-#else
-#ifdef CONFIG_CHAN_NUM_API
-static void
-dfs_compute_radar_found_cfreq(struct wlan_dfs *dfs,
-			      struct radar_found_info
-			      *radar_found,
-			      uint32_t *freq_center)
-{
-	struct dfs_channel *curchan = dfs->dfs_curchan;
-	/* Radar found on agile detector ID.
-	 * Applicable to chips that have a separate agile radar detector
-	 * engine.
-	 */
-	if (radar_found->detector_id == dfs_get_agile_detector_id(dfs)) {
-		*freq_center = utils_dfs_chan_to_freq(
-				dfs->dfs_agile_precac_freq);
-		if (dfs->dfs_precac_chwidth == CH_WIDTH_160MHZ ||
-		    dfs->dfs_precac_chwidth == CH_WIDTH_80P80MHZ) {
+		if (dfs->dfs_precac_chwidth == CH_WIDTH_160MHZ) {
 			if (radar_found->segment_id == PRIMARY_SEG)
 				*freq_center -= DFS_160MHZ_SECOND_SEG_OFFSET;
 			else
 				*freq_center += DFS_160MHZ_SECOND_SEG_OFFSET;
+		} else if (dfs->dfs_precac_chwidth == CH_WIDTH_80P80MHZ &&
+			   dfs->dfs_agile_precac_freq_mhz ==
+				RESTRICTED_80P80_CHAN_CENTER_FREQ) {
+			/*
+			 * The reason why left and right offsets
+			 * are different.
+			 * Center of 165 is 5730MHz.
+			 * Center of left 80 is 5690MHz.
+			 * Center of right 80 is 5775MHz.
+			 */
+			if (radar_found->segment_id == PRIMARY_SEG)
+				*freq_center -=
+				    DFS_165MHZ_SECOND_SEG_OFFSET_LEFT;
+			else
+				*freq_center +=
+				    DFS_165MHZ_SECOND_SEG_OFFSET_RIGHT;
 		}
-       /* Radar found on primary segment by the HW. */
-	} else if (radar_found->segment_id == PRIMARY_SEG) {
-		*freq_center = utils_dfs_chan_to_freq(
-				curchan->dfs_ch_vhtop_ch_freq_seg1);
+	} else if (!radar_found->segment_id) {
+		*freq_center = curchan->dfs_ch_mhz_freq_seg1;
+		dfs_radar_detect_center_freq_adjust(curchan, freq_center);
 	} else {
-	    /* Radar found on secondary segment by the HW when
-	     * preCAC was running. It (dfs_precac_enable) is specific to
-	     * legacy chips.
-	     */
-		if (dfs_is_precac_timer_running(dfs) &&
-		    dfs_is_legacy_precac_enabled(dfs)) {
-			*freq_center = utils_dfs_chan_to_freq(
-					dfs->dfs_precac_secondary_freq);
-		} else {
-		    /* Radar found on secondary segment by the HW, when preCAC
-		     * was not running in legacy chips or preCAC was running
-		     * in Lithium chips.
-		     */
-		    *freq_center = utils_dfs_chan_to_freq(
-				  curchan->dfs_ch_vhtop_ch_freq_seg2);
-			if (WLAN_IS_CHAN_MODE_160(curchan)) {
-				/* If center frequency of entire 160 band
-				 * is less than center frequency of primary
-				 * segment, then the center frequency of
-				 * secondary segment is -40 of center
-				 * frequency of entire 160 segment.
-				 */
-				if (curchan->dfs_ch_vhtop_ch_freq_seg2 <
-					curchan->dfs_ch_vhtop_ch_freq_seg1)
-					*freq_center -=
-						DFS_160MHZ_SECOND_SEG_OFFSET;
-				else
-					*freq_center +=
-						DFS_160MHZ_SECOND_SEG_OFFSET;
-			}
+		/* Radar found on secondary segment by the HW, when preCAC
+		 * was not running in legacy chips or preCAC was running
+		 * in Lithium chips.
+		 */
+		*freq_center = curchan->dfs_ch_mhz_freq_seg2;
+		if (WLAN_IS_CHAN_MODE_160(curchan)) {
+			/* If center frequency of entire 160 band
+			 * is less than center frequency of primary
+			 * segment, then the center frequency of
+			 * secondary segment is -40 of center
+			 * frequency of entire 160 segment.
+			 */
+			if (curchan->dfs_ch_mhz_freq_seg2 <
+			    curchan->dfs_ch_mhz_freq_seg1)
+				*freq_center -=
+					DFS_160MHZ_SECOND_SEG_OFFSET;
+			else
+				*freq_center +=
+					DFS_160MHZ_SECOND_SEG_OFFSET;
 		}
 	}
 }
-#endif
 #endif
 
 /**
@@ -443,10 +379,11 @@ dfs_find_radar_affected_subchans_for_freq(struct wlan_dfs *dfs,
 	uint32_t flag;
 	int32_t sidx;
 	uint16_t candidate_subchan_freq;
-	uint16_t cur_subchans[NUM_CHANNELS_160MHZ];
+	uint16_t cur_subchans[MAX_20MHZ_SUBCHANS];
 	uint8_t n_cur_subchans;
 	struct dfs_channel *curchan = dfs->dfs_curchan;
 	struct freqs_offsets freq_offset;
+	uint16_t ch_width;
 
 	qdf_mem_zero(&freq_offset, sizeof(freq_offset));
 	flag = curchan->dfs_ch_flags;
@@ -462,33 +399,20 @@ dfs_find_radar_affected_subchans_for_freq(struct wlan_dfs *dfs,
 		 radar_found->freq_offset, radar_found->is_chirp,
 		 flag, freq_center);
 
-	if ((WLAN_IS_CHAN_A(curchan)) ||
-	    WLAN_IS_CHAN_MODE_20(curchan)) {
-		if (radar_found->is_chirp ||
-		    (sidx && !(abs(sidx) % DFS_BOUNDARY_SIDX))) {
-			freq_offset.offset[LEFT_CH] -= DFS_CHIRP_OFFSET;
-			freq_offset.offset[RIGHT_CH] += DFS_CHIRP_OFFSET;
-		}
-		dfs_radar_chan_for_20(&freq_offset, freq_center);
-	} else if (WLAN_IS_CHAN_MODE_40(curchan)) {
-		if (radar_found->is_chirp || !(abs(sidx) % DFS_BOUNDARY_SIDX)) {
-			freq_offset.offset[LEFT_CH] -= DFS_CHIRP_OFFSET;
-			freq_offset.offset[RIGHT_CH] += DFS_CHIRP_OFFSET;
-		}
-		dfs_radar_chan_for_40(&freq_offset, freq_center);
-	} else if (WLAN_IS_CHAN_MODE_80(curchan) ||
-			WLAN_IS_CHAN_MODE_160(curchan) ||
-			WLAN_IS_CHAN_MODE_80_80(curchan)) {
-		if (radar_found->is_chirp || !(abs(sidx) % DFS_BOUNDARY_SIDX)) {
-			freq_offset.offset[LEFT_CH] -= DFS_CHIRP_OFFSET;
-			freq_offset.offset[RIGHT_CH] += DFS_CHIRP_OFFSET;
-		}
-		dfs_radar_chan_for_80(&freq_offset, freq_center);
-	} else {
+	ch_width = dfs_chan_to_ch_width(curchan);
+	if (ch_width == BW_INVALID) {
 		dfs_err(dfs, WLAN_DEBUG_DFS,
 			"channel flag=%d is invalid", flag);
 		return 0;
 	}
+
+	if (radar_found->is_chirp || !(abs(sidx) % DFS_BOUNDARY_SIDX)) {
+		freq_offset.offset[LEFT_CH] -= DFS_CHIRP_OFFSET;
+		freq_offset.offset[RIGHT_CH] += DFS_CHIRP_OFFSET;
+	}
+
+	dfs_find_20mhz_subchans_from_offsets(&freq_offset, freq_center,
+					     ch_width);
 
 	n_cur_subchans =
 	    dfs_get_bonding_channels_for_freq(dfs, curchan,
@@ -514,57 +438,135 @@ dfs_find_radar_affected_subchans_for_freq(struct wlan_dfs *dfs,
 }
 #endif
 
-#ifdef CONFIG_CHAN_NUM_API
-uint8_t dfs_get_bonding_channels_without_seg_info(struct dfs_channel *chan,
-						  uint8_t *channels)
+/**
+ * dfs_calc_bonding_freqs() - Calculate bonding channel frequencies
+ * @center_freq: Center frequency of the channel width.
+ * @ch_width: Channel width.
+ * @freq_list: output array of sub-channel frequencies.
+ *
+ * Calculate bonding channel frequencies from the channel width's
+ * center frequency and channel width.  It is assumed that the caller
+ * has allocated sufficient memory for @freq_list so that it can hold
+ * all the output subchannels.
+ *
+ * Return: void
+ */
+static void
+dfs_calc_bonding_freqs(qdf_freq_t center_freq,
+		       uint16_t ch_width,
+		       uint16_t *freq_list)
 {
-	uint8_t center_chan;
-	uint8_t nchannels = 0;
+#define CHAN_SPACING_MHZ_5G 20
+#define SUB20CHAN_BW_MHZ_5G 20
+	uint8_t nchans = ch_width / CHAN_SPACING_MHZ_5G;
+	qdf_freq_t first_subchan_cfreq = center_freq - (ch_width / 2) +
+					 (SUB20CHAN_BW_MHZ_5G / 2);
+	uint8_t i;
 
-	center_chan = chan->dfs_ch_vhtop_ch_freq_seg1;
+	for (i = 0; i < nchans; ++i)
+		freq_list[i] = first_subchan_cfreq + (i * CHAN_SPACING_MHZ_5G);
+}
 
-	if (WLAN_IS_CHAN_MODE_20(chan)) {
-		nchannels = 1;
-		channels[0] = center_chan;
-	} else if (WLAN_IS_CHAN_MODE_40(chan)) {
-		nchannels = 2;
-		channels[0] = center_chan - DFS_5GHZ_NEXT_CHAN_OFFSET;
-		channels[1] = center_chan + DFS_5GHZ_NEXT_CHAN_OFFSET;
-	} else if (WLAN_IS_CHAN_MODE_80(chan)) {
-		nchannels = 4;
-		channels[0] = center_chan - DFS_5GHZ_2ND_CHAN_OFFSET;
-		channels[1] = center_chan - DFS_5GHZ_NEXT_CHAN_OFFSET;
-		channels[2] = center_chan + DFS_5GHZ_NEXT_CHAN_OFFSET;
-		channels[3] = center_chan + DFS_5GHZ_2ND_CHAN_OFFSET;
-	} else if (WLAN_IS_CHAN_MODE_80_80(chan)) {
-		nchannels = 8;
-		channels[0] = center_chan - DFS_5GHZ_2ND_CHAN_OFFSET;
-		channels[1] = center_chan - DFS_5GHZ_NEXT_CHAN_OFFSET;
-		channels[2] = center_chan + DFS_5GHZ_NEXT_CHAN_OFFSET;
-		channels[3] = center_chan + DFS_5GHZ_2ND_CHAN_OFFSET;
-		center_chan = chan->dfs_ch_vhtop_ch_freq_seg2;
-		channels[4] = center_chan - DFS_5GHZ_2ND_CHAN_OFFSET;
-		channels[5] = center_chan - DFS_5GHZ_NEXT_CHAN_OFFSET;
-		channels[6] = center_chan + DFS_5GHZ_NEXT_CHAN_OFFSET;
-		channels[7] = center_chan + DFS_5GHZ_2ND_CHAN_OFFSET;
-	} else if (WLAN_IS_CHAN_MODE_160(chan)) {
-		nchannels = 8;
-		center_chan = chan->dfs_ch_vhtop_ch_freq_seg2;
-		channels[0] = center_chan - DFS_5GHZ_4TH_CHAN_OFFSET;
-		channels[1] = center_chan - DFS_5GHZ_3RD_CHAN_OFFSET;
-		channels[2] = center_chan - DFS_5GHZ_2ND_CHAN_OFFSET;
-		channels[3] = center_chan - DFS_5GHZ_NEXT_CHAN_OFFSET;
-		channels[4] = center_chan + DFS_5GHZ_NEXT_CHAN_OFFSET;
-		channels[5] = center_chan + DFS_5GHZ_2ND_CHAN_OFFSET;
-		channels[6] = center_chan + DFS_5GHZ_3RD_CHAN_OFFSET;
-		channels[7] = center_chan + DFS_5GHZ_4TH_CHAN_OFFSET;
-	}
+/**
+ * dfs_get_20mhz_bonding_channels() - Get bonding frequency list of 20MHz
+ * channel.
+ * @center_freq: Center frequency of the 20MHz channel.
+ * @freq_list: Pointer to frequency list.
+ *
+ * Return: void
+ */
+static
+void dfs_get_20mhz_bonding_channels(uint16_t center_freq, uint16_t *freq_list)
+{
+	uint16_t chwidth = BW_20;
 
-	return nchannels;
+	dfs_calc_bonding_freqs(center_freq, chwidth, freq_list);
+}
+
+/**
+ * dfs_get_40mhz_bonding_channels() - Get bonding frequency list of 40MHz
+ * channel.
+ * @center_freq: Center frequency of the 40MHz channel.
+ * @freq_list: Pointer to frequency list.
+ *
+ * Return: void
+ */
+static
+void dfs_get_40mhz_bonding_channels(uint16_t center_freq, uint16_t *freq_list)
+{
+	uint16_t chwidth = BW_40;
+
+	dfs_calc_bonding_freqs(center_freq, chwidth, freq_list);
+}
+
+/**
+ * dfs_get_80mhz_bonding_channels() - Get bonding frequency list of 80MHz
+ * channel.
+ * @center_freq: Center frequency of the 80MHz channel.
+ * @freq_list: Pointer to frequency list.
+ *
+ * Return: void
+ */
+static
+void dfs_get_80mhz_bonding_channels(uint16_t center_freq, uint16_t *freq_list)
+{
+	uint16_t chwidth = BW_80;
+
+	dfs_calc_bonding_freqs(center_freq, chwidth, freq_list);
+}
+
+/**
+ * dfs_get_160mhz_bonding_channels() - Get bonding frequency list of 160MHz
+ * channel.
+ * @center_freq: Center frequency of the 160MHz channel.
+ * @freq_list: Pointer to frequency list.
+ *
+ * Return: void
+ */
+static
+void dfs_get_160mhz_bonding_channels(uint16_t center_freq, uint16_t *freq_list)
+{
+	uint16_t chwidth = BW_160;
+
+	dfs_calc_bonding_freqs(center_freq, chwidth, freq_list);
+}
+
+/**
+ * dfs_get_320mhz_bonding_channels() - Get bonding frequency list of 320 MHz
+ * channel.
+ * @center_freq: Center frequency of the 320 MHz channel.
+ * @freq_list: Pointer to frequency list.
+ * @nchannels: Number of channels in @freq_list
+ *
+ * Return: void
+ */
+#ifdef WLAN_FEATURE_11BE
+static
+void dfs_get_320mhz_bonding_channels(uint16_t center_freq, uint16_t *freq_list,
+				     uint8_t *nchannels)
+{
+	uint16_t chwidth = 320;
+
+	/*
+	 * In 5 GHz band, the 320 MHz channel is always 80 MHz punctured
+	 * to the right. Therefore, it is actually a 240 MHz channel and
+	 * has twelve 20 MHz subchannels.
+	 */
+	*nchannels = NUM_CHANNELS_240MHZ;
+	dfs_calc_bonding_freqs(center_freq, chwidth, freq_list);
+}
+#else
+static
+void dfs_get_320mhz_bonding_channels(uint16_t center_freq, uint16_t *freq_list,
+				     uint8_t *nchannels)
+{
+	*nchannels = 0;
+	dfs_debug(NULL, WLAN_DEBUG_DFS_ALWAYS,
+		  "320MHz chan width for non 11be");
 }
 #endif
 
-/*
+/**
  * dfs_get_bonding_channel_without_seg_info_for_freq() - Get bonding frequency
  * list.
  * @chan: Pointer to dfs_channel.
@@ -582,46 +584,94 @@ dfs_get_bonding_channel_without_seg_info_for_freq(struct dfs_channel *chan,
 
 	if (WLAN_IS_CHAN_MODE_20(chan)) {
 		nchannels = 1;
-		freq_list[0] = center_freq;
+		dfs_get_20mhz_bonding_channels(center_freq,
+					       freq_list);
 	} else if (WLAN_IS_CHAN_MODE_40(chan)) {
 		nchannels = 2;
-		freq_list[0] = center_freq - DFS_5GHZ_NEXT_CHAN_FREQ_OFFSET;
-		freq_list[1] = center_freq + DFS_5GHZ_NEXT_CHAN_FREQ_OFFSET;
+		dfs_get_40mhz_bonding_channels(center_freq,
+					       freq_list);
 	} else if (WLAN_IS_CHAN_MODE_80(chan)) {
 		nchannels = 4;
-		freq_list[0] = center_freq - DFS_5GHZ_2ND_CHAN_FREQ_OFFSET;
-		freq_list[1] = center_freq - DFS_5GHZ_NEXT_CHAN_FREQ_OFFSET;
-		freq_list[2] = center_freq + DFS_5GHZ_NEXT_CHAN_FREQ_OFFSET;
-		freq_list[3] = center_freq + DFS_5GHZ_2ND_CHAN_FREQ_OFFSET;
+		dfs_get_80mhz_bonding_channels(center_freq,
+					       freq_list);
 	} else if (WLAN_IS_CHAN_MODE_80_80(chan)) {
 		nchannels = 8;
-		freq_list[0] = center_freq - DFS_5GHZ_2ND_CHAN_FREQ_OFFSET;
-		freq_list[1] = center_freq - DFS_5GHZ_NEXT_CHAN_FREQ_OFFSET;
-		freq_list[2] = center_freq + DFS_5GHZ_NEXT_CHAN_FREQ_OFFSET;
-		freq_list[3] = center_freq + DFS_5GHZ_2ND_CHAN_FREQ_OFFSET;
+		dfs_get_80mhz_bonding_channels(center_freq,
+					       freq_list);
 		center_freq = chan->dfs_ch_mhz_freq_seg2;
-		freq_list[4] = center_freq - DFS_5GHZ_2ND_CHAN_FREQ_OFFSET;
-		freq_list[5] = center_freq - DFS_5GHZ_NEXT_CHAN_FREQ_OFFSET;
-		freq_list[6] = center_freq + DFS_5GHZ_NEXT_CHAN_FREQ_OFFSET;
-		freq_list[7] = center_freq + DFS_5GHZ_2ND_CHAN_FREQ_OFFSET;
+		dfs_get_80mhz_bonding_channels(center_freq,
+					       freq_list + 4);
 	} else if (WLAN_IS_CHAN_MODE_160(chan)) {
 		nchannels = 8;
 		center_freq = chan->dfs_ch_mhz_freq_seg2;
-		freq_list[0] = center_freq - DFS_5GHZ_4TH_CHAN_FREQ_OFFSET;
-		freq_list[1] = center_freq - DFS_5GHZ_3RD_CHAN_FREQ_OFFSET;
-		freq_list[2] = center_freq - DFS_5GHZ_2ND_CHAN_FREQ_OFFSET;
-		freq_list[3] = center_freq - DFS_5GHZ_NEXT_CHAN_FREQ_OFFSET;
-		freq_list[4] = center_freq + DFS_5GHZ_NEXT_CHAN_FREQ_OFFSET;
-		freq_list[5] = center_freq + DFS_5GHZ_2ND_CHAN_FREQ_OFFSET;
-		freq_list[6] = center_freq + DFS_5GHZ_3RD_CHAN_FREQ_OFFSET;
-		freq_list[7] = center_freq + DFS_5GHZ_4TH_CHAN_FREQ_OFFSET;
+		dfs_get_160mhz_bonding_channels(center_freq, freq_list);
+	} else if (WLAN_IS_CHAN_MODE_320(chan)) {
+		center_freq = chan->dfs_ch_mhz_freq_seg2;
+		dfs_get_320mhz_bonding_channels(center_freq, freq_list,
+						&nchannels);
 	}
 
 	return nchannels;
 }
 #endif
 
-/*
+#ifdef CONFIG_CHAN_FREQ_API
+/**
+ * dfs_get_agile_subchans_for_curchan_160() - Get bonding frequency list of
+ * agile channels when current operating channel is 160MHz.
+ *
+ * @dfs: Pointer to DFS structure.
+ * @center_freq: Center frequency of the channel.
+ * @segment_id: Segment ID of interest. 0 for primary segment and 1 for
+ * secondary segment.
+ * @freq_list: Pointer to frequency list.
+ * @nchannels: Number of subchannel.
+ */
+static void
+dfs_get_agile_subchans_for_curchan_160(struct wlan_dfs *dfs,
+				       uint16_t center_freq,
+				       uint32_t segment_id,
+				       uint16_t *freq_list,
+				       uint8_t *nchannels)
+{
+	if (dfs->dfs_precac_chwidth == CH_WIDTH_80MHZ) {
+		/*
+		 * The current operating channel is 160MHz and
+		 * the agile channel is 80MHz. This can happen
+		 * in HK only.
+		 */
+		*nchannels = 4;
+		dfs_get_80mhz_bonding_channels(center_freq,
+					       freq_list);
+	} else if (dfs->dfs_precac_chwidth == CH_WIDTH_160MHZ)
+		/*
+		 * The current operating channel is 160MHz and
+		 * the agile channel is 160MHz.
+		 * Pine ADFS specific.
+		 */
+		dfs_get_160mhz_bonding_channels(center_freq,
+						freq_list);
+	else if (dfs->dfs_precac_chwidth == CH_WIDTH_80P80MHZ) {
+		/*
+		 * The current operating channel is 160MHz and the agile channel
+		 * is 165MHz(restricted 80P80MHZ). Pine ADFS specific.
+		 * If the segment id is primary segment 0, shift the center
+		 * frequency 5730MHz to the center of left 80MHz segment 5690MHz
+		 * and add the subchannels of the left 80MHz segment.
+		 * If the segment id is secondary segment 1, shift the center
+		 * frequency 5730MHz to the center of right 80MHz segment
+		 * 5775MHz and add the subchannels of the right 80MHz segment.
+		 */
+		*nchannels = 4;
+		center_freq = (segment_id) ?
+			(center_freq + DFS_165MHZ_SECOND_SEG_OFFSET_RIGHT) :
+			(center_freq - DFS_165MHZ_SECOND_SEG_OFFSET_LEFT);
+		dfs_get_80mhz_bonding_channels(center_freq,
+					       freq_list);
+	}
+}
+
+/**
  * dfs_get_bonding_channels_for_freq() - Get bonding channel frequency.
  * @dfs: Pointer to wlan_dfs.
  * @curchan: Pointer to dfs_channel.
@@ -629,7 +679,6 @@ dfs_get_bonding_channel_without_seg_info_for_freq(struct dfs_channel *chan,
  * @detector_id: Detector ID.
  * @freq_list: Pointer to frequency list.
  */
-#ifdef CONFIG_CHAN_FREQ_API
 uint8_t dfs_get_bonding_channels_for_freq(struct wlan_dfs *dfs,
 					  struct dfs_channel *curchan,
 					  uint32_t segment_id,
@@ -639,125 +688,77 @@ uint8_t dfs_get_bonding_channels_for_freq(struct wlan_dfs *dfs,
 	uint16_t center_freq;
 	uint8_t nchannels = 0;
 
+	/*
+	 * For radar in agile detector, use the center of the channel
+	 * configured to the agile detector.
+	 * For radar on a 160MHz home channel, use the center of 160MHz.
+	 * For radar on all other bandwidths, use the center of the segment
+	 * affected.
+	 */
 	if (detector_id == dfs_get_agile_detector_id(dfs))
 		center_freq = dfs->dfs_agile_precac_freq_mhz;
+	else if (WLAN_IS_CHAN_MODE_160(curchan) ||
+		 WLAN_IS_CHAN_MODE_320(curchan))
+		center_freq = curchan->dfs_ch_mhz_freq_seg2;
 	else if (!segment_id)
 		center_freq = curchan->dfs_ch_mhz_freq_seg1;
-	else {
-		/* When precac is running "dfs_ch_vhtop_ch_freq_seg2" is
-		 * zero and "dfs_precac_secondary_freq" holds the secondary
-		 * frequency.
-		 */
-		if (dfs_is_precac_timer_running(dfs))
-			center_freq = dfs->dfs_precac_secondary_freq_mhz;
-		else
-			center_freq = curchan->dfs_ch_mhz_freq_seg2;
-	}
-
-	if (WLAN_IS_CHAN_MODE_20(curchan)) {
-		nchannels = 1;
-		freq_list[0] = center_freq;
-	} else if (WLAN_IS_CHAN_MODE_40(curchan)) {
-		nchannels = 2;
-		freq_list[0] = center_freq - DFS_5GHZ_NEXT_CHAN_FREQ_OFFSET;
-		freq_list[1] = center_freq + DFS_5GHZ_NEXT_CHAN_FREQ_OFFSET;
-	} else if (WLAN_IS_CHAN_MODE_80(curchan) ||
-			 WLAN_IS_CHAN_MODE_80_80(curchan) ||
-			 detector_id == dfs_get_agile_detector_id(dfs)) {
-		/* If the current channel's bandwidth is 80/80+80/160Mhz,
-		 * the corresponding agile Detector's bandwidth will be 80Mhz.
-		 * Therefore, if radar is found on the agile detector find
-		 * subchannels for 80Mhz bandwidth.
-		 */
-		nchannels = 4;
-		freq_list[0] = center_freq - DFS_5GHZ_2ND_CHAN_FREQ_OFFSET;
-		freq_list[1] = center_freq - DFS_5GHZ_NEXT_CHAN_FREQ_OFFSET;
-		freq_list[2] = center_freq + DFS_5GHZ_NEXT_CHAN_FREQ_OFFSET;
-		freq_list[3] = center_freq + DFS_5GHZ_2ND_CHAN_FREQ_OFFSET;
-	} else if (WLAN_IS_CHAN_MODE_160(curchan)) {
-		nchannels = 8;
+	else
 		center_freq = curchan->dfs_ch_mhz_freq_seg2;
-		freq_list[0] = center_freq - DFS_5GHZ_4TH_CHAN_FREQ_OFFSET;
-		freq_list[1] = center_freq - DFS_5GHZ_3RD_CHAN_FREQ_OFFSET;
-		freq_list[2] = center_freq - DFS_5GHZ_2ND_CHAN_FREQ_OFFSET;
-		freq_list[3] = center_freq - DFS_5GHZ_NEXT_CHAN_FREQ_OFFSET;
-		freq_list[4] = center_freq + DFS_5GHZ_NEXT_CHAN_FREQ_OFFSET;
-		freq_list[5] = center_freq + DFS_5GHZ_2ND_CHAN_FREQ_OFFSET;
-		freq_list[6] = center_freq + DFS_5GHZ_3RD_CHAN_FREQ_OFFSET;
-		freq_list[7] = center_freq + DFS_5GHZ_4TH_CHAN_FREQ_OFFSET;
-	}
-
-	return nchannels;
-}
-#endif
-
-#ifdef CONFIG_CHAN_NUM_API
-uint8_t dfs_get_bonding_channels(struct wlan_dfs *dfs,
-				 struct dfs_channel *curchan,
-				 uint32_t segment_id,
-				 uint8_t detector_id,
-				 uint8_t *channels)
-{
-	uint8_t center_chan;
-	uint8_t nchannels = 0;
-
-	if (detector_id == dfs_get_agile_detector_id(dfs))
-		center_chan = dfs->dfs_agile_precac_freq;
-	else if (!segment_id)
-		center_chan = curchan->dfs_ch_vhtop_ch_freq_seg1;
-	else {
-		/* When precac is running "dfs_ch_vhtop_ch_freq_seg2" is
-		 * zero and "dfs_precac_secondary_freq" holds the secondary
-		 * frequency in case of legacy chips.
-		 * For chips that support a separate agile detector engine,
-		 * "dfs_agile_precac_freq" holds the frequency that agile
-		 * engine operates on.
-		 *
-		 * In case of radar detected by the HW in the secondary 80
-		 * channel,"dfs_ch_vhtop_ch_freq_seg2" holds the secondary
-		 * segment center frequency in the below cases:
-		 * 1. preCAC timer is running in chips that support separate
-		 * agile engines.
-		 * 2. preCAC timer is not running.
-		 */
-		if (dfs_is_precac_timer_running(dfs) &&
-		    dfs_is_legacy_precac_enabled(dfs))
-			center_chan = dfs->dfs_precac_secondary_freq;
-		else
-			center_chan = curchan->dfs_ch_vhtop_ch_freq_seg2;
-	}
 
 	if (WLAN_IS_CHAN_MODE_20(curchan)) {
 		nchannels = 1;
-		channels[0] = center_chan;
+		dfs_get_20mhz_bonding_channels(center_freq, freq_list);
 	} else if (WLAN_IS_CHAN_MODE_40(curchan)) {
 		nchannels = 2;
-		channels[0] = center_chan - DFS_5GHZ_NEXT_CHAN_OFFSET;
-		channels[1] = center_chan + DFS_5GHZ_NEXT_CHAN_OFFSET;
-	} else if (WLAN_IS_CHAN_MODE_80(curchan) ||
-		   WLAN_IS_CHAN_MODE_80_80(curchan) ||
-		   detector_id == dfs_get_agile_detector_id(dfs)) {
-		/* If the current channel's bandwidth is 80/80+80/160Mhz,
-		 * the corresponding agile Detector's bandwidth will be 80Mhz.
-		 * Therefore, if radar is found on the agile detector find
-		 * subchannels for 80Mhz bandwidth.
-		 */
+		dfs_get_40mhz_bonding_channels(center_freq, freq_list);
+	} else if (WLAN_IS_CHAN_MODE_80(curchan)) {
 		nchannels = 4;
-		channels[0] = center_chan - DFS_5GHZ_2ND_CHAN_OFFSET;
-		channels[1] = center_chan - DFS_5GHZ_NEXT_CHAN_OFFSET;
-		channels[2] = center_chan + DFS_5GHZ_NEXT_CHAN_OFFSET;
-		channels[3] = center_chan + DFS_5GHZ_2ND_CHAN_OFFSET;
+		dfs_get_80mhz_bonding_channels(center_freq, freq_list);
 	} else if (WLAN_IS_CHAN_MODE_160(curchan)) {
 		nchannels = 8;
-		center_chan = curchan->dfs_ch_vhtop_ch_freq_seg2;
-		channels[0] = center_chan - DFS_5GHZ_4TH_CHAN_OFFSET;
-		channels[1] = center_chan - DFS_5GHZ_3RD_CHAN_OFFSET;
-		channels[2] = center_chan - DFS_5GHZ_2ND_CHAN_OFFSET;
-		channels[3] = center_chan - DFS_5GHZ_NEXT_CHAN_OFFSET;
-		channels[4] = center_chan + DFS_5GHZ_NEXT_CHAN_OFFSET;
-		channels[5] = center_chan + DFS_5GHZ_2ND_CHAN_OFFSET;
-		channels[6] = center_chan + DFS_5GHZ_3RD_CHAN_OFFSET;
-		channels[7] = center_chan + DFS_5GHZ_4TH_CHAN_OFFSET;
+		if (detector_id == dfs_get_agile_detector_id(dfs))
+			dfs_get_agile_subchans_for_curchan_160(dfs,
+							       center_freq,
+							       segment_id,
+							       freq_list,
+							       &nchannels);
+		else
+			dfs_get_160mhz_bonding_channels(center_freq, freq_list);
+	} else if (WLAN_IS_CHAN_MODE_320(curchan)) {
+		dfs_get_320mhz_bonding_channels(center_freq, freq_list,
+						&nchannels);
+	}  else if (WLAN_IS_CHAN_MODE_80_80(curchan)) {
+		/*
+		 * If the current channel's bandwidth is 80P80MHz,
+		 * the corresponding agile Detector's bandwidth will be 160MHz
+		 * in case of Pine ADFS.
+		 */
+		if (detector_id == dfs_get_agile_detector_id(dfs)) {
+			if (dfs->dfs_precac_chwidth == CH_WIDTH_160MHZ) {
+				nchannels = 8;
+				dfs_get_160mhz_bonding_channels(center_freq,
+								freq_list);
+			} else if (dfs->dfs_precac_chwidth == CH_WIDTH_80MHZ) {
+				nchannels = 4;
+				dfs_get_80mhz_bonding_channels(center_freq,
+							       freq_list);
+			} else {
+				dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,
+					"Incorrect precac width %u",
+					dfs->dfs_precac_chwidth);
+			}
+		} else {
+			/*
+			 * If the radar is getting detected in 80P80MHz home
+			 * channel, only the 80MHz segment that is infected with
+			 * radar is of interest. The other 80MHz segment is
+			 * ignored. The center frequency of the radar infected
+			 * segment is dfs_ch_mhz_freq_seg1 if primary and
+			 * dfs_ch_mhz_freq_seg2 in case of secondary.
+			 */
+			nchannels = 4;
+			dfs_get_80mhz_bonding_channels(center_freq, freq_list);
+		}
 	}
 
 	return nchannels;
@@ -769,36 +770,41 @@ void dfs_reset_bangradar(struct wlan_dfs *dfs)
 	dfs->dfs_bangradar_type = DFS_NO_BANGRADAR;
 }
 
-int dfs_radarevent_basic_sanity(struct wlan_dfs *dfs,
-		struct dfs_channel *chan)
+/**
+ * dfs_radar_found_event_basic_sanity() - Check if radar event is received on a
+ * DFS channel.
+ * @dfs: Pointer to wlan_dfs structure.
+ * @chan: Current channel.
+ *
+ * Return: If a radar event found on NON-DFS channel return false. Otherwise,
+ * return true.
+ */
+static
+bool dfs_radar_found_event_basic_sanity(struct wlan_dfs *dfs,
+					struct dfs_channel *chan)
 {
-		if (!chan) {
-			dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,
-				"dfs->dfs_curchan is NULL");
-			return 0;
-		}
+	if (!chan) {
+		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,
+			"dfs->dfs_curchan is NULL");
+		return false;
+	}
 
-		if (!(WLAN_IS_PRIMARY_OR_SECONDARY_CHAN_DFS(chan))) {
-			dfs_debug(dfs, WLAN_DEBUG_DFS_ALWAYS,
-				  "radar event on non-DFS chan");
-			if (!(dfs->dfs_is_offload_enabled)) {
-				dfs_reset_radarq(dfs);
-				dfs_reset_alldelaylines(dfs);
-				dfs_reset_bangradar(dfs);
-			}
-			return 0;
-		}
+	if (!(WLAN_IS_PRIMARY_OR_SECONDARY_CHAN_DFS(chan))) {
+		dfs_debug(dfs, WLAN_DEBUG_DFS_ALWAYS,
+			  "radar event on non-DFS chan");
+		return false;
+	}
 
-	return 1;
+	return true;
 }
 
 void dfs_send_csa_to_current_chan(struct wlan_dfs *dfs)
 {
-	qdf_timer_stop(&dfs->wlan_dfstesttimer);
 	dfs->wlan_dfstest = 1;
 	dfs->wlan_dfstest_ieeechan = dfs->dfs_curchan->dfs_ch_ieee;
 	dfs->wlan_dfstesttime = 1;   /* 1ms */
-	qdf_timer_mod(&dfs->wlan_dfstesttimer, dfs->wlan_dfstesttime);
+	qdf_timer_sync_cancel(&dfs->wlan_dfstesttimer);
+	qdf_timer_start(&dfs->wlan_dfstesttimer, dfs->wlan_dfstesttime);
 }
 
 int dfs_second_segment_radar_disable(struct wlan_dfs *dfs)
@@ -808,134 +814,12 @@ int dfs_second_segment_radar_disable(struct wlan_dfs *dfs)
 	return 0;
 }
 
-#if defined(QCA_DFS_RCSA_SUPPORT)
-/* dfs_prepare_nol_ie_bitmap: Create a Bitmap from the radar found subchannels
- * to be sent along with RCSA.
- * @dfs: Pointer to wlan_dfs.
- * @radar_found: Pointer to radar_found_info.
- * @in_sub_channels: Pointer to Sub-channels.
- * @n_in_sub_channels: Number of sub-channels.
- */
-#ifdef CONFIG_CHAN_FREQ_API
-static void
-dfs_prepare_nol_ie_bitmap_for_freq(struct wlan_dfs *dfs,
-				   struct radar_found_info *radar_found,
-				   uint16_t *in_sub_channels,
-				   uint8_t n_in_sub_channels)
+#ifdef WLAN_DFS_FULL_OFFLOAD
+void dfs_inc_num_radar(struct wlan_dfs *dfs)
 {
-	uint16_t cur_subchans[NUM_CHANNELS_160MHZ];
-	uint8_t n_cur_subchans;
-	uint8_t i;
-	uint8_t j;
-	uint8_t bits = 0x01;
-
-	n_cur_subchans =
-	    dfs_get_bonding_channels_for_freq(dfs, dfs->dfs_curchan,
-					      radar_found->segment_id,
-					      radar_found->detector_id,
-					      cur_subchans);
-	dfs->dfs_nol_ie_bandwidth = MIN_DFS_SUBCHAN_BW;
-	dfs->dfs_nol_ie_startfreq = cur_subchans[0];
-
-	/* Search through the array list of radar affected subchannels
-	 * to find if the subchannel in our current channel has radar hit.
-	 * Break if found to reduce loop count.
-	 */
-	for (i = 0; i < n_cur_subchans; i++) {
-		for (j = 0; j < n_in_sub_channels; j++) {
-			if (cur_subchans[i] == in_sub_channels[j]) {
-				dfs->dfs_nol_ie_bitmap |= bits;
-				break;
-			}
-		}
-		bits <<= 1;
-	}
+	dfs->wlan_dfs_stats.num_radar_detects++;
 }
-#endif
-
-void dfs_fetch_nol_ie_info(struct wlan_dfs *dfs,
-			   uint8_t *nol_ie_bandwidth,
-			   uint16_t *nol_ie_startfreq,
-			   uint8_t *nol_ie_bitmap)
-{
-	if (nol_ie_bandwidth)
-		*nol_ie_bandwidth = dfs->dfs_nol_ie_bandwidth;
-	if (nol_ie_startfreq)
-		*nol_ie_startfreq = dfs->dfs_nol_ie_startfreq;
-	if (nol_ie_bitmap)
-		*nol_ie_bitmap = dfs->dfs_nol_ie_bitmap;
-}
-
-void dfs_get_rcsa_flags(struct wlan_dfs *dfs, bool *is_rcsa_ie_sent,
-			bool *is_nol_ie_sent)
-{
-	if (is_rcsa_ie_sent)
-		*is_rcsa_ie_sent = dfs->dfs_is_rcsa_ie_sent;
-	if (is_nol_ie_sent)
-		*is_nol_ie_sent = dfs->dfs_is_nol_ie_sent;
-}
-
-void dfs_set_rcsa_flags(struct wlan_dfs *dfs, bool is_rcsa_ie_sent,
-			bool is_nol_ie_sent)
-{
-	dfs->dfs_is_rcsa_ie_sent = is_rcsa_ie_sent;
-	dfs->dfs_is_nol_ie_sent = is_nol_ie_sent;
-}
-
-static void dfs_reset_nol_ie_bitmap(struct wlan_dfs *dfs)
-{
-	dfs->dfs_nol_ie_bitmap = 0;
-}
-
-#ifdef CONFIG_CHAN_FREQ_API
-bool dfs_process_nol_ie_bitmap(struct wlan_dfs *dfs, uint8_t nol_ie_bandwidth,
-			       uint16_t nol_ie_startfreq, uint8_t nol_ie_bitmap)
-{
-	uint8_t num_subchans;
-	uint8_t bits = 0x01;
-	uint16_t radar_subchans[NUM_CHANNELS_160MHZ];
-	uint16_t nol_freq_list[NUM_CHANNELS_160MHZ];
-	bool should_nol_ie_be_sent = true;
-
-	qdf_mem_zero(radar_subchans, sizeof(radar_subchans));
-	if (!dfs->dfs_use_nol_subchannel_marking) {
-		/* Since subchannel marking is disabled, disregard
-		 * NOL IE and set NOL IE flag as false, so it
-		 * can't be sent to uplink.
-		 */
-		num_subchans =
-		    dfs_get_bonding_channels_for_freq(dfs,
-						      dfs->dfs_curchan,
-						      SEG_ID_PRIMARY,
-						      DETECTOR_ID_0,
-						      radar_subchans);
-		should_nol_ie_be_sent = false;
-	} else {
-		/* Add the NOL IE information in DFS structure so that RCSA
-		 * and NOL IE can be sent to uplink if uplink exists.
-		 */
-		uint32_t frequency = (uint32_t)nol_ie_startfreq;
-
-		dfs->dfs_nol_ie_bandwidth = nol_ie_bandwidth;
-		dfs->dfs_nol_ie_startfreq = nol_ie_startfreq;
-		dfs->dfs_nol_ie_bitmap = nol_ie_bitmap;
-		for (num_subchans = 0; num_subchans < NUM_CHANNELS_160MHZ;
-			num_subchans++) {
-			if (nol_ie_bitmap & bits) {
-				radar_subchans[num_subchans] = frequency;
-			}
-			bits <<= 1;
-			frequency += nol_ie_bandwidth;
-		}
-	}
-
-	dfs_radar_add_channel_list_to_nol_for_freq(dfs, radar_subchans,
-						   nol_freq_list,
-						   &num_subchans);
-	return should_nol_ie_be_sent;
-}
-#endif
-#endif /* QCA_DFS_RCSA_SUPPORT */
+#endif /* WLAN_DFS_FULL_OFFLOAD */
 
 #if defined(WLAN_DFS_TRUE_160MHZ_SUPPORT) && defined(WLAN_DFS_FULL_OFFLOAD)
 void dfs_translate_radar_params(struct wlan_dfs *dfs,
@@ -946,6 +830,16 @@ void dfs_translate_radar_params(struct wlan_dfs *dfs,
 
 	if (!dfs_is_true_160mhz_supported(dfs))
 		return;
+
+	if (dfs->dfs_is_radar_found_chan_freq_eq_center_freq) {
+		dfs_debug(dfs, WLAN_DEBUG_DFS, "There is no radar translation required for chips where HALPHY reports the exact radar found chan's center freq\n");
+		return;
+	}
+
+	if (radar_found->detector_id == dfs_get_agile_detector_id(dfs)) {
+		dfs_translate_radar_params_for_agile_chan(dfs, radar_found);
+		return;
+	}
 
 	/* Is the primary channel ( or primary 80 segment) to the right
 	 * of the center of 160/165Mhz channel.
@@ -1029,6 +923,31 @@ dfs_radar_action_for_hw_mode_switch(struct wlan_dfs *dfs,
 }
 
 #ifdef CONFIG_CHAN_FREQ_API
+#ifdef MOBILE_DFS_SUPPORT
+static uint8_t
+dfs_find_radar_full_bw_channels(struct wlan_dfs *dfs,
+				struct radar_found_info *radar_found,
+				uint16_t *freq_list)
+{
+	uint8_t num_channels = 0;
+
+	if (radar_found->is_full_bw_nol)
+		num_channels =
+			dfs_get_bonding_channel_without_seg_info_for_freq
+			(dfs->dfs_curchan, freq_list);
+
+	return num_channels;
+}
+#else
+static uint8_t
+dfs_find_radar_full_bw_channels(struct wlan_dfs *dfs,
+				struct radar_found_info *radar_found,
+				uint16_t *freq_list)
+{
+	return 0;
+}
+#endif
+
 uint8_t
 dfs_find_radar_affected_channels(struct wlan_dfs *dfs,
 				 struct radar_found_info *radar_found,
@@ -1036,6 +955,11 @@ dfs_find_radar_affected_channels(struct wlan_dfs *dfs,
 				 uint32_t freq_center)
 {
 	uint8_t num_channels;
+
+	num_channels = dfs_find_radar_full_bw_channels(dfs, radar_found,
+						       freq_list);
+	if (num_channels)
+		return num_channels;
 
 	if (dfs->dfs_bangradar_type == DFS_BANGRADAR_FOR_ALL_SUBCHANS)
 		num_channels =
@@ -1062,60 +986,6 @@ dfs_find_radar_affected_channels(struct wlan_dfs *dfs,
 	return num_channels;
 }
 
-#if defined(QCA_DFS_RCSA_SUPPORT)
-/**
- * dfs_send_nol_ie_and_rcsa()- Send NOL IE and RCSA action frames.
- * @dfs: Pointer to wlan_dfs structure.
- * @radar_found: Pointer to radar found structure.
- * @nol_freq_list: List of 20MHz frequencies on which radar has been detected.
- * @num_channels: number of radar affected channels.
- * @wait_for_csa: indicates if the repeater AP should take DFS action or wait
- * for CSA
- *
- * Return: void.
- */
-static void
-dfs_send_nol_ie_and_rcsa(struct wlan_dfs *dfs,
-			 struct radar_found_info *radar_found,
-			 uint16_t *nol_freq_list,
-			 uint8_t num_channels,
-			 bool *wait_for_csa)
-{
-	dfs->dfs_is_nol_ie_sent = false;
-	(dfs->is_radar_during_precac ||
-	 radar_found->detector_id == dfs_get_agile_detector_id(dfs)) ?
-		(dfs->dfs_is_rcsa_ie_sent = false) :
-		(dfs->dfs_is_rcsa_ie_sent = true);
-	if (dfs->dfs_use_nol_subchannel_marking) {
-		dfs_reset_nol_ie_bitmap(dfs);
-		dfs_prepare_nol_ie_bitmap_for_freq(dfs, radar_found,
-						   nol_freq_list,
-						   num_channels);
-		dfs->dfs_is_nol_ie_sent = true;
-	}
-
-	/*
-	 * This calls into the umac DFS code, which sets the umac
-	 * related radar flags and begins the channel change
-	 * machinery.
-
-	 * Even during precac, this API is called, but with a flag
-	 * saying not to send RCSA, but only the radar affected subchannel
-	 * information.
-	 */
-	dfs_mlme_start_rcsa(dfs->dfs_pdev_obj, wait_for_csa);
-}
-#else
-static void
-dfs_send_nol_ie_and_rcsa(struct wlan_dfs *dfs,
-			 struct radar_found_info *radar_found,
-			 uint16_t *nol_freq_list,
-			 uint8_t num_channels,
-			 bool *wait_for_csa)
-{
-}
-#endif /* QCA_DFS_RCSA_SUPPORT */
-
 #if defined(QCA_SUPPORT_AGILE_DFS) || defined(ATH_SUPPORT_ZERO_CAC_DFS) || \
 	defined(QCA_SUPPORT_ADFS_RCAC)
 /**
@@ -1131,13 +1001,16 @@ bool dfs_is_radarsource_agile(struct wlan_dfs *dfs,
 			      struct radar_found_info *radar_found)
 {
 	bool is_radar_from_agile_dfs =
+	    ((dfs_is_agile_precac_enabled(dfs) &&
+	      dfs_is_precac_timer_running(dfs)) ||
+	     dfs_is_agile_rcac_enabled(dfs)) &&
 	    (radar_found->detector_id == dfs_get_agile_detector_id(dfs));
-	bool is_radar_from_zero_wait_dfs =
-	    (dfs_is_legacy_precac_enabled(dfs) &&
-	     dfs_is_precac_timer_running(dfs) &&
-	     (radar_found->segment_id == SEG_ID_SECONDARY));
 
-	return (is_radar_from_agile_dfs || is_radar_from_zero_wait_dfs);
+	dfs_debug(dfs, WLAN_DEBUG_DFS_AGILE,
+		  "radar on PreCAC segment: ADFS:%d",
+		  is_radar_from_agile_dfs);
+
+	return is_radar_from_agile_dfs;
 }
 #else
 static
@@ -1145,6 +1018,38 @@ bool dfs_is_radarsource_agile(struct wlan_dfs *dfs,
 			      struct radar_found_info *radar_found)
 {
 	return false;
+}
+#endif
+
+#ifdef QCA_DFS_BW_PUNCTURE
+uint16_t dfs_generate_radar_bitmap(struct wlan_dfs *dfs,
+				   uint16_t *radar_freq_list,
+				   uint8_t num_radar_channels)
+{
+	uint8_t n_cur_channels;
+	uint16_t dfs_radar_bitmap = 0x0;
+	uint16_t bits = 0x1;
+	uint8_t i, j;
+	uint16_t cur_freq_list[MAX_20MHZ_SUBCHANS] = {0};
+
+	n_cur_channels =
+		dfs_get_bonding_channel_without_seg_info_for_freq(dfs->dfs_curchan,
+								  cur_freq_list);
+
+	for (i = 0; i < n_cur_channels; i++) {
+		for (j = 0; j < num_radar_channels; j++) {
+			if (cur_freq_list[i] == radar_freq_list[j]) {
+				dfs_radar_bitmap |= bits;
+				break;
+			}
+		}
+		bits <<= 1;
+	}
+
+	if (!dfs_radar_bitmap)
+		dfs_debug(dfs, WLAN_DEBUG_DFS_ALWAYS, "Radar bitmap is zero");
+
+	return dfs_radar_bitmap;
 }
 #endif
 
@@ -1185,13 +1090,14 @@ dfs_process_radar_ind_on_home_chan(struct wlan_dfs *dfs,
 				   struct radar_found_info *radar_found)
 {
 	bool wait_for_csa = false;
-	uint16_t freq_list[NUM_CHANNELS_160MHZ];
-	uint16_t nol_freq_list[NUM_CHANNELS_160MHZ];
+	uint16_t freq_list[MAX_20MHZ_SUBCHANS];
+	uint16_t nol_freq_list[MAX_20MHZ_SUBCHANS];
 	uint8_t num_channels;
 	QDF_STATUS status = QDF_STATUS_E_FAILURE;
 	uint32_t freq_center;
 	uint32_t radarfound_freq;
 	struct dfs_channel *dfs_curchan;
+	uint16_t dfs_radar_bitmap = 0;
 
 	dfs_curchan = dfs->dfs_curchan;
 
@@ -1200,7 +1106,7 @@ dfs_process_radar_ind_on_home_chan(struct wlan_dfs *dfs,
 	 * Detector we need to process it since Agile Detector has a
 	 * different channel.
 	 */
-	if (!dfs_radarevent_basic_sanity(dfs, dfs_curchan))
+	if (!dfs_radar_found_event_basic_sanity(dfs, dfs_curchan))
 		goto exit;
 
 	dfs_compute_radar_found_cfreq(dfs, radar_found, &freq_center);
@@ -1217,21 +1123,33 @@ dfs_process_radar_ind_on_home_chan(struct wlan_dfs *dfs,
 			  radarfound_freq, dfs_curchan->dfs_ch_ieee,
 			  dfs_curchan->dfs_ch_freq);
 
-	utils_dfs_deliver_event(dfs->dfs_pdev_obj, radarfound_freq,
-				WLAN_EV_RADAR_DETECTED);
-
-	if (!dfs->dfs_use_nol) {
-		dfs_reset_bangradar(dfs);
-		dfs_send_csa_to_current_chan(dfs);
-		status = QDF_STATUS_SUCCESS;
-		goto exit;
-	}
 	num_channels = dfs_find_radar_affected_channels(dfs,
 							radar_found,
 							freq_list,
 							freq_center);
 
+	if (!dfs->dfs_use_nol) {
+		if (!dfs->dfs_is_offload_enabled)
+			dfs_disable_radar_and_flush_pulses(dfs);
+		dfs_reset_bangradar(dfs);
+		dfs_send_csa_to_current_chan(dfs);
+		status = QDF_STATUS_SUCCESS;
+		goto exit;
+	}
+
 	dfs_reset_bangradar(dfs);
+
+	if (dfs->dfs_use_puncture && !dfs->dfs_is_stadfs_enabled) {
+		bool is_ignore_radar_puncture = false;
+
+		dfs_handle_radar_puncturing(dfs,
+					    &dfs_radar_bitmap,
+					    freq_list,
+					    num_channels,
+					    &is_ignore_radar_puncture);
+		if (is_ignore_radar_puncture)
+			goto exit;
+	}
 
 	status = dfs_radar_add_channel_list_to_nol_for_freq(dfs,
 							    freq_list,
@@ -1242,6 +1160,8 @@ dfs_process_radar_ind_on_home_chan(struct wlan_dfs *dfs,
 			"radar event received on invalid channel");
 		goto exit;
 	}
+
+	dfs_mlme_set_tx_flag(dfs->dfs_pdev_obj, false);
 
 	/*
 	 * If precac is running and the radar found in secondary
@@ -1302,17 +1222,28 @@ dfs_process_radar_ind_on_home_chan(struct wlan_dfs *dfs,
 	 */
 
 	if (!dfs->dfs_is_offload_enabled) {
-		dfs_radar_disable(dfs);
-		dfs_second_segment_radar_disable(dfs);
+		/*
+		 * The radar queues were reset just after the filter match, but
+		 * the phyerror reception was not disabled. This might
+		 * cause the unwanted additional/accumulated pulses to be
+		 * detected as radar in the new channel. So, clear the radar
+		 * queues and the associated variables.
+		 */
+		dfs_disable_radar_and_flush_pulses(dfs);
 	}
 
 	dfs_mlme_mark_dfs(dfs->dfs_pdev_obj,
 			  dfs->dfs_curchan->dfs_ch_ieee,
 			  dfs->dfs_curchan->dfs_ch_freq,
 			  dfs->dfs_curchan->dfs_ch_mhz_freq_seg2,
-			  dfs->dfs_curchan->dfs_ch_flags);
+			  dfs->dfs_curchan->dfs_ch_flags,
+			  dfs_radar_bitmap);
 
 exit:
+	if (QDF_IS_STATUS_SUCCESS(status))
+		utils_dfs_deliver_event(dfs->dfs_pdev_obj, radarfound_freq,
+					WLAN_EV_RADAR_DETECTED);
+
 	return status;
 }
 #endif

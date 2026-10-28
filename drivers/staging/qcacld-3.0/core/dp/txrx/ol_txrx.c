@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2011-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -226,10 +227,8 @@ void ol_tx_set_is_mgmt_over_wmi_enabled(uint8_t value)
 	struct ol_txrx_soc_t *soc = cds_get_context(QDF_MODULE_ID_SOC);
 	ol_txrx_pdev_handle pdev;
 
-	if (qdf_unlikely(!soc)) {
-		ol_txrx_err("soc is NULL");
+	if (qdf_unlikely(!soc))
 		return;
-	}
 
 	pdev = ol_txrx_get_pdev_from_pdev_id(soc, OL_TXRX_PDEV_ID);
 	if (!pdev) {
@@ -250,10 +249,8 @@ uint8_t ol_tx_get_is_mgmt_over_wmi_enabled(void)
 	struct ol_txrx_soc_t *soc = cds_get_context(QDF_MODULE_ID_SOC);
 	ol_txrx_pdev_handle pdev;
 
-	if (qdf_unlikely(!soc)) {
-		ol_txrx_err("soc is NULL");
+	if (qdf_unlikely(!soc))
 		return 0;
-	}
 
 	pdev = ol_txrx_get_pdev_from_pdev_id(soc, OL_TXRX_PDEV_ID);
 	if (!pdev) {
@@ -285,6 +282,7 @@ ol_txrx_find_peer_by_addr_and_vdev(struct cdp_pdev *ppdev,
  * ol_txrx_get_vdevid() - Get virtual interface id which peer registered
  * @soc_hdl - data path soc handle
  * @peer_mac - peer mac address
+ * @peer_type: peer type
  * @vdev_id - virtual interface id which peer registered
  *
  * Get virtual interface id which peer registered
@@ -293,7 +291,9 @@ ol_txrx_find_peer_by_addr_and_vdev(struct cdp_pdev *ppdev,
  *         QDF_STATUS_E_NOSUPPORT not support this feature
  */
 static QDF_STATUS ol_txrx_get_vdevid(struct cdp_soc_t *soc_hdl,
-				     uint8_t *peer_mac, uint8_t *vdev_id)
+				     uint8_t *peer_mac,
+				     enum cdp_peer_type peer_type,
+				     uint8_t *vdev_id)
 {
 	uint8_t pdev_id = OL_TXRX_PDEV_ID;
 	struct ol_txrx_soc_t *soc = cdp_soc_t_to_ol_txrx_soc_t(soc_hdl);
@@ -861,7 +861,7 @@ static inline void ol_txrx_debugfs_exit(ol_txrx_pdev_handle pdev)
  */
 static QDF_STATUS
 ol_txrx_pdev_attach(ol_txrx_soc_handle soc,
-		    HTC_HANDLE htc_pdev, qdf_device_t osdev, uint8_t pdev_id)
+		    struct cdp_pdev_attach_params *params)
 {
 	struct ol_txrx_soc_t *ol_soc = cdp_soc_t_to_ol_txrx_soc_t(soc);
 	struct ol_txrx_pdev_t *pdev;
@@ -869,7 +869,7 @@ ol_txrx_pdev_attach(ol_txrx_soc_handle soc,
 	QDF_STATUS status;
 	int i, tid;
 
-	if (pdev_id == OL_TXRX_INVALID_PDEV_ID)
+	if (params->pdev_id == OL_TXRX_INVALID_PDEV_ID)
 		return QDF_STATUS_E_INVAL;
 
 	pdev = qdf_mem_malloc(sizeof(*pdev));
@@ -895,10 +895,10 @@ ol_txrx_pdev_attach(ol_txrx_soc_handle soc,
 
 	/* store provided params */
 	pdev->ctrl_pdev = cfg_pdev;
-	pdev->osdev = osdev;
-	pdev->id = pdev_id;
+	pdev->osdev = params->qdf_osdev;
+	pdev->id = params->pdev_id;
 	pdev->soc = ol_soc;
-	ol_soc->pdev_list[pdev_id] = pdev;
+	ol_soc->pdev_list[params->pdev_id] = pdev;
 
 	for (i = 0; i < htt_num_sec_types; i++)
 		pdev->sec_types[i] = (enum ol_sec_type)i;
@@ -908,6 +908,8 @@ ol_txrx_pdev_attach(ol_txrx_soc_handle soc,
 	ol_txrx_fw_stats_desc_pool_init(pdev, FW_STATS_DESC_POOL_SIZE);
 
 	TAILQ_INIT(&pdev->vdev_list);
+
+	TAILQ_INIT(&pdev->inactive_peer_list);
 
 	TAILQ_INIT(&pdev->req_list);
 	pdev->req_list_depth = 0;
@@ -938,7 +940,8 @@ ol_txrx_pdev_attach(ol_txrx_soc_handle soc,
 	ol_txrx_pdev_grp_stats_init(pdev);
 
 	pdev->htt_pdev =
-		htt_pdev_alloc(pdev, cfg_pdev, htc_pdev, osdev);
+		htt_pdev_alloc(pdev, cfg_pdev,
+			       params->htc_handle, params->qdf_osdev);
 	if (!pdev->htt_pdev) {
 		status = QDF_STATUS_E_FAILURE;
 		goto fail3;
@@ -1134,7 +1137,7 @@ ol_txrx_pdev_post_attach(struct cdp_soc_t *soc_hdl, uint8_t pdev_id)
 	 */
 
 	/*
-	 * LL - initialize the target credit outselves.
+	 * LL - initialize the target credit ourselves.
 	 * HL - wait for a HTT target credit initialization
 	 * during htt_attach.
 	 */
@@ -1472,7 +1475,7 @@ ol_txrx_pdev_post_attach(struct cdp_soc_t *soc_hdl, uint8_t pdev_id)
 
 	OL_RX_REORDER_TIMEOUT_INIT(pdev);
 
-	ol_txrx_dbg("Created pdev %pK\n", pdev);
+	ol_txrx_dbg("Created pdev %pK", pdev);
 
 	pdev->cfg.host_addba = ol_cfg_host_addba(pdev->ctrl_pdev);
 
@@ -1734,9 +1737,10 @@ static void ol_txrx_pdev_pre_detach(struct cdp_soc_t *soc_hdl, uint8_t pdev_id,
 		 * As a side effect, this will complete the deletion of any
 		 * vdevs that are waiting for their peers to finish deletion.
 		 */
-		ol_txrx_dbg("Force delete for pdev %pK\n",
+		ol_txrx_dbg("Force delete for pdev %pK",
 			   pdev);
 		ol_txrx_peer_find_hash_erase(pdev);
+		ol_txrx_peer_free_inactive_list(pdev);
 	}
 
 	/* to get flow pool status before freeing descs */
@@ -1837,14 +1841,14 @@ static QDF_STATUS ol_txrx_pdev_detach(struct cdp_soc_t *soc_hdl, uint8_t pdev_id
 	qdf_spin_lock_bh(&pdev->req_list_spinlock);
 	if (pdev->req_list_depth > 0)
 		ol_txrx_err(
-			"Warning: the txrx req list is not empty, depth=%d\n",
+			"Warning: the txrx req list is not empty, depth=%d",
 			pdev->req_list_depth
 			);
 	TAILQ_FOREACH_SAFE(req, &pdev->req_list, req_list_elem, temp_req) {
 		TAILQ_REMOVE(&pdev->req_list, req, req_list_elem);
 		pdev->req_list_depth--;
 		ol_txrx_err(
-			"%d: %pK,verbose(%d), concise(%d), up_m(0x%x), reset_m(0x%x)\n",
+			"%d: %pK,verbose(%d), concise(%d), up_m(0x%x), reset_m(0x%x)",
 			i++,
 			req,
 			req->base.print.verbose,
@@ -1926,13 +1930,16 @@ ol_txrx_vdev_per_vdev_tx_desc_init(struct ol_txrx_vdev_t *vdev)
  */
 static QDF_STATUS
 ol_txrx_vdev_attach(struct cdp_soc_t *soc_hdl, uint8_t pdev_id,
-		    uint8_t *vdev_mac_addr,
-		    uint8_t vdev_id, enum wlan_op_mode op_mode,
-		    enum wlan_op_subtype subtype)
+		    struct cdp_vdev_info *vdev_info)
 {
 	struct ol_txrx_soc_t *soc = cdp_soc_t_to_ol_txrx_soc_t(soc_hdl);
 	struct ol_txrx_pdev_t *pdev = ol_txrx_get_pdev_from_pdev_id(soc,
 								    pdev_id);
+	uint8_t *vdev_mac_addr = vdev_info->vdev_mac_addr;
+	uint8_t vdev_id = vdev_info->vdev_id;
+	enum wlan_op_mode op_mode = vdev_info->op_mode;
+	enum wlan_op_subtype subtype = vdev_info->subtype;
+	enum QDF_OPMODE qdf_opmode = vdev_info->qdf_opmode;
 
 	struct ol_txrx_vdev_t *vdev;
 	QDF_STATUS qdf_status;
@@ -1955,6 +1962,7 @@ ol_txrx_vdev_attach(struct cdp_soc_t *soc_hdl, uint8_t pdev_id,
 	vdev->vdev_id = vdev_id;
 	vdev->opmode = op_mode;
 	vdev->subtype = subtype;
+	vdev->qdf_opmode = qdf_opmode;
 
 	vdev->delete.pending = 0;
 	vdev->safemode = 0;
@@ -2029,7 +2037,7 @@ ol_txrx_vdev_attach(struct cdp_soc_t *soc_hdl, uint8_t pdev_id,
 	ol_txrx_hl_tdls_flag_reset(soc_hdl, vdev_id, false);
 
 	ol_txrx_dbg(
-		   "Created vdev %pK ("QDF_MAC_ADDR_FMT")\n",
+		   "Created vdev %pK ("QDF_MAC_ADDR_FMT")",
 		   vdev,
 		   QDF_MAC_ADDR_REF(vdev->mac_addr.raw));
 
@@ -2062,10 +2070,10 @@ ol_txrx_vdev_attach(struct cdp_soc_t *soc_hdl, uint8_t pdev_id,
  *  vdev objects, so the data SW can use the OS shim vdev handle
  *  when passing rx data received by a vdev up to the OS shim.
  */
-static QDF_STATUS ol_txrx_vdev_register(struct cdp_soc_t *soc_hdl,
-					uint8_t vdev_id,
-					ol_osif_vdev_handle osif_vdev,
-					struct ol_txrx_ops *txrx_ops)
+static struct cdp_vdev *ol_txrx_vdev_register(struct cdp_soc_t *soc_hdl,
+					      uint8_t vdev_id,
+					      ol_osif_vdev_handle osif_vdev,
+					      struct ol_txrx_ops *txrx_ops)
 {
 	struct ol_txrx_soc_t *soc = cdp_soc_t_to_ol_txrx_soc_t(soc_hdl);
 	ol_txrx_vdev_handle vdev = ol_txrx_get_vdev_from_soc_vdev_id(soc,
@@ -2074,16 +2082,17 @@ static QDF_STATUS ol_txrx_vdev_register(struct cdp_soc_t *soc_hdl,
 	if (qdf_unlikely(!vdev) || qdf_unlikely(!txrx_ops)) {
 		qdf_print("vdev/txrx_ops is NULL!");
 		qdf_assert(0);
-		return QDF_STATUS_E_FAILURE;
+		return NULL;
 	}
 
 	vdev->osif_dev = osif_vdev;
 	vdev->rx = txrx_ops->rx.rx;
 	vdev->stats_rx = txrx_ops->rx.stats_rx;
 	vdev->tx_comp = txrx_ops->tx.tx_comp;
+	vdev->vdev_del_notify = txrx_ops->vdev_del_notify;
 	txrx_ops->tx.tx = ol_tx_data;
 
-	return QDF_STATUS_SUCCESS;
+	return (struct cdp_vdev *)vdev;
 }
 
 /**
@@ -2188,6 +2197,8 @@ ol_txrx_vdev_detach(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	ol_txrx_vdev_handle vdev = ol_txrx_get_vdev_from_soc_vdev_id(soc,
 								     vdev_id);
 	struct ol_txrx_pdev_t *pdev;
+	ol_txrx_vdev_del_notify_cb vdev_del_notify;
+	void *vdev_del_context;
 
 	if (qdf_unlikely(!vdev))
 		return QDF_STATUS_E_FAILURE;
@@ -2199,6 +2210,8 @@ ol_txrx_vdev_detach(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	/* prevent anyone from restarting the ll_pause timer again */
 	qdf_atomic_set(&vdev->delete.detaching, 1);
 
+	vdev_del_notify = vdev->vdev_del_notify;
+	vdev_del_context = vdev->osif_dev;
 	ol_txrx_vdev_tx_queue_free(vdev);
 
 	qdf_spin_lock_bh(&vdev->ll_pause.mutex);
@@ -2242,7 +2255,7 @@ ol_txrx_vdev_detach(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	if (!TAILQ_EMPTY(&vdev->peer_list)) {
 		/* debug print - will be removed later */
 		ol_txrx_dbg(
-			   "not deleting vdev object %pK ("QDF_MAC_ADDR_FMT") until deletion finishes for all its peers\n",
+			   "not deleting vdev object %pK ("QDF_MAC_ADDR_FMT") until deletion finishes for all its peers",
 			   vdev,
 			   QDF_MAC_ADDR_REF(vdev->mac_addr.raw));
 		/* indicate that the vdev needs to be deleted */
@@ -2256,7 +2269,7 @@ ol_txrx_vdev_detach(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	qdf_event_destroy(&vdev->wait_delete_comp);
 
 	ol_txrx_dbg(
-		   "deleting vdev obj %pK ("QDF_MAC_ADDR_FMT")\n",
+		   "deleting vdev obj %pK ("QDF_MAC_ADDR_FMT")",
 		   vdev,
 		   QDF_MAC_ADDR_REF(vdev->mac_addr.raw));
 
@@ -2273,6 +2286,9 @@ ol_txrx_vdev_detach(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	 *
 	 */
 	ol_txrx_tx_desc_reset_vdev(vdev);
+
+	if (vdev_del_notify)
+		vdev_del_notify(vdev_del_context, (struct cdp_vdev *)vdev);
 
 	/*
 	 * Doesn't matter if there are outstanding tx frames -
@@ -2349,10 +2365,8 @@ static void ol_txrx_flush_cache_rx_queue(void)
 	struct ol_txrx_vdev_t *vdev;
 	ol_txrx_pdev_handle pdev;
 
-	if (qdf_unlikely(!soc)) {
-		ol_txrx_err("soc is NULL");
+	if (qdf_unlikely(!soc))
 		return;
-	}
 
 	pdev = ol_txrx_get_pdev_from_pdev_id(soc, OL_TXRX_PDEV_ID);
 	if (!pdev)
@@ -2411,7 +2425,7 @@ static void ol_txrx_dump_peer_access_list(ol_txrx_peer_handle peer)
  */
 static QDF_STATUS
 ol_txrx_peer_attach(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
-		    uint8_t *peer_mac_addr)
+		    uint8_t *peer_mac_addr, enum cdp_peer_type peer_type)
 {
 	struct ol_txrx_soc_t *soc = cdp_soc_t_to_ol_txrx_soc_t(soc_hdl);
 	ol_txrx_vdev_handle vdev = ol_txrx_get_vdev_from_soc_vdev_id(soc,
@@ -2447,7 +2461,7 @@ ol_txrx_peer_attach(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 			(union ol_txrx_align_mac_addr_t *)peer_mac_addr) &&
 			(check_valid == 0 || temp_peer->valid)) {
 			ol_txrx_info_high(
-				"vdev_id %d ("QDF_MAC_ADDR_FMT") already exists.\n",
+				"vdev_id %d ("QDF_MAC_ADDR_FMT") already exists",
 				vdev->vdev_id,
 				QDF_MAC_ADDR_REF(peer_mac_addr));
 			if (qdf_atomic_read(&temp_peer->delete_in_progress)) {
@@ -2466,7 +2480,7 @@ ol_txrx_peer_attach(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 					(check_valid == 0 ||
 					 temp_peer->valid)) {
 			ol_txrx_info_high(
-				"vdev_id %d ("QDF_MAC_ADDR_FMT") old peer exists.\n",
+				"vdev_id %d ("QDF_MAC_ADDR_FMT") old peer exists",
 				vdev->vdev_id,
 				QDF_MAC_ADDR_REF(vdev->last_peer_mac_addr.raw));
 			if (qdf_atomic_read(&temp_peer->delete_in_progress)) {
@@ -2490,7 +2504,7 @@ ol_txrx_peer_attach(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 		rc = qdf_wait_for_event_completion(&vdev->wait_delete_comp,
 					   PEER_DELETION_TIMEOUT);
 		if (QDF_STATUS_SUCCESS != rc) {
-			ol_txrx_err("error waiting for peer_id(%d) deletion, status %d\n",
+			ol_txrx_err("error waiting for peer_id(%d) deletion, status %d",
 				    vdev->wait_on_peer_id, (int) rc);
 			/* Added for debugging only */
 			ol_txrx_dump_peer_access_list(temp_peer);
@@ -2540,6 +2554,7 @@ ol_txrx_peer_attach(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	qdf_atomic_init(&peer->delete_in_progress);
 	qdf_atomic_init(&peer->flush_in_progress);
 	qdf_atomic_init(&peer->ref_cnt);
+	qdf_atomic_init(&peer->del_ref_cnt);
 
 	for (i = 0; i < PEER_DEBUG_ID_MAX; i++)
 		qdf_atomic_init(&peer->access_list[i]);
@@ -2558,7 +2573,7 @@ ol_txrx_peer_attach(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	ol_txrx_peer_find_hash_add(pdev, peer);
 
 	QDF_TRACE(QDF_MODULE_ID_TXRX, QDF_TRACE_LEVEL_INFO_HIGH,
-		   "vdev %pK created peer %pK ref_cnt %d ("QDF_MAC_ADDR_FMT")\n",
+		   "vdev %pK created peer %pK ref_cnt %d ("QDF_MAC_ADDR_FMT")",
 		   vdev, peer, qdf_atomic_read(&peer->ref_cnt),
 		   QDF_MAC_ADDR_REF(peer->mac_addr.raw));
 	/*
@@ -2647,7 +2662,6 @@ ol_txrx_peer_get_peer_mac_addr(void *ppeer)
 	return peer->mac_addr.raw;
 }
 
-#ifdef WLAN_FEATURE_11W
 /**
  * ol_txrx_get_pn_info() - Returns pn info from peer
  * @soc_hdl: soc handle
@@ -2685,14 +2699,6 @@ ol_txrx_get_pn_info(struct cdp_soc_t *soc_hdl, uint8_t *peer_mac,
 
 	ol_txrx_peer_release_ref(peer, PEER_DEBUG_ID_OL_INTERNAL);
 }
-#else
-static void
-ol_txrx_get_pn_info(struct cdp_soc_t *soc_hdl, uint8_t *peer_mac,
-		    uint8_t vdev_id, uint8_t **last_pn_valid,
-		    uint64_t **last_pn, uint32_t **rmf_pn_replays)
-{
-}
-#endif
 
 /**
  * ol_txrx_get_opmode() - Return operation mode of vdev
@@ -2720,11 +2726,12 @@ static int ol_txrx_get_opmode(struct cdp_soc_t *soc_hdl, uint8_t vdev_id)
  * @soc_hdl: datapath soc handle
  * @vdev_id: virtual interface id
  * @peer_mac: peer mac addr
+ * @slowpath: called from slow path or not
  *
  * Return: return peer state
  */
 static int ol_txrx_get_peer_state(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
-				  uint8_t *peer_mac)
+				  uint8_t *peer_mac, bool slowpath)
 {
 	struct ol_txrx_soc_t *soc = cdp_soc_t_to_ol_txrx_soc_t(soc_hdl);
 	ol_txrx_pdev_handle pdev =
@@ -2742,8 +2749,33 @@ static int ol_txrx_get_peer_state(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 
 	peer_state = peer->state;
 	ol_txrx_peer_release_ref(peer, PEER_DEBUG_ID_OL_INTERNAL);
+	if (peer->vdev->vdev_id != vdev_id)
+		return OL_TXRX_PEER_STATE_INVALID;
 
 	return peer_state;
+}
+
+/**
+ * ol_txrx_get_info_by_peer_mac - get vdev id, state and device type of
+ * peer if already exists
+ * @soc_hdl: datapath soc handle
+ * @peer_mac: peer mac address
+ * @vdev_id: store vdev id that peer is under
+ * @param: store output dp peer info
+ *
+ * Get local peer state, type, vdev id of peer or
+ * primary vdevid for mld peer
+ *
+ * Return: None
+ */
+static void
+ol_txrx_get_info_by_peer_mac(struct cdp_soc_t *soc_hdl,
+			     uint8_t *peer_mac,
+			     uint8_t vdev_id,
+			     struct cdp_peer_output_param *param)
+{
+	param->vdev_id = vdev_id;
+	param->state = ol_txrx_get_peer_state(soc_hdl, vdev_id, peer_mac, false);
 }
 
 /**
@@ -2966,7 +2998,7 @@ QDF_STATUS ol_txrx_peer_state_update(struct cdp_soc_t *soc_hdl,
 						    PEER_DEBUG_ID_OL_INTERNAL);
 	if (!peer) {
 		ol_txrx_err(
-			   "peer is null for peer_mac 0x%x 0x%x 0x%x 0x%x 0x%x 0x%x\n",
+			   "peer is null for peer_mac 0x%x 0x%x 0x%x 0x%x 0x%x 0x%x",
 			   peer_mac[0], peer_mac[1], peer_mac[2], peer_mac[3],
 			   peer_mac[4], peer_mac[5]);
 		return QDF_STATUS_E_INVAL;
@@ -3016,7 +3048,7 @@ QDF_STATUS ol_txrx_peer_state_update(struct cdp_soc_t *soc_hdl,
 	 */
 	if (peer_ref_cnt > 0)
 		/*
-		 * Set the state after the Pause to avoid the race condiction
+		 * Set the state after the Pause to avoid the race condition
 		 * with ADDBA check in tx path
 		 */
 		peer->state = state;
@@ -3205,19 +3237,20 @@ int ol_txrx_peer_release_ref(ol_txrx_peer_handle peer,
 	bool ref_silent = true;
 	int access_list = 0;
 	uint32_t err_code = 0;
+	int del_rc;
 
 	/* preconditions */
 	TXRX_ASSERT2(peer);
 
 	vdev = peer->vdev;
 	if (!vdev) {
-		ol_txrx_err("The vdev is not present anymore\n");
+		ol_txrx_err("The vdev is not present anymore");
 		return -EINVAL;
 	}
 
 	pdev = vdev->pdev;
 	if (!pdev) {
-		ol_txrx_err("The pdev is not present anymore\n");
+		ol_txrx_err("The pdev is not present anymore");
 		err_code = 0xbad2;
 		goto ERR_STATE;
 	}
@@ -3260,7 +3293,7 @@ int ol_txrx_peer_release_ref(ol_txrx_peer_handle peer,
 
 	if (rc == 0) {
 		qdf_spin_unlock_bh(&pdev->peer_ref_mutex);
-		ol_txrx_err("The Peer is not present anymore\n");
+		ol_txrx_err("The Peer is not present anymore");
 		qdf_assert(0);
 		return -EACCES;
 	}
@@ -3332,6 +3365,9 @@ int ol_txrx_peer_release_ref(ol_txrx_peer_handle peer,
 					vdev->delete.callback;
 				void *vdev_delete_context =
 					vdev->delete.context;
+				ol_txrx_vdev_del_notify_cb vdev_del_notify =
+						vdev->vdev_del_notify;
+				void *vdev_del_context = vdev->osif_dev;
 				/*
 				 * Now that there are no references to the peer,
 				 * we can release the peer reference lock.
@@ -3354,10 +3390,16 @@ int ol_txrx_peer_release_ref(ol_txrx_peer_handle peer,
 					"deleting vdev object %pK ("QDF_MAC_ADDR_FMT") - its last peer is done",
 					vdev,
 					QDF_MAC_ADDR_REF(vdev->mac_addr.raw));
+				if (vdev_del_notify)
+					vdev_del_notify(vdev_del_context,
+							(struct cdp_vdev *)vdev);
+
 				/* all peers are gone, go ahead and delete it */
 				qdf_mem_free(vdev);
+
 				if (vdev_delete_cb)
 					vdev_delete_cb(vdev_delete_context);
+
 			} else {
 				qdf_spin_unlock_bh(&pdev->peer_ref_mutex);
 			}
@@ -3365,10 +3407,12 @@ int ol_txrx_peer_release_ref(ol_txrx_peer_handle peer,
 			qdf_spin_unlock_bh(&pdev->peer_ref_mutex);
 		}
 
-		ol_txrx_info_high("[%d][%d]: Deleting peer %pK ref_cnt -> %d %s",
+		del_rc = qdf_atomic_read(&peer->del_ref_cnt);
+
+		ol_txrx_info_high("[%d][%d]: Deleting peer %pK ref_cnt -> %d del_ref_cnt -> %d %s",
 				  debug_id,
 				  qdf_atomic_read(&peer->access_list[debug_id]),
-				  peer, rc,
+				  peer, rc, del_rc,
 				  qdf_atomic_read(&peer->fw_create_pending) ==
 				  1 ? "(No Maps received)" : "");
 
@@ -3388,7 +3432,8 @@ int ol_txrx_peer_release_ref(ol_txrx_peer_handle peer,
 		    pdev->self_peer == peer)
 			pdev->self_peer = NULL;
 
-		qdf_mem_free(peer);
+		if (!del_rc)
+			qdf_mem_free(peer);
 	} else {
 		access_list = qdf_atomic_read(&peer->access_list[debug_id]);
 		qdf_spin_unlock_bh(&pdev->peer_ref_mutex);
@@ -3496,7 +3541,8 @@ void peer_unmap_timer_handler(void *data)
  * @soc_hdl: datapath soc handle
  * @vdev_id: virtual interface id
  * @peer_mac: peer MAC address
- * @bitmap - bitmap indicating special handling of request.
+ * @bitmap: bitmap indicating special handling of request.
+ * @peer_type: link or mld peer
  * When the host's control SW disassociates a peer, it calls
  * this function to detach and delete the peer. The reference
  * stored in the control peer object to the data peer
@@ -3504,8 +3550,10 @@ void peer_unmap_timer_handler(void *data)
  *
  * Return: SUCCESS or Failure
  */
-static QDF_STATUS ol_txrx_peer_detach(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
-				      uint8_t *peer_mac, uint32_t bitmap)
+static QDF_STATUS ol_txrx_peer_detach(struct cdp_soc_t *soc_hdl,
+				      uint8_t vdev_id, uint8_t *peer_mac,
+				      uint32_t bitmap,
+				      enum cdp_peer_type peer_type)
 {
 	ol_txrx_peer_handle peer;
 	struct ol_txrx_soc_t *soc = cdp_soc_t_to_ol_txrx_soc_t(soc_hdl);
@@ -3520,7 +3568,7 @@ static QDF_STATUS ol_txrx_peer_detach(struct cdp_soc_t *soc_hdl, uint8_t vdev_id
 	if (!peer)
 		return QDF_STATUS_E_FAILURE;
 
-	ol_txrx_info_high("%s peer %pK, peer->ref_cnt %d", __func__,
+	ol_txrx_info_high("peer %pK, peer->ref_cnt %d",
 			  peer, qdf_atomic_read(&peer->ref_cnt));
 
 	/* redirect peer's rx delivery function to point to a discard func */
@@ -3575,6 +3623,7 @@ static QDF_STATUS ol_txrx_peer_detach(struct cdp_soc_t *soc_hdl, uint8_t vdev_id
 	 * PEER_UNMAP message arrives to remove the other
 	 * reference, added by the PEER_MAP message.
 	 */
+	peer->state = OL_TXRX_PEER_STATE_INVALID;
 	ol_txrx_peer_release_ref(peer, PEER_DEBUG_ID_OL_PEER_ATTACH);
 
 	return QDF_STATUS_SUCCESS;
@@ -3614,7 +3663,8 @@ static void ol_txrx_peer_detach_force_delete(struct cdp_soc_t *soc_hdl,
 	/* Clear the peer_id_to_obj map entries */
 	ol_txrx_peer_remove_obj_map_entries(pdev, peer);
 	ol_txrx_peer_detach(soc_hdl, vdev_id, peer_mac,
-			    1 << CDP_PEER_DELETE_NO_SPECIAL);
+			    1 << CDP_PEER_DELETE_NO_SPECIAL,
+			    CDP_LINK_PEER_TYPE);
 }
 
 /**
@@ -3644,7 +3694,8 @@ static void ol_txrx_peer_detach_sync(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
 	if (!pdev->peer_unmap_sync_cb)
 		pdev->peer_unmap_sync_cb = peer_unmap_sync;
 
-	ol_txrx_peer_detach(soc_hdl, vdev_id, peer_mac, bitmap);
+	ol_txrx_peer_detach(soc_hdl, vdev_id, peer_mac, bitmap,
+			    CDP_LINK_PEER_TYPE);
 }
 
 /**
@@ -3742,10 +3793,8 @@ static QDF_STATUS ol_txrx_wait_for_pending_tx(int timeout)
 	struct ol_txrx_soc_t *soc = cds_get_context(QDF_MODULE_ID_SOC);
 	struct ol_txrx_pdev_t *txrx_pdev;
 
-	if (qdf_unlikely(!soc)) {
-		ol_txrx_err("soc is NULL");
+	if (qdf_unlikely(!soc))
 		return QDF_STATUS_E_FAULT;
-	}
 
 	txrx_pdev = ol_txrx_get_pdev_from_pdev_id(soc, OL_TXRX_PDEV_ID);
 	if (!txrx_pdev) {
@@ -3831,7 +3880,7 @@ static QDF_STATUS ol_txrx_bus_suspend(struct cdp_soc_t *soc_hdl,
  * @soc_hdl: Datapath soc handle
  * @pdev_id: id of data path pdev handle
  *
- * Dummy function for symetry
+ * Dummy function for symmetry
  *
  * Return: QDF_STATUS_SUCCESS
  */
@@ -3868,7 +3917,7 @@ void ol_txrx_discard_tx_pending(ol_txrx_pdev_handle pdev_handle)
 	/*
 	 * First let hif do the qdf_atomic_dec_and_test(&tx_desc->ref_cnt)
 	 * then let htt do the qdf_atomic_dec_and_test(&tx_desc->ref_cnt)
-	 * which is tha same with normal data send complete path
+	 * which is the same with normal data send complete path
 	 */
 	htt_tx_pending_discard(pdev_handle->htt_pdev);
 
@@ -4161,7 +4210,7 @@ ol_txrx_fw_stats_handler(ol_txrx_pdev_handle pdev,
 	}
 	req = ol_txrx_fw_stats_desc_get_req(pdev, (uint8_t)cookie);
 	if (!req) {
-		ol_txrx_err("%s: Request not retrieved for cookie %u", __func__,
+		ol_txrx_err("Request not retrieved for cookie %u",
 			    (uint8_t)cookie);
 		return;
 	}
@@ -4176,7 +4225,7 @@ ol_txrx_fw_stats_handler(ol_txrx_pdev_handle pdev,
 
 	if (!found) {
 		ol_txrx_err(
-			"req(%pK) from firmware can't be found in the list\n", req);
+			"req(%pK) from firmware can't be found in the list", req);
 		return;
 	}
 
@@ -4252,7 +4301,7 @@ ol_txrx_fw_stats_handler(ol_txrx_pdev_handle pdev,
 				bytes = 0;
 				/* TO DO: specify how many bytes are present */
 				/* TO DO: add copying to the requestor's buf */
-
+				fallthrough;
 			case HTT_DBG_STATS_RX_REMOTE_RING_BUFFER_INFO:
 				bytes = sizeof(struct
 						rx_remote_buffer_mgmt_stats);
@@ -4571,6 +4620,36 @@ static void ol_txrx_disp_peer_stats(ol_txrx_pdev_handle pdev)
 }
 #endif
 
+/**
+ * ol_txrx_print_per_ce_stats() - Display Rx packets per CE, per core
+ * @pdev: the physical device the packets were received on
+ *
+ * Return: none
+ */
+static void ol_txrx_print_per_ce_stats(struct ol_txrx_pdev_t *pdev)
+{
+	uint8_t ce_id;
+	uint16_t core;
+	uint64_t total_packets;
+
+	txrx_nofl_info("Rx packets per CE:");
+	for (ce_id = 0; ce_id < OL_TXRX_CE_COUNT_MAX; ce_id++) {
+		total_packets = 0;
+		txrx_nofl_info("Packets on CE id %u:", ce_id);
+		for (core = 0; core < num_possible_cpus(); core++) {
+			if (!pdev->stats.priv.rx.ce_packets[core][ce_id])
+				continue;
+			txrx_nofl_info("Packets arriving on core %u: %llu",
+				       core,
+				       pdev->stats.priv.rx.ce_packets[core][ce_id]);
+			total_packets +=
+				pdev->stats.priv.rx.ce_packets[core][ce_id];
+		}
+		txrx_nofl_info("Total packets on CE id %u: %llu",
+			       ce_id, total_packets);
+	}
+}
+
 void ol_txrx_stats_display(ol_txrx_pdev_handle pdev,
 			   enum qdf_stats_verbosity_level level)
 {
@@ -4582,33 +4661,35 @@ void ol_txrx_stats_display(ol_txrx_pdev_handle pdev,
 		  + pdev->stats.pub.tx.dropped.others.pkts;
 
 	if (level == QDF_STATS_VERBOSITY_LEVEL_LOW) {
-		txrx_nofl_dbg("STATS |%u %u|TX: %lld tso %lld ok %lld drops(%u-%lld %u-%lld %u-%lld %u-%lld ?-%lld hR-%lld)|RX: %lld drops(E %lld PI %lld ME %lld) fwd(S %d F %d SF %d)|",
-			      pdev->tx_desc.num_free,
-			      pdev->tx_desc.pool_size,
-			      pdev->stats.pub.tx.from_stack.pkts,
-			      pdev->stats.pub.tx.tso.tso_pkts.pkts,
-			      pdev->stats.pub.tx.delivered.pkts,
-			      htt_tx_status_download_fail,
-			      pdev->stats.pub.tx.dropped.download_fail.pkts,
-			      htt_tx_status_discard,
-			      pdev->stats.pub.tx.dropped.
-					target_discard.pkts,
-			      htt_tx_status_no_ack,
-			      pdev->stats.pub.tx.dropped.no_ack.pkts,
-			      htt_tx_status_drop,
-			      pdev->stats.pub.tx.dropped.target_drop.pkts,
-			      pdev->stats.pub.tx.dropped.others.pkts,
-			      pdev->stats.pub.tx.dropped.host_reject.pkts,
-			      pdev->stats.pub.rx.delivered.pkts,
-			      pdev->stats.pub.rx.dropped_err.pkts,
-			      pdev->stats.pub.rx.dropped_peer_invalid.pkts,
-			      pdev->stats.pub.rx.dropped_mic_err.pkts,
-			      pdev->stats.pub.rx.intra_bss_fwd.
-					packets_stack,
-			      pdev->stats.pub.rx.intra_bss_fwd.
-					packets_fwd,
-			      pdev->stats.pub.rx.intra_bss_fwd.
-					packets_stack_n_fwd);
+		txrx_nofl_info_high("STATS |%u %u|TX: %lld tso %lld ok %lld drops(%u-%lld %u-%lld %u-%lld %u-%lld ?-%lld hR-%lld)|RX: %lld drops(E %lld PI %lld ME %lld) fwd(S %d F %d SF %d)|",
+				    pdev->tx_desc.num_free,
+				    pdev->tx_desc.pool_size,
+				    pdev->stats.pub.tx.from_stack.pkts,
+				    pdev->stats.pub.tx.tso.tso_pkts.pkts,
+				    pdev->stats.pub.tx.delivered.pkts,
+				    htt_tx_status_download_fail,
+				    pdev->stats.pub.tx.dropped.
+				    download_fail.pkts,
+				    htt_tx_status_discard,
+				    pdev->stats.pub.tx.dropped.
+				    target_discard.pkts,
+				    htt_tx_status_no_ack,
+				    pdev->stats.pub.tx.dropped.no_ack.pkts,
+				    htt_tx_status_drop,
+				    pdev->stats.pub.tx.dropped.target_drop.pkts,
+				    pdev->stats.pub.tx.dropped.others.pkts,
+				    pdev->stats.pub.tx.dropped.host_reject.pkts,
+				    pdev->stats.pub.rx.delivered.pkts,
+				    pdev->stats.pub.rx.dropped_err.pkts,
+				    pdev->stats.pub.rx.
+					    dropped_peer_invalid.pkts,
+				    pdev->stats.pub.rx.dropped_mic_err.pkts,
+				    pdev->stats.pub.rx.intra_bss_fwd.
+					    packets_stack,
+				    pdev->stats.pub.rx.intra_bss_fwd.
+					    packets_fwd,
+				    pdev->stats.pub.rx.intra_bss_fwd.
+					    packets_stack_n_fwd);
 		return;
 	}
 
@@ -4816,6 +4897,7 @@ ol_txrx_display_stats(struct cdp_soc_t *soc_hdl, uint16_t value,
 	ol_txrx_pdev_handle pdev = ol_txrx_get_pdev_from_pdev_id(
 							soc,
 							OL_TXRX_PDEV_ID);
+	struct hif_opaque_softc *hif_ctx = cds_get_context(QDF_MODULE_ID_HIF);
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 
 	if (!pdev) {
@@ -4828,8 +4910,15 @@ ol_txrx_display_stats(struct cdp_soc_t *soc_hdl, uint16_t value,
 	case CDP_TXRX_PATH_STATS:
 		ol_txrx_stats_display(pdev, verb_level);
 		break;
+	case CDP_RX_RING_STATS:
+		ol_txrx_print_per_ce_stats(pdev);
+		break;
 	case CDP_TXRX_TSO_STATS:
 		ol_txrx_stats_display_tso(pdev);
+		break;
+	case CDP_DP_NAPI_STATS:
+		if (hif_ctx)
+			hif_print_napi_stats(hif_ctx);
 		break;
 	case CDP_DUMP_TX_FLOW_POOL_INFO:
 		if (verb_level == QDF_STATS_VERBOSITY_LEVEL_LOW)
@@ -4941,10 +5030,8 @@ static inline int ol_txrx_drop_nbuf_list(qdf_nbuf_t buf_list)
 	int num_dropped = 0;
 	qdf_nbuf_t buf, next_buf;
 
-	if (qdf_unlikely(!soc)) {
-		ol_txrx_err("soc is NULL");
+	if (qdf_unlikely(!soc))
 		return 0;
-	}
 
 	pdev = ol_txrx_get_pdev_from_pdev_id(soc, OL_TXRX_PDEV_ID);
 	if (!pdev) {
@@ -5147,10 +5234,8 @@ void ol_rx_data_process(struct ol_txrx_peer_t *peer,
 	 */
 	ol_txrx_rx_fp data_rx = NULL;
 
-	if (qdf_unlikely(!soc)) {
-		ol_txrx_err("soc is NULL");
+	if (qdf_unlikely(!soc))
 		goto drop_rx_buf;
-	}
 
 	pdev = ol_txrx_get_pdev_from_pdev_id(soc, OL_TXRX_PDEV_ID);
 	if ((!peer) || (!pdev)) {
@@ -5178,7 +5263,7 @@ void ol_rx_data_process(struct ol_txrx_peer_t *peer,
 				  "%s: failed to enqueue rx frm to cached_bufq",
 				  __func__);
 	} else {
-#ifdef QCA_CONFIG_SMP
+#ifdef WLAN_DP_LEGACY_OL_RX_THREAD
 		/*
 		 * If the kernel is SMP, schedule rx thread to
 		 * better use multicores.
@@ -5203,9 +5288,9 @@ void ol_rx_data_process(struct ol_txrx_peer_t *peer,
 			pkt->staId = peer->local_id;
 			cds_indicate_rxpkt(sched_ctx, pkt);
 		}
-#else                           /* QCA_CONFIG_SMP */
+#else                           /* WLAN_DP_LEGACY_OL_RX_THREAD */
 		ol_rx_data_handler(pdev, rx_buf_list, peer->local_id);
-#endif /* QCA_CONFIG_SMP */
+#endif /* WLAN_DP_LEGACY_OL_RX_THREAD */
 	}
 
 	return;
@@ -5224,10 +5309,16 @@ static QDF_STATUS ol_txrx_register_peer(struct ol_txrx_desc_type *sta_desc)
 {
 	struct ol_txrx_peer_t *peer;
 	struct ol_txrx_soc_t *soc = cds_get_context(QDF_MODULE_ID_SOC);
-	ol_txrx_pdev_handle pdev =
-		ol_txrx_get_pdev_from_pdev_id(soc, OL_TXRX_PDEV_ID);
+	ol_txrx_pdev_handle pdev;
 	union ol_txrx_peer_update_param_t param;
 	struct privacy_exemption privacy_filter;
+
+	if (!soc) {
+		ol_txrx_err("Soc is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	pdev = ol_txrx_get_pdev_from_pdev_id(soc, OL_TXRX_PDEV_ID);
 
 	if (!pdev) {
 		ol_txrx_err("Pdev is NULL");
@@ -5269,12 +5360,18 @@ static QDF_STATUS ol_txrx_register_peer(struct ol_txrx_desc_type *sta_desc)
 static QDF_STATUS ol_txrx_register_ocb_peer(uint8_t *mac_addr)
 {
 	struct ol_txrx_soc_t *soc = cds_get_context(QDF_MODULE_ID_SOC);
-	ol_txrx_pdev_handle pdev =
-		ol_txrx_get_pdev_from_pdev_id(soc, OL_TXRX_PDEV_ID);
+	ol_txrx_pdev_handle pdev;
 	ol_txrx_peer_handle peer;
 
-	if (!pdev || !soc) {
-		ol_txrx_err("Unable to find pdev or soc!");
+	if (!soc) {
+		ol_txrx_err("Unable to find soc!");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	pdev = ol_txrx_get_pdev_from_pdev_id(soc, OL_TXRX_PDEV_ID);
+
+	if (!pdev) {
+		ol_txrx_err("Unable to find pdev!");
 		return QDF_STATUS_E_FAILURE;
 	}
 
@@ -5380,7 +5477,6 @@ static void ol_txrx_offld_flush_handler(void *context,
 	ol_txrx_pdev_handle pdev;
 
 	if (qdf_unlikely(!soc)) {
-		ol_txrx_err("Invalid soc context");
 		qdf_assert(0);
 		return;
 	}
@@ -5417,10 +5513,8 @@ static void ol_txrx_offld_flush(void *data)
 	if (qdf_unlikely(!sched_ctx))
 		return;
 
-	if (qdf_unlikely(!soc)) {
-		ol_txrx_err("soc is NULL");
+	if (qdf_unlikely(!soc))
 		return;
-	}
 
 	pdev = ol_txrx_get_pdev_from_pdev_id(soc, OL_TXRX_PDEV_ID);
 	if (qdf_unlikely(!pdev)) {
@@ -5460,7 +5554,6 @@ static void ol_register_offld_flush_cb(void (offld_flush_cb)(void *))
 	ol_txrx_pdev_handle pdev;
 
 	if (qdf_unlikely(!soc)) {
-		ol_txrx_err("soc NULL!");
 		TXRX_ASSERT2(0);
 		goto out;
 	}
@@ -5485,7 +5578,6 @@ static void ol_register_offld_flush_cb(void (offld_flush_cb)(void *))
 	hif_device = cds_get_context(QDF_MODULE_ID_HIF);
 
 	if (qdf_unlikely(!hif_device)) {
-		ol_txrx_err("hif_device NULL!");
 		qdf_assert(0);
 		goto out;
 	}
@@ -5510,10 +5602,8 @@ static void ol_deregister_offld_flush_cb(void)
 	struct ol_txrx_soc_t *soc = cds_get_context(QDF_MODULE_ID_SOC);
 	ol_txrx_pdev_handle pdev;
 
-	if (qdf_unlikely(!soc)) {
-		ol_txrx_err("soc is NULL");
+	if (qdf_unlikely(!soc))
 		return;
-	}
 
 	pdev = ol_txrx_get_pdev_from_pdev_id(soc, OL_TXRX_PDEV_ID);
 	if (!pdev) {
@@ -5523,7 +5613,6 @@ static void ol_deregister_offld_flush_cb(void)
 	hif_device = cds_get_context(QDF_MODULE_ID_HIF);
 
 	if (qdf_unlikely(!hif_device)) {
-		ol_txrx_err("hif_device NULL!");
 		qdf_assert(0);
 		return;
 	}
@@ -5654,10 +5743,8 @@ struct cdp_vdev *ol_txrx_get_vdev_from_vdev_id(uint8_t vdev_id)
 	struct ol_txrx_soc_t *soc = cds_get_context(QDF_MODULE_ID_SOC);
 	ol_txrx_vdev_handle vdev = NULL;
 
-	if (qdf_unlikely(!soc)) {
-		ol_txrx_err("soc is NULL");
+	if (qdf_unlikely(!soc))
 		return NULL;
-	}
 
 	vdev = ol_txrx_get_vdev_from_soc_vdev_id(soc, vdev_id);
 
@@ -5770,7 +5857,7 @@ static void ol_txrx_soc_detach(struct cdp_soc_t *soc)
  * @pdev_id: id of data path pdev handle
  * @scn: device context
  *
- * Return: noe
+ * Return: none
  */
 static void ol_txrx_pkt_log_con_service(struct cdp_soc_t *soc_hdl,
 					uint8_t pdev_id, void *scn)
@@ -5782,7 +5869,7 @@ static void ol_txrx_pkt_log_con_service(struct cdp_soc_t *soc_hdl,
  * @soc_hdl: Datapath soc handle
  * @pdev_id: id of data path pdev handle
  *
- * Return: noe
+ * Return: none
  */
 static void ol_txrx_pkt_log_exit(struct cdp_soc_t *soc_hdl, uint8_t pdev_id)
 {
@@ -5837,7 +5924,7 @@ static void ol_txrx_wrapper_flush_rx_frames(struct cdp_soc_t *soc_hdl,
 						   PEER_DEBUG_ID_OL_INTERNAL);
 	if (!peer) {
 		ol_txrx_err("peer "QDF_MAC_ADDR_FMT" not found",
-			    QDF_MAC_ADDR_REF(peer_mac));
+			    QDF_MAC_ADDR_REF((uint8_t *)peer_mac));
 		return;
 	}
 
@@ -5952,9 +6039,20 @@ static uint32_t ol_txrx_get_cfg(struct cdp_soc_t *soc_hdl, enum cdp_dp_cfg cfg)
 	case cfg_dp_lro_enable:
 		value = cfg_ctx->lro_enable;
 		break;
+	case cfg_dp_sg_enable:
+		value = cfg_ctx->sg_enable;
+		break;
 	case cfg_dp_gro_enable:
 		value = cfg_ctx->gro_enable;
 		break;
+#ifdef WLAN_FEATURE_DYNAMIC_RX_AGGREGATION
+	case cfg_dp_tc_based_dyn_gro_enable:
+		value = cfg_ctx->tc_based_dyn_gro_enable;
+		break;
+	case cfg_dp_tc_ingress_prio:
+		value = cfg_ctx->tc_ingress_prio;
+		break;
+#endif
 #ifdef QCA_LL_TX_FLOW_CONTROL_V2
 	case cfg_dp_tx_flow_start_queue_offset:
 		value = cfg_ctx->tx_flow_start_queue_offset;
@@ -6051,7 +6149,7 @@ static QDF_STATUS ol_set_pdev_param(struct cdp_soc_t *soc_hdl,  uint8_t pdev_id,
 	switch (param) {
 	case CDP_MONITOR_CHANNEL:
 	{
-		ol_htt_mon_note_chan(pdev, val.cdp_pdev_param_monitor_chan);
+		ol_htt_mon_note_chan(pdev, val.cdp_vdev_param_monitor_chan);
 		break;
 	}
 	default:
@@ -6137,6 +6235,171 @@ void ol_deregister_packetdump_callback(struct cdp_soc_t *soc_hdl,
 	pdev->ol_rx_packetdump_cb = NULL;
 }
 
+#ifdef WLAN_FEATURE_PEER_TXQ_FLUSH_CONF
+/**
+ * ol_map_flush_policy() - Map DP layer flush policy values to target i/f layer
+ * @policy: The DP layer flush policy value
+ *
+ * Return: Peer flush policy
+ */
+static enum peer_txq_flush_policy
+ol_map_flush_policy(enum cdp_peer_txq_flush_policy policy)
+{
+	switch (policy) {
+	case  CDP_PEER_TXQ_FLUSH_POLICY_NONE:
+		return PEER_TXQ_FLUSH_POLICY_NONE;
+	case CDP_PEER_TXQ_FLUSH_POLICY_TWT_SP_END:
+		return PEER_TXQ_FLUSH_POLICY_TWT_SP_END;
+	default:
+		return PEER_TXQ_FLUSH_POLICY_INVALID;
+	}
+}
+
+/**
+ * ol_send_peer_txq_flush_conf() - Send flush config for peers TID queues
+ * @mac: MAC addr of peer for which the tx queue flush is intended
+ * @vdev_id: VDEV identifier
+ * @tid: TID mask for identifying the tx queues to be flushed
+ * @policy: The peer tid queue flush policy
+ *
+ * Return: 0 for success or error code
+ */
+static int ol_send_peer_txq_flush_conf(uint8_t *mac, uint8_t vdev_id,
+				       uint32_t tid,
+				       enum cdp_peer_txq_flush_policy policy)
+{
+	enum peer_txq_flush_policy flush_policy;
+	struct peer_txq_flush_config_params param = {0};
+	QDF_STATUS status;
+
+	flush_policy = ol_map_flush_policy(policy);
+	if (flush_policy >= PEER_TXQ_FLUSH_POLICY_INVALID) {
+		ol_txrx_err("Invalid flush policy : %d", policy);
+		return -EINVAL;
+	}
+
+	param.vdev_id = vdev_id;
+	param.tid_mask = tid;
+	param.policy = flush_policy;
+	qdf_mem_copy(param.peer, mac, QDF_MAC_ADDR_SIZE);
+
+	status = wma_peer_txq_flush_config_send(&param);
+	return qdf_status_to_os_return(status);
+}
+
+/**
+ * ol_send_peer_txq_flush_tids() - Send flush command peers TID queues
+ * @mac: MAC addr of peer for which the tx queue flush is intended
+ * @vdev_id: VDEV identifier
+ * @tid: TID mask for identifying the tx queues to be flushed
+ *
+ * Return: 0 for success or error code
+ */
+static int ol_send_peer_txq_flush_tids(uint8_t *mac, uint8_t vdev_id,
+				       uint32_t tid)
+{
+	struct peer_flush_params param;
+	QDF_STATUS status;
+
+	param.vdev_id = vdev_id;
+	param.peer_tid_bitmap = tid;
+	qdf_mem_copy(param.peer_mac, mac, QDF_MAC_ADDR_SIZE);
+
+	status = wma_peer_flush_tids_send(mac, &param);
+	return qdf_status_to_os_return(status);
+}
+
+static int ol_txrx_peer_txq_flush_config(struct wlan_objmgr_psoc *psoc,
+					 uint8_t vdev_id, uint8_t *addr,
+					 uint8_t ac, uint32_t tid,
+					 enum cdp_peer_txq_flush_policy policy)
+{
+	static uint8_t ac_to_tid[4][2] = { {0, 3}, {1, 2}, {4, 5}, {6, 7} };
+	struct wlan_objmgr_peer *peer;
+	int i, rc;
+
+	if (!psoc || !addr) {
+		ol_txrx_err("Invalid params");
+		return -EINVAL;
+	}
+
+	if (!tid && !ac) {
+		ol_txrx_err("no ac/tid mask setting");
+		return -EINVAL;
+	}
+
+	if (tid && policy == CDP_PEER_TXQ_FLUSH_POLICY_INVALID) {
+		ol_txrx_err("Invalid flush policy");
+		return -EINVAL;
+	}
+
+	peer = wlan_objmgr_get_peer_by_mac(psoc, addr, WLAN_DP_ID);
+	if (!peer) {
+		ol_txrx_err("Peer not found in the list");
+		return -EINVAL;
+	}
+	/* If tid mask is provided and policy is immediate use legacy WMI.
+	 * If tid mask is provided and policy is other than immediate use
+	 * the new WMI command for flush config.
+	 * If tid mask is not provided and ac mask is provided, convert to tid,
+	 * use the legacy WMI cmd for flushing the queues immediately.
+	 */
+	if (tid) {
+		if (policy == CDP_PEER_TXQ_FLUSH_POLICY_IMMEDIATE) {
+			rc = ol_send_peer_txq_flush_tids(addr, vdev_id, tid);
+			wlan_objmgr_peer_release_ref(peer, WLAN_DP_ID);
+			return rc;
+		}
+		rc = ol_send_peer_txq_flush_conf(addr, vdev_id, tid, policy);
+		wlan_objmgr_peer_release_ref(peer, WLAN_DP_ID);
+		return rc;
+	}
+
+	if (ac) {
+		tid = 0;
+		for (i = 0; i < 4; ++i) {
+			if (((ac & 0x0f) >> i) & 0x01) {
+				tid |= (1 << ac_to_tid[i][0]) |
+				       (1 << ac_to_tid[i][1]);
+			}
+		}
+		rc = ol_send_peer_txq_flush_tids(addr, vdev_id, tid);
+		wlan_objmgr_peer_release_ref(peer, WLAN_DP_ID);
+		return rc;
+	}
+	 /* should not hit this line */
+	return 0;
+}
+
+/**
+ * ol_txrx_set_peer_txq_flush_config() - Set the peer txq flush configuration
+ * @soc_hdl: Opaque handle to the DP soc object
+ * @vdev_id: VDEV identifier
+ * @mac: MAC address of the peer
+ * @ac: access category mask
+ * @tid: TID mask
+ * @policy: Flush policy
+ *
+ * Return: 0 on success, errno on failure
+ */
+static int
+ol_txrx_set_peer_txq_flush_config(struct cdp_soc_t *soc_hdl,
+				  uint8_t vdev_id, uint8_t *mac,
+				  uint8_t ac, uint32_t tid,
+				  enum cdp_peer_txq_flush_policy policy)
+{
+	tp_wma_handle wma_handle = cds_get_context(QDF_MODULE_ID_WMA);
+
+	if (!soc_hdl) {
+		dp_err("soc is null");
+		return -EINVAL;
+	}
+
+	return ol_txrx_peer_txq_flush_config(wma_handle->psoc, vdev_id,
+					     mac, ac, tid, policy);
+}
+#endif
+
 static struct cdp_cmn_ops ol_ops_cmn = {
 	.txrx_soc_attach_target = ol_txrx_soc_attach_target,
 	.txrx_vdev_attach = ol_txrx_vdev_attach,
@@ -6205,6 +6468,9 @@ static struct cdp_misc_ops ol_ops_misc = {
 #ifdef WLAN_SUPPORT_TXRX_HL_BUNDLE
 	.vdev_set_bundle_require_flag = ol_tx_vdev_set_bundle_require,
 	.pdev_reset_bundle_require_flag = ol_tx_pdev_reset_bundle_require,
+#endif
+#ifdef WLAN_FEATURE_PEER_TXQ_FLUSH_CONF
+	.set_peer_txq_flush_config = ol_txrx_set_peer_txq_flush_config,
 #endif
 };
 
@@ -6344,6 +6610,7 @@ static struct cdp_peer_ops ol_ops_peer = {
 #endif /* CONFIG_HL_SUPPORT */
 	.peer_detach_force_delete = ol_txrx_peer_detach_force_delete,
 	.peer_flush_frags = ol_txrx_peer_flush_frags,
+	.get_info_by_peer_addr = ol_txrx_get_info_by_peer_mac,
 };
 
 static struct cdp_tx_delay_ops ol_ops_delay = {
@@ -6436,7 +6703,7 @@ ol_txrx_soc_handle ol_txrx_soc_attach(void *scn_handle,
 bool ol_txrx_get_new_htt_msg_format(struct ol_txrx_pdev_t *pdev)
 {
 	if (!pdev) {
-		qdf_print("%s: pdev is NULL\n", __func__);
+		qdf_print("%s: pdev is NULL", __func__);
 		return false;
 	}
 	return pdev->new_htt_msg_format;
@@ -6449,7 +6716,7 @@ void ol_txrx_set_new_htt_msg_format(uint8_t val)
 
 	pdev = ol_txrx_get_pdev_from_pdev_id(soc, OL_TXRX_PDEV_ID);
 	if (!pdev) {
-		qdf_print("%s: pdev is NULL\n", __func__);
+		qdf_print("%s: pdev is NULL", __func__);
 		return;
 	}
 	pdev->new_htt_msg_format = val;
@@ -6460,14 +6727,12 @@ bool ol_txrx_get_peer_unmap_conf_support(void)
 	struct ol_txrx_soc_t *soc = cds_get_context(QDF_MODULE_ID_SOC);
 	ol_txrx_pdev_handle pdev;
 
-	if (qdf_unlikely(!soc)) {
-		ol_txrx_err("soc is NULL");
+	if (qdf_unlikely(!soc))
 		return false;
-	}
 
 	pdev = ol_txrx_get_pdev_from_pdev_id(soc, OL_TXRX_PDEV_ID);
 	if (!pdev) {
-		qdf_print("%s: pdev is NULL\n", __func__);
+		qdf_print("%s: pdev is NULL", __func__);
 		return false;
 	}
 	return pdev->enable_peer_unmap_conf_support;
@@ -6478,14 +6743,12 @@ void ol_txrx_set_peer_unmap_conf_support(bool val)
 	struct ol_txrx_soc_t *soc = cds_get_context(QDF_MODULE_ID_SOC);
 	ol_txrx_pdev_handle pdev;
 
-	if (qdf_unlikely(!soc)) {
-		ol_txrx_err("soc is NULL");
+	if (qdf_unlikely(!soc))
 		return;
-	}
 
 	pdev = ol_txrx_get_pdev_from_pdev_id(soc, OL_TXRX_PDEV_ID);
 	if (!pdev) {
-		qdf_print("%s: pdev is NULL\n", __func__);
+		qdf_print("%s: pdev is NULL", __func__);
 		return;
 	}
 	pdev->enable_peer_unmap_conf_support = val;
@@ -6497,14 +6760,12 @@ bool ol_txrx_get_tx_compl_tsf64(void)
 	struct ol_txrx_soc_t *soc = cds_get_context(QDF_MODULE_ID_SOC);
 	ol_txrx_pdev_handle pdev;
 
-	if (qdf_unlikely(!soc)) {
-		ol_txrx_err("soc is NULL");
+	if (qdf_unlikely(!soc))
 		return false;
-	}
 
 	pdev = ol_txrx_get_pdev_from_pdev_id(soc, OL_TXRX_PDEV_ID);
 	if (!pdev) {
-		qdf_print("%s: pdev is NULL\n", __func__);
+		qdf_print("%s: pdev is NULL", __func__);
 		return false;
 	}
 	return pdev->enable_tx_compl_tsf64;
@@ -6515,10 +6776,8 @@ void ol_txrx_set_tx_compl_tsf64(bool val)
 	struct ol_txrx_soc_t *soc = cds_get_context(QDF_MODULE_ID_SOC);
 	ol_txrx_pdev_handle pdev;
 
-	if (qdf_unlikely(!soc)) {
-		ol_txrx_err("soc is NULL");
+	if (qdf_unlikely(!soc))
 		return;
-	}
 
 	pdev = ol_txrx_get_pdev_from_pdev_id(soc, OL_TXRX_PDEV_ID);
 	if (!pdev) {

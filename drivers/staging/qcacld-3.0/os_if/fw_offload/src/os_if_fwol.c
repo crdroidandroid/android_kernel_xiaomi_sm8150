@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2019-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -22,7 +23,6 @@
 
 #include "wlan_cfg80211.h"
 #include "wlan_osif_request_manager.h"
-#include "wlan_fwol_public_structs.h"
 #include "wlan_fwol_ucfg_api.h"
 #include "os_if_fwol.h"
 
@@ -36,9 +36,9 @@ int os_if_fwol_set_elna_bypass(struct wlan_objmgr_vdev *vdev,
 	QDF_STATUS status;
 
 	req.vdev_id = vdev->vdev_objmgr.vdev_id;
-	req.en_dis = nla_get_u8(attr);
-	if (req.en_dis > 1) {
-		osif_err("Invalid elna_bypass value %d", req.en_dis);
+	req.elna_mode = nla_get_u8(attr);
+	if (req.elna_mode > EXTLNA_MODE_FIRMWARE_DEFAULT) {
+		osif_err("Invalid elna_bypass value %d", req.elna_mode);
 		return -EINVAL;
 	}
 
@@ -50,7 +50,7 @@ int os_if_fwol_set_elna_bypass(struct wlan_objmgr_vdev *vdev,
 }
 
 struct osif_get_elna_bypass_priv {
-	uint8_t en_dis;
+	enum fwol_extlna_mode elna_mode;
 };
 
 /**
@@ -74,7 +74,7 @@ os_if_fwol_get_elna_bypass_callback(void *context,
 	}
 
 	priv = osif_request_priv(request);
-	priv->en_dis = response->en_dis;
+	priv->elna_mode = response->elna_mode;
 
 	osif_request_complete(request);
 	osif_request_put(request);
@@ -121,8 +121,8 @@ int os_if_fwol_get_elna_bypass(struct wlan_objmgr_vdev *vdev,
 
 	priv = osif_request_priv(request);
 	if (nla_put_u8(skb, QCA_WLAN_VENDOR_ATTR_CONFIG_ELNA_BYPASS,
-		       priv->en_dis)) {
-		osif_err("put fail");
+		       priv->elna_mode)) {
+		osif_err("put fail with elna_mode:%d", priv->elna_mode);
 		ret = -EINVAL;
 	}
 
@@ -145,6 +145,60 @@ int os_if_fwol_send_dscp_up_map_to_fw(struct wlan_objmgr_vdev *vdev,
 	return qdf_status_to_os_return(status);
 }
 #endif
+
+#ifdef WLAN_FEATURE_MDNS_OFFLOAD
+int os_if_fwol_enable_mdns_offload(struct wlan_objmgr_psoc *psoc,
+				   struct mdns_config_info *mdns_info)
+{
+	int ret = 0;
+	QDF_STATUS status;
+
+	if (!psoc) {
+		osif_err("Null pointer for psoc");
+		return -EINVAL;
+	}
+
+	if (!mdns_info) {
+		osif_err("Invalid mDNS config");
+		return -EINVAL;
+	}
+
+	status = ucfg_fwol_set_mdns_config(psoc, mdns_info);
+	if (!QDF_IS_STATUS_SUCCESS(status)) {
+		osif_err("Failed to set mDNS Config");
+		ret = qdf_status_to_os_return(status);
+	}
+
+	return ret;
+}
+
+int os_if_fwol_disable_mdns_offload(struct wlan_objmgr_psoc *psoc)
+{
+	struct mdns_config_info *mdns_info = NULL;
+	int ret = 0;
+	QDF_STATUS status;
+
+	if (!psoc) {
+		osif_err("Null pointer for psoc");
+		return -EINVAL;
+	}
+
+	mdns_info = qdf_mem_malloc(sizeof(*mdns_info));
+	if (!mdns_info) {
+		ret = -ENOMEM;
+		goto out;
+	}
+
+	mdns_info->enable = false;
+	status = ucfg_fwol_set_mdns_config(psoc, mdns_info);
+	if (!QDF_IS_STATUS_SUCCESS(status))
+		osif_err("Failed to set mDNS Config");
+	ret = qdf_status_to_os_return(status);
+out:
+	qdf_mem_free(mdns_info);
+	return ret;
+}
+#endif /* WLAN_FEATURE_MDNS_OFFLOAD */
 
 #ifdef THERMAL_STATS_SUPPORT
 int os_if_fwol_get_thermal_stats_req(struct wlan_objmgr_psoc *psoc,

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2017-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -24,7 +25,9 @@
 #include <wlan_p2p_public_struct.h>
 #include "target_if.h"
 #include "target_if_p2p.h"
+#include "target_if_p2p_mcc_quota.h"
 #include "init_deinit_lmac.h"
+#include "wmi_unified_p2p_api.h"
 
 static inline struct wlan_lmac_if_p2p_rx_ops *
 target_if_psoc_get_p2p_rx_ops(struct wlan_objmgr_psoc *psoc)
@@ -47,8 +50,8 @@ target_if_p2p_lo_register_tx_ops(struct wlan_lmac_if_p2p_tx_ops *p2p_tx_ops)
 /**
  * target_p2p_lo_event_handler() - WMI callback for lo stop event
  * @scn:       pointer to scn
- * @event_buf: event buffer
- * @len:       buffer length
+ * @data:      event buffer
+ * @datalen:   buffer length
  *
  * This function gets called from WMI when triggered wmi event
  * wmi_p2p_lo_stop_event_id.
@@ -111,7 +114,7 @@ static int target_p2p_lo_event_handler(ol_scn_t scn, uint8_t *data,
 QDF_STATUS target_if_p2p_register_lo_event_handler(
 	struct wlan_objmgr_psoc *psoc, void *arg)
 {
-	int status;
+	QDF_STATUS status;
 	wmi_unified_t wmi_handle = lmac_get_wmi_unified_hdl(psoc);
 
 	target_if_debug("psoc:%pK, arg:%pK", psoc, arg);
@@ -127,13 +130,16 @@ QDF_STATUS target_if_p2p_register_lo_event_handler(
 
 	target_if_debug("wmi register lo event handle, status:%d", status);
 
-	return status == 0 ? QDF_STATUS_SUCCESS : QDF_STATUS_E_FAILURE;
+	if (QDF_IS_STATUS_ERROR(status))
+		return QDF_STATUS_E_FAILURE;
+	else
+		return QDF_STATUS_SUCCESS;
 }
 
 QDF_STATUS target_if_p2p_unregister_lo_event_handler(
 	struct wlan_objmgr_psoc *psoc, void *arg)
 {
-	int status;
+	QDF_STATUS status;
 	wmi_unified_t wmi_handle = lmac_get_wmi_unified_hdl(psoc);
 
 	target_if_debug("psoc:%pK, arg:%pK", psoc, arg);
@@ -148,7 +154,10 @@ QDF_STATUS target_if_p2p_unregister_lo_event_handler(
 
 	target_if_debug("wmi unregister lo event handle, status:%d", status);
 
-	return status == 0 ? QDF_STATUS_SUCCESS : QDF_STATUS_E_FAILURE;
+	if (QDF_IS_STATUS_ERROR(status))
+		return QDF_STATUS_E_FAILURE;
+	else
+		return QDF_STATUS_SUCCESS;
 }
 
 QDF_STATUS target_if_p2p_lo_start(struct wlan_objmgr_psoc *psoc,
@@ -192,11 +201,129 @@ target_if_p2p_lo_register_tx_ops(struct wlan_lmac_if_p2p_tx_ops *p2p_tx_ops)
 }
 #endif /* FEATURE_P2P_LISTEN_OFFLOAD */
 
+static int target_p2p_ap_assist_dfs_bmiss_event_handler(ol_scn_t scn,
+							uint8_t *data,
+							uint32_t datalen)
+{
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	struct wlan_objmgr_psoc *psoc;
+	struct wmi_unified *wmi_handle;
+	struct wlan_lmac_if_p2p_rx_ops *p2p_rx_ops;
+	uint8_t vdev_id;
+
+	if (!scn || !data) {
+		target_if_err("scn: 0x%pK, data: 0x%pK", scn, data);
+		return -EINVAL;
+	}
+
+	psoc = target_if_get_psoc_from_scn_hdl(scn);
+	if (!psoc) {
+		target_if_err("null psoc");
+		return -EINVAL;
+	}
+
+	wmi_handle = get_wmi_unified_hdl_from_psoc(psoc);
+	if (!wmi_handle) {
+		target_if_err("null wmi handle");
+		return -EINVAL;
+	}
+
+	if (wmi_extract_p2p_ap_assist_dfs_group_bmiss(wmi_handle, data,
+						      &vdev_id)) {
+		target_if_err("Failed to extract event");
+		return -EINVAL;
+	}
+
+	if (vdev_id >= WLAN_INVALID_VDEV_ID) {
+		target_if_err("invalid VDEV %d", vdev_id);
+		return -EINVAL;
+	}
+
+	p2p_rx_ops = target_if_psoc_get_p2p_rx_ops(psoc);
+	if (p2p_rx_ops->ap_assist_dfs_group_bmiss_ev_handler) {
+		status = p2p_rx_ops->ap_assist_dfs_group_bmiss_ev_handler(psoc,
+									  vdev_id);
+		if (QDF_IS_STATUS_ERROR(status))
+			target_if_debug("p2p ap assist bmiss handler error %d",
+					status);
+	}
+
+	return qdf_status_to_os_return(status);
+}
+
+static QDF_STATUS
+target_if_p2p_reg_assist_dfs_group_bmiss_evt_handler(struct wlan_objmgr_psoc *psoc)
+{
+	QDF_STATUS status;
+	wmi_unified_t wmi_handle = lmac_get_wmi_unified_hdl(psoc);
+
+	if (!wmi_handle) {
+		target_if_err("Invalid wmi handle");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	status = wmi_unified_register_event(wmi_handle,
+					    wmi_p2p_cli_dfs_ap_bmiss_detected_eventid,
+					    target_p2p_ap_assist_dfs_bmiss_event_handler);
+
+	if (QDF_IS_STATUS_ERROR(status))
+		target_if_debug("Failed to register event handler %d", status);
+
+	return status;
+}
+
+static QDF_STATUS
+target_if_p2p_unreg_assist_dfs_group_bmiss_evt_handler(struct wlan_objmgr_psoc *psoc)
+{
+	QDF_STATUS status;
+	wmi_unified_t wmi_handle = lmac_get_wmi_unified_hdl(psoc);
+
+	if (!wmi_handle) {
+		target_if_err("Invalid wmi handle");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	status = wmi_unified_unregister_event(wmi_handle,
+					      wmi_p2p_cli_dfs_ap_bmiss_detected_eventid);
+
+	if (QDF_IS_STATUS_ERROR(status))
+		target_if_debug("Failed to unregister event handler %d",
+				status);
+
+	return status;
+}
+
+static QDF_STATUS
+target_if_p2p_send_ap_assist_dfs_group_params(struct wlan_objmgr_psoc *psoc,
+					      struct p2p_ap_assist_dfs_group_params *params)
+{
+	wmi_unified_t wmi_handle = lmac_get_wmi_unified_hdl(psoc);
+
+	if (!wmi_handle) {
+		target_if_err("Invalid wmi handle");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	return wmi_unified_p2p_send_ap_assist_dfs_group_params(wmi_handle,
+							       params);
+}
+
+static inline void
+target_if_p2p_register_ap_assist_dfs_tx_ops(struct wlan_lmac_if_p2p_tx_ops *p2p_tx_ops)
+{
+	p2p_tx_ops->reg_ap_assist_bmiss_ev_handler =
+			target_if_p2p_reg_assist_dfs_group_bmiss_evt_handler;
+	p2p_tx_ops->unreg_ap_assist_bmiss_ev_handler =
+			target_if_p2p_unreg_assist_dfs_group_bmiss_evt_handler;
+	p2p_tx_ops->send_ap_assist_dfs_group_params =
+			target_if_p2p_send_ap_assist_dfs_group_params;
+}
+
 /**
  * target_p2p_noa_event_handler() - WMI callback for noa event
  * @scn:       pointer to scn
- * @event_buf: event buffer
- * @len:       buffer length
+ * @data:      event buffer
+ * @datalen:   buffer length
  *
  * This function gets called from WMI when triggered WMI event
  * wmi_p2p_noa_event_id.
@@ -282,7 +409,7 @@ QDF_STATUS target_if_p2p_register_noa_event_handler(
 QDF_STATUS target_if_p2p_unregister_noa_event_handler(
 	struct wlan_objmgr_psoc *psoc, void *arg)
 {
-	int status;
+	QDF_STATUS status;
 	wmi_unified_t wmi_handle = lmac_get_wmi_unified_hdl(psoc);
 
 	target_if_debug("psoc:%pK, arg:%pK", psoc, arg);
@@ -298,7 +425,10 @@ QDF_STATUS target_if_p2p_unregister_noa_event_handler(
 	target_if_debug("wmi unregister noa event handle, status:%d",
 		status);
 
-	return status == 0 ? QDF_STATUS_SUCCESS : QDF_STATUS_E_FAILURE;
+	if (QDF_IS_STATUS_ERROR(status))
+		return QDF_STATUS_E_FAILURE;
+	else
+		return QDF_STATUS_SUCCESS;
 }
 
 QDF_STATUS target_if_p2p_set_ps(struct wlan_objmgr_psoc *psoc,
@@ -329,6 +459,7 @@ QDF_STATUS target_if_p2p_set_ps(struct wlan_objmgr_psoc *psoc,
 	cmd.single_noa_duration = ps_config->single_noa_duration;
 	cmd.ps_selection = ps_config->ps_selection;
 	cmd.session_id =  ps_config->vdev_id;
+	cmd.start = ps_config->start;
 
 	if (ps_config->opp_ps)
 		status = wmi_unified_set_p2pgo_oppps_req(wmi_handle,
@@ -358,7 +489,7 @@ QDF_STATUS target_if_p2p_set_noa(struct wlan_objmgr_psoc *psoc,
 	target_if_debug("psoc:%pK, vdev_id:%d disable_noa:%d",
 				psoc, vdev_id, disable_noa);
 	param.vdev_id = vdev_id;
-	param.param_id = WMI_VDEV_PARAM_DISABLE_NOA_P2P_GO;
+	param.param_id = wmi_vdev_param_disable_noa_p2p_go;
 	param.param_value = (uint32_t)disable_noa;
 
 	return wmi_unified_vdev_set_param_send(wmi_handle, &param);
@@ -433,7 +564,7 @@ static QDF_STATUS target_if_p2p_register_macaddr_rx_filter_evt_handler(
 }
 
 static QDF_STATUS target_if_p2p_set_mac_addr_rx_filter_cmd(
-	struct wlan_objmgr_psoc *psoc, struct p2p_set_mac_filter *param)
+	struct wlan_objmgr_psoc *psoc, struct set_rx_mac_filter *param)
 {
 	wmi_unified_t wmi_handle = lmac_get_wmi_unified_hdl(psoc);
 
@@ -442,7 +573,7 @@ static QDF_STATUS target_if_p2p_set_mac_addr_rx_filter_cmd(
 		return QDF_STATUS_E_INVAL;
 	}
 
-	return wmi_send_set_mac_addr_rx_filter_cmd(wmi_handle, param);
+	return wmi_unified_set_mac_addr_rx_filter(wmi_handle, param);
 }
 
 void target_if_p2p_register_tx_ops(struct wlan_lmac_if_tx_ops *tx_ops)
@@ -465,6 +596,78 @@ void target_if_p2p_register_tx_ops(struct wlan_lmac_if_tx_ops *tx_ops)
 		target_if_p2p_register_macaddr_rx_filter_evt_handler;
 	p2p_tx_ops->set_mac_addr_rx_filter_cmd =
 		target_if_p2p_set_mac_addr_rx_filter_cmd;
+	target_if_mcc_quota_register_tx_ops(tx_ops);
+
 	/* register P2P listen offload callbacks */
 	target_if_p2p_lo_register_tx_ops(p2p_tx_ops);
+
+	/* Register P2P AP assisted DFS group callbacks */
+	target_if_p2p_register_ap_assist_dfs_tx_ops(p2p_tx_ops);
+}
+
+#if defined(FEATURE_WLAN_SUPPORT_USD) || defined(FEATURE_WLAN_SUPPORT_P2P_R2)
+QDF_STATUS target_if_p2p_send_usd_params(struct wlan_objmgr_psoc *psoc,
+					 struct p2p_usd_attr_params *param)
+{
+	wmi_unified_t wmi_handle = lmac_get_wmi_unified_hdl(psoc);
+
+	if (!wmi_handle) {
+		target_if_err("wmi_handle is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	return wmi_unified_send_p2p_usd_req_cmd(wmi_handle, param);
+}
+
+bool target_if_p2p_is_fw_support_usd(struct wlan_objmgr_psoc *psoc)
+{
+	wmi_unified_t wmi_handle = lmac_get_wmi_unified_hdl(psoc);
+
+	if (!wmi_handle) {
+		target_if_err("wmi_handle is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	return wmi_service_enabled(wmi_handle, wmi_service_usd_support);
+}
+#endif /* FEATURE_WLAN_SUPPORT_USD || FEATURE_WLAN_SUPPORT_P2P_R2 */
+
+#ifdef FEATURE_WLAN_SUPPORT_P2P_R2
+bool target_if_p2p_is_fw_support_wfd_r2(struct wlan_objmgr_psoc *psoc)
+{
+	wmi_unified_t wmi_handle = lmac_get_wmi_unified_hdl(psoc);
+
+	if (!wmi_handle) {
+		target_if_err("wmi_handle is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	return wmi_service_enabled(wmi_handle, wmi_service_wfd_r2);
+}
+#endif /* FEATURE_WLAN_SUPPORT_P2P_R2 */
+
+#ifdef FEATURE_WLAN_SUPPORT_PCC
+bool  target_if_p2p_is_fw_support_pcc(struct wlan_objmgr_psoc *psoc)
+{
+	wmi_unified_t wmi_handle = lmac_get_wmi_unified_hdl(psoc);
+
+	if (!wmi_handle) {
+		target_if_err("wmi_handle is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	return wmi_service_enabled(wmi_handle, wmi_service_pcc_mode);
+}
+#endif /* FEATURE_WLAN_SUPPORT_PCC */
+
+bool target_if_p2p_is_fw_cancel_one_shot_noa_supported(struct wlan_objmgr_psoc *psoc)
+{
+	wmi_unified_t wmi_handle = lmac_get_wmi_unified_hdl(psoc);
+
+	if (!wmi_handle) {
+		target_if_err("wmi_handle is null");
+		return false;
+	}
+
+	return wmi_service_enabled(wmi_handle, wmi_service_p2p_cancel_one_shot_noa_support);
 }

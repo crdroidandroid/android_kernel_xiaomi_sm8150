@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -24,21 +24,42 @@
 #include "dp_tx.h"
 #include "dp_internal.h"
 
-/**
+#ifdef NDP_TX_BW_FLOW_CTRL
+#include "wlan_cfg.h"
+#endif
+
+/*
  * 21 bits cookie
+ * 1 bit special pool indicator
+ * 3 bits unused
  * 2 bits pool id 0 ~ 3,
  * 10 bits page id 0 ~ 1023
  * 5 bits offset id 0 ~ 31 (Desc size = 128, Num descs per page = 4096/128 = 32)
  */
 /* ???Ring ID needed??? */
+
+#ifdef QCA_DP_OPTIMIZED_TX_DESC
+#define DP_TX_DESC_ID_SPCL_MASK    0x100000
+#define DP_TX_DESC_ID_SPCL_OS      20
+#define DP_TX_DESC_ID_POOL_MASK    0x018000
+#define DP_TX_DESC_ID_POOL_OS      15
+#define DP_TX_DESC_ID_PAGE_MASK    0x007FC0
+#define DP_TX_DESC_ID_PAGE_OS      6
+#define DP_TX_DESC_ID_OFFSET_MASK  0x00003F
+#define DP_TX_DESC_ID_OFFSET_OS    0
+#else
+#define DP_TX_DESC_ID_SPCL_MASK    0x100000
+#define DP_TX_DESC_ID_SPCL_OS      20
 #define DP_TX_DESC_ID_POOL_MASK    0x018000
 #define DP_TX_DESC_ID_POOL_OS      15
 #define DP_TX_DESC_ID_PAGE_MASK    0x007FE0
 #define DP_TX_DESC_ID_PAGE_OS      5
 #define DP_TX_DESC_ID_OFFSET_MASK  0x00001F
 #define DP_TX_DESC_ID_OFFSET_OS    0
+#endif /* QCA_DP_OPTIMIZED_TX_DESC */
 
-/**
+#ifndef CONFIG_BERYLLIUM
+/*
  * Compilation assert on tx desc size
  *
  * if assert is hit please update POOL_MASK,
@@ -49,9 +70,11 @@
  */
 QDF_COMPILE_TIME_ASSERT(dp_tx_desc_size,
 			((sizeof(struct dp_tx_desc_s)) <=
-			 (PAGE_SIZE >> DP_TX_DESC_ID_PAGE_OS)) &&
+			 (DP_BLOCKMEM_SIZE >> DP_TX_DESC_ID_PAGE_OS)) &&
 			((sizeof(struct dp_tx_desc_s)) >
-			 (PAGE_SIZE >> (DP_TX_DESC_ID_PAGE_OS + 1))));
+			 (DP_BLOCKMEM_SIZE >> (DP_TX_DESC_ID_PAGE_OS + 1)))
+		       );
+#endif /* CONFIG_BERYLLIUM */
 
 #ifdef QCA_LL_TX_FLOW_CONTROL_V2
 #define TX_DESC_LOCK_CREATE(lock)
@@ -93,33 +116,370 @@ do {                                                   \
 #endif /* !QCA_LL_TX_FLOW_CONTROL_V2 */
 #define MAX_POOL_BUFF_COUNT 10000
 
+#ifdef DP_TX_TRACKING
+static inline void dp_tx_desc_set_magic(struct dp_tx_desc_s *tx_desc,
+					uint32_t magic_pattern)
+{
+	tx_desc->magic = magic_pattern;
+}
+#else
+static inline void dp_tx_desc_set_magic(struct dp_tx_desc_s *tx_desc,
+					uint32_t magic_pattern)
+{
+}
+#endif
+
+/**
+ * dp_tx_desc_pool_alloc() - Allocate Tx Descriptor pool(s)
+ * @soc: Handle to DP SoC structure
+ * @pool_id: pool to allocate
+ * @num_elem: Number of descriptor elements per pool
+ * @spcl_tx_desc: if special desc
+ *
+ * This function allocates memory for SW tx descriptors
+ * (used within host for tx data path).
+ * The number of tx descriptors required will be large
+ * since based on number of clients (1024 clients x 3 radios),
+ * outstanding MSDUs stored in TQM queues and LMAC queues will be significantly
+ * large.
+ *
+ * To avoid allocating a large contiguous memory, it uses multi_page_alloc qdf
+ * function to allocate memory
+ * in multiple pages. It then iterates through the memory allocated across pages
+ * and links each descriptor
+ * to next descriptor, taking care of page boundaries.
+ *
+ * Since WiFi 3.0 HW supports multiple Tx rings, multiple pools are allocated,
+ * one for each ring;
+ * This minimizes lock contention when hard_start_xmit is called
+ * from multiple CPUs.
+ * Alternately, multiple pools can be used for multiple VDEVs for VDEV level
+ * flow control.
+ *
+ * Return: Status code. 0 for success.
+ */
 QDF_STATUS dp_tx_desc_pool_alloc(struct dp_soc *soc, uint8_t pool_id,
-				 uint16_t num_elem);
+				 uint32_t num_elem, bool spcl_tx_desc);
+
+/**
+ * dp_tx_desc_pool_init() - Initialize Tx Descriptor pool(s)
+ * @soc: Handle to DP SoC structure
+ * @pool_id: pool to allocate
+ * @num_elem: Number of descriptor elements per pool
+ * @spcl_tx_desc: if special desc
+ *
+ * Return: QDF_STATUS_SUCCESS
+ *	   QDF_STATUS_E_FAULT
+ */
 QDF_STATUS dp_tx_desc_pool_init(struct dp_soc *soc, uint8_t pool_id,
-				uint16_t num_elem);
-void dp_tx_desc_pool_free(struct dp_soc *soc, uint8_t pool_id);
-void dp_tx_desc_pool_deinit(struct dp_soc *soc, uint8_t pool_id);
+				uint32_t num_elem, bool spcl_tx_desc);
 
-QDF_STATUS dp_tx_ext_desc_pool_alloc(struct dp_soc *soc, uint8_t pool_id,
-				     uint16_t num_elem);
-QDF_STATUS dp_tx_ext_desc_pool_init(struct dp_soc *soc, uint8_t pool_id,
-				    uint16_t num_elem);
-void dp_tx_ext_desc_pool_free(struct dp_soc *soc, uint8_t pool_id);
-void dp_tx_ext_desc_pool_deinit(struct dp_soc *soc, uint8_t pool_id);
+/**
+ * dp_tx_desc_pool_free() -  Free the tx dexcriptor pools
+ * @soc: Handle to DP SoC structure
+ * @pool_id: pool to free
+ * @spcl_tx_desc: if special desc
+ *
+ */
+void dp_tx_desc_pool_free(struct dp_soc *soc, uint8_t pool_id,
+			  bool spcl_tx_desc);
 
-QDF_STATUS dp_tx_tso_desc_pool_alloc(struct dp_soc *soc, uint8_t pool_id,
-				     uint16_t num_elem);
-QDF_STATUS dp_tx_tso_desc_pool_init(struct dp_soc *soc, uint8_t pool_id,
-				    uint16_t num_elem);
-void dp_tx_tso_desc_pool_free(struct dp_soc *soc, uint8_t pool_id);
-void dp_tx_tso_desc_pool_deinit(struct dp_soc *soc, uint8_t pool_id);
+/**
+ * dp_tx_desc_pool_deinit() - de-initialize Tx Descriptor pool(s)
+ * @soc: Handle to DP SoC structure
+ * @pool_id: pool to de-initialize
+ * @spcl_tx_desc: if special desc
+ *
+ */
+void dp_tx_desc_pool_deinit(struct dp_soc *soc, uint8_t pool_id,
+			    bool spcl_tx_desc);
 
-QDF_STATUS dp_tx_tso_num_seg_pool_alloc(struct dp_soc *soc, uint8_t pool_id,
-		uint16_t num_elem);
-QDF_STATUS dp_tx_tso_num_seg_pool_init(struct dp_soc *soc, uint8_t pool_id,
-				       uint16_t num_elem);
-void dp_tx_tso_num_seg_pool_free(struct dp_soc *soc, uint8_t pool_id);
-void dp_tx_tso_num_seg_pool_deinit(struct dp_soc *soc, uint8_t pool_id);
+/**
+ * dp_tx_ext_desc_pool_alloc_by_id() - allocate TX extension Descriptor pool
+ *                                     based on pool ID
+ * @soc: Handle to DP SoC structure
+ * @num_elem: Number of descriptor elements per pool
+ * @pool_id: Pool ID
+ *
+ * Return - QDF_STATUS_SUCCESS
+ *	    QDF_STATUS_E_NOMEM
+ */
+QDF_STATUS dp_tx_ext_desc_pool_alloc_by_id(struct dp_soc *soc,
+					   uint32_t num_elem,
+					   uint8_t pool_id);
+/**
+ * dp_tx_ext_desc_pool_alloc() - allocate Tx extension Descriptor pool(s)
+ * @soc: Handle to DP SoC structure
+ * @num_pool: Number of pools to allocate
+ * @num_elem: Number of descriptor elements per pool
+ *
+ * Return: QDF_STATUS_SUCCESS
+ *	   QDF_STATUS_E_NOMEM
+ */
+QDF_STATUS dp_tx_ext_desc_pool_alloc(struct dp_soc *soc, uint8_t num_pool,
+				     uint32_t num_elem);
+
+/**
+ * dp_tx_ext_desc_pool_init_by_id() - initialize Tx extension Descriptor pool
+ *                                    based on pool ID
+ * @soc: Handle to DP SoC structure
+ * @num_elem: Number of descriptor elements per pool
+ * @pool_id: Pool ID
+ *
+ * Return - QDF_STATUS_SUCCESS
+ *	    QDF_STATUS_E_FAULT
+ */
+QDF_STATUS dp_tx_ext_desc_pool_init_by_id(struct dp_soc *soc, uint32_t num_elem,
+					  uint8_t pool_id);
+
+/**
+ * dp_tx_ext_desc_pool_init() - initialize Tx extension Descriptor pool(s)
+ * @soc: Handle to DP SoC structure
+ * @num_pool: Number of pools to initialize
+ * @num_elem: Number of descriptor elements per pool
+ *
+ * Return: QDF_STATUS_SUCCESS
+ *	   QDF_STATUS_E_NOMEM
+ */
+QDF_STATUS dp_tx_ext_desc_pool_init(struct dp_soc *soc, uint8_t num_pool,
+				    uint32_t num_elem);
+
+/**
+ * dp_tx_ext_desc_pool_free_by_id() - free TX extension Descriptor pool
+ *                                    based on pool ID
+ * @soc: Handle to DP SoC structure
+ * @pool_id: Pool ID
+ *
+ */
+void dp_tx_ext_desc_pool_free_by_id(struct dp_soc *soc, uint8_t pool_id);
+
+/**
+ * dp_tx_ext_desc_pool_free() -  free Tx extension Descriptor pool(s)
+ * @soc: Handle to DP SoC structure
+ * @num_pool: Number of pools to free
+ *
+ */
+void dp_tx_ext_desc_pool_free(struct dp_soc *soc, uint8_t num_pool);
+
+/**
+ * dp_tx_ext_desc_pool_deinit_by_id() - deinit Tx extension Descriptor pool
+ *                                      based on pool ID
+ * @soc: Handle to DP SoC structure
+ * @pool_id: Pool ID
+ *
+ */
+void dp_tx_ext_desc_pool_deinit_by_id(struct dp_soc *soc, uint8_t pool_id);
+
+/**
+ * dp_tx_ext_desc_pool_deinit() -  deinit Tx extension Descriptor pool(s)
+ * @soc: Handle to DP SoC structure
+ * @num_pool: Number of pools to de-initialize
+ *
+ */
+void dp_tx_ext_desc_pool_deinit(struct dp_soc *soc, uint8_t num_pool);
+
+/**
+ * dp_tx_tso_desc_pool_alloc_by_id() - allocate TSO Descriptor pool based
+ *                                     on pool ID
+ * @soc: Handle to DP SoC structure
+ * @num_elem: Number of descriptor elements per pool
+ * @pool_id: Pool ID
+ *
+ * Return - QDF_STATUS_SUCCESS
+ *	    QDF_STATUS_E_NOMEM
+ */
+QDF_STATUS dp_tx_tso_desc_pool_alloc_by_id(struct dp_soc *soc, uint32_t num_elem,
+					   uint8_t pool_id);
+
+/**
+ * dp_tx_tso_desc_pool_alloc() - allocate TSO Descriptor pool(s)
+ * @soc: Handle to DP SoC structure
+ * @num_pool: Number of pools to allocate
+ * @num_elem: Number of descriptor elements per pool
+ *
+ * Return: QDF_STATUS_SUCCESS
+ *	   QDF_STATUS_E_NOMEM
+ */
+QDF_STATUS dp_tx_tso_desc_pool_alloc(struct dp_soc *soc, uint8_t num_pool,
+				     uint32_t num_elem);
+
+/**
+ * dp_tx_tso_desc_pool_init_by_id() - initialize TSO Descriptor pool
+ *                                    based on pool ID
+ * @soc: Handle to DP SoC structure
+ * @num_elem: Number of descriptor elements per pool
+ * @pool_id: Pool ID
+ *
+ * Return - QDF_STATUS_SUCCESS
+ *	    QDF_STATUS_E_NOMEM
+ */
+QDF_STATUS dp_tx_tso_desc_pool_init_by_id(struct dp_soc *soc, uint32_t num_elem,
+					  uint8_t pool_id);
+
+/**
+ * dp_tx_tso_desc_pool_init() - initialize TSO Descriptor pool(s)
+ * @soc: Handle to DP SoC structure
+ * @num_pool: Number of pools to initialize
+ * @num_elem: Number of descriptor elements per pool
+ *
+ * Return: QDF_STATUS_SUCCESS
+ *	   QDF_STATUS_E_NOMEM
+ */
+QDF_STATUS dp_tx_tso_desc_pool_init(struct dp_soc *soc, uint8_t num_pool,
+				    uint32_t num_elem);
+
+/**
+ * dp_tx_tso_desc_pool_free_by_id() - free TSO Descriptor pool based on pool ID
+ * @soc: Handle to DP SoC structure
+ * @pool_id: Pool ID
+ */
+void dp_tx_tso_desc_pool_free_by_id(struct dp_soc *soc, uint8_t pool_id);
+
+/**
+ * dp_tx_tso_desc_pool_free() - free TSO Descriptor pool(s)
+ * @soc: Handle to DP SoC structure
+ * @num_pool: Number of pools to free
+ *
+ */
+void dp_tx_tso_desc_pool_free(struct dp_soc *soc, uint8_t num_pool);
+
+/**
+ * dp_tx_tso_desc_pool_deinit_by_id() - deinitialize TSO Descriptor pool
+ *                                      based on pool ID
+ * @soc: Handle to DP SoC structure
+ * @pool_id: Pool ID
+ */
+void dp_tx_tso_desc_pool_deinit_by_id(struct dp_soc *soc, uint8_t pool_id);
+
+/**
+ * dp_tx_tso_desc_pool_deinit() - deinitialize TSO Descriptor pool(s)
+ * @soc: Handle to DP SoC structure
+ * @num_pool: Number of pools to free
+ *
+ */
+void dp_tx_tso_desc_pool_deinit(struct dp_soc *soc, uint8_t num_pool);
+
+/**
+ * dp_tx_tso_num_seg_pool_alloc_by_id() - Allocate descriptors that tracks the
+ *                             fragments in each tso segment based on pool ID
+ * @soc: handle to dp soc structure
+ * @num_elem: total number of descriptors to be allocated
+ * @pool_id: Pool ID
+ *
+ * Return - QDF_STATUS_SUCCESS
+ *	    QDF_STATUS_E_NOMEM
+ */
+QDF_STATUS dp_tx_tso_num_seg_pool_alloc_by_id(struct dp_soc *soc,
+					      uint32_t num_elem,
+					      uint8_t pool_id);
+
+/**
+ * dp_tx_tso_num_seg_pool_alloc() - Allocate descriptors that tracks the
+ *                              fragments in each tso segment
+ *
+ * @soc: handle to dp soc structure
+ * @num_pool: number of pools to allocate
+ * @num_elem: total number of descriptors to be allocated
+ *
+ * Return: QDF_STATUS_SUCCESS
+ *	   QDF_STATUS_E_NOMEM
+ */
+QDF_STATUS dp_tx_tso_num_seg_pool_alloc(struct dp_soc *soc, uint8_t num_pool,
+					uint32_t num_elem);
+
+/**
+ * dp_tx_tso_num_seg_pool_init_by_id() - Initialize descriptors that tracks the
+ *                              fragments in each tso segment based on pool ID
+ *
+ * @soc: handle to dp soc structure
+ * @num_elem: total number of descriptors to be initialized
+ * @pool_id: Pool ID
+ *
+ * Return - QDF_STATUS_SUCCESS
+ *	    QDF_STATUS_E_FAULT
+ */
+QDF_STATUS dp_tx_tso_num_seg_pool_init_by_id(struct dp_soc *soc,
+					     uint32_t num_elem,
+					     uint8_t pool_id);
+
+/**
+ * dp_tx_tso_num_seg_pool_init() - Initialize descriptors that tracks the
+ *                              fragments in each tso segment
+ *
+ * @soc: handle to dp soc structure
+ * @num_pool: number of pools to initialize
+ * @num_elem: total number of descriptors to be initialized
+ *
+ * Return: QDF_STATUS_SUCCESS
+ *	   QDF_STATUS_E_FAULT
+ */
+QDF_STATUS dp_tx_tso_num_seg_pool_init(struct dp_soc *soc, uint8_t num_pool,
+				       uint32_t num_elem);
+
+/**
+ * dp_tx_tso_num_seg_pool_free_by_id() - free descriptors that tracks the
+ *                              fragments in each tso segment based on pool ID
+ *
+ * @soc: handle to dp soc structure
+ * @pool_id: Pool ID
+ */
+void dp_tx_tso_num_seg_pool_free_by_id(struct dp_soc *soc, uint8_t pool_id);
+
+/**
+ * dp_tx_tso_num_seg_pool_free() - free descriptors that tracks the
+ *                              fragments in each tso segment
+ *
+ * @soc: handle to dp soc structure
+ * @num_pool: number of pools to free
+ */
+void dp_tx_tso_num_seg_pool_free(struct dp_soc *soc, uint8_t num_pool);
+
+/**
+ * dp_tx_tso_num_seg_pool_deinit_by_id() - de-initialize descriptors that tracks
+ *                           the fragments in each tso segment based on pool ID
+ * @soc: handle to dp soc structure
+ * @pool_id: Pool ID
+ */
+void dp_tx_tso_num_seg_pool_deinit_by_id(struct dp_soc *soc, uint8_t pool_id);
+
+/**
+ * dp_tx_tso_num_seg_pool_deinit() - de-initialize descriptors that tracks the
+ *                              fragments in each tso segment
+ *
+ * @soc: handle to dp soc structure
+ * @num_pool: number of pools to de-initialize
+ *
+ * Return: QDF_STATUS_SUCCESS
+ *	   QDF_STATUS_E_FAULT
+ */
+void dp_tx_tso_num_seg_pool_deinit(struct dp_soc *soc, uint8_t num_pool);
+
+#ifdef DP_UMAC_HW_RESET_SUPPORT
+/**
+ * dp_tx_desc_pool_cleanup() -  Clean up the tx dexcriptor pools
+ * @soc: Handle to DP SoC structure
+ * @nbuf_list: nbuf list for delayed free
+ * @cleanup: cleanup the pool
+ *
+ */
+void dp_tx_desc_pool_cleanup(struct dp_soc *soc, qdf_nbuf_t *nbuf_list,
+			     bool cleanup);
+#endif
+
+/**
+ * dp_tx_desc_clear() - Clear contents of tx desc
+ * @tx_desc: descriptor to free
+ *
+ * Return: none
+ */
+static inline void
+dp_tx_desc_clear(struct dp_tx_desc_s *tx_desc)
+{
+	tx_desc->vdev_id = DP_INVALID_VDEV_ID;
+	tx_desc->nbuf = NULL;
+	tx_desc->flags = 0;
+	tx_desc->next = NULL;
+}
 
 #ifdef QCA_LL_TX_FLOW_CONTROL_V2
 void dp_tx_flow_control_init(struct dp_soc *);
@@ -133,10 +493,10 @@ void dp_tx_flow_pool_unmap(struct cdp_soc_t *handle, uint8_t pdev_id,
 			   uint8_t vdev_id);
 void dp_tx_clear_flow_pool_stats(struct dp_soc *soc);
 struct dp_tx_desc_pool_s *dp_tx_create_flow_pool(struct dp_soc *soc,
-	uint8_t flow_pool_id, uint16_t flow_pool_size);
+	uint8_t flow_pool_id, uint32_t flow_pool_size);
 
 QDF_STATUS dp_tx_flow_pool_map_handler(struct dp_pdev *pdev, uint8_t flow_id,
-	uint8_t flow_type, uint8_t flow_pool_id, uint16_t flow_pool_size);
+	uint8_t flow_type, uint8_t flow_pool_id, uint32_t flow_pool_size);
 void dp_tx_flow_pool_unmap_handler(struct dp_pdev *pdev, uint8_t flow_id,
 	uint8_t flow_type, uint8_t flow_pool_id);
 
@@ -159,7 +519,7 @@ struct dp_tx_desc_s *dp_tx_get_desc_flow_pool(struct dp_tx_desc_pool_s *pool)
 }
 
 /**
- * ol_tx_put_desc_flow_pool() - put descriptor to flow pool freelist
+ * dp_tx_put_desc_flow_pool() - put descriptor to flow pool freelist
  * @pool: flow pool
  * @tx_desc: tx descriptor
  *
@@ -176,11 +536,165 @@ void dp_tx_put_desc_flow_pool(struct dp_tx_desc_pool_s *pool,
 	pool->avail_desc++;
 }
 
+static inline void
+dp_tx_desc_free_list(struct dp_tx_desc_pool_s *pool,
+		     struct dp_tx_desc_s *head_desc,
+		     struct dp_tx_desc_s *tail_desc,
+		     uint32_t fast_desc_count)
+{
+}
+
 #ifdef QCA_AC_BASED_FLOW_CONTROL
+#ifdef NDP_TX_BW_FLOW_CTRL
+static inline void dp_tx_desc_init_peer_bw(struct dp_tx_desc_s *tx_desc)
+{
+	tx_desc->peer_bw = CDP_PEER_BW_MAX;
+}
+
+static inline
+void dp_tx_ndp_dec_bw_desc_cnt(struct dp_tx_desc_pool_s *pool,
+			       struct dp_tx_desc_s *tx_desc,
+			       qdf_nbuf_t nbuf)
+{
+	uint16_t peer_bw = QDF_NBUF_CB_TX_PEER_BW(nbuf);
+
+	if (peer_bw < CDP_PEER_BW_MAX && pool->num_peers_bw[peer_bw]) {
+		pool->avail_desc_per_bw[peer_bw]--;
+		tx_desc->peer_bw = peer_bw;
+	}
+}
+
+static inline
+void dp_tx_ndp_inc_bw_desc_cnt(struct dp_tx_desc_pool_s *pool,
+			       struct dp_tx_desc_s *tx_desc)
+{
+	if (qdf_likely(tx_desc->peer_bw < CDP_PEER_BW_MAX))
+		pool->avail_desc_per_bw[tx_desc->peer_bw]++;
+}
+
+static inline
+void dp_tx_ndp_bw_queues_pause_flow_ctrl(struct dp_soc *soc,
+					 struct dp_tx_desc_pool_s *pool,
+					 struct dp_tx_desc_s *tx_desc)
+{
+	uint16_t peer_bw = tx_desc->peer_bw;
+
+	if (peer_bw >= CDP_PEER_BW_MAX ||
+	    (pool->bw_queue_pause_bitmap & BIT(peer_bw)))
+		return;
+
+	if (pool->num_peers_bw[peer_bw] &&
+	    (pool->avail_desc_per_bw[peer_bw] <=
+	     pool->stop_th_be_per_bw[peer_bw])) {
+		pool->bw_queue_pause_bitmap |= BIT(peer_bw);
+		soc->pause_cb(pool->flow_pool_id,
+			      WLAN_NETIF_BE_20MHZ_QUEUE_OFF + 2 * peer_bw,
+			      WLAN_DATA_FLOW_CTRL_BE_20MHZ + peer_bw);
+	}
+}
+
+static inline
+void dp_tx_ndp_bw_queues_unpause_flow_ctrl(struct dp_soc *soc,
+					   struct dp_tx_desc_pool_s *pool,
+					   struct dp_tx_desc_s *tx_desc)
+{
+	uint16_t peer_bw = tx_desc->peer_bw;
+
+	if (peer_bw >= CDP_PEER_BW_MAX ||
+	    !(pool->bw_queue_pause_bitmap & BIT(peer_bw)))
+		return;
+
+	/*
+	 * Two scenarios to unpause the BW tx subqueues for NDP:
+	 * 1) The available descriptors for a given BW are more than the start
+	 *    threshold for active peers.
+	 * 2) All NDP peers for a particular BW are disconnected and all the tx
+	 *    completions for that BW are received.
+	 */
+	if ((pool->num_peers_bw[peer_bw] &&
+	     pool->avail_desc_per_bw[peer_bw] >
+	     pool->start_th_be_per_bw[peer_bw]) ||
+	    (!pool->num_peers_bw[peer_bw] &&
+	     !pool->avail_desc_per_bw[peer_bw])) {
+		pool->bw_queue_pause_bitmap &= ~BIT(peer_bw);
+		soc->pause_cb(pool->flow_pool_id,
+			      WLAN_NETIF_BE_20MHZ_QUEUE_ON + 2 * peer_bw,
+			      WLAN_DATA_FLOW_CTRL_BE_20MHZ + peer_bw);
+	}
+}
+
+static inline
+void dp_tx_ndp_restore_bw_queues_state(struct dp_soc *soc,
+				       struct dp_tx_desc_pool_s *pool)
+{
+	pool->bw_queue_pause_bitmap = 0;
+}
+
+static inline
+void dp_tx_flow_pool_set_vdev_opmode(struct dp_tx_desc_pool_s *pool,
+				     enum wlan_op_mode opmode)
+{
+	pool->vdev_op_mode = opmode;
+}
+
+static inline
+bool dp_tx_is_flow_pool_ndi_vdev_mapped(struct dp_tx_desc_pool_s *pool)
+{
+	return (pool->vdev_op_mode == wlan_op_mode_ndi);
+}
+#else
+static inline void dp_tx_desc_init_peer_bw(struct dp_tx_desc_s *tx_desc)
+{
+}
+
+static inline
+void dp_tx_ndp_dec_bw_desc_cnt(struct dp_tx_desc_pool_s *pool,
+			       struct dp_tx_desc_s *tx_desc,
+			       qdf_nbuf_t nbuf)
+{
+}
+
+static inline
+void dp_tx_ndp_inc_bw_desc_cnt(struct dp_tx_desc_pool_s *pool,
+			       struct dp_tx_desc_s *tx_desc)
+{
+}
+
+static inline
+void dp_tx_ndp_bw_queues_pause_flow_ctrl(struct dp_soc *soc,
+					 struct dp_tx_desc_pool_s *pool,
+					 struct dp_tx_desc_s *tx_desc)
+{
+}
+
+static inline
+void dp_tx_ndp_bw_queues_unpause_flow_ctrl(struct dp_soc *soc,
+					   struct dp_tx_desc_pool_s *pool,
+					   struct dp_tx_desc_s *tx_desc)
+{
+}
+
+static inline
+void dp_tx_ndp_restore_bw_queues_state(struct dp_soc *soc,
+				       struct dp_tx_desc_pool_s *pool)
+{
+}
+
+static inline
+void dp_tx_flow_pool_set_vdev_opmode(struct dp_tx_desc_pool_s *pool,
+				     enum wlan_op_mode opmode)
+{
+}
+
+static inline
+bool dp_tx_is_flow_pool_ndi_vdev_mapped(struct dp_tx_desc_pool_s *pool)
+{
+	return false;
+}
+#endif
 
 /**
  * dp_tx_flow_pool_member_clean() - Clean the members of TX flow pool
- *
  * @pool: flow pool
  *
  * Return: None
@@ -195,11 +709,11 @@ dp_tx_flow_pool_member_clean(struct dp_tx_desc_pool_s *pool)
 	qdf_mem_zero(pool->start_th, FL_TH_MAX);
 	qdf_mem_zero(pool->stop_th, FL_TH_MAX);
 	pool->status = FLOW_POOL_INACTIVE;
+	dp_tx_flow_pool_set_vdev_opmode(pool, wlan_op_mode_unknown);
 }
 
 /**
  * dp_tx_is_threshold_reached() - Check if current avail desc meet threshold
- *
  * @pool: flow pool
  * @avail_desc: available descriptor number
  *
@@ -208,13 +722,17 @@ dp_tx_flow_pool_member_clean(struct dp_tx_desc_pool_s *pool)
 static inline bool
 dp_tx_is_threshold_reached(struct dp_tx_desc_pool_s *pool, uint16_t avail_desc)
 {
-	if (qdf_unlikely(avail_desc == pool->stop_th[DP_TH_BE_BK]))
+	if (qdf_unlikely(avail_desc == pool->stop_th[DP_TH_BE_BK] &&
+			 pool->status == FLOW_POOL_ACTIVE_UNPAUSED))
 		return true;
-	else if (qdf_unlikely(avail_desc == pool->stop_th[DP_TH_VI]))
+	else if (qdf_unlikely(avail_desc == pool->stop_th[DP_TH_VI] &&
+			      pool->status == FLOW_POOL_BE_BK_PAUSED))
 		return true;
-	else if (qdf_unlikely(avail_desc == pool->stop_th[DP_TH_VO]))
+	else if (qdf_unlikely(avail_desc == pool->stop_th[DP_TH_VO] &&
+			      pool->status == FLOW_POOL_VI_PAUSED))
 		return true;
-	else if (qdf_unlikely(avail_desc == pool->stop_th[DP_TH_HI]))
+	else if (qdf_unlikely(avail_desc == pool->stop_th[DP_TH_HI] &&
+			      pool->status == FLOW_POOL_VO_PAUSED))
 		return true;
 	else
 		return false;
@@ -222,7 +740,6 @@ dp_tx_is_threshold_reached(struct dp_tx_desc_pool_s *pool, uint16_t avail_desc)
 
 /**
  * dp_tx_adjust_flow_pool_state() - Adjust flow pool state
- *
  * @soc: dp soc
  * @pool: flow pool
  */
@@ -251,19 +768,19 @@ dp_tx_adjust_flow_pool_state(struct dp_soc *soc,
 		soc->pause_cb(pool->flow_pool_id,
 			      WLAN_NETIF_PRIORITY_QUEUE_OFF,
 			      WLAN_DATA_FLOW_CTRL_PRI);
-		/* fallthrough */
+		fallthrough;
 
 	case FLOW_POOL_VO_PAUSED:
 		soc->pause_cb(pool->flow_pool_id,
 			      WLAN_NETIF_VO_QUEUE_OFF,
 			      WLAN_DATA_FLOW_CTRL_VO);
-		/* fallthrough */
+		fallthrough;
 
 	case FLOW_POOL_VI_PAUSED:
 		soc->pause_cb(pool->flow_pool_id,
 			      WLAN_NETIF_VI_QUEUE_OFF,
 			      WLAN_DATA_FLOW_CTRL_VI);
-		/* fallthrough */
+		fallthrough;
 
 	case FLOW_POOL_BE_BK_PAUSED:
 		soc->pause_cb(pool->flow_pool_id,
@@ -271,20 +788,21 @@ dp_tx_adjust_flow_pool_state(struct dp_soc *soc,
 			      WLAN_DATA_FLOW_CTRL_BE_BK);
 		break;
 	default:
-		dp_err("Invalid pool staus:%u to adjust", pool->status);
+		dp_err("Invalid pool status:%u to adjust", pool->status);
 	}
 }
 
 /**
  * dp_tx_desc_alloc() - Allocate a Software Tx descriptor from given pool
- *
  * @soc: Handle to DP SoC structure
- * @desc_pool_id: ID of the flow control fool
+ * @desc_pool_id: ID of the flow control pool
+ * @nbuf: socket buffer
  *
  * Return: TX descriptor allocated or NULL
  */
 static inline struct dp_tx_desc_s *
-dp_tx_desc_alloc(struct dp_soc *soc, uint8_t desc_pool_id)
+dp_tx_desc_alloc(struct dp_soc *soc, uint8_t desc_pool_id,
+		 qdf_nbuf_t nbuf)
 {
 	struct dp_tx_desc_s *tx_desc = NULL;
 	struct dp_tx_desc_pool_s *pool = &soc->tx_desc[desc_pool_id];
@@ -292,6 +810,9 @@ dp_tx_desc_alloc(struct dp_soc *soc, uint8_t desc_pool_id)
 	enum netif_action_type act = WLAN_NETIF_ACTION_TYPE_NONE;
 	enum dp_fl_ctrl_threshold level = DP_TH_BE_BK;
 	enum netif_reason_type reason;
+	bool is_ndp_bw_flow_ctrl;
+
+	is_ndp_bw_flow_ctrl = dp_tx_is_flow_pool_ndi_vdev_mapped(pool);
 
 	if (qdf_likely(pool)) {
 		qdf_spin_lock_bh(&pool->flow_pool_lock);
@@ -301,7 +822,8 @@ dp_tx_desc_alloc(struct dp_soc *soc, uint8_t desc_pool_id)
 			tx_desc = dp_tx_get_desc_flow_pool(pool);
 			tx_desc->pool_id = desc_pool_id;
 			tx_desc->flags = DP_TX_DESC_FLAG_ALLOCATED;
-
+			dp_tx_desc_set_magic(tx_desc,
+					     DP_TX_MAGIC_PATTERN_INUSE);
 			is_pause = dp_tx_is_threshold_reached(pool,
 							      pool->avail_desc);
 
@@ -310,6 +832,9 @@ dp_tx_desc_alloc(struct dp_soc *soc, uint8_t desc_pool_id)
 				dp_tx_adjust_flow_pool_state(soc, pool);
 				is_pause = false;
 			}
+
+			if (qdf_unlikely(is_ndp_bw_flow_ctrl))
+				dp_tx_ndp_dec_bw_desc_cnt(pool, tx_desc, nbuf);
 
 			if (qdf_unlikely(is_pause)) {
 				switch (pool->status) {
@@ -357,12 +882,24 @@ dp_tx_desc_alloc(struct dp_soc *soc, uint8_t desc_pool_id)
 						      act,
 						      reason);
 				}
+			} else if (qdf_unlikely(is_ndp_bw_flow_ctrl &&
+						pool->status ==
+						FLOW_POOL_ACTIVE_UNPAUSED)) {
+				/*
+				 * BW tx subqueues flow control needs to be done
+				 * only when pool status is "active unpaused"
+				 * and in any other state, all the be/bk queues
+				 * are already paused.
+				 */
+				dp_tx_ndp_bw_queues_pause_flow_ctrl(soc, pool,
+								    tx_desc);
 			}
 		} else {
 			pool->pkt_drop_no_desc++;
 		}
 		qdf_spin_unlock_bh(&pool->flow_pool_lock);
 	} else {
+		dp_err_rl("NULL desc pool pool_id %d", desc_pool_id);
 		soc->pool_stats.pkt_drop_no_pool++;
 	}
 
@@ -370,11 +907,10 @@ dp_tx_desc_alloc(struct dp_soc *soc, uint8_t desc_pool_id)
 }
 
 /**
- * dp_tx_desc_free() - Fee a tx descriptor and attach it to free list
- *
+ * dp_tx_desc_free() - Free a tx descriptor and attach it to free list
  * @soc: Handle to DP SoC structure
  * @tx_desc: the tx descriptor to be freed
- * @desc_pool_id: ID of the flow control fool
+ * @desc_pool_id: ID of the flow control pool
  *
  * Return: None
  */
@@ -386,12 +922,20 @@ dp_tx_desc_free(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc,
 	qdf_time_t unpause_time = qdf_get_system_timestamp(), pause_dur;
 	enum netif_action_type act = WLAN_WAKE_ALL_NETIF_QUEUE;
 	enum netif_reason_type reason;
+	bool is_ndp_bw_flow_ctrl;
+
+	is_ndp_bw_flow_ctrl = dp_tx_is_flow_pool_ndi_vdev_mapped(pool);
 
 	qdf_spin_lock_bh(&pool->flow_pool_lock);
 	tx_desc->vdev_id = DP_INVALID_VDEV_ID;
 	tx_desc->nbuf = NULL;
 	tx_desc->flags = 0;
+	dp_tx_desc_set_magic(tx_desc, DP_TX_MAGIC_PATTERN_FREE);
 	dp_tx_put_desc_flow_pool(pool, tx_desc);
+
+	if (qdf_unlikely(is_ndp_bw_flow_ctrl))
+		dp_tx_ndp_inc_bw_desc_cnt(pool, tx_desc);
+
 	switch (pool->status) {
 	case FLOW_POOL_ACTIVE_PAUSED:
 		if (pool->avail_desc > pool->start_th[DP_TH_HI]) {
@@ -399,7 +943,7 @@ dp_tx_desc_free(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc,
 			reason = WLAN_DATA_FLOW_CTRL_PRI;
 			pool->status = FLOW_POOL_VO_PAUSED;
 
-			/* Update maxinum pause duration for HI queue */
+			/* Update maximum pause duration for HI queue */
 			pause_dur = unpause_time -
 					pool->latest_pause_time[DP_TH_HI];
 			if (pool->max_pause_time[DP_TH_HI] < pause_dur)
@@ -412,7 +956,7 @@ dp_tx_desc_free(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc,
 			reason = WLAN_DATA_FLOW_CTRL_VO;
 			pool->status = FLOW_POOL_VI_PAUSED;
 
-			/* Update maxinum pause duration for VO queue */
+			/* Update maximum pause duration for VO queue */
 			pause_dur = unpause_time -
 					pool->latest_pause_time[DP_TH_VO];
 			if (pool->max_pause_time[DP_TH_VO] < pause_dur)
@@ -425,7 +969,7 @@ dp_tx_desc_free(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc,
 			reason = WLAN_DATA_FLOW_CTRL_VI;
 			pool->status = FLOW_POOL_BE_BK_PAUSED;
 
-			/* Update maxinum pause duration for VI queue */
+			/* Update maximum pause duration for VI queue */
 			pause_dur = unpause_time -
 					pool->latest_pause_time[DP_TH_VI];
 			if (pool->max_pause_time[DP_TH_VI] < pause_dur)
@@ -438,38 +982,59 @@ dp_tx_desc_free(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc,
 			reason = WLAN_DATA_FLOW_CTRL_BE_BK;
 			pool->status = FLOW_POOL_ACTIVE_UNPAUSED;
 
-			/* Update maxinum pause duration for BE_BK queue */
+			/* Update maximum pause duration for BE_BK queue */
 			pause_dur = unpause_time -
 					pool->latest_pause_time[DP_TH_BE_BK];
 			if (pool->max_pause_time[DP_TH_BE_BK] < pause_dur)
 				pool->max_pause_time[DP_TH_BE_BK] = pause_dur;
+
+			if (qdf_unlikely(is_ndp_bw_flow_ctrl))
+				dp_tx_ndp_restore_bw_queues_state(soc, pool);
 		}
 		break;
 	case FLOW_POOL_INVALID:
 		if (pool->avail_desc == pool->pool_size) {
-			dp_tx_desc_pool_deinit(soc, desc_pool_id);
-			dp_tx_desc_pool_free(soc, desc_pool_id);
+			dp_tx_desc_pool_deinit(soc, desc_pool_id, false);
+			dp_tx_desc_pool_free(soc, desc_pool_id, false);
 			qdf_spin_unlock_bh(&pool->flow_pool_lock);
-			QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_ERROR,
-				  "%s %d pool is freed!!",
-				  __func__, __LINE__);
+			dp_err_rl("pool %d is freed!!", desc_pool_id);
 			return;
 		}
 		break;
 
 	case FLOW_POOL_ACTIVE_UNPAUSED:
+		if (qdf_unlikely(is_ndp_bw_flow_ctrl))
+			dp_tx_ndp_bw_queues_unpause_flow_ctrl(soc, pool,
+							      tx_desc);
 		break;
+
+	case FLOW_POOL_ACTIVE_UNPAUSED_REATTACH:
+		fallthrough;
 	default:
-		QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_ERROR,
-			  "%s %d pool is INACTIVE State!!",
-			  __func__, __LINE__);
+		dp_err_rl("pool %d status: %d",
+			  desc_pool_id, pool->status);
 		break;
 	};
+
+	if (qdf_unlikely(is_ndp_bw_flow_ctrl))
+		dp_tx_desc_init_peer_bw(tx_desc);
 
 	if (act != WLAN_WAKE_ALL_NETIF_QUEUE)
 		soc->pause_cb(pool->flow_pool_id,
 			      act, reason);
 	qdf_spin_unlock_bh(&pool->flow_pool_lock);
+}
+
+static inline void
+dp_tx_spcl_desc_free(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc,
+		     uint8_t desc_pool_id)
+{
+}
+
+static inline struct dp_tx_desc_s *dp_tx_spcl_desc_alloc(struct dp_soc *soc,
+							 uint8_t desc_pool_id)
+{
+	return NULL;
 }
 #else /* QCA_AC_BASED_FLOW_CONTROL */
 
@@ -484,14 +1049,15 @@ dp_tx_is_threshold_reached(struct dp_tx_desc_pool_s *pool, uint16_t avail_desc)
 
 /**
  * dp_tx_desc_alloc() - Allocate a Software Tx Descriptor from given pool
+ * @soc: Handle to DP SoC structure
+ * @desc_pool_id: ID of the flow control pool
+ * @nbuf: socket buffer
  *
- * @soc Handle to DP SoC structure
- * @pool_id
- *
- * Return:
+ * Return: Tx descriptor or NULL
  */
 static inline struct dp_tx_desc_s *
-dp_tx_desc_alloc(struct dp_soc *soc, uint8_t desc_pool_id)
+dp_tx_desc_alloc(struct dp_soc *soc, uint8_t desc_pool_id,
+		 qdf_nbuf_t nbuf)
 {
 	struct dp_tx_desc_s *tx_desc = NULL;
 	struct dp_tx_desc_pool_s *pool = &soc->tx_desc[desc_pool_id];
@@ -503,6 +1069,8 @@ dp_tx_desc_alloc(struct dp_soc *soc, uint8_t desc_pool_id)
 			tx_desc = dp_tx_get_desc_flow_pool(pool);
 			tx_desc->pool_id = desc_pool_id;
 			tx_desc->flags = DP_TX_DESC_FLAG_ALLOCATED;
+			dp_tx_desc_set_magic(tx_desc,
+					     DP_TX_MAGIC_PATTERN_INUSE);
 			if (qdf_unlikely(pool->avail_desc < pool->stop_th)) {
 				pool->status = FLOW_POOL_ACTIVE_PAUSED;
 				qdf_spin_unlock_bh(&pool->flow_pool_lock);
@@ -513,17 +1081,6 @@ dp_tx_desc_alloc(struct dp_soc *soc, uint8_t desc_pool_id)
 			} else {
 				qdf_spin_unlock_bh(&pool->flow_pool_lock);
 			}
-
-			/*
-			 * If one packet is going to be sent, PM usage count
-			 * needs to be incremented by one to prevent future
-			 * runtime suspend. This should be tied with the
-			 * success of allocating one descriptor. It will be
-			 * decremented after the packet has been sent.
-			 */
-			hif_pm_runtime_get_noresume(
-				soc->hif_handle,
-				RTPM_ID_DP_TX_DESC_ALLOC_FREE);
 		} else {
 			pool->pkt_drop_no_desc++;
 			qdf_spin_unlock_bh(&pool->flow_pool_lock);
@@ -532,16 +1089,19 @@ dp_tx_desc_alloc(struct dp_soc *soc, uint8_t desc_pool_id)
 		soc->pool_stats.pkt_drop_no_pool++;
 	}
 
-
 	return tx_desc;
 }
 
+static inline struct dp_tx_desc_s *dp_tx_spcl_desc_alloc(struct dp_soc *soc,
+							 uint8_t desc_pool_id)
+{
+	return NULL;
+}
 /**
- * dp_tx_desc_free() - Fee a tx descriptor and attach it to free list
- *
- * @soc Handle to DP SoC structure
- * @pool_id
- * @tx_desc
+ * dp_tx_desc_free() - Free a tx descriptor and attach it to free list
+ * @soc: Handle to DP SoC structure
+ * @tx_desc: Descriptor to free
+ * @desc_pool_id: Descriptor pool Id
  *
  * Return: None
  */
@@ -555,6 +1115,7 @@ dp_tx_desc_free(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc,
 	tx_desc->vdev_id = DP_INVALID_VDEV_ID;
 	tx_desc->nbuf = NULL;
 	tx_desc->flags = 0;
+	dp_tx_desc_set_magic(tx_desc, DP_TX_MAGIC_PATTERN_FREE);
 	dp_tx_put_desc_flow_pool(pool, tx_desc);
 	switch (pool->status) {
 	case FLOW_POOL_ACTIVE_PAUSED:
@@ -567,12 +1128,12 @@ dp_tx_desc_free(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc,
 		break;
 	case FLOW_POOL_INVALID:
 		if (pool->avail_desc == pool->pool_size) {
-			dp_tx_desc_pool_deinit(soc, desc_pool_id);
-			dp_tx_desc_pool_free(soc, desc_pool_id);
+			dp_tx_desc_pool_deinit(soc, desc_pool_id, false);
+			dp_tx_desc_pool_free(soc, desc_pool_id, false);
 			qdf_spin_unlock_bh(&pool->flow_pool_lock);
 			qdf_print("%s %d pool is freed!!",
 				  __func__, __LINE__);
-			goto out;
+			return;
 		}
 		break;
 
@@ -585,16 +1146,13 @@ dp_tx_desc_free(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc,
 	};
 
 	qdf_spin_unlock_bh(&pool->flow_pool_lock);
-
-out:
-	/**
-	 * Decrement PM usage count if the packet has been sent. This
-	 * should be tied with the success of freeing one descriptor.
-	 */
-	hif_pm_runtime_put(soc->hif_handle,
-			   RTPM_ID_DP_TX_DESC_ALLOC_FREE);
 }
 
+static inline void
+dp_tx_spcl_desc_free(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc,
+		     uint8_t desc_pool_id)
+{
+}
 #endif /* QCA_AC_BASED_FLOW_CONTROL */
 
 static inline bool
@@ -627,7 +1185,7 @@ static inline void dp_tx_flow_control_deinit(struct dp_soc *handle)
 
 static inline QDF_STATUS dp_tx_flow_pool_map_handler(struct dp_pdev *pdev,
 	uint8_t flow_id, uint8_t flow_type, uint8_t flow_pool_id,
-	uint16_t flow_pool_size)
+	uint32_t flow_pool_size)
 {
 	return QDF_STATUS_SUCCESS;
 }
@@ -637,19 +1195,34 @@ static inline void dp_tx_flow_pool_unmap_handler(struct dp_pdev *pdev,
 {
 }
 
+#ifdef QCA_DP_TX_HW_SW_NBUF_DESC_PREFETCH
+static inline
+void dp_tx_prefetch_desc(struct dp_tx_desc_s *tx_desc)
+{
+	if (tx_desc)
+		prefetch(tx_desc);
+}
+#else
+static inline
+void dp_tx_prefetch_desc(struct dp_tx_desc_s *tx_desc)
+{
+}
+#endif
+
 /**
  * dp_tx_desc_alloc() - Allocate a Software Tx Descriptor from given pool
+ * @soc: Handle to DP SoC structure
+ * @desc_pool_id: pool id
  *
- * @param soc Handle to DP SoC structure
- * @param pool_id
- *
- * Return:
+ * Return: Tx Descriptor or NULL
  */
 static inline struct dp_tx_desc_s *dp_tx_desc_alloc(struct dp_soc *soc,
 						uint8_t desc_pool_id)
 {
 	struct dp_tx_desc_s *tx_desc = NULL;
-	struct dp_tx_desc_pool_s *pool = &soc->tx_desc[desc_pool_id];
+	struct dp_tx_desc_pool_s *pool = NULL;
+
+	pool = dp_get_tx_desc_pool(soc, desc_pool_id);
 
 	TX_DESC_LOCK_LOCK(&pool->lock);
 
@@ -664,6 +1237,7 @@ static inline struct dp_tx_desc_s *dp_tx_desc_alloc(struct dp_soc *soc,
 	pool->freelist = pool->freelist->next;
 	pool->num_allocated++;
 	pool->num_free--;
+	dp_tx_prefetch_desc(pool->freelist);
 
 	tx_desc->flags = DP_TX_DESC_FLAG_ALLOCATED;
 
@@ -672,72 +1246,51 @@ static inline struct dp_tx_desc_s *dp_tx_desc_alloc(struct dp_soc *soc,
 	return tx_desc;
 }
 
-/**
- * dp_tx_desc_alloc_multiple() - Allocate batch of software Tx Descriptors
- *                            from given pool
- * @soc: Handle to DP SoC structure
- * @pool_id: pool id should pick up
- * @num_requested: number of required descriptor
- *
- * allocate multiple tx descriptor and make a link
- *
- * Return: h_desc first descriptor pointer
- */
-static inline struct dp_tx_desc_s *dp_tx_desc_alloc_multiple(
-		struct dp_soc *soc, uint8_t desc_pool_id, uint8_t num_requested)
+static inline struct dp_tx_desc_s *dp_tx_spcl_desc_alloc(struct dp_soc *soc,
+							 uint8_t desc_pool_id)
 {
-	struct dp_tx_desc_s *c_desc = NULL, *h_desc = NULL;
-	uint8_t count;
-	struct dp_tx_desc_pool_s *pool = &soc->tx_desc[desc_pool_id];
+	struct dp_tx_desc_s *tx_desc = NULL;
+	struct dp_tx_desc_pool_s *pool = NULL;
+
+	pool = dp_get_spcl_tx_desc_pool(soc, desc_pool_id);
 
 	TX_DESC_LOCK_LOCK(&pool->lock);
 
-	if ((num_requested == 0) ||
-			(pool->num_free < num_requested)) {
+	tx_desc = pool->freelist;
+
+	/* Pool is exhausted */
+	if (!tx_desc) {
 		TX_DESC_LOCK_UNLOCK(&pool->lock);
-		QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_ERROR,
-			"%s, No Free Desc: Available(%d) num_requested(%d)",
-			__func__, pool->num_free,
-			num_requested);
 		return NULL;
 	}
 
-	h_desc = pool->freelist;
+	pool->freelist = pool->freelist->next;
+	pool->num_allocated++;
+	pool->num_free--;
+	dp_tx_prefetch_desc(pool->freelist);
 
-	/* h_desc should never be NULL since num_free > requested */
-	qdf_assert_always(h_desc);
-
-	c_desc = h_desc;
-	for (count = 0; count < (num_requested - 1); count++) {
-		c_desc->flags = DP_TX_DESC_FLAG_ALLOCATED;
-		c_desc = c_desc->next;
-	}
-	pool->num_free -= count;
-	pool->num_allocated += count;
-	pool->freelist = c_desc->next;
-	c_desc->next = NULL;
+	tx_desc->flags = DP_TX_DESC_FLAG_ALLOCATED;
+	tx_desc->flags |= DP_TX_DESC_FLAG_SPECIAL;
 
 	TX_DESC_LOCK_UNLOCK(&pool->lock);
-	return h_desc;
+
+	return tx_desc;
 }
 
 /**
- * dp_tx_desc_free() - Fee a tx descriptor and attach it to free list
- *
- * @soc Handle to DP SoC structure
- * @pool_id
- * @tx_desc
+ * dp_tx_desc_free() - Free a tx descriptor and attach it to free list
+ * @soc: Handle to DP SoC structure
+ * @tx_desc: descriptor to free
+ * @desc_pool_id: ID of the free pool
  */
 static inline void
 dp_tx_desc_free(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc,
 		uint8_t desc_pool_id)
 {
 	struct dp_tx_desc_pool_s *pool = NULL;
-	tx_desc->vdev_id = DP_INVALID_VDEV_ID;
-	tx_desc->nbuf = NULL;
-	tx_desc->flags = 0;
 
-	pool = &soc->tx_desc[desc_pool_id];
+	dp_tx_desc_clear(tx_desc);
+	pool = dp_get_tx_desc_pool(soc, desc_pool_id);
 	TX_DESC_LOCK_LOCK(&pool->lock);
 	tx_desc->next = pool->freelist;
 	pool->freelist = tx_desc;
@@ -746,14 +1299,44 @@ dp_tx_desc_free(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc,
 	TX_DESC_LOCK_UNLOCK(&pool->lock);
 }
 
+static inline void
+dp_tx_spcl_desc_free(struct dp_soc *soc, struct dp_tx_desc_s *tx_desc,
+		     uint8_t desc_pool_id)
+{
+	struct dp_tx_desc_pool_s *pool = NULL;
+
+	dp_tx_desc_clear(tx_desc);
+
+	pool = dp_get_spcl_tx_desc_pool(soc, desc_pool_id);
+	TX_DESC_LOCK_LOCK(&pool->lock);
+	tx_desc->next = pool->freelist;
+	pool->freelist = tx_desc;
+	pool->num_allocated--;
+	pool->num_free++;
+	TX_DESC_LOCK_UNLOCK(&pool->lock);
+}
+
+static inline void
+dp_tx_desc_free_list(struct dp_tx_desc_pool_s *pool,
+		     struct dp_tx_desc_s *head_desc,
+		     struct dp_tx_desc_s *tail_desc,
+		     uint32_t fast_desc_count)
+{
+	TX_DESC_LOCK_LOCK(&pool->lock);
+	pool->num_allocated -= fast_desc_count;
+	pool->num_free += fast_desc_count;
+	tail_desc->next = pool->freelist;
+	pool->freelist = head_desc;
+	TX_DESC_LOCK_UNLOCK(&pool->lock);
+}
+
 #endif /* QCA_LL_TX_FLOW_CONTROL_V2 */
 
 #ifdef QCA_DP_TX_DESC_ID_CHECK
 /**
  * dp_tx_is_desc_id_valid() - check is the tx desc id valid
- *
- * @soc Handle to DP SoC structure
- * @tx_desc_id
+ * @soc: Handle to DP SoC structure
+ * @tx_desc_id:
  *
  * Return: true or false
  */
@@ -836,15 +1419,43 @@ dp_tx_is_desc_id_valid(struct dp_soc *soc, uint32_t tx_desc_id)
 }
 #endif /* QCA_DP_TX_DESC_ID_CHECK */
 
+#if defined(WLAN_MLO_MULTI_CHIP)
+static inline void dp_tx_desc_update_bcast_flag(struct dp_soc *soc,
+						struct dp_tx_desc_s *desc,
+						qdf_nbuf_t nbuf)
+{
+	if (qdf_nbuf_pkt_type_is_bcast(nbuf))
+		desc->flags |= DP_TX_DESC_FLAG_BCAST;
+}
+#else
+static inline void dp_tx_desc_update_bcast_flag(struct dp_soc *soc,
+						struct dp_tx_desc_s *desc,
+						qdf_nbuf_t nbuf)
+{
+}
+#endif
+
 #ifdef QCA_DP_TX_DESC_FAST_COMP_ENABLE
 static inline void dp_tx_desc_update_fast_comp_flag(struct dp_soc *soc,
 						    struct dp_tx_desc_s *desc,
 						    uint8_t allow_fast_comp)
 {
 	if (qdf_likely(!(desc->flags & DP_TX_DESC_FLAG_TO_FW)) &&
-	    qdf_likely(allow_fast_comp)) {
+	    qdf_likely(allow_fast_comp))
 		desc->flags |= DP_TX_DESC_FLAG_SIMPLE;
-	}
+}
+
+static inline void dp_tx_desc_update_fast_flag(struct dp_soc *soc,
+					       struct dp_tx_desc_s *desc,
+					       uint8_t allow_fast_comp)
+{
+	if (qdf_likely(!(desc->flags & DP_TX_DESC_FLAG_TO_FW)) &&
+	    qdf_likely(allow_fast_comp))
+		desc->flags |= DP_TX_DESC_FLAG_SIMPLE;
+
+	if (qdf_likely(desc->nbuf->is_from_recycler) &&
+	    qdf_likely(desc->nbuf->fast_xmit))
+		desc->flags |= DP_TX_DESC_FLAG_FAST;
 }
 #else
 static inline void dp_tx_desc_update_fast_comp_flag(struct dp_soc *soc,
@@ -852,30 +1463,105 @@ static inline void dp_tx_desc_update_fast_comp_flag(struct dp_soc *soc,
 						    uint8_t allow_fast_comp)
 {
 }
+
+static inline void dp_tx_desc_update_fast_flag(struct dp_soc *soc,
+					       struct dp_tx_desc_s *desc,
+					       uint8_t allow_fast_comp)
+{
+}
 #endif /* QCA_DP_TX_DESC_FAST_COMP_ENABLE */
 
 /**
- * dp_tx_desc_find() - find dp tx descriptor from cokie
- * @soc - handle for the device sending the data
- * @tx_desc_id - the ID of the descriptor in question
- * @return the descriptor object that has the specified ID
+ * dp_tx_desc_find() - find dp tx descriptor from pool/page/offset
+ * @soc: handle for the device sending the data
+ * @pool_id: pool id
+ * @page_id: page id
+ * @offset: offset from base address
+ * @spcl_pool: bit to indicate if this is a special pool
  *
- *  Use a tx descriptor ID to find the corresponding descriptor object.
+ * Use page and offset to find the corresponding descriptor object in
+ * the given descriptor pool.
  *
+ * Return: the descriptor object that has the specified ID
  */
-static inline struct dp_tx_desc_s *dp_tx_desc_find(struct dp_soc *soc,
-		uint8_t pool_id, uint16_t page_id, uint16_t offset)
+static inline
+struct dp_tx_desc_s *dp_tx_desc_find(struct dp_soc *soc,
+				     uint8_t pool_id, uint16_t page_id,
+				     uint16_t offset, bool spcl_pool)
 {
-	struct dp_tx_desc_pool_s *tx_desc_pool = &((soc)->tx_desc[(pool_id)]);
+	struct dp_tx_desc_pool_s *tx_desc_pool = NULL;
+
+	tx_desc_pool = spcl_pool ? dp_get_spcl_tx_desc_pool(soc, pool_id) :
+				dp_get_tx_desc_pool(soc, pool_id);
 
 	return tx_desc_pool->desc_pages.cacheable_pages[page_id] +
 		tx_desc_pool->elem_size * offset;
 }
 
+
+#ifdef QCA_SUPPORT_DP_GLOBAL_CTX
 /**
  * dp_tx_ext_desc_alloc() - Get tx extension descriptor from pool
  * @soc: handle for the device sending the data
- * @pool_id: target pool id
+ * @desc_pool_id: target pool id
+ *
+ * Return: None
+ */
+static inline
+struct dp_tx_ext_desc_elem_s *dp_tx_ext_desc_alloc(struct dp_soc *soc,
+						   uint8_t desc_pool_id)
+{
+	struct dp_tx_ext_desc_elem_s *c_elem;
+	struct dp_tx_ext_desc_pool_s *pool;
+	struct dp_global_context *dp_global = NULL;
+
+	desc_pool_id = dp_tx_ext_desc_pool_override(desc_pool_id);
+	dp_global = wlan_objmgr_get_global_ctx();
+	pool = dp_global->tx_ext_desc[desc_pool_id];
+
+	qdf_spin_lock_bh(&pool->lock);
+	if (pool->num_free <= 0) {
+		qdf_spin_unlock_bh(&pool->lock);
+		return NULL;
+	}
+	c_elem = pool->freelist;
+	pool->freelist = pool->freelist->next;
+	pool->num_free--;
+	qdf_spin_unlock_bh(&pool->lock);
+	return c_elem;
+}
+
+/**
+ * dp_tx_ext_desc_free() - Release tx extension descriptor to the pool
+ * @soc: handle for the device sending the data
+ * @elem: ext descriptor pointer should release
+ * @desc_pool_id: target pool id
+ *
+ * Return: None
+ */
+static inline void dp_tx_ext_desc_free(struct dp_soc *soc,
+       struct dp_tx_ext_desc_elem_s *elem, uint8_t desc_pool_id)
+{
+	struct dp_tx_ext_desc_pool_s *pool;
+	struct dp_global_context *dp_global = NULL;
+
+	desc_pool_id = dp_tx_ext_desc_pool_override(desc_pool_id);
+	dp_global = wlan_objmgr_get_global_ctx();
+	pool = dp_global->tx_ext_desc[desc_pool_id];
+
+	elem->flags = 0;
+	qdf_spin_lock_bh(&pool->lock);
+	elem->next = pool->freelist;
+	pool->freelist = elem;
+	pool->num_free++;
+	qdf_spin_unlock_bh(&pool->lock);
+	return;
+}
+#else
+/**
+ * dp_tx_ext_desc_alloc() - Get tx extension descriptor from pool
+ * @soc: handle for the device sending the data
+ * @desc_pool_id: target pool id
  *
  * Return: None
  */
@@ -885,6 +1571,7 @@ struct dp_tx_ext_desc_elem_s *dp_tx_ext_desc_alloc(struct dp_soc *soc,
 {
 	struct dp_tx_ext_desc_elem_s *c_elem;
 
+	desc_pool_id = dp_tx_ext_desc_pool_override(desc_pool_id);
 	qdf_spin_lock_bh(&soc->tx_ext_desc[desc_pool_id].lock);
 	if (soc->tx_ext_desc[desc_pool_id].num_free <= 0) {
 		qdf_spin_unlock_bh(&soc->tx_ext_desc[desc_pool_id].lock);
@@ -901,14 +1588,16 @@ struct dp_tx_ext_desc_elem_s *dp_tx_ext_desc_alloc(struct dp_soc *soc,
 /**
  * dp_tx_ext_desc_free() - Release tx extension descriptor to the pool
  * @soc: handle for the device sending the data
- * @pool_id: target pool id
  * @elem: ext descriptor pointer should release
+ * @desc_pool_id: target pool id
  *
  * Return: None
  */
 static inline void dp_tx_ext_desc_free(struct dp_soc *soc,
 	struct dp_tx_ext_desc_elem_s *elem, uint8_t desc_pool_id)
 {
+	desc_pool_id = dp_tx_ext_desc_pool_override(desc_pool_id);
+	elem->flags = 0;
 	qdf_spin_lock_bh(&soc->tx_ext_desc[desc_pool_id].lock);
 	elem->next = soc->tx_ext_desc[desc_pool_id].freelist;
 	soc->tx_ext_desc[desc_pool_id].freelist = elem;
@@ -916,9 +1605,10 @@ static inline void dp_tx_ext_desc_free(struct dp_soc *soc,
 	qdf_spin_unlock_bh(&soc->tx_ext_desc[desc_pool_id].lock);
 	return;
 }
+#endif
 
 /**
- * dp_tx_ext_desc_free_multiple() - Fee multiple tx extension descriptor and
+ * dp_tx_ext_desc_free_multiple() - Free multiple tx extension descriptor and
  *                           attach it to free list
  * @soc: Handle to DP SoC structure
  * @desc_pool_id: pool id should pick up
@@ -949,6 +1639,7 @@ static inline void dp_tx_ext_desc_free_multiple(struct dp_soc *soc,
 	/* caller should always guarantee atleast list of num_free nodes */
 	qdf_assert_always(tail);
 
+	desc_pool_id = dp_tx_ext_desc_pool_override(desc_pool_id);
 	qdf_spin_lock_bh(&soc->tx_ext_desc[desc_pool_id].lock);
 	tail->next = soc->tx_ext_desc[desc_pool_id].freelist;
 	soc->tx_ext_desc[desc_pool_id].freelist = head;
@@ -1037,11 +1728,11 @@ void dp_tso_num_seg_free(struct dp_soc *soc,
 }
 #endif
 
-/*
- * dp_tx_me_alloc_buf() Alloc descriptor from me pool
- * @pdev DP_PDEV handle for datapath
+/**
+ * dp_tx_me_alloc_buf() - Alloc descriptor from me pool
+ * @pdev: DP_PDEV handle for datapath
  *
- * Return:dp_tx_me_buf_t(buf)
+ * Return: tx descriptor on success, NULL on error
  */
 static inline struct dp_tx_me_buf_t*
 dp_tx_me_alloc_buf(struct dp_pdev *pdev)
@@ -1062,7 +1753,7 @@ dp_tx_me_alloc_buf(struct dp_pdev *pdev)
 	return buf;
 }
 
-/*
+/**
  * dp_tx_me_free_buf() - Unmap the buffer holding the dest
  * address, free me descriptor and add it to the free-pool
  * @pdev: DP_PDEV handle for datapath

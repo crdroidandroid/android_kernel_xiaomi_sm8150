@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -37,6 +37,11 @@
 #include "wlan_hdd_power.h"
 #include "wlan_hdd_tsf.h"
 #include <linux/vmalloc.h>
+#if (defined(__ANDROID_COMMON_KERNEL__) && \
+	(LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)) && \
+	defined(MSM_PLATFORM))
+#include <linux/qcom-iommu-util.h>
+#endif
 #include <scheduler_core.h>
 
 #include "pld_common.h"
@@ -62,7 +67,7 @@
 #include "target_type.h"
 #include "wlan_ocb_ucfg_api.h"
 #include "wlan_ipa_ucfg_api.h"
-#include "dp_txrx.h"
+
 #ifdef ENABLE_SMMU_S1_TRANSLATION
 #include "pld_common.h"
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0))
@@ -81,6 +86,11 @@
 #include <qdf_notifier.h>
 #include <qwlan_version.h>
 #include <qdf_trace.h>
+#include <qdf_nbuf.h>
+#include "wlan_dp_ucfg_api.h"
+#include "wlan_dp_prealloc.h"
+#include "wlan_dp_api.h"
+#include "qdf_ipa.h"
 
 /* Preprocessor Definitions and Constants */
 
@@ -114,30 +124,96 @@ cds_send_delba(struct cdp_ctrl_objmgr_psoc *psoc,
 				     reason_code, cdp_reason_code);
 }
 
-static struct ol_if_ops  dp_ol_if_ops = {
+/**
+ * cds_dp_trigger_recovery() - callback for DP trigger recovery
+ * @reason: reason for recovery
+ *
+ * Return: None
+ */
+static inline void
+cds_dp_trigger_recovery(enum qdf_hang_reason reason)
+{
+	cds_trigger_recovery(reason);
+}
+
+/**
+ * wlan_dp_stc_peer_event_notify() - Handle the peer map/unmap events
+ * @soc: CDP soc
+ * @event: Peer event
+ * @peer_id: Peer ID
+ * @vdev_id: VDEV ID
+ * @peer_mac_addr: mac address of the Peer
+ */
+QDF_STATUS wlan_dp_stc_peer_event_notify(ol_txrx_soc_handle soc,
+					 enum cdp_peer_event event,
+					 uint16_t peer_id, uint8_t vdev_id,
+					 uint8_t *peer_mac_addr);
+static struct ol_if_ops dp_ol_if_ops = {
 	.peer_set_default_routing = target_if_peer_set_default_routing,
 	.peer_rx_reorder_queue_setup = target_if_peer_rx_reorder_queue_setup,
 	.peer_rx_reorder_queue_remove = target_if_peer_rx_reorder_queue_remove,
-	.is_hw_dbs_2x2_capable = policy_mgr_is_dp_hw_dbs_2x2_capable,
+	.peer_multi_rx_reorder_queue_setup =
+		target_if_peer_multi_rx_reorder_queue_setup,
+	.is_hw_dbs_capable = policy_mgr_is_dp_hw_dbs_capable,
 	.lro_hash_config = target_if_lro_hash_config,
 	.rx_invalid_peer = wma_rx_invalid_peer_ind,
 	.is_roam_inprogress = wma_is_roam_in_progress,
 	.get_con_mode = cds_get_conparam,
 	.send_delba = cds_send_delba,
 	.dp_rx_get_pending = dp_rx_tm_get_pending,
+	.dp_trigger_recovery = cds_dp_trigger_recovery,
 #ifdef DP_MEM_PRE_ALLOC
 	.dp_prealloc_get_context = dp_prealloc_get_context_memory,
 	.dp_prealloc_put_context = dp_prealloc_put_context_memory,
 	.dp_prealloc_get_consistent = dp_prealloc_get_coherent,
 	.dp_prealloc_put_consistent = dp_prealloc_put_coherent,
 	.dp_get_multi_pages = dp_prealloc_get_multi_pages,
-	.dp_put_multi_pages = dp_prealloc_put_multi_pages
+	.dp_put_multi_pages = dp_prealloc_put_multi_pages,
+#if defined(DP_FEATURE_TX_PAGE_POOL) || defined(DP_FEATURE_RX_BUFFER_RECYCLE)
+	.dp_get_page_pool = dp_prealloc_get_page_pool,
+	.dp_put_page_pool = dp_prealloc_put_page_pool,
+	.dp_page_pool_init = dp_prealloc_page_pool_init,
 #endif
-    /* TODO: Add any other control path calls required to OL_IF/WMA layer */
+#endif
+	.dp_get_tx_inqueue = dp_get_tx_inqueue,
+	.dp_send_unit_test_cmd = wma_form_unit_test_cmd_and_send,
+	.dp_print_fisa_stats = wlan_dp_print_fisa_rx_stats,
+
+#ifdef IPA_WDS_EASYMESH_FEATURE
+	.peer_map_event = wlan_dp_send_ipa_wds_peer_map_event,
+	.peer_unmap_event = wlan_dp_send_ipa_wds_peer_unmap_event,
+	.peer_send_wds_disconnect = wlan_dp_send_ipa_wds_peer_disconnect,
+#endif
+#ifdef WLAN_DP_FEATURE_STC
+	.dp_peer_event_notify = wlan_dp_stc_peer_event_notify,
+	.rx_fst_inv_peer_id = wlan_dp_fisa_rx_fst_inv_peer_id,
+#endif
+	.peer_sta_kickout = wma_peer_sta_kickout,
+	/* TODO: Add any other control path calls required to OL_IF/WMA layer */
 };
-#else
-static struct ol_if_ops  dp_ol_if_ops;
-#endif
+#else /* !QCA_WIFI_QCA8074 */
+static struct ol_if_ops dp_ol_if_ops = {
+	.dp_rx_get_pending = cds_get_rx_thread_pending,
+};
+#endif /* QCA_WIFI_QCA8074 */
+
+static scan_flush_recovery_callback cds_scan_flush_recovery_callback;
+
+void cds_register_scan_flush_recovery_callback(scan_flush_recovery_callback cb)
+{
+	cds_scan_flush_recovery_callback = cb;
+}
+
+void cds_unregister_scan_flush_recovery_callback(void)
+{
+	cds_scan_flush_recovery_callback = NULL;
+}
+
+void cds_scan_flush_on_recovery(void)
+{
+	if (cds_scan_flush_recovery_callback)
+		cds_scan_flush_recovery_callback();
+}
 
 static void cds_trigger_recovery_work(void *param);
 
@@ -189,10 +265,8 @@ static bool cds_is_drv_connected(void)
 	qdf_device_t qdf_ctx;
 
 	qdf_ctx = cds_get_context(QDF_MODULE_ID_QDF_DEVICE);
-	if (!qdf_ctx) {
-		cds_err("cds context is invalid");
+	if (!qdf_ctx)
 		return false;
-	}
 
 	ret = pld_is_drv_connected(qdf_ctx->dev);
 
@@ -205,10 +279,8 @@ static bool cds_is_drv_supported(void)
 	struct pld_platform_cap cap = {0};
 
 	qdf_ctx = cds_get_context(QDF_MODULE_ID_QDF_DEVICE);
-	if (!qdf_ctx) {
-		cds_err("cds context is invalid");
+	if (!qdf_ctx)
 		return false;
-	}
 
 	pld_get_platform_cap(qdf_ctx->dev, &cap);
 
@@ -221,15 +293,57 @@ static QDF_STATUS cds_wmi_send_recv_qmi(void *buf, uint32_t len, void * cb_ctx,
 	qdf_device_t qdf_ctx;
 
 	qdf_ctx = cds_get_context(QDF_MODULE_ID_QDF_DEVICE);
-	if (!qdf_ctx) {
-		cds_err("cds context is invalid");
+	if (!qdf_ctx)
 		return QDF_STATUS_E_INVAL;
-	}
 
 	if (pld_qmi_send(qdf_ctx->dev, 0, buf, len, cb_ctx, wmi_rx_cb))
 		return QDF_STATUS_E_INVAL;
 
 	return QDF_STATUS_SUCCESS;
+}
+
+static QDF_STATUS cds_qmi_indication(void *cb_ctx, qdf_qmi_ind_cb qmi_ind_cb)
+{
+	qdf_device_t qdf_ctx;
+
+	qdf_ctx = cds_get_context(QDF_MODULE_ID_QDF_DEVICE);
+	if (!qdf_ctx)
+		return QDF_STATUS_E_INVAL;
+
+	if (pld_qmi_indication(qdf_ctx->dev, cb_ctx, qmi_ind_cb))
+		return QDF_STATUS_E_INVAL;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+static QDF_STATUS cds_get_dump_inprogress(uint8_t *val)
+{
+	qdf_device_t qdf_ctx;
+
+	qdf_ctx = cds_get_context(QDF_MODULE_ID_QDF_DEVICE);
+	if (!qdf_ctx)
+		return QDF_STATUS_E_INVAL;
+
+	if (pld_get_dump_inprogress(qdf_ctx->dev, val))
+		return QDF_STATUS_E_INVAL;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * cds_update_recovery_reason() - update the recovery reason code
+ * @recovery_reason: recovery reason
+ *
+ * Return: None
+ */
+static void cds_update_recovery_reason(enum qdf_hang_reason recovery_reason)
+{
+	if (!gp_cds_context) {
+		cds_err("gp_cds_context is null");
+		return;
+	}
+
+	gp_cds_context->recovery_reason = recovery_reason;
 }
 
 QDF_STATUS cds_init(void)
@@ -257,6 +371,10 @@ QDF_STATUS cds_init(void)
 	qdf_register_drv_connected_callback(cds_is_drv_connected);
 	qdf_register_drv_supported_callback(cds_is_drv_supported);
 	qdf_register_wmi_send_recv_qmi_callback(cds_wmi_send_recv_qmi);
+	qdf_register_get_dump_inprogress_cb(cds_get_dump_inprogress);
+	qdf_register_qmi_indication_callback(cds_qmi_indication);
+	qdf_register_recovery_reason_update(cds_update_recovery_reason);
+	qdf_register_get_bus_reg_dump(pld_get_bus_reg_dump);
 
 	return QDF_STATUS_SUCCESS;
 
@@ -278,12 +396,16 @@ void cds_deinit(void)
 	if (!gp_cds_context)
 		return;
 
+	qdf_register_get_bus_reg_dump(NULL);
+	qdf_register_recovery_reason_update(NULL);
 	qdf_register_recovering_state_query_callback(NULL);
 	qdf_register_fw_down_callback(NULL);
 	qdf_register_is_driver_unloading_callback(NULL);
 	qdf_register_is_driver_state_module_stop_callback(NULL);
 	qdf_register_self_recovery_callback(NULL);
 	qdf_register_wmi_send_recv_qmi_callback(NULL);
+	qdf_register_qmi_indication_callback(NULL);
+	qdf_register_get_dump_inprogress_cb(NULL);
 
 	gp_cds_context->qdf_ctx = NULL;
 	qdf_mem_zero(&g_qdf_ctx, sizeof(g_qdf_ctx));
@@ -329,7 +451,7 @@ void cds_tdls_tx_rx_mgmt_event(uint8_t event_id, uint8_t tx_rx,
 /**
  * cds_cfg_update_ac_specs_params() - update ac_specs params
  * @olcfg: cfg handle
- * @mac_params: mac params
+ * @cds_cfg: pointer to cds config
  *
  * Return: none
  */
@@ -413,9 +535,28 @@ cds_cdp_update_bundle_params(struct wlan_objmgr_psoc *psoc,
 }
 #endif
 
+#ifdef WLAN_FEATURE_DYNAMIC_RX_AGGREGATION
+static inline void
+cds_cdp_update_tc_based_dyn_gro_params(struct wlan_objmgr_psoc *psoc,
+				       struct txrx_pdev_cfg_param_t *cdp_cfg,
+				       uint32_t gro_bit_set)
+{
+	if (gro_bit_set & DP_TC_BASED_DYNAMIC_GRO)
+		cdp_cfg->tc_based_dyn_gro_enable = true;
+	cdp_cfg->tc_ingress_prio = cfg_get(psoc, CFG_DP_TC_INGRESS_PRIO);
+}
+#else
+static inline void
+cds_cdp_update_tc_based_dyn_gro_params(struct wlan_objmgr_psoc *psoc,
+				       struct txrx_pdev_cfg_param_t *cdp_cfg,
+				       uint32_t gro_bit_set)
+{
+}
+#endif
+
 /**
  * cds_cdp_cfg_attach() - attach data path config module
- * @cds_cfg: generic platform level config instance
+ * @psoc: psoc handle
  *
  * Return: none
  */
@@ -423,11 +564,9 @@ static void cds_cdp_cfg_attach(struct wlan_objmgr_psoc *psoc)
 {
 	struct txrx_pdev_cfg_param_t cdp_cfg = {0};
 	void *soc = cds_get_context(QDF_MODULE_ID_SOC);
-	struct hdd_context *hdd_ctx = gp_cds_context->hdd_context;
 	uint32_t gro_bit_set;
 
-	cdp_cfg.is_full_reorder_offload =
-		cfg_get(psoc, CFG_DP_REORDER_OFFLOAD_SUPPORT);
+	cdp_cfg.is_full_reorder_offload = DP_REORDER_OFFLOAD_SUPPORT;
 	cdp_cfg.is_uc_offload_enabled = ucfg_ipa_uc_is_enabled();
 	cdp_cfg.uc_tx_buffer_count = cfg_get(psoc, CFG_DP_IPA_UC_TX_BUF_COUNT);
 	cdp_cfg.uc_tx_buffer_size =
@@ -436,7 +575,7 @@ static void cds_cdp_cfg_attach(struct wlan_objmgr_psoc *psoc)
 		cfg_get(psoc, CFG_DP_IPA_UC_RX_IND_RING_COUNT);
 	cdp_cfg.uc_tx_partition_base =
 		cfg_get(psoc, CFG_DP_IPA_UC_TX_PARTITION_BASE);
-	cdp_cfg.enable_rxthread = hdd_ctx->enable_rxthread;
+	cdp_cfg.enable_rxthread = ucfg_dp_is_rx_common_thread_enabled(psoc);
 	cdp_cfg.ip_tcp_udp_checksum_offload =
 		cfg_get(psoc, CFG_DP_TCP_UDP_CKSUM_OFFLOAD);
 	cdp_cfg.nan_ip_tcp_udp_checksum_offload =
@@ -449,11 +588,13 @@ static void cds_cdp_cfg_attach(struct wlan_objmgr_psoc *psoc)
 		cfg_get(psoc, CFG_DP_CE_CLASSIFY_ENABLE);
 	cdp_cfg.tso_enable = cfg_get(psoc, CFG_DP_TSO);
 	cdp_cfg.lro_enable = cfg_get(psoc, CFG_DP_LRO);
+	cdp_cfg.sg_enable = cfg_get(psoc, CFG_DP_SG);
 	cdp_cfg.enable_data_stall_detection =
 		cfg_get(psoc, CFG_DP_ENABLE_DATA_STALL_DETECTION);
 	gro_bit_set = cfg_get(psoc, CFG_DP_GRO);
 	if (gro_bit_set & DP_GRO_ENABLE_BIT_SET)
 		cdp_cfg.gro_enable = true;
+	cds_cdp_update_tc_based_dyn_gro_params(psoc, &cdp_cfg, gro_bit_set);
 	cdp_cfg.enable_flow_steering =
 		cfg_get(psoc, CFG_DP_FLOW_STEERING_ENABLED);
 	cdp_cfg.disable_intra_bss_fwd =
@@ -545,7 +686,6 @@ static QDF_STATUS cds_deregister_all_modules(void)
 /**
  * cds_set_ac_specs_params() - set ac_specs params in cds_config_info
  * @cds_cfg: Pointer to cds_config_info
- * @hdd_ctx: Pointer to hdd context
  *
  * Return: none
  */
@@ -559,11 +699,8 @@ cds_set_ac_specs_params(struct cds_config_info *cds_cfg)
 		return;
 
 	cds_ctx = cds_get_context(QDF_MODULE_ID_QDF);
-
-	if (!cds_ctx) {
-		cds_err("Invalid CDS Context");
+	if (!cds_ctx)
 		return;
-	}
 
 	for (i = 0; i < QCA_WLAN_AC_ALL; i++) {
 		cds_cfg->ac_specs[i] = cds_ctx->ac_specs[i];
@@ -629,6 +766,7 @@ static qdf_notif_block cds_hang_event_notifier = {
  *
  * - All the WLAN SW components should have been opened. This includes
  * SYS, MAC, SME, WMA and TL.
+ * @psoc: psoc handle
  *
  * Return: QDF status
  */
@@ -637,7 +775,8 @@ QDF_STATUS cds_open(struct wlan_objmgr_psoc *psoc)
 	QDF_STATUS status;
 	struct cds_config_info *cds_cfg;
 	qdf_device_t qdf_ctx;
-	struct htc_init_info htcInfo;
+	struct htc_init_info htcInfo = { 0 };
+	struct dp_txrx_soc_attach_params soc_attach_params = {0};
 	struct ol_context *ol_ctx;
 	struct hif_opaque_softc *scn;
 	void *HTCHandle;
@@ -648,10 +787,8 @@ QDF_STATUS cds_open(struct wlan_objmgr_psoc *psoc)
 	cds_debug("Opening CDS");
 
 	cds_ctx = cds_get_context(QDF_MODULE_ID_QDF);
-	if (!cds_ctx) {
-		cds_alert("Trying to open CDS without a PreOpen");
+	if (!cds_ctx)
 		return QDF_STATUS_E_FAILURE;
-	}
 
 	/* Initialize the timer module */
 	qdf_timer_module_init();
@@ -684,8 +821,6 @@ QDF_STATUS cds_open(struct wlan_objmgr_psoc *psoc)
 
 	scn = cds_get_context(QDF_MODULE_ID_HIF);
 	if (!scn) {
-		cds_alert("scn is null!");
-
 		status = QDF_STATUS_E_FAILURE;
 		goto err_sched_close;
 	}
@@ -704,7 +839,7 @@ QDF_STATUS cds_open(struct wlan_objmgr_psoc *psoc)
 	ol_ctx = cds_get_context(QDF_MODULE_ID_BMI);
 	status = bmi_download_firmware(ol_ctx);
 	if (QDF_IS_STATUS_ERROR(status)) {
-		cds_alert("BMI FIALED status:%d", status);
+		cds_alert("BMI FAILED status:%d", status);
 		goto err_bmi_close;
 	}
 
@@ -759,8 +894,6 @@ QDF_STATUS cds_open(struct wlan_objmgr_psoc *psoc)
 	HTCHandle = cds_get_context(QDF_MODULE_ID_HTC);
 	gp_cds_context->cfg_ctx = NULL;
 	if (!HTCHandle) {
-		cds_alert("HTCHandle is null!");
-
 		status = QDF_STATUS_E_FAILURE;
 		goto err_wma_close;
 	}
@@ -781,40 +914,26 @@ QDF_STATUS cds_open(struct wlan_objmgr_psoc *psoc)
 		  TARGET_TYPE_QCA6490,
 		  TARGET_TYPE_QCA6750);
 
-	if (TARGET_TYPE_QCA6290 == hdd_ctx->target_type ||
-	    TARGET_TYPE_QCA6390 == hdd_ctx->target_type ||
-	    TARGET_TYPE_QCA6490 == hdd_ctx->target_type ||
-	    TARGET_TYPE_QCA6750 == hdd_ctx->target_type) {
-		gp_cds_context->dp_soc = cdp_soc_attach(LITHIUM_DP,
-			gp_cds_context->hif_context, htcInfo.target_psoc,
-			gp_cds_context->htc_ctx, gp_cds_context->qdf_ctx,
-			&dp_ol_if_ops);
+	/* Set default value to false */
+	hdd_ctx->is_wifi3_0_target = false;
 
-		if (gp_cds_context->dp_soc)
-			if (!cdp_soc_init(gp_cds_context->dp_soc, LITHIUM_DP,
-					  gp_cds_context->hif_context,
-					  htcInfo.target_psoc,
-					  gp_cds_context->htc_ctx,
-					  gp_cds_context->qdf_ctx,
-					  &dp_ol_if_ops)) {
-				status = QDF_STATUS_E_FAILURE;
-				goto err_soc_detach;
-			}
-	}
-	else
-		gp_cds_context->dp_soc = cdp_soc_attach(MOB_DRV_LEGACY_DP,
-			gp_cds_context->hif_context, htcInfo.target_psoc,
-			gp_cds_context->htc_ctx, gp_cds_context->qdf_ctx,
-			&dp_ol_if_ops);
-
+	soc_attach_params.target_type = hdd_ctx->target_type;
+	soc_attach_params.target_psoc = htcInfo.target_psoc;
+	soc_attach_params.dp_ol_if_ops = &dp_ol_if_ops;
+	gp_cds_context->dp_soc =
+		ucfg_dp_txrx_soc_attach(&soc_attach_params,
+					&hdd_ctx->is_wifi3_0_target);
 	if (!gp_cds_context->dp_soc) {
 		status = QDF_STATUS_E_FAILURE;
 		goto err_wma_close;
 	}
 
 	wlan_psoc_set_dp_handle(psoc, gp_cds_context->dp_soc);
+	ucfg_dp_set_cmn_dp_handle(psoc, gp_cds_context->dp_soc);
+	ucfg_dp_update_num_rx_rings(psoc);
 	ucfg_pmo_psoc_update_dp_handle(psoc, gp_cds_context->dp_soc);
 	ucfg_ocb_update_dp_handle(psoc, gp_cds_context->dp_soc);
+	ucfg_dp_recover_mon_conf_flags(psoc);
 
 	cds_set_ac_specs_params(cds_cfg);
 	cds_cfg_update_ac_specs_params((struct txrx_pdev_cfg_param_t *)
@@ -829,7 +948,7 @@ QDF_STATUS cds_open(struct wlan_objmgr_psoc *psoc)
 
 	if (QDF_STATUS_SUCCESS != status) {
 		cds_alert("Failed to open MAC");
-		goto err_soc_deinit;
+		goto err_soc_detach;
 	}
 	gp_cds_context->mac_context = mac_handle;
 
@@ -861,11 +980,8 @@ err_mac_close:
 	mac_close(mac_handle);
 	gp_cds_context->mac_context = NULL;
 
-err_soc_deinit:
-	cdp_soc_deinit(gp_cds_context->dp_soc);
-
 err_soc_detach:
-	cdp_soc_detach(gp_cds_context->dp_soc);
+	ucfg_dp_txrx_soc_detach(gp_cds_context->dp_soc);
 	gp_cds_context->dp_soc = NULL;
 
 	ucfg_ocb_update_dp_handle(psoc, NULL);
@@ -904,16 +1020,14 @@ QDF_STATUS cds_dp_open(struct wlan_objmgr_psoc *psoc)
 	struct dp_txrx_config dp_config;
 	struct hdd_context *hdd_ctx;
 
-
 	hdd_ctx = gp_cds_context->hdd_context;
 	if (!hdd_ctx) {
 		cds_err("HDD context is null");
 		return QDF_STATUS_E_FAILURE;
 	}
 
-	qdf_status = cdp_pdev_attach(cds_get_context(QDF_MODULE_ID_SOC),
-				     gp_cds_context->htc_ctx,
-				     gp_cds_context->qdf_ctx, 0);
+	qdf_status =
+		ucfg_dp_txrx_pdev_attach(cds_get_context(QDF_MODULE_ID_SOC));
 	if (!QDF_IS_STATUS_SUCCESS(qdf_status)) {
 		/* Critical Error ...  Cannot proceed further */
 		cds_alert("Failed to open TXRX");
@@ -924,7 +1038,14 @@ QDF_STATUS cds_dp_open(struct wlan_objmgr_psoc *psoc)
 	if (hdd_ctx->target_type == TARGET_TYPE_QCA6290 ||
 	    hdd_ctx->target_type == TARGET_TYPE_QCA6390 ||
 	    hdd_ctx->target_type == TARGET_TYPE_QCA6490 ||
-	    hdd_ctx->target_type == TARGET_TYPE_QCA6750) {
+	    hdd_ctx->target_type == TARGET_TYPE_QCA6750 ||
+	    hdd_ctx->target_type == TARGET_TYPE_KIWI ||
+	    hdd_ctx->target_type == TARGET_TYPE_MANGO ||
+	    hdd_ctx->target_type == TARGET_TYPE_PEACH ||
+	    hdd_ctx->target_type == TARGET_TYPE_WCN6450 ||
+	    hdd_ctx->target_type == TARGET_TYPE_WCN7750 ||
+	    hdd_ctx->target_type == TARGET_TYPE_QCC2072 ||
+	    hdd_ctx->target_type == TARGET_TYPE_FIG) {
 		qdf_status = cdp_pdev_init(cds_get_context(QDF_MODULE_ID_SOC),
 					   gp_cds_context->htc_ctx,
 					   gp_cds_context->qdf_ctx, 0);
@@ -942,13 +1063,15 @@ QDF_STATUS cds_dp_open(struct wlan_objmgr_psoc *psoc)
 		goto pdev_deinit;
 	}
 
+	ucfg_dp_txrx_set_default_affinity(psoc);
+
 	dp_config.enable_rx_threads =
 		(cds_get_conparam() == QDF_GLOBAL_MONITOR_MODE) ?
 		false : gp_cds_context->cds_cfg->enable_dp_rx_threads;
 
-	qdf_status = dp_txrx_init(cds_get_context(QDF_MODULE_ID_SOC),
-				  OL_TXRX_PDEV_ID,
-				  &dp_config);
+	qdf_status = ucfg_dp_txrx_init(cds_get_context(QDF_MODULE_ID_SOC),
+				       OL_TXRX_PDEV_ID,
+				       &dp_config);
 
 	if (!QDF_IS_STATUS_SUCCESS(qdf_status))
 		goto intr_close;
@@ -956,15 +1079,18 @@ QDF_STATUS cds_dp_open(struct wlan_objmgr_psoc *psoc)
 	ucfg_pmo_psoc_set_txrx_pdev_id(psoc, OL_TXRX_PDEV_ID);
 	ucfg_ocb_set_txrx_pdev_id(psoc, OL_TXRX_PDEV_ID);
 
+	cdp_set_rtpm_tput_policy_requirement(cds_get_context(QDF_MODULE_ID_SOC),
+					     false);
+
 	cds_debug("CDS successfully Opened");
 
 	if (cdp_cfg_get(gp_cds_context->dp_soc, cfg_dp_tc_based_dyn_gro_enable))
-		hdd_ctx->dp_agg_param.tc_based_dyn_gro = true;
+		ucfg_dp_set_tc_based_dyn_gro(psoc, true);
 	else
-		hdd_ctx->dp_agg_param.tc_based_dyn_gro = false;
+		ucfg_dp_set_tc_based_dyn_gro(psoc, false);
 
-	hdd_ctx->dp_agg_param.tc_ingress_prio =
-		    cdp_cfg_get(gp_cds_context->dp_soc, cfg_dp_tc_ingress_prio);
+	ucfg_dp_set_tc_ingress_prio(psoc, cdp_cfg_get(gp_cds_context->dp_soc,
+						      cfg_dp_tc_ingress_prio));
 
 	return 0;
 
@@ -976,11 +1102,56 @@ pdev_deinit:
 			OL_TXRX_PDEV_ID, false);
 
 pdev_detach:
-	cdp_pdev_detach(gp_cds_context->dp_soc,
-			OL_TXRX_PDEV_ID, false);
+	ucfg_dp_txrx_pdev_detach(gp_cds_context->dp_soc, OL_TXRX_PDEV_ID,
+				 false);
 
 close:
 	return QDF_STATUS_E_FAILURE;
+}
+
+/**
+ * cds_should_suspend_target() - Get value whether target can suspend
+ *
+ * Return: true if target can suspend, otherwise false
+ */
+static bool cds_should_suspend_target(void)
+{
+	struct hif_opaque_softc *hif_ctx;
+	struct hif_target_info *tgt_info;
+	uint32_t target_type = TARGET_TYPE_UNKNOWN;
+
+	/* don't suspend during SSR */
+	if (cds_is_driver_recovering())
+		return false;
+
+	/* don't suspend if the driver is in a bad state */
+	if (cds_is_driver_in_bad_state())
+		return false;
+
+	/* if we are in any mode other than FTM we should suspend */
+	if (cds_get_conparam() != QDF_GLOBAL_FTM_MODE)
+		return true;
+
+	hif_ctx = cds_get_context(QDF_MODULE_ID_HIF);
+	if (hif_ctx) {
+		tgt_info = hif_get_target_info_handle(hif_ctx);
+		if (tgt_info)
+			target_type = tgt_info->target_type;
+	}
+
+	/*
+	 * for most target we also want to suspend in FTM mode,
+	 * but some targets do not support that.
+	 */
+	if (target_type == TARGET_TYPE_AR6320 ||
+	    target_type == TARGET_TYPE_AR6320V1 ||
+	    target_type == TARGET_TYPE_AR6320V2 ||
+	    target_type == TARGET_TYPE_AR6320V3 ||
+	    target_type == TARGET_TYPE_QCN7605)
+		return false;
+
+	/* target should support suspend in FTM mode */
+	return true;
 }
 
 #ifdef HIF_USB
@@ -1029,16 +1200,12 @@ QDF_STATUS cds_pre_enable(void)
 	}
 
 	scn = cds_get_context(QDF_MODULE_ID_HIF);
-	if (!scn) {
-		cds_err("hif context is null");
+	if (!scn)
 		return QDF_STATUS_E_INVAL;
-	}
 
 	soc = cds_get_context(QDF_MODULE_ID_SOC);
-	if (!soc) {
-		cds_err("soc context is null");
+	if (!soc)
 		return QDF_STATUS_E_INVAL;
-	}
 
 	/* call Packetlog connect service */
 	if (QDF_GLOBAL_FTM_MODE != cds_get_conparam() &&
@@ -1075,15 +1242,17 @@ QDF_STATUS cds_pre_enable(void)
 	return QDF_STATUS_SUCCESS;
 
 stop_wmi:
-	/* Send pdev suspend to fw otherwise FW is not aware that
-	 * host is freeing resources.
+	/* Stop WMI work and send pdev suspend to fw so FW is aware that host
+	 * is freeing resources. Suspend is skipped if WMI init was never sent
+	 * since firmware has not progressed far enough to handle it.
 	 */
-	if (!(cds_is_driver_recovering() || cds_is_driver_in_bad_state()))
-		cds_suspend_target(gp_cds_context->wma_context);
+	if (!(cds_is_driver_recovering() || cds_is_driver_in_bad_state())) {
+		wma_wmi_work_close();
+		if (wma_is_wmi_init_cmd_sent())
+			cds_suspend_target(gp_cds_context->wma_context);
+	}
 
 	hif_ctx = cds_get_context(QDF_MODULE_ID_HIF);
-	if (!hif_ctx)
-		cds_err("Failed to get hif_handle!");
 
 	wma_wmi_stop();
 
@@ -1108,7 +1277,6 @@ QDF_STATUS cds_enable(struct wlan_objmgr_psoc *psoc)
 {
 	QDF_STATUS qdf_status;
 	struct mac_start_params mac_params;
-	int errno;
 
 	/* We support only one instance for now ... */
 	if (!gp_cds_context) {
@@ -1150,17 +1318,12 @@ QDF_STATUS cds_enable(struct wlan_objmgr_psoc *psoc)
 		goto err_mac_stop;
 	}
 
-	qdf_status = cdp_soc_attach_target(cds_get_context(QDF_MODULE_ID_SOC));
+	qdf_status =
+		ucfg_dp_txrx_attach_target(cds_get_context(QDF_MODULE_ID_SOC),
+					   OL_TXRX_PDEV_ID);
 	if (!QDF_IS_STATUS_SUCCESS(qdf_status)) {
-		cds_err("Failed to attach soc target; status:%d", qdf_status);
+		cds_err("Failed to attach DP target; status:%d", qdf_status);
 		goto err_sme_stop;
-	}
-
-	errno = cdp_pdev_attach_target(cds_get_context(QDF_MODULE_ID_SOC),
-				       OL_TXRX_PDEV_ID);
-	if (errno) {
-		cds_err("Failed to attach pdev target; errno:%d", errno);
-		goto err_soc_target_detach;
 	}
 
 	qdf_status = dispatcher_psoc_enable(psoc);
@@ -1224,10 +1387,8 @@ QDF_STATUS cds_disable(struct wlan_objmgr_psoc *psoc)
 	}
 
 	handle = cds_get_context(QDF_MODULE_ID_PE);
-	if (!handle) {
-		cds_err("Invalid PE context return!");
+	if (!handle)
 		return QDF_STATUS_E_INVAL;
-	}
 
 	umac_stop();
 
@@ -1247,22 +1408,22 @@ QDF_STATUS cds_post_disable(void)
 	QDF_STATUS qdf_status;
 
 	wma_handle = cds_get_context(QDF_MODULE_ID_WMA);
-	if (!wma_handle) {
-		cds_err("Failed to get wma_handle!");
+	if (!wma_handle)
 		return QDF_STATUS_E_INVAL;
-	}
 
 	hif_ctx = cds_get_context(QDF_MODULE_ID_HIF);
-	if (!hif_ctx) {
-		cds_err("Failed to get hif_handle!");
+	if (!hif_ctx)
 		return QDF_STATUS_E_INVAL;
-	}
 
 	/* flush any unprocessed scheduler messages */
 	sched_ctx = scheduler_get_context();
-	if (sched_ctx)
-		scheduler_queues_flush(sched_ctx);
-
+	if (sched_ctx) {
+		qdf_status = scheduler_disable();
+		if (!QDF_IS_STATUS_SUCCESS(qdf_status)) {
+			cds_err("Failed to disable scheduler");
+			return QDF_STATUS_E_INVAL;
+		}
+	}
 	/*
 	 * With new state machine changes cds_close can be invoked without
 	 * cds_disable. So, send the following clean up prerequisites to fw,
@@ -1272,8 +1433,11 @@ QDF_STATUS cds_post_disable(void)
 	 * - Clean up CE tasklets.
 	 */
 
+	cds_debug("suspend dp fisa");
+	ucfg_dp_fisa_suspend(gp_cds_context->dp_soc, OL_TXRX_PDEV_ID);
+
 	cds_debug("send deinit sequence to firmware");
-	if (!(cds_is_driver_recovering() || cds_is_driver_in_bad_state()))
+	if (cds_should_suspend_target())
 		cds_suspend_target(wma_handle);
 	hif_disable_isr(hif_ctx);
 	hif_reset_soc(hif_ctx);
@@ -1314,11 +1478,6 @@ QDF_STATUS cds_close(struct wlan_objmgr_psoc *psoc)
 	if (QDF_IS_STATUS_ERROR(qdf_status))
 		cds_err("Failed to close CDS Scheduler");
 
-	qdf_status = dispatcher_disable();
-	QDF_ASSERT(QDF_IS_STATUS_SUCCESS(qdf_status));
-	if (QDF_IS_STATUS_ERROR(qdf_status))
-		cds_err("Failed to disable dispatcher; status:%d", qdf_status);
-
 	dispatcher_psoc_close(psoc);
 
 	qdf_flush_work(&gp_cds_context->cds_recovery_work);
@@ -1351,8 +1510,7 @@ QDF_STATUS cds_close(struct wlan_objmgr_psoc *psoc)
 
 	gp_cds_context->mac_context = NULL;
 
-	cdp_soc_deinit(gp_cds_context->dp_soc);
-	cdp_soc_detach(gp_cds_context->dp_soc);
+	ucfg_dp_txrx_soc_detach(gp_cds_context->dp_soc);
 	gp_cds_context->dp_soc = NULL;
 
 	ucfg_pmo_psoc_update_dp_handle(psoc, NULL);
@@ -1383,36 +1541,26 @@ QDF_STATUS cds_dp_close(struct wlan_objmgr_psoc *psoc)
 {
 	cdp_txrx_intr_detach(gp_cds_context->dp_soc);
 
-	dp_txrx_deinit(cds_get_context(QDF_MODULE_ID_SOC));
+	qdf_nbuf_stop_replenish_timer();
+
+	ucfg_dp_txrx_deinit(cds_get_context(QDF_MODULE_ID_SOC));
 
 	cdp_pdev_deinit(cds_get_context(QDF_MODULE_ID_SOC), OL_TXRX_PDEV_ID, 1);
 
-	cdp_pdev_detach(cds_get_context(QDF_MODULE_ID_SOC), OL_TXRX_PDEV_ID, 1);
+	ucfg_dp_txrx_pdev_detach(cds_get_context(QDF_MODULE_ID_SOC),
+				 OL_TXRX_PDEV_ID, 1);
 
 	ucfg_pmo_psoc_set_txrx_pdev_id(psoc, OL_TXRX_INVALID_PDEV_ID);
 
 	return QDF_STATUS_SUCCESS;
 }
 
-/**
- * cds_get_context() - get context data area
- *
- * @module_id: ID of the module who's context data is being retrieved.
- *
- * Each module in the system has a context / data area that is allocated
- * and managed by CDS.  This API allows any user to get a pointer to its
- * allocated context data area from the CDS global context.
- *
- * Return: pointer to the context data area of the module ID
- *	   specified, or NULL if the context data is not allocated for
- *	   the module ID specified
- */
-void *cds_get_context(QDF_MODULE_ID module_id)
+void *__cds_get_context(QDF_MODULE_ID module_id, const char *func)
 {
 	void *context = NULL;
 
 	if (!gp_cds_context) {
-		cds_err("cds context pointer is null");
+		cds_err("cds context pointer is null (via %s)", func);
 		return NULL;
 	}
 
@@ -1483,15 +1631,16 @@ void *cds_get_context(QDF_MODULE_ID module_id)
 
 	default:
 	{
-		cds_err("Module ID %i does not have its context maintained by CDS",
-			module_id);
+		cds_err("Module ID %d does not have its context maintained by CDS (via %s)",
+			module_id, func);
 		QDF_ASSERT(0);
 		return NULL;
 	}
 	}
 
 	if (!context)
-		cds_err("Module ID %i context is Null", module_id);
+		cds_err("Module ID %d context is Null (via %s)",
+			module_id, func);
 
 	return context;
 } /* cds_get_context() */
@@ -1583,7 +1732,7 @@ void cds_clear_driver_state(enum cds_driver_state state)
  * @module_context: pointer to location where the pointer to the
  *	allocated context is returned. Note this output pointer
  *	is valid only if the API returns QDF_STATUS_SUCCESS
- * @param size: size of the context area to be allocated.
+ * @size: size of the context area to be allocated.
  *
  * This API allows any user to allocate a user context area within the
  * CDS Global Context.
@@ -1812,10 +1961,8 @@ static QDF_STATUS cds_force_assert_target_via_wmi(qdf_device_t qdf)
 	t_wma_handle *wma;
 
 	wma = cds_get_context(QDF_MODULE_ID_WMA);
-	if (!wma) {
-		cds_err("wma is null");
+	if (!wma)
 		return QDF_STATUS_E_INVAL;
-	}
 
 	status = wma_crash_inject(wma, RECOVERY_SIM_SELF_RECOVERY, 0);
 	if (QDF_IS_STATUS_ERROR(status)) {
@@ -1865,7 +2012,7 @@ static QDF_STATUS cds_force_assert_target(qdf_device_t qdf)
 
 	/* wmi assert failed, start recovery without the firmware assert */
 	cds_err("Scheduling recovery work without firmware assert");
-	pld_schedule_recovery_work(qdf->dev, PLD_REASON_DEFAULT);
+	pld_schedule_recovery_work(qdf->dev, PLD_REASON_FW_ASSERTION_FAIL);
 
 	return status;
 }
@@ -1905,10 +2052,8 @@ static void cds_trigger_recovery_handler(const char *func, const uint32_t line)
 	}
 
 	qdf = cds_get_context(QDF_MODULE_ID_QDF_DEVICE);
-	if (!qdf) {
-		cds_err("Qdf context is null");
+	if (!qdf)
 		return;
-	}
 
 	/*
 	 * if *wlan* recovery is disabled, crash here for debugging  for
@@ -1939,11 +2084,17 @@ static void cds_trigger_recovery_handler(const char *func, const uint32_t line)
 		goto deinit_rtl;
 	}
 
+	cds_err("critical host timeout trigger fw recovery for reason code %d",
+		gp_cds_context->recovery_reason);
+	cds_scan_flush_on_recovery();
 	cds_set_recovery_in_progress(true);
 	cds_set_assert_target_in_progress(true);
 	if (pld_force_collect_target_dump(qdf->dev))
 		cds_force_assert_target(qdf);
 	cds_set_assert_target_in_progress(false);
+
+	/* Do not wait for firmware down block wmi transactions */
+	wma_wmi_stop();
 
 	/*
 	 * if *wlan* recovery is disabled, once all the required registers are
@@ -2037,7 +2188,7 @@ void cds_set_wakelock_logging(bool value)
 
 	p_cds_context = cds_get_global_context();
 	if (!p_cds_context) {
-		cds_err("cds context is Invald");
+		cds_err("cds context is Invalid");
 		return;
 	}
 	p_cds_context->is_wakelock_log_enabled = value;
@@ -2045,7 +2196,6 @@ void cds_set_wakelock_logging(bool value)
 
 /**
  * cds_is_wakelock_enabled() - Check if logging of wakelock is enabled/disabled
- * @value: Boolean value
  *
  * This function is used to check whether logging of wakelock is enabled or not
  *
@@ -2057,7 +2207,7 @@ bool cds_is_wakelock_enabled(void)
 
 	p_cds_context = cds_get_global_context();
 	if (!p_cds_context) {
-		cds_err("cds context is Invald");
+		cds_err("cds context is Invalid");
 		return false;
 	}
 	return p_cds_context->is_wakelock_log_enabled;
@@ -2066,7 +2216,7 @@ bool cds_is_wakelock_enabled(void)
 /**
  * cds_set_ring_log_level() - Sets the log level of a particular ring
  * @ring_id: ring_id
- * @log_levelvalue: Log level specificed
+ * @log_level: Log level specified
  *
  * This function converts HLOS values to driver log levels and sets the log
  * level of a particular ring accordingly.
@@ -2080,7 +2230,7 @@ void cds_set_ring_log_level(uint32_t ring_id, uint32_t log_level)
 
 	p_cds_context = cds_get_global_context();
 	if (!p_cds_context) {
-		cds_err("cds context is Invald");
+		cds_err("cds context is Invalid");
 		return;
 	}
 
@@ -2132,7 +2282,7 @@ enum wifi_driver_log_level cds_get_ring_log_level(uint32_t ring_id)
 
 	p_cds_context = cds_get_global_context();
 	if (!p_cds_context) {
-		cds_err("cds context is Invald");
+		cds_err("cds context is Invalid");
 		return WLAN_LOG_LEVEL_OFF;
 	}
 
@@ -2151,7 +2301,7 @@ enum wifi_driver_log_level cds_get_ring_log_level(uint32_t ring_id)
 }
 
 /**
- * cds_set_multicast_logging() - Set mutlicast logging value
+ * cds_set_multicast_logging() - Set multicast logging value
  * @value: Value of multicast logging
  *
  * Set the multicast logging value which will indicate
@@ -2206,7 +2356,7 @@ void cds_init_log_completion(void)
 /**
  * cds_set_log_completion() - Store the logging params
  * @is_fatal: Indicates if the event triggering bug report is fatal or not
- * @indicator: Source which trigerred the bug report
+ * @indicator: Source which triggered the bug report
  * @reason_code: Reason for triggering bug report
  * @recovery_needed: If recovery is needed after bug report
  *
@@ -2244,7 +2394,7 @@ QDF_STATUS cds_set_log_completion(uint32_t is_fatal,
 /**
  * cds_get_and_reset_log_completion() - Get and reset logging related params
  * @is_fatal: Indicates if the event triggering bug report is fatal or not
- * @indicator: Source which trigerred the bug report
+ * @indicator: Source which triggered the bug report
  * @reason_code: Reason for triggering bug report
  * @recovery_needed: If recovery is needed after bug report
  *
@@ -2318,7 +2468,7 @@ bool cds_is_fatal_event_enabled(void)
 	return p_cds_context->enable_fatal_event;
 }
 
-#ifdef WLAN_FEATURE_TSF_PLUS
+#ifdef WLAN_FEATURE_TSF_PLUS_SOCK_TS
 bool cds_is_ptp_rx_opt_enabled(void)
 {
 	struct hdd_context *hdd_ctx;
@@ -2407,7 +2557,7 @@ void cds_wlan_flush_host_logs_for_fatal(void)
 /**
  * cds_flush_logs() - Report fatal event to userspace
  * @is_fatal: Indicates if the event triggering bug report is fatal or not
- * @indicator: Source which trigerred the bug report
+ * @indicator: Source which triggered the bug report
  * @reason_code: Reason for triggering bug report
  * @dump_mac_trace: If mac trace are needed in logs.
  * @recovery_needed: If recovery is needed after bug report
@@ -2565,10 +2715,8 @@ void cds_init_ini_config(struct cds_config_info *cfg)
 	struct cds_context *cds_ctx;
 
 	cds_ctx = cds_get_context(QDF_MODULE_ID_QDF);
-	if (!cds_ctx) {
-		cds_err("Invalid CDS Context");
+	if (!cds_ctx)
 		return;
-	}
 
 	cds_ctx->cds_cfg = cfg;
 }
@@ -2584,10 +2732,8 @@ void cds_deinit_ini_config(void)
 	struct cds_config_info *cds_cfg;
 
 	cds_ctx = cds_get_context(QDF_MODULE_ID_QDF);
-	if (!cds_ctx) {
-		cds_err("Invalid CDS Context");
+	if (!cds_ctx)
 		return;
-	}
 
 	cds_cfg = cds_ctx->cds_cfg;
 	cds_ctx->cds_cfg = NULL;
@@ -2606,10 +2752,8 @@ struct cds_config_info *cds_get_ini_config(void)
 	struct cds_context *cds_ctx;
 
 	cds_ctx = cds_get_context(QDF_MODULE_ID_QDF);
-	if (!cds_ctx) {
-		cds_err("Invalid CDS Context");
+	if (!cds_ctx)
 		return NULL;
-	}
 
 	return cds_ctx->cds_cfg;
 }
@@ -2624,16 +2768,15 @@ bool cds_is_5_mhz_enabled(void)
 	struct cds_context *p_cds_context;
 
 	p_cds_context = cds_get_context(QDF_MODULE_ID_QDF);
-	if (!p_cds_context) {
-		cds_err("cds context is invalid");
+	if (!p_cds_context)
 		return false;
-	}
 
-	if (p_cds_context->cds_cfg)
-		return (p_cds_context->cds_cfg->sub_20_channel_width ==
-						WLAN_SUB_20_CH_WIDTH_5);
+	if (!p_cds_context->cds_cfg)
+		return false;
 
-	return false;
+	return (p_cds_context->cds_cfg->sub_20_support &&
+		p_cds_context->cds_cfg->sub_20_channel_width ==
+		WLAN_SUB_20_CH_WIDTH_5);
 }
 
 /**
@@ -2646,16 +2789,15 @@ bool cds_is_10_mhz_enabled(void)
 	struct cds_context *p_cds_context;
 
 	p_cds_context = cds_get_context(QDF_MODULE_ID_QDF);
-	if (!p_cds_context) {
-		cds_err("cds context is invalid");
+	if (!p_cds_context)
 		return false;
-	}
 
-	if (p_cds_context->cds_cfg)
-		return (p_cds_context->cds_cfg->sub_20_channel_width ==
-						WLAN_SUB_20_CH_WIDTH_10);
+	if (!p_cds_context->cds_cfg)
+		return false;
 
-	return false;
+	return (p_cds_context->cds_cfg->sub_20_support &&
+		p_cds_context->cds_cfg->sub_20_channel_width ==
+		WLAN_SUB_20_CH_WIDTH_10);
 }
 
 /**
@@ -2668,15 +2810,62 @@ bool cds_is_sub_20_mhz_enabled(void)
 	struct cds_context *p_cds_context;
 
 	p_cds_context = cds_get_context(QDF_MODULE_ID_QDF);
-	if (!p_cds_context) {
-		cds_err("cds context is invalid");
+	if (!p_cds_context)
 		return false;
-	}
 
-	if (p_cds_context->cds_cfg)
-		return p_cds_context->cds_cfg->sub_20_channel_width;
+	if (!p_cds_context->cds_cfg)
+		return false;
 
-	return false;
+	return (p_cds_context->cds_cfg->sub_20_support &&
+		p_cds_context->cds_cfg->sub_20_channel_width !=
+		WLAN_SUB_20_CH_WIDTH_NONE);
+}
+
+/**
+ * cds_set_sub_20_support() - API to set sub 20 MHz ch width support
+ * @enable: pending sub 20 MHz ch width enable state
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS cds_set_sub_20_support(bool enable)
+{
+	struct cds_context *p_cds_context;
+
+	p_cds_context = cds_get_context(QDF_MODULE_ID_QDF);
+	if (!p_cds_context || !p_cds_context->cds_cfg)
+		return QDF_STATUS_NOT_INITIALIZED;
+
+	p_cds_context->cds_cfg->sub_20_support = enable;
+	cds_debug("sub 20 MHz channel width support: %d", enable);
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * cds_set_sub_20_channel_width() - API to set sub 20 MHz ch width
+ * @sub_20_ch_width: pending sub 20 MHz ch width to set
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+cds_set_sub_20_channel_width(enum cfg_sub_20_channel_width sub_20_ch_width)
+{
+	struct cds_context *p_cds_context;
+
+	if (sub_20_ch_width > WLAN_SUB_20_CH_WIDTH_10)
+		return QDF_STATUS_E_INVAL;
+
+	p_cds_context = cds_get_context(QDF_MODULE_ID_QDF);
+	if (!p_cds_context || !p_cds_context->cds_cfg)
+		return QDF_STATUS_NOT_INITIALIZED;
+
+	if (!p_cds_context->cds_cfg->sub_20_support)
+		return QDF_STATUS_E_NOSUPPORT;
+
+	if (sub_20_ch_width == p_cds_context->cds_cfg->sub_20_channel_width)
+		return QDF_STATUS_E_ALREADY;
+
+	p_cds_context->cds_cfg->sub_20_channel_width = sub_20_ch_width;
+	return QDF_STATUS_SUCCESS;
 }
 
 /**
@@ -2689,10 +2878,8 @@ bool cds_is_self_recovery_enabled(void)
 	struct cds_context *p_cds_context;
 
 	p_cds_context = cds_get_context(QDF_MODULE_ID_QDF);
-	if (!p_cds_context) {
-		cds_err("cds context is invalid");
+	if (!p_cds_context)
 		return false;
-	}
 
 	if (p_cds_context->cds_cfg)
 		return p_cds_context->cds_cfg->self_recovery_enabled;
@@ -2710,10 +2897,8 @@ bool cds_is_fw_down(void)
 	qdf_device_t qdf_ctx;
 
 	qdf_ctx = cds_get_context(QDF_MODULE_ID_QDF_DEVICE);
-	if (!qdf_ctx) {
-		cds_err("cds context is invalid");
+	if (!qdf_ctx)
 		return false;
-	}
 
 	return pld_is_fw_down(qdf_ctx->dev);
 }
@@ -2779,22 +2964,6 @@ cds_print_htc_credit_history(uint32_t count, qdf_abstract_print *print,
 }
 #endif
 
-uint32_t cds_get_connectivity_stats_pkt_bitmap(void *context)
-{
-	struct hdd_adapter *adapter = NULL;
-
-	if (!context)
-		return 0;
-
-	adapter = (struct hdd_adapter *)context;
-	if (unlikely(adapter->magic != WLAN_HDD_ADAPTER_MAGIC)) {
-		cds_err("Magic cookie(%x) for adapter sanity verification is invalid",
-			adapter->magic);
-		return 0;
-	}
-	return adapter->pkt_type_bitmap;
-}
-
 #ifdef FEATURE_ALIGN_STATS_FROM_DP
 /**
  * cds_get_cdp_vdev_stats() - Function which retrieves cdp vdev stats
@@ -2832,6 +3001,7 @@ cds_dp_get_vdev_stats(uint8_t vdev_id, struct cds_vdev_dp_stats *stats)
 		stats->tx_retries_mpdu = vdev_stats->tx.retries_mpdu;
 		stats->tx_mpdu_success_with_retries =
 			vdev_stats->tx.mpdu_success_with_retries;
+		stats->tx_dropped = vdev_stats->tx_i.dropped.dropped_pkt.num;
 		ret = true;
 	}
 
@@ -2851,8 +3021,9 @@ QDF_STATUS cds_smmu_mem_map_setup(qdf_device_t osdev, bool ipa_present)
 	domain = pld_smmu_get_domain(osdev->dev);
 	if (domain) {
 		int attr = 0;
-		int errno = iommu_domain_get_attr(domain,
-						  DOMAIN_ATTR_S1_BYPASS, &attr);
+		int errno = qdf_iommu_domain_get_attr(domain,
+						      QDF_DOMAIN_ATTR_S1_BYPASS,
+						      &attr);
 
 		wlan_smmu_enabled = !errno && !attr;
 	} else {
@@ -2898,8 +3069,9 @@ QDF_STATUS cds_smmu_mem_map_setup(qdf_device_t osdev, bool ipa_present)
 	mapping = pld_smmu_get_mapping(osdev->dev);
 	if (mapping) {
 		int attr = 0;
-		int errno = iommu_domain_get_attr(mapping->domain,
-						  DOMAIN_ATTR_S1_BYPASS, &attr);
+		int errno = qdf_iommu_domain_get_attr(mapping->domain,
+						      QDF_DOMAIN_ATTR_S1_BYPASS,
+						      &attr);
 
 		wlan_smmu_enabled = !errno && !attr;
 	} else {
@@ -2969,3 +3141,14 @@ int cds_smmu_map_unmap(bool map, uint32_t num_buf, qdf_mem_info_t *buf_arr)
 	return 0;
 }
 #endif
+
+bool cds_is_pm_fw_debug_enable(void)
+{
+	struct cds_context *cds_ctx = cds_get_global_context();
+
+	if (cds_ctx && cds_ctx->cds_cfg &&
+	    cds_ctx->cds_cfg->is_pm_fw_debug_enable)
+		return true;
+
+	return false;
+}

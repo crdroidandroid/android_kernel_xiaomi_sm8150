@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2019-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2019-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -34,7 +35,7 @@
  *
  * Return: success/failure of init
  */
-int tgt_cfr_init_pdev(struct wlan_objmgr_pdev *pdev);
+QDF_STATUS tgt_cfr_init_pdev(struct wlan_objmgr_pdev *pdev);
 
 /**
  * tgt_cfr_deinit_pdev() - API that de-registers CFR to handlers.
@@ -42,7 +43,7 @@ int tgt_cfr_init_pdev(struct wlan_objmgr_pdev *pdev);
  *
  * Return: success/failure of de-init
  */
-int tgt_cfr_deinit_pdev(struct wlan_objmgr_pdev *pdev);
+QDF_STATUS tgt_cfr_deinit_pdev(struct wlan_objmgr_pdev *pdev);
 
 /**
  * tgt_cfr_get_target_type() - API to determine target type.
@@ -73,6 +74,15 @@ int tgt_cfr_start_capture(struct wlan_objmgr_pdev *pdev,
  */
 int tgt_cfr_stop_capture(struct wlan_objmgr_pdev *pdev,
 			 struct wlan_objmgr_peer *peer);
+
+/**
+ * tgt_cfr_validate_period() - API to validate cfr period configured by user
+ * @psoc: pointer to the psoc object
+ * @period: period value to validate
+ *
+ * Return: success/failure of periodicity validation
+ */
+int tgt_cfr_validate_period(struct wlan_objmgr_psoc *psoc, u_int32_t period);
 
 /**
  * tgt_cfr_enable_cfr_timer() - API to enable cfr timer
@@ -113,6 +123,16 @@ QDF_STATUS
 tgt_cfr_mo_marking_support_set(struct wlan_objmgr_psoc *psoc, uint32_t value);
 
 /**
+ * tgt_cfr_aoa_for_rcc_support_set() - API to set AoA for RCC support
+ * @psoc: pointer to psoc_object
+ * @value: value to be set
+ *
+ * Return: success/failure
+ */
+QDF_STATUS
+tgt_cfr_aoa_for_rcc_support_set(struct wlan_objmgr_psoc *psoc, uint32_t value);
+
+/**
  * tgt_cfr_info_send() - API to send cfr info
  * @pdev: pointer to pdev_object
  * @head: pointer to cfr info head
@@ -128,13 +148,37 @@ uint32_t tgt_cfr_info_send(struct wlan_objmgr_pdev *pdev, void *head,
 			   size_t hlen, void *data, size_t dlen, void *tail,
 			   size_t tlen);
 
+/**
+ * tgt_cfr_info_send_v3() - API to send cfr info for version 3
+ * @pdev: pointer to pdev_object
+ * @header:cfr info head
+ * @data: pointer to cfr info data
+ * @dlen: data len
+ * @info_v3: version 3 info
+ *
+ * Return: success/failure of cfr info send
+ */
+uint32_t tgt_cfr_info_send_v3(struct wlan_objmgr_pdev *pdev,
+			      struct csi_cfr_header header,
+			      void *data, size_t dlen,
+			      struct cfr_info_v3 info_v3);
+
+/**
+ * tgt_cfr_send_stop() - API to send cfr stop for version 3
+ * @pdev: pdev obj
+ * @reason: reason
+ *
+ * Return: success/failure of cfr info send
+ */
+uint32_t tgt_cfr_send_stop(struct wlan_objmgr_pdev *pdev, uint32_t reason);
+
 #ifdef WLAN_ENH_CFR_ENABLE
 /**
  * tgt_cfr_config_rcc() - API to set RCC
  * @pdev: pointer to pdev_object
  * @rcc_param: rcc configurations
  *
- * Return: succcess / failure
+ * Return: success / failure
  */
 QDF_STATUS tgt_cfr_config_rcc(struct wlan_objmgr_pdev *pdev,
 			      struct cfr_rcc_param *rcc_param);
@@ -161,6 +205,9 @@ void tgt_cfr_stop_lut_age_timer(struct wlan_objmgr_pdev *pdev);
  * tgt_cfr_default_ta_ra_cfg() - API to configure default values in TA_RA mode
  * entries
  * @pdev: pointer to pdev_object
+ * @rcc_param:
+ * @allvalid:
+ * @reset_cfg:
  *
  * Return: none
  */
@@ -176,7 +223,7 @@ void tgt_cfr_dump_lut_enh(struct wlan_objmgr_pdev *pdev);
 
 /**
  * tgt_cfr_rx_tlv_process() - Process PPDU status TLVs
- * @pdev_obj: pointer to pdev_object
+ * @pdev: pointer to pdev_object
  * @nbuf: pointer to cdp_rx_indication_ppdu
  */
 void tgt_cfr_rx_tlv_process(struct wlan_objmgr_pdev *pdev, void *nbuf);
@@ -197,5 +244,24 @@ void tgt_cfr_update_global_cfg(struct wlan_objmgr_pdev *pdev);
  */
 QDF_STATUS tgt_cfr_subscribe_ppdu_desc(struct wlan_objmgr_pdev *pdev,
 				       bool is_subscribe);
+
+/**
+ * tgt_cfr_start_report_interval_timer() - API to start timer to send
+ * last report entries
+ * @pdev: pointer to pdev_object
+ *
+ * Return: None
+ */
+void tgt_cfr_start_report_interval_timer(struct wlan_objmgr_pdev *pdev);
+
+/**
+ * tgt_cfr_stop_report_interval_timer() - API to stop timer to send last reporta
+ * entries
+ * @pdev: pointer to pdev_object
+ *
+ * Return: None
+ */
+void tgt_cfr_stop_report_interval_timer(struct wlan_objmgr_pdev *pdev);
+
 #endif
 #endif

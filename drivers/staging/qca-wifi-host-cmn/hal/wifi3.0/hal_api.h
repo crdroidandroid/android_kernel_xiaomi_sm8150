@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -35,8 +35,41 @@
 /* Ring index for WBM2SW2 release ring */
 #define HAL_IPA_TX_COMP_RING_IDX 2
 
+#if defined(CONFIG_SHADOW_V2) || defined(CONFIG_SHADOW_V3)
+#define ignore_shadow false
+#define CHECK_SHADOW_REGISTERS true
+#else
+#define ignore_shadow true
+#define CHECK_SHADOW_REGISTERS false
+#endif
+
+/*
+ * Indices for stats
+ */
+enum RING_USAGE {
+	RING_USAGE_100,
+	RING_USAGE_GREAT_90,
+	RING_USAGE_70_TO_90,
+	RING_USAGE_50_TO_70,
+	RING_USAGE_LESS_50,
+	RING_USAGE_MAX,
+};
+
+/*
+ * Structure for tracking ring utilization
+ */
+struct ring_util_stats {
+	uint32_t util[RING_USAGE_MAX];
+};
+
+#define RING_USAGE_100_PERCENTAGE 100
+#define RING_USAGE_50_PERCENTAGE   50
+#define RING_USAGE_70_PERCENTAGE   70
+#define RING_USAGE_90_PERCENTAGE   90
+
 /* calculate the register address offset from bar0 of shadow register x */
-#if defined(QCA_WIFI_QCA6390) || defined(QCA_WIFI_QCA6490)
+#if defined(QCA_WIFI_QCA6390) || defined(QCA_WIFI_QCA6490) || \
+    defined(QCA_WIFI_KIWI) || defined(QCA_WIFI_QCC2072)
 #define SHADOW_REGISTER_START_ADDRESS_OFFSET 0x000008FC
 #define SHADOW_REGISTER_END_ADDRESS_OFFSET \
 	((SHADOW_REGISTER_START_ADDRESS_OFFSET) + (4 * (MAX_SHADOW_REGISTERS)))
@@ -46,7 +79,7 @@
 #define SHADOW_REGISTER_END_ADDRESS_OFFSET \
 	((SHADOW_REGISTER_START_ADDRESS_OFFSET) + (4 * (MAX_SHADOW_REGISTERS)))
 #define SHADOW_REGISTER(x) ((SHADOW_REGISTER_START_ADDRESS_OFFSET) + (4 * (x)))
-#elif defined(QCA_WIFI_QCA6750)
+#elif defined(QCA_WIFI_QCA6750) || defined(QCA_WIFI_WCN7750)
 #define SHADOW_REGISTER_START_ADDRESS_OFFSET 0x00000504
 #define SHADOW_REGISTER_END_ADDRESS_OFFSET \
 	((SHADOW_REGISTER_START_ADDRESS_OFFSET) + (4 * (MAX_SHADOW_REGISTERS)))
@@ -55,24 +88,14 @@
 #define SHADOW_REGISTER(x) 0
 #endif /* QCA_WIFI_QCA6390 || QCA_WIFI_QCA6490 || QCA_WIFI_QCA6750 */
 
-#define MAX_UNWINDOWED_ADDRESS 0x80000
-#if defined(QCA_WIFI_QCA6390) || defined(QCA_WIFI_QCA6490) || \
-    defined(QCA_WIFI_QCN9000) || defined(QCA_WIFI_QCA6750)
-#define WINDOW_ENABLE_BIT 0x40000000
-#else
-#define WINDOW_ENABLE_BIT 0x80000000
-#endif
-#define WINDOW_REG_ADDRESS 0x310C
-#define WINDOW_SHIFT 19
-#define WINDOW_VALUE_MASK 0x3F
-#define WINDOW_START MAX_UNWINDOWED_ADDRESS
-#define WINDOW_RANGE_MASK 0x7FFFF
 /*
  * BAR + 4K is always accessible, any access outside this
  * space requires force wake procedure.
  * OFFSET = 4K - 32 bytes = 0xFE0
  */
 #define MAPPED_REF_OFF 0xFE0
+
+#define HAL_OFFSET(block, field) block ## _ ## field ## _OFFSET
 
 #ifdef ENABLE_VERBOSE_DEBUG
 static inline void
@@ -110,7 +133,7 @@ static inline int hal_history_get_next_index(qdf_atomic_t *table_index,
 }
 #else
 #define HAL_REG_WRITE_FAIL_HIST_ADD(hal_soc, offset, wr_val, rd_val) \
-	hal_err("write failed at reg offset 0x%x, write 0x%x read 0x%x\n", \
+	hal_err("write failed at reg offset 0x%x, write 0x%x read 0x%x", \
 		offset,	\
 		wr_val,	\
 		rd_val)
@@ -121,36 +144,27 @@ static inline int hal_history_get_next_index(qdf_atomic_t *table_index,
  * @hal_soc: HAL soc handle
  * @offset: register offset to read
  * @exp_val: the expected value of register
- * @ret_confirm: result confirm flag
  *
- * Return: none
+ * Return: QDF_STATUS - Success or Failure
  */
-static inline void hal_reg_write_result_check(struct hal_soc *hal_soc,
-					      uint32_t offset,
-					      uint32_t exp_val)
+static inline QDF_STATUS hal_reg_write_result_check(struct hal_soc *hal_soc,
+						    uint32_t offset,
+						    uint32_t exp_val)
 {
 	uint32_t value;
 
 	value = qdf_ioread32(hal_soc->dev_base_addr + offset);
-	if (exp_val != value) {
+	if (qdf_unlikely(exp_val != value)) {
 		HAL_REG_WRITE_FAIL_HIST_ADD(hal_soc, offset, exp_val, value);
 		HAL_STATS_INC(hal_soc, reg_write_fail, 1);
+
+		return QDF_STATUS_E_FAILURE;
 	}
+
+	return QDF_STATUS_SUCCESS;
 }
 
-#if !defined(QCA_WIFI_QCA6390) && !defined(QCA_WIFI_QCA6490)
-static inline void hal_lock_reg_access(struct hal_soc *soc,
-				       unsigned long *flags)
-{
-	qdf_spin_lock_irqsave(&soc->register_access_lock);
-}
-
-static inline void hal_unlock_reg_access(struct hal_soc *soc,
-					 unsigned long *flags)
-{
-	qdf_spin_unlock_irqrestore(&soc->register_access_lock);
-}
-#else
+#ifdef WINDOW_REG_PLD_LOCK_ENABLE
 static inline void hal_lock_reg_access(struct hal_soc *soc,
 				       unsigned long *flags)
 {
@@ -162,12 +176,26 @@ static inline void hal_unlock_reg_access(struct hal_soc *soc,
 {
 	pld_unlock_reg_window(soc->qdf_dev->dev, flags);
 }
+#else
+static inline void hal_lock_reg_access(struct hal_soc *soc,
+				       unsigned long *flags)
+{
+	qdf_spin_lock_irqsave(&soc->register_access_lock);
+}
+
+static inline void hal_unlock_reg_access(struct hal_soc *soc,
+					 unsigned long *flags)
+{
+	qdf_spin_unlock_irqrestore(&soc->register_access_lock);
+}
 #endif
 
 #ifdef PCIE_REG_WINDOW_LOCAL_NO_CACHE
 /**
  * hal_select_window_confirm() - write remap window register and
-				 check writing result
+ *				 check writing result
+ * @hal_soc: hal soc handle
+ * @offset: offset to write
  *
  */
 static inline void hal_select_window_confirm(struct hal_soc *hal_soc,
@@ -243,7 +271,9 @@ static inline void hal_tx_init_cmd_credit_ring(hal_soc_handle_t hal_soc_hdl,
  *                            that window would be a bug
  */
 #if !defined(QCA_WIFI_QCA6390) && !defined(QCA_WIFI_QCA6490) && \
-    !defined(QCA_WIFI_QCA6750)
+    !defined(QCA_WIFI_QCA6750) && !defined(QCA_WIFI_KIWI) && \
+    !defined(QCA_WIFI_WCN6450) && !defined(QCA_WIFI_WCN7750) && \
+    !defined(QCA_WIFI_QCC2072)
 static inline void hal_write32_mb(struct hal_soc *hal_soc, uint32_t offset,
 				  uint32_t value)
 {
@@ -266,17 +296,30 @@ static inline void hal_write32_mb(struct hal_soc *hal_soc, uint32_t offset,
 	}
 }
 
-#define hal_write32_mb_confirm(_hal_soc, _offset, _value) \
-		hal_write32_mb(_hal_soc, _offset, _value)
+/**
+ * hal_write32_mb_confirm() - write register and check writing result
+ * @hal_soc: hal soc handle
+ * @offset: I/O memory address to write
+ * @value: value to write
+ *
+ * Return: QDF_STATUS - return E_NOSUPPORT as no read back confirmation
+ */
+static inline QDF_STATUS hal_write32_mb_confirm(struct hal_soc *hal_soc,
+						uint32_t offset,
+						uint32_t value)
+{
+	hal_write32_mb(hal_soc, offset, value);
+	return QDF_STATUS_E_NOSUPPORT;
+}
 
 #define hal_write32_mb_cmem(_hal_soc, _offset, _value)
 #else
 static inline void hal_write32_mb(struct hal_soc *hal_soc, uint32_t offset,
 				  uint32_t value)
 {
-	int ret;
 	unsigned long flags;
 	qdf_iomem_t new_addr;
+	bool init_phase;
 
 	if (!TARGET_ACCESS_ALLOWED(HIF_GET_SOFTC(
 					hal_soc->hif_handle))) {
@@ -290,14 +333,13 @@ static inline void hal_write32_mb(struct hal_soc *hal_soc, uint32_t offset,
 		return;
 	}
 
+	init_phase = hal_soc->init_phase;
+
 	/* Region greater than BAR + 4K */
-	if (!hal_soc->init_phase) {
-		ret = hif_force_wake_request(hal_soc->hif_handle);
-		if (ret) {
-			hal_err_rl("Wake up request failed");
-			qdf_check_state_before_panic(__func__, __LINE__);
-			return;
-		}
+	if (!init_phase && hif_force_wake_request(hal_soc->hif_handle)) {
+		hal_err_rl("Wake up request failed");
+		qdf_check_state_before_panic(__func__, __LINE__);
+		return;
 	}
 
 	if (!hal_soc->use_register_windowing ||
@@ -316,86 +358,93 @@ static inline void hal_write32_mb(struct hal_soc *hal_soc, uint32_t offset,
 		hal_unlock_reg_access(hal_soc, &flags);
 	}
 
-	if (!hal_soc->init_phase) {
-		ret = hif_force_wake_release(hal_soc->hif_handle);
-		if (ret) {
-			hal_err("Wake up release failed");
-			qdf_check_state_before_panic(__func__, __LINE__);
-			return;
-		}
+	if (!init_phase && hif_force_wake_release(hal_soc->hif_handle)) {
+		hal_err("Wake up release failed");
+		qdf_check_state_before_panic(__func__, __LINE__);
+		return;
 	}
 }
 
 /**
- * hal_write32_mb_confirm() - write register and check wirting result
+ * hal_write32_mb_confirm() - write register and check writing result
+ * @hal_soc: hal soc handle
+ * @offset: I/O memory address to write
+ * @value: value to write
  *
+ * Return: QDF_STATUS - Success or Failure
  */
-static inline void hal_write32_mb_confirm(struct hal_soc *hal_soc,
-					  uint32_t offset,
-					  uint32_t value)
+static inline QDF_STATUS hal_write32_mb_confirm(struct hal_soc *hal_soc,
+						uint32_t offset,
+						uint32_t value)
 {
-	int ret;
 	unsigned long flags;
 	qdf_iomem_t new_addr;
+	QDF_STATUS status = QDF_STATUS_E_FAILURE;
+	bool init_phase;
 
 	if (!TARGET_ACCESS_ALLOWED(HIF_GET_SOFTC(
 					hal_soc->hif_handle))) {
 		hal_err_rl("target access is not allowed");
-		return;
+		return status;
 	}
 
 	/* Region < BAR + 4K can be directly accessed */
 	if (offset < MAPPED_REF_OFF) {
 		qdf_iowrite32(hal_soc->dev_base_addr + offset, value);
-		return;
+		return QDF_STATUS_E_NOSUPPORT;
 	}
 
+	init_phase = hal_soc->init_phase;
+
 	/* Region greater than BAR + 4K */
-	if (!hal_soc->init_phase) {
-		ret = hif_force_wake_request(hal_soc->hif_handle);
-		if (ret) {
-			hal_err("Wake up request failed");
-			qdf_check_state_before_panic(__func__, __LINE__);
-			return;
-		}
+	if (!init_phase && hif_force_wake_request(hal_soc->hif_handle)) {
+		hal_err("Wake up request failed");
+		qdf_check_state_before_panic(__func__, __LINE__);
+		return status;
 	}
 
 	if (!hal_soc->use_register_windowing ||
 	    offset < MAX_UNWINDOWED_ADDRESS) {
 		qdf_iowrite32(hal_soc->dev_base_addr + offset, value);
-		hal_reg_write_result_check(hal_soc, offset,
-					   value);
+		status = hal_reg_write_result_check(hal_soc, offset,
+						    value);
 	} else if (hal_soc->static_window_map) {
 		new_addr = hal_get_window_address(
 					hal_soc,
 					hal_soc->dev_base_addr + offset);
 		qdf_iowrite32(new_addr, value);
-		hal_reg_write_result_check(hal_soc,
-					   new_addr - hal_soc->dev_base_addr,
-					   value);
+		status = hal_reg_write_result_check(
+					hal_soc,
+					new_addr - hal_soc->dev_base_addr,
+					value);
 	} else {
 		hal_lock_reg_access(hal_soc, &flags);
 		hal_select_window_confirm(hal_soc, offset);
 		qdf_iowrite32(hal_soc->dev_base_addr + WINDOW_START +
 			  (offset & WINDOW_RANGE_MASK), value);
 
-		hal_reg_write_result_check(
+		status = hal_reg_write_result_check(
 				hal_soc,
 				WINDOW_START + (offset & WINDOW_RANGE_MASK),
 				value);
 		hal_unlock_reg_access(hal_soc, &flags);
 	}
 
-	if (!hal_soc->init_phase) {
-		ret = hif_force_wake_release(hal_soc->hif_handle);
-		if (ret) {
-			hal_err("Wake up release failed");
-			qdf_check_state_before_panic(__func__, __LINE__);
-			return;
-		}
+	if (!init_phase && hif_force_wake_release(hal_soc->hif_handle)) {
+		hal_err("Wake up release failed");
+		qdf_check_state_before_panic(__func__, __LINE__);
+		return QDF_STATUS_E_INVAL;
 	}
+
+	return status;
 }
 
+/**
+ * hal_write32_mb_cmem() - write CMEM
+ * @hal_soc: hal soc handle
+ * @offset: offset into CMEM to write
+ * @value: value to write
+ */
 static inline void hal_write32_mb_cmem(struct hal_soc *hal_soc, uint32_t offset,
 				       uint32_t value)
 {
@@ -427,8 +476,11 @@ static inline void hal_write32_mb_cmem(struct hal_soc *hal_soc, uint32_t offset,
 #endif
 
 /**
- * hal_write_address_32_mb - write a value to a register
- *
+ * hal_write_address_32_mb() - write a value to a register
+ * @hal_soc: hal soc handle
+ * @addr: I/O memory address to write
+ * @value: value to write
+ * @wr_confirm: true if read back confirmation is required
  */
 static inline
 void hal_write_address_32_mb(struct hal_soc *hal_soc,
@@ -447,7 +499,6 @@ void hal_write_address_32_mb(struct hal_soc *hal_soc,
 		hal_write32_mb(hal_soc, offset, value);
 }
 
-
 #ifdef DP_HAL_MULTIWINDOW_DIRECT_ACCESS
 static inline void hal_srng_write_address_32_mb(struct hal_soc *hal_soc,
 						struct hal_srng *srng,
@@ -455,6 +506,7 @@ static inline void hal_srng_write_address_32_mb(struct hal_soc *hal_soc,
 						uint32_t value)
 {
 	qdf_iowrite32(addr, value);
+	hal_srng_reg_his_add(srng, value);
 }
 #elif defined(FEATURE_HAL_DELAYED_REG_WRITE)
 static inline void hal_srng_write_address_32_mb(struct hal_soc *hal_soc,
@@ -471,16 +523,18 @@ static inline void hal_srng_write_address_32_mb(struct hal_soc *hal_soc,
 						uint32_t value)
 {
 	hal_write_address_32_mb(hal_soc, addr, value, false);
+	hal_srng_reg_his_add(srng, value);
 }
 #endif
 
 #if !defined(QCA_WIFI_QCA6390) && !defined(QCA_WIFI_QCA6490) && \
-    !defined(QCA_WIFI_QCA6750)
+    !defined(QCA_WIFI_QCA6750) && !defined(QCA_WIFI_KIWI) && \
+    !defined(QCA_WIFI_WCN6450) && !defined(QCA_WIFI_WCN7750) && \
+    !defined(QCA_WIFI_QCC2072)
 /**
  * hal_read32_mb() - Access registers to read configuration
  * @hal_soc: hal soc handle
  * @offset: offset address from the BAR
- * @value: value to write
  *
  * Description: Register address space is split below:
  *     SHADOW REGION       UNWINDOWED REGION    WINDOWED REGION
@@ -495,7 +549,7 @@ static inline void hal_srng_write_address_32_mb(struct hal_soc *hal_soc,
  *    If init_phase disabled, force wake is needed and access
  *    should be based on windowed or unwindowed access.
  *
- * Return: < 0 for failure/>= 0 for success
+ * Return: value read
  */
 static inline uint32_t hal_read32_mb(struct hal_soc *hal_soc, uint32_t offset)
 {
@@ -528,6 +582,7 @@ uint32_t hal_read32_mb(struct hal_soc *hal_soc, uint32_t offset)
 	uint32_t ret;
 	unsigned long flags;
 	qdf_iomem_t new_addr;
+	bool init_phase;
 
 	if (!TARGET_ACCESS_ALLOWED(HIF_GET_SOFTC(
 					hal_soc->hif_handle))) {
@@ -539,8 +594,8 @@ uint32_t hal_read32_mb(struct hal_soc *hal_soc, uint32_t offset)
 	if (offset < MAPPED_REF_OFF)
 		return qdf_ioread32(hal_soc->dev_base_addr + offset);
 
-	if ((!hal_soc->init_phase) &&
-	    hif_force_wake_request(hal_soc->hif_handle)) {
+	init_phase = hal_soc->init_phase;
+	if (!init_phase && hif_force_wake_request(hal_soc->hif_handle)) {
 		hal_err("Wake up request failed");
 		qdf_check_state_before_panic(__func__, __LINE__);
 		return 0;
@@ -562,8 +617,7 @@ uint32_t hal_read32_mb(struct hal_soc *hal_soc, uint32_t offset)
 		hal_unlock_reg_access(hal_soc, &flags);
 	}
 
-	if ((!hal_soc->init_phase) &&
-	    hif_force_wake_release(hal_soc->hif_handle)) {
+	if (!init_phase && hif_force_wake_release(hal_soc->hif_handle)) {
 		hal_err("Wake up release failed");
 		qdf_check_state_before_panic(__func__, __LINE__);
 		return 0;
@@ -631,7 +685,7 @@ uint32_t hal_read32_mb_cmem(struct hal_soc *hal_soc, uint32_t offset)
 /**
  * hal_poll_dirty_bit_reg() - Poll dirty register bit to confirm
  * write was successful
- * @hal_soc: hal soc handle
+ * @hal: hal soc handle
  * @shadow_config_index: index of shadow reg used to confirm
  * write
  *
@@ -677,7 +731,7 @@ static inline QDF_STATUS hal_poll_dirty_bit_reg(struct hal_soc *hal,
 /**
  * hal_write32_mb_shadow_confirm() - write to shadow reg and
  * poll dirty register bit to confirm write
- * @hal_soc: hal soc handle
+ * @hal: hal soc handle
  * @reg_offset: target reg offset address from BAR
  * @value: value to write
  *
@@ -726,7 +780,7 @@ static inline QDF_STATUS hal_write32_mb_shadow_confirm(
 
 /**
  * hal_write32_mb_confirm_retry() - write register with confirming and
-				    do retry/recovery if writing failed
+ *				    do retry/recovery if writing failed
  * @hal_soc: hal soc handle
  * @offset: offset address from the BAR
  * @value: value to write
@@ -759,9 +813,14 @@ static inline void hal_write32_mb_confirm_retry(struct hal_soc *hal_soc,
 {
 	uint8_t retry_cnt = 0;
 	uint32_t read_value;
+	QDF_STATUS ret;
 
 	while (retry_cnt <= HAL_REG_WRITE_RETRY_MAX) {
-		hal_write32_mb_confirm(hal_soc, offset, value);
+		ret = hal_write32_mb_confirm(hal_soc, offset, value);
+		/* Positive confirmation, return directly */
+		if (qdf_likely(QDF_IS_STATUS_SUCCESS(ret)))
+			return;
+
 		read_value = hal_read32_mb(hal_soc, offset);
 		if (qdf_likely(read_value == value))
 			break;
@@ -778,10 +837,92 @@ static inline void hal_write32_mb_confirm_retry(struct hal_soc *hal_soc,
 }
 #endif /* GENERIC_SHADOW_REGISTER_ACCESS_ENABLE */
 
+#if defined(FEATURE_HAL_DELAYED_REG_WRITE) && defined(DELAYED_REG_FORCE_WRITE)
+#define HAL_DELAY_REG_FORCE_WRITE_HANG_THRESH 50
+/**
+ * hal_srng_delay_reg_force_write_detect() - Detect if force register direct
+ *                                           writing needed
+ * @hal_ring_hdl: Ring pointer (Source or Destination ring)
+ *
+ * When attempt to write srng register, if register writing is still
+ * pending in delayed register work and no direct register writing happen,
+ * once this hit with threshold HAL_DELAY_REG_FORCE_WRITE_HANG_THRESH
+ * times, then likely register writing is stuck, need to issue a force
+ * direct write next.
+ *
+ * Retuen: None
+ */
+static inline
+void hal_srng_delay_reg_force_write_detect(hal_ring_handle_t hal_ring_hdl)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+
+	if (!srng->is_last_reg_direct_write && srng->reg_write_in_progress)
+		srng->delay_reg_write_hang_cnt++;
+	else
+		srng->delay_reg_write_hang_cnt = 0;
+
+	if (qdf_unlikely(srng->delay_reg_write_hang_cnt >
+			 HAL_DELAY_REG_FORCE_WRITE_HANG_THRESH)) {
+		srng->force_reg_direct_write = true;
+		srng->wstats.force_direct_write++;
+		hal_err_rl("force write triggered, cnt %u",
+			   srng->wstats.force_direct_write);
+	} else {
+		srng->force_reg_direct_write = false;
+	}
+}
+
+/**
+ * hal_srng_is_delay_reg_force_write() - Get the flag to show if force
+ *                                       register direct writing needed
+ * @srng: Ring pointer (Source or Destination ring)
+ *
+ * Return: true - need force register writing, false - not
+ */
+static inline
+bool hal_srng_is_delay_reg_force_write(struct hal_srng *srng)
+{
+	return  srng->force_reg_direct_write;
+}
+
+/**
+ * hal_srng_delay_reg_record_direct_write() - Record if current register
+ *                                            update by direct writing or not
+ * @srng: Ring pointer (Source or Destination ring)
+ * @is_direct_write: direct register writes or not
+ *
+ * Return: None
+ */
+static inline
+void hal_srng_delay_reg_record_direct_write(struct hal_srng *srng,
+					    bool is_direct_write)
+{
+	srng->is_last_reg_direct_write = is_direct_write;
+}
+#else
+static inline
+void hal_srng_delay_reg_force_write_detect(hal_ring_handle_t hal_ring_hdl)
+{
+}
+
+static inline
+bool hal_srng_is_delay_reg_force_write(struct hal_srng *srng)
+{
+	return false;
+}
+
+static inline
+void hal_srng_delay_reg_record_direct_write(struct hal_srng *srng,
+					    bool is_direct_write)
+{
+}
+#endif
+
 #if defined(FEATURE_HAL_DELAYED_REG_WRITE)
 /**
  * hal_dump_reg_write_srng_stats() - dump SRNG reg write stats
- * @hal_soc: HAL soc handle
+ * @hal_soc_hdl: HAL soc handle
  *
  * Return: none
  */
@@ -789,7 +930,7 @@ void hal_dump_reg_write_srng_stats(hal_soc_handle_t hal_soc_hdl);
 
 /**
  * hal_dump_reg_write_stats() - dump reg write stats
- * @hal_soc: HAL soc handle
+ * @hal_soc_hdl: HAL soc handle
  *
  * Return: none
  */
@@ -819,6 +960,27 @@ static inline int hal_get_reg_write_pending_work(void *hal_soc)
 }
 #endif
 
+#if defined(FEATURE_HAL_DELAYED_REG_WRITE) && defined(QCA_WIFI_QCA6750)
+/**
+ * hal_srng_check_and_update_hptp() - Check and force update HP/TP
+ *		to the hardware
+ * @hal_soc: HAL soc handle
+ * @srng: SRNG handle
+ * @update: Whether or not update is needed
+ *
+ * Returns: void
+ */
+void hal_srng_check_and_update_hptp(struct hal_soc *hal_soc,
+				    struct hal_srng *srng,
+				    bool update);
+#else
+static inline void
+hal_srng_check_and_update_hptp(struct hal_soc *hal_soc, struct hal_srng *srng,
+			       bool update)
+{
+}
+#endif
+
 /**
  * hal_read_address_32_mb() - Read 32-bit value from the register
  * @soc: soc handle
@@ -842,26 +1004,26 @@ uint32_t hal_read_address_32_mb(struct hal_soc *soc,
 }
 
 /**
- * hal_attach - Initialize HAL layer
+ * hal_attach() - Initialize HAL layer
  * @hif_handle: Opaque HIF handle
  * @qdf_dev: QDF device
  *
- * Return: Opaque HAL SOC handle
- *		 NULL on failure (if given ring is not available)
- *
  * This function should be called as part of HIF initialization (for accessing
  * copy engines). DP layer will get hal_soc handle using hif_get_hal_handle()
+ *
+ * Return: Opaque HAL SOC handle
+ *		 NULL on failure (if given ring is not available)
  */
 void *hal_attach(struct hif_opaque_softc *hif_handle, qdf_device_t qdf_dev);
 
 /**
- * hal_detach - Detach HAL layer
+ * hal_detach() - Detach HAL layer
  * @hal_soc: HAL SOC handle
  *
  * This function should be called as part of HIF detach
  *
  */
-extern void hal_detach(void *hal_soc);
+void hal_detach(void *hal_soc);
 
 #define HAL_SRNG_LMAC_RING 0x80000000
 /* SRNG flags passed in hal_srng_params.flags */
@@ -872,7 +1034,7 @@ extern void hal_detach(void *hal_soc);
 #define HAL_SRNG_MSI_INTR				0x00020000
 #define HAL_SRNG_CACHED_DESC		0x00040000
 
-#ifdef QCA_WIFI_QCA6490
+#if defined(QCA_WIFI_QCA6490)  || defined(QCA_WIFI_KIWI)
 #define HAL_SRNG_PREFETCH_TIMER 1
 #else
 #define HAL_SRNG_PREFETCH_TIMER 0
@@ -901,18 +1063,19 @@ void hal_set_init_phase(hal_soc_handle_t soc, bool init_phase)
 #endif /* FORCE_WAKE */
 
 /**
- * hal_srng_get_entrysize - Returns size of ring entry in bytes. Should be
- * used by callers for calculating the size of memory to be allocated before
- * calling hal_srng_setup to setup the ring
- *
+ * hal_srng_get_entrysize() - Returns size of ring entry in bytes.
  * @hal_soc: Opaque HAL SOC handle
  * @ring_type: one of the types from hal_ring_type
  *
+ * Should be used by callers for calculating the size of memory to be
+ * allocated before calling hal_srng_setup to setup the ring
+ *
+ * Return: ring entry size
  */
-extern uint32_t hal_srng_get_entrysize(void *hal_soc, int ring_type);
+uint32_t hal_srng_get_entrysize(void *hal_soc, int ring_type);
 
 /**
- * hal_srng_max_entries - Returns maximum possible number of ring entries
+ * hal_srng_max_entries() - Returns maximum possible number of ring entries
  * @hal_soc: Opaque HAL SOC handle
  * @ring_type: one of the types from hal_ring_type
  *
@@ -924,13 +1087,13 @@ void hal_set_low_threshold(hal_ring_handle_t hal_ring_hdl,
 				 uint32_t low_threshold);
 
 /**
- * hal_srng_dump - Dump ring status
+ * hal_srng_dump() - Dump ring status
  * @srng: hal srng pointer
  */
 void hal_srng_dump(struct hal_srng *srng);
 
 /**
- * hal_srng_get_dir - Returns the direction of the ring
+ * hal_srng_get_dir() - Returns the direction of the ring
  * @hal_soc: Opaque HAL SOC handle
  * @ring_type: one of the types from hal_ring_type
  *
@@ -940,11 +1103,11 @@ enum hal_srng_dir hal_srng_get_dir(void *hal_soc, int ring_type);
 
 /* HAL memory information */
 struct hal_mem_info {
-	/* dev base virutal addr */
+	/* dev base virtual addr */
 	void *dev_base_addr;
 	/* dev base physical addr */
 	void *dev_base_paddr;
-	/* dev base ce virutal addr - applicable only for qca5018  */
+	/* dev base ce virtual addr - applicable only for qca5018  */
 	/* In qca5018 CE register are outside wcss block */
 	/* using a separate address space to access CE registers */
 	void *dev_base_addr_ce;
@@ -958,6 +1121,8 @@ struct hal_mem_info {
 	void *shadow_wrptr_mem_vaddr;
 	/* Shared physical memory for ring pointer updates from host to FW */
 	void *shadow_wrptr_mem_paddr;
+	/* lmac srng start id */
+	uint8_t lmac_srng_start_id;
 };
 
 /* SRNG parameters to be passed to hal_srng_setup */
@@ -994,17 +1159,37 @@ struct hal_srng_params {
 	void *hwreg_base[MAX_SRNG_REG_GROUPS];
 	/* prefetch timer config - in micro seconds */
 	uint32_t prefetch_timer;
+#ifdef WLAN_FEATURE_NEAR_FULL_IRQ
+	/* Near full IRQ support flag */
+	uint32_t nf_irq_support;
+	/* MSI2 Address */
+	qdf_dma_addr_t msi2_addr;
+	/* MSI2 data */
+	uint32_t msi2_data;
+	/* Critical threshold */
+	uint16_t crit_thresh;
+	/* High threshold */
+	uint16_t high_thresh;
+	/* Safe threshold */
+	uint16_t safe_thresh;
+#endif
+	/* Timer threshold to issue ring pointer update - in micro seconds */
+	uint16_t pointer_timer_threshold;
+	/* Number threshold of ring entries to issue pointer update */
+	uint8_t pointer_num_threshold;
 };
 
-/* hal_construct_srng_shadow_regs() - initialize the shadow
- * registers for srngs
+/**
+ * hal_construct_srng_shadow_regs() - initialize the shadow
+ *                                    registers for srngs
  * @hal_soc: hal handle
  *
  * Return: QDF_STATUS_OK on success
  */
 QDF_STATUS hal_construct_srng_shadow_regs(void *hal_soc);
 
-/* hal_set_one_shadow_config() - add a config for the specified ring
+/**
+ * hal_set_one_shadow_config() - add a config for the specified ring
  * @hal_soc: hal handle
  * @ring_type: ring type
  * @ring_num: ring num
@@ -1021,25 +1206,62 @@ QDF_STATUS hal_construct_srng_shadow_regs(void *hal_soc);
  */
 QDF_STATUS hal_set_one_shadow_config(void *hal_soc, int ring_type,
 				     int ring_num);
+
 /**
- * hal_get_shadow_config() - retrieve the config table
+ * hal_get_shadow_config() - retrieve the config table for shadow cfg v2
  * @hal_soc: hal handle
  * @shadow_config: will point to the table after
  * @num_shadow_registers_configured: will contain the number of valid entries
  */
-extern void hal_get_shadow_config(void *hal_soc,
-				  struct pld_shadow_reg_v2_cfg **shadow_config,
-				  int *num_shadow_registers_configured);
+extern void
+hal_get_shadow_config(void *hal_soc,
+		      struct pld_shadow_reg_v2_cfg **shadow_config,
+		      int *num_shadow_registers_configured);
+
+#ifdef CONFIG_SHADOW_V3
 /**
- * hal_srng_setup - Initialize HW SRNG ring.
+ * hal_get_shadow_v3_config() - retrieve the config table for shadow cfg v3
+ * @hal_soc: hal handle
+ * @shadow_config: will point to the table after
+ * @num_shadow_registers_configured: will contain the number of valid entries
+ */
+extern void
+hal_get_shadow_v3_config(void *hal_soc,
+			 struct pld_shadow_reg_v3_cfg **shadow_config,
+			 int *num_shadow_registers_configured);
+#endif
+
+#ifdef WLAN_FEATURE_NEAR_FULL_IRQ
+/**
+ * hal_srng_is_near_full_irq_supported() - Check if srng supports near full irq
+ * @hal_soc: HAL SoC handle [To be validated by caller]
+ * @ring_type: srng type
+ * @ring_num: The index of the srng (of the same type)
  *
+ * Return: true, if srng support near full irq trigger
+ *	false, if the srng does not support near full irq support.
+ */
+bool hal_srng_is_near_full_irq_supported(hal_soc_handle_t hal_soc,
+					 int ring_type, int ring_num);
+#else
+static inline
+bool hal_srng_is_near_full_irq_supported(hal_soc_handle_t hal_soc,
+					 int ring_type, int ring_num)
+{
+	return false;
+}
+#endif
+
+/**
+ * hal_srng_setup() - Initialize HW SRNG ring.
  * @hal_soc: Opaque HAL SOC handle
  * @ring_type: one of the types from hal_ring_type
  * @ring_num: Ring number if there are multiple rings of
  *		same type (staring from 0)
  * @mac_id: valid MAC Id should be passed if ring type is one of lmac rings
  * @ring_params: SRNG ring params in hal_srng_params structure.
-
+ * @idle_check: Check if ring is idle
+ *
  * Callers are expected to allocate contiguous ring memory of size
  * 'num_entries * entry_size' bytes and pass the physical and virtual base
  * addresses through 'ring_base_paddr' and 'ring_base_vaddr' in hal_srng_params
@@ -1049,18 +1271,56 @@ extern void hal_get_shadow_config(void *hal_soc,
  * Return: Opaque pointer to ring on success
  *		 NULL on failure (if given ring is not available)
  */
-extern void *hal_srng_setup(void *hal_soc, int ring_type, int ring_num,
-	int mac_id, struct hal_srng_params *ring_params);
+void *hal_srng_setup(void *hal_soc, int ring_type, int ring_num,
+		     int mac_id, struct hal_srng_params *ring_params,
+		     bool idle_check);
+
+/**
+ * hal_srng_setup_idx() - Initialize HW SRNG ring.
+ * @hal_soc: Opaque HAL SOC handle
+ * @ring_type: one of the types from hal_ring_type
+ * @ring_num: Ring number if there are multiple rings of
+ *		same type (staring from 0)
+ * @mac_id: valid MAC Id should be passed if ring type is one of lmac rings
+ * @ring_params: SRNG ring params in hal_srng_params structure.
+ * @idle_check: Check if ring is idle
+ * @idx: Ring index
+ *
+ * Callers are expected to allocate contiguous ring memory of size
+ * 'num_entries * entry_size' bytes and pass the physical and virtual base
+ * addresses through 'ring_base_paddr' and 'ring_base_vaddr' in hal_srng_params
+ * structure. Ring base address should be 8 byte aligned and size of each ring
+ * entry should be queried using the API hal_srng_get_entrysize
+ *
+ * Return: Opaque pointer to ring on success
+ *		 NULL on failure (if given ring is not available)
+ */
+void *hal_srng_setup_idx(void *hal_soc, int ring_type, int ring_num,
+			 int mac_id, struct hal_srng_params *ring_params,
+			 bool idle_check, uint32_t idx);
+
 
 /* Remapping ids of REO rings */
 #define REO_REMAP_TCL 0
+#define REO_REMAP_SW0 0
 #define REO_REMAP_SW1 1
 #define REO_REMAP_SW2 2
 #define REO_REMAP_SW3 3
 #define REO_REMAP_SW4 4
 #define REO_REMAP_RELEASE 5
 #define REO_REMAP_FW 6
-#define REO_REMAP_UNUSED 7
+/*
+ * In Beryllium: 4 bits REO destination ring value is defined as: 0: TCL
+ * 1:SW1  2:SW2  3:SW3  4:SW4  5:Release  6:FW(WIFI)  7:SW5
+ * 8:SW6 9:SW7  10:SW8  11: NOT_USED.
+ *
+ */
+#define REO_REMAP_SW5 7
+#define REO_REMAP_SW6 8
+#define REO_REMAP_SW7 9
+#define REO_REMAP_SW8 10
+/* In Boron, 11 is introduced for SW9 */
+#define REO_REMAP_SW9 11
 
 /*
  * Macro to access HWIO_REO_R0_ERROR_DESTINATION_RING_CTRL_IX_0
@@ -1108,7 +1368,7 @@ extern void *hal_srng_setup(void *hal_soc, int ring_type, int ring_num,
 	  _OFFSET ## _SHFT))
 
 /**
- * hal_reo_read_write_ctrl_ix - Read or write REO_DESTINATION_RING_CTRL_IX
+ * hal_reo_read_write_ctrl_ix() - Read or write REO_DESTINATION_RING_CTRL_IX
  * @hal_soc_hdl: HAL SOC handle
  * @read: boolean value to indicate if read or write
  * @ix0: pointer to store IX0 reg value
@@ -1121,18 +1381,28 @@ void hal_reo_read_write_ctrl_ix(hal_soc_handle_t hal_soc_hdl, bool read,
 				uint32_t *ix2, uint32_t *ix3);
 
 /**
- * hal_srng_set_hp_paddr_confirm() - Set physical address to dest SRNG head
+ * hal_srng_dst_set_hp_paddr_confirm() - Set physical address to dest SRNG head
  *  pointer and confirm that write went through by reading back the value
  * @sring: sring pointer
  * @paddr: physical address
  *
  * Return: None
  */
-extern void hal_srng_dst_set_hp_paddr_confirm(struct hal_srng *sring,
-					      uint64_t paddr);
+void hal_srng_dst_set_hp_paddr_confirm(struct hal_srng *sring,
+				       uint64_t paddr);
 
 /**
- * hal_srng_dst_init_hp() - Initilaize head pointer with cached head pointer
+ * hal_srng_dst_get_hp_paddr() - Get physical address of dest SRNG head
+ * @sring: sring pointer
+ * @headp: pointer to store hp paddr
+ *
+ * Return: None
+ */
+void hal_srng_dst_get_hp_paddr(struct hal_srng *sring,
+			       uint64_t *headp);
+
+/**
+ * hal_srng_dst_init_hp() - Initialize head pointer with cached head pointer
  * @hal_soc: hal_soc handle
  * @srng: sring pointer
  * @vaddr: virtual address
@@ -1142,11 +1412,23 @@ void hal_srng_dst_init_hp(struct hal_soc_handle *hal_soc,
 			  uint32_t *vaddr);
 
 /**
- * hal_srng_cleanup - Deinitialize HW SRNG ring.
- * @hal_soc: Opaque HAL SOC handle
- * @hal_srng: Opaque HAL SRNG pointer
+ * hal_srng_dst_update_hp_addr() - Update hp_addr with current HW HP value
+ * @hal_soc: hal_soc handle
+ * @hal_ring_hdl: Opaque HAL SRNG pointer
+ *
+ * Return: None
  */
-void hal_srng_cleanup(void *hal_soc, hal_ring_handle_t hal_ring_hdl);
+void hal_srng_dst_update_hp_addr(struct hal_soc_handle *hal_soc,
+				 hal_ring_handle_t hal_ring_hdl);
+
+/**
+ * hal_srng_cleanup() - Deinitialize HW SRNG ring.
+ * @hal_soc: Opaque HAL SOC handle
+ * @hal_ring_hdl: Opaque HAL SRNG pointer
+ * @umac_reset_inprogress: UMAC reset enabled/disabled.
+ */
+void hal_srng_cleanup(void *hal_soc, hal_ring_handle_t hal_ring_hdl,
+		      bool umac_reset_inprogress);
 
 static inline bool hal_srng_initialized(hal_ring_handle_t hal_ring_hdl)
 {
@@ -1156,8 +1438,8 @@ static inline bool hal_srng_initialized(hal_ring_handle_t hal_ring_hdl)
 }
 
 /**
- * hal_srng_dst_peek - Check if there are any entries in the ring (peek)
- * @hal_soc: Opaque HAL SOC handle
+ * hal_srng_dst_peek() - Check if there are any entries in the ring (peek)
+ * @hal_soc_hdl: Opaque HAL SOC handle
  * @hal_ring_hdl: Destination ring pointer
  *
  * Caller takes responsibility for any locking needs.
@@ -1176,12 +1458,40 @@ void *hal_srng_dst_peek(hal_soc_handle_t hal_soc_hdl,
 	return NULL;
 }
 
+
 /**
- * hal_srng_access_start_unlocked - Start ring access (unlocked). Should use
- * hal_srng_access_start if locked access is required
+ * hal_mem_dma_cache_sync() - Cache sync the specified virtual address Range
+ * @soc: HAL soc handle
+ * @desc: desc start address
+ * @entry_size: size of memory to sync
  *
- * @hal_soc: Opaque HAL SOC handle
+ * Return: void
+ */
+#if defined(__LINUX_MIPS32_ARCH__) || defined(__LINUX_MIPS64_ARCH__)
+static inline void hal_mem_dma_cache_sync(struct hal_soc *soc, uint32_t *desc,
+					  uint32_t entry_size)
+{
+	qdf_nbuf_dma_inv_range((void *)desc, (void *)(desc + entry_size));
+}
+#else
+static inline void hal_mem_dma_cache_sync(struct hal_soc *soc, uint32_t *desc,
+					  uint32_t entry_size)
+{
+	qdf_mem_dma_cache_sync(soc->qdf_dev, qdf_mem_virt_to_phys(desc),
+			       QDF_DMA_FROM_DEVICE,
+			       (entry_size * sizeof(uint32_t)));
+}
+#endif
+
+/**
+ * hal_srng_access_start_unlocked() - Start ring access (unlocked). Should use
+ * hal_srng_access_start() if locked access is required
+ * @hal_soc_hdl: Opaque HAL SOC handle
  * @hal_ring_hdl: Ring pointer (Source or Destination ring)
+ *
+ * This API doesn't implement any byte-order conversion on reading hp/tp.
+ * So, Use API only for those srngs for which the target writes hp/tp values to
+ * the DDR in the Host order.
  *
  * Return: 0 on success; error on failire
  */
@@ -1203,12 +1513,8 @@ hal_srng_access_start_unlocked(hal_soc_handle_t hal_soc_hdl,
 		if (srng->flags & HAL_SRNG_CACHED_DESC) {
 			desc = hal_srng_dst_peek(hal_soc_hdl, hal_ring_hdl);
 			if (qdf_likely(desc)) {
-				qdf_mem_dma_cache_sync(soc->qdf_dev,
-						       qdf_mem_virt_to_phys
-						       (desc),
-						       QDF_DMA_FROM_DEVICE,
-						       (srng->entry_size *
-							sizeof(uint32_t)));
+				hal_mem_dma_cache_sync(soc, desc,
+						       srng->entry_size);
 				qdf_prefetch(desc);
 			}
 		}
@@ -1218,9 +1524,56 @@ hal_srng_access_start_unlocked(hal_soc_handle_t hal_soc_hdl,
 }
 
 /**
- * hal_srng_try_access_start - Try to start (locked) ring access
+ * hal_le_srng_access_start_unlocked_in_cpu_order() - Start ring access
+ * (unlocked) with endianness correction.
+ * @hal_soc_hdl: Opaque HAL SOC handle
+ * @hal_ring_hdl: Ring pointer (Source or Destination ring)
  *
- * @hal_soc: Opaque HAL SOC handle
+ * This API provides same functionally as hal_srng_access_start_unlocked()
+ * except that it converts the little-endian formatted hp/tp values to
+ * Host order on reading them. So, this API should only be used for those srngs
+ * for which the target always writes hp/tp values in little-endian order
+ * regardless of Host order.
+ *
+ * Also, this API doesn't take the lock. For locked access, use
+ * hal_srng_access_start/hal_le_srng_access_start_in_cpu_order.
+ *
+ * Return: 0 on success; error on failire
+ */
+static inline int
+hal_le_srng_access_start_unlocked_in_cpu_order(
+	hal_soc_handle_t hal_soc_hdl,
+	hal_ring_handle_t hal_ring_hdl)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+	struct hal_soc *soc = (struct hal_soc *)hal_soc_hdl;
+	uint32_t *desc;
+
+	if (srng->ring_dir == HAL_SRNG_SRC_RING)
+		srng->u.src_ring.cached_tp =
+			qdf_le32_to_cpu(*(volatile uint32_t *)
+					(srng->u.src_ring.tp_addr));
+	else {
+		srng->u.dst_ring.cached_hp =
+			qdf_le32_to_cpu(*(volatile uint32_t *)
+					(srng->u.dst_ring.hp_addr));
+
+		if (srng->flags & HAL_SRNG_CACHED_DESC) {
+			desc = hal_srng_dst_peek(hal_soc_hdl, hal_ring_hdl);
+			if (qdf_likely(desc)) {
+				hal_mem_dma_cache_sync(soc, desc,
+						       srng->entry_size);
+				qdf_prefetch(desc);
+			}
+		}
+	}
+
+	return 0;
+}
+
+/**
+ * hal_srng_try_access_start() - Try to start (locked) ring access
+ * @hal_soc_hdl: Opaque HAL SOC handle
  * @hal_ring_hdl: Ring pointer (Source or Destination ring)
  *
  * Return: 0 on success; error on failure
@@ -1242,10 +1595,14 @@ static inline int hal_srng_try_access_start(hal_soc_handle_t hal_soc_hdl,
 }
 
 /**
- * hal_srng_access_start - Start (locked) ring access
+ * hal_srng_access_start() - Start (locked) ring access
  *
- * @hal_soc: Opaque HAL SOC handle
+ * @hal_soc_hdl: Opaque HAL SOC handle
  * @hal_ring_hdl: Ring pointer (Source or Destination ring)
+ *
+ * This API doesn't implement any byte-order conversion on reading hp/tp.
+ * So, Use API only for those srngs for which the target writes hp/tp values to
+ * the DDR in the Host order.
  *
  * Return: 0 on success; error on failire
  */
@@ -1265,7 +1622,39 @@ static inline int hal_srng_access_start(hal_soc_handle_t hal_soc_hdl,
 }
 
 /**
- * hal_srng_dst_get_next - Get next entry from a destination ring
+ * hal_le_srng_access_start_in_cpu_order() - Start (locked) ring access with
+ * endianness correction
+ * @hal_soc_hdl: Opaque HAL SOC handle
+ * @hal_ring_hdl: Ring pointer (Source or Destination ring)
+ *
+ * This API provides same functionally as hal_srng_access_start()
+ * except that it converts the little-endian formatted hp/tp values to
+ * Host order on reading them. So, this API should only be used for those srngs
+ * for which the target always writes hp/tp values in little-endian order
+ * regardless of Host order.
+ *
+ * Return: 0 on success; error on failire
+ */
+static inline int
+hal_le_srng_access_start_in_cpu_order(
+	hal_soc_handle_t hal_soc_hdl,
+	hal_ring_handle_t hal_ring_hdl)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+
+	if (qdf_unlikely(!hal_ring_hdl)) {
+		qdf_print("Error: Invalid hal_ring\n");
+		return -EINVAL;
+	}
+
+	SRNG_LOCK(&(srng->lock));
+
+	return hal_le_srng_access_start_unlocked_in_cpu_order(
+			hal_soc_hdl, hal_ring_hdl);
+}
+
+/**
+ * hal_srng_dst_get_next() - Get next entry from a destination ring
  * @hal_soc: Opaque HAL SOC handle
  * @hal_ring_hdl: Destination ring pointer
  *
@@ -1299,11 +1688,7 @@ void *hal_srng_dst_get_next(void *hal_soc,
 
 		tp = srng->u.dst_ring.tp;
 		desc_next = &srng->ring_base_vaddr[srng->u.dst_ring.tp];
-		qdf_mem_dma_cache_sync(soc->qdf_dev,
-				       qdf_mem_virt_to_phys(desc_next),
-				       QDF_DMA_FROM_DEVICE,
-				       (srng->entry_size *
-					sizeof(uint32_t)));
+		hal_mem_dma_cache_sync(soc, desc_next, srng->entry_size);
 		qdf_prefetch(desc_next);
 	}
 
@@ -1311,7 +1696,7 @@ void *hal_srng_dst_get_next(void *hal_soc,
 }
 
 /**
- * hal_srng_dst_get_next_cached - Get cached next entry
+ * hal_srng_dst_get_next_cached() - Get cached next entry
  * @hal_soc: Opaque HAL SOC handle
  * @hal_ring_hdl: Destination ring pointer
  *
@@ -1346,6 +1731,25 @@ void *hal_srng_dst_get_next_cached(void *hal_soc,
 	return (void *)desc;
 }
 
+/**
+ * hal_srng_dst_dec_tp() - decrement the TP of the Dst ring by one entry
+ * @hal_soc: Opaque HAL SOC handle
+ * @hal_ring_hdl: Destination ring pointer
+ *
+ * reset the tail pointer in the destination ring by one entry
+ *
+ */
+static inline
+void hal_srng_dst_dec_tp(void *hal_soc, hal_ring_handle_t hal_ring_hdl)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+
+	if (qdf_unlikely(!srng->u.dst_ring.tp))
+		srng->u.dst_ring.tp = (srng->ring_size - srng->entry_size);
+	else
+		srng->u.dst_ring.tp -= srng->entry_size;
+}
+
 static inline int hal_srng_lock(hal_ring_handle_t hal_ring_hdl)
 {
 	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
@@ -1373,10 +1777,9 @@ static inline int hal_srng_unlock(hal_ring_handle_t hal_ring_hdl)
 }
 
 /**
- * hal_srng_dst_get_next_hp - Get next entry from a destination ring and move
- * cached head pointer
- *
- * @hal_soc: Opaque HAL SOC handle
+ * hal_srng_dst_get_next_hp() - Get next entry from a destination ring and move
+ *                              cached head pointer
+ * @hal_soc_hdl: Opaque HAL SOC handle
  * @hal_ring_hdl: Destination ring pointer
  *
  * Return: Opaque pointer for next ring entry; NULL on failire
@@ -1406,8 +1809,8 @@ hal_srng_dst_get_next_hp(hal_soc_handle_t hal_soc_hdl,
 }
 
 /**
- * hal_srng_dst_peek_sync - Check if there are any entries in the ring (peek)
- * @hal_soc: Opaque HAL SOC handle
+ * hal_srng_dst_peek_sync() - Check if there are any entries in the ring (peek)
+ * @hal_soc_hdl: Opaque HAL SOC handle
  * @hal_ring_hdl: Destination ring pointer
  *
  * Sync cached head pointer with HW.
@@ -1431,8 +1834,8 @@ void *hal_srng_dst_peek_sync(hal_soc_handle_t hal_soc_hdl,
 }
 
 /**
- * hal_srng_dst_peek_sync_locked - Peek for any entries in the ring
- * @hal_soc: Opaque HAL SOC handle
+ * hal_srng_dst_peek_sync_locked() - Peek for any entries in the ring
+ * @hal_soc_hdl: Opaque HAL SOC handle
  * @hal_ring_hdl: Destination ring pointer
  *
  * Sync cached head pointer with HW.
@@ -1461,14 +1864,17 @@ void *hal_srng_dst_peek_sync_locked(hal_soc_handle_t hal_soc_hdl,
 	return ring_desc_ptr;
 }
 
+#define hal_srng_dst_num_valid_nolock(hal_soc, hal_ring_hdl, sync_hw_ptr) \
+		hal_srng_dst_num_valid(hal_soc, hal_ring_hdl, sync_hw_ptr)
+
 /**
- * hal_srng_dst_num_valid - Returns number of valid entries (to be processed
- * by SW) in destination ring
- *
+ * hal_srng_dst_num_valid() - Returns number of valid entries (to be processed
+ *                            by SW) in destination ring
  * @hal_soc: Opaque HAL SOC handle
  * @hal_ring_hdl: Destination ring pointer
  * @sync_hw_ptr: Sync cached head pointer with HW
  *
+ * Return: number of valid entries
  */
 static inline
 uint32_t hal_srng_dst_num_valid(void *hal_soc,
@@ -1493,70 +1899,99 @@ uint32_t hal_srng_dst_num_valid(void *hal_soc,
 }
 
 /**
- * hal_srng_dst_inv_cached_descs - API to invalidate descriptors in batch mode
+ * hal_srng_dst_peek_n() - Peek at the Nth entry beyond the current tail
+ *                         pointer without advancing tp/hp (read-only)
  * @hal_soc: Opaque HAL SOC handle
  * @hal_ring_hdl: Destination ring pointer
- * @entry_count: Number of descriptors to be invalidated
+ * @offset: number of entries beyond the current tp to peek at (0 = entry
+ *          at tp itself)
+ * @num_valid: number of valid entries currently available from tp,
+ *             e.g. as returned by hal_srng_dst_num_valid(). Callers that
+ *             peek repeatedly with an unchanged tp/cached_hp (as in a
+ *             loop) should compute this once and pass it in, instead of
+ *             recomputing it on every call.
  *
- * Invalidates a set of cached descriptors starting from tail to
- * provided count worth
+ * Uses the cached head pointer already synced by the caller; does not
+ * touch any HW registers or advance tp/cached_hp. Caller takes
+ * responsibility for any locking needs.
  *
- * Return - None
+ * Return: Opaque pointer to the requested ring entry; NULL if @offset is
+ *         beyond @num_valid
  */
-static inline void hal_srng_dst_inv_cached_descs(void *hal_soc,
-						 hal_ring_handle_t hal_ring_hdl,
-						 uint32_t entry_count)
+static inline
+void *hal_srng_dst_peek_n(void *hal_soc, hal_ring_handle_t hal_ring_hdl,
+			  uint32_t offset, uint32_t num_valid)
 {
 	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
-	uint32_t hp = srng->u.dst_ring.cached_hp;
-	uint32_t tp = srng->u.dst_ring.tp;
-	uint32_t sync_p = 0;
+	uint32_t idx;
+
+	if (offset >= num_valid)
+		return NULL;
+
+	idx = (srng->u.dst_ring.tp + offset * srng->entry_size) %
+		srng->ring_size;
+
+	return (void *)(&srng->ring_base_vaddr[idx]);
+}
+
+/**
+ * hal_srng_dst_inv_cached_descs() - API to invalidate descriptors in batch mode
+ * @hal_soc: Opaque HAL SOC handle
+ * @hal_ring_hdl: Destination ring pointer
+ * @entry_count: call invalidate API if valid entries available
+ *
+ * Invalidates a set of cached descriptors starting from TP to cached_HP
+ *
+ * Return: HAL ring descriptor
+ */
+static inline void *
+hal_srng_dst_inv_cached_descs(void *hal_soc,
+			      hal_ring_handle_t hal_ring_hdl,
+			      uint32_t entry_count)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+	uint32_t *first_desc;
+	uint32_t *last_desc;
+	uint32_t last_desc_index;
 
 	/*
 	 * If SRNG does not have cached descriptors this
 	 * API call should be a no op
 	 */
 	if (!(srng->flags & HAL_SRNG_CACHED_DESC))
-		return;
+		return NULL;
 
-	if (qdf_unlikely(entry_count == 0))
-		return;
+	if (!entry_count)
+		return NULL;
 
-	sync_p = (entry_count - 1) * srng->entry_size;
+	first_desc = &srng->ring_base_vaddr[srng->u.dst_ring.tp];
 
-	if (hp > tp) {
-		qdf_nbuf_dma_inv_range(&srng->ring_base_vaddr[tp],
-				       &srng->ring_base_vaddr[tp + sync_p]
-				       + (srng->entry_size * sizeof(uint32_t)));
-	} else {
-		/*
-		 * We have wrapped around
-		 */
-		uint32_t wrap_cnt = ((srng->ring_size - tp) / srng->entry_size);
+	last_desc_index = (srng->u.dst_ring.tp +
+			   (entry_count * srng->entry_size)) %
+			  srng->ring_size;
 
-		if (entry_count <= wrap_cnt) {
-			qdf_nbuf_dma_inv_range(&srng->ring_base_vaddr[tp],
-					       &srng->ring_base_vaddr[tp + sync_p] +
-					       (srng->entry_size * sizeof(uint32_t)));
-			return;
-		}
+	last_desc =  &srng->ring_base_vaddr[last_desc_index];
 
-		entry_count -= wrap_cnt;
-		sync_p = (entry_count - 1) * srng->entry_size;
+	if (last_desc > (uint32_t *)first_desc)
+		/* invalidate from tp to cached_hp */
+		qdf_nbuf_dma_inv_range_no_dsb((void *)first_desc,
+					      (void *)(last_desc));
+	else {
+		/* invalidate from tp to end of the ring */
+		qdf_nbuf_dma_inv_range_no_dsb((void *)first_desc,
+					      (void *)srng->ring_vaddr_end);
 
-		qdf_nbuf_dma_inv_range(&srng->ring_base_vaddr[tp],
-				       &srng->ring_base_vaddr[srng->ring_size - srng->entry_size] +
-				       (srng->entry_size * sizeof(uint32_t)));
-
-		qdf_nbuf_dma_inv_range(&srng->ring_base_vaddr[0],
-				       &srng->ring_base_vaddr[sync_p]
-				       + (srng->entry_size * sizeof(uint32_t)));
+		/* invalidate from start of ring to cached_hp */
+		qdf_nbuf_dma_inv_range_no_dsb((void *)srng->ring_base_vaddr,
+					      (void *)last_desc);
 	}
+	qdf_dsb();
+
+	return last_desc;
 }
 
 /**
- * hal_srng_dst_num_valid_locked - Returns num valid entries to be processed
- *
+ * hal_srng_dst_num_valid_locked() - Returns num valid entries to be processed
  * @hal_soc: Opaque HAL SOC handle
  * @hal_ring_hdl: Destination ring pointer
  * @sync_hw_ptr: Sync cached head pointer with HW
@@ -1582,8 +2017,7 @@ hal_srng_dst_num_valid_locked(hal_soc_handle_t hal_soc,
 }
 
 /**
- * hal_srng_sync_cachedhp - sync cachehp pointer from hw hp
- *
+ * hal_srng_sync_cachedhp() - sync cachehp pointer from hw hp
  * @hal_soc: Opaque HAL SOC handle
  * @hal_ring_hdl: Destination ring pointer
  *
@@ -1600,14 +2034,16 @@ void hal_srng_sync_cachedhp(void *hal_soc,
 }
 
 /**
- * hal_srng_src_reap_next - Reap next entry from a source ring and move reap
- * pointer. This can be used to release any buffers associated with completed
- * ring entries. Note that this should not be used for posting new descriptor
- * entries. Posting of new entries should be done only using
- * hal_srng_src_get_next_reaped when this function is used for reaping.
- *
+ * hal_srng_src_reap_next() - Reap next entry from a source ring
  * @hal_soc: Opaque HAL SOC handle
  * @hal_ring_hdl: Source ring pointer
+ *
+ * Reaps next entry from a source ring and moves reap pointer. This
+ * can be used to release any buffers associated with completed ring
+ * entries. Note that this should not be used for posting new
+ * descriptor entries. Posting of new entries should be done only
+ * using hal_srng_src_get_next_reaped() when this function is used for
+ * reaping.
  *
  * Return: Opaque pointer for next ring entry; NULL on failire
  */
@@ -1636,12 +2072,12 @@ hal_srng_src_reap_next(void *hal_soc, hal_ring_handle_t hal_ring_hdl)
 }
 
 /**
- * hal_srng_src_get_next_reaped - Get next entry from a source ring that is
- * already reaped using hal_srng_src_reap_next, for posting new entries to
- * the ring
- *
+ * hal_srng_src_get_next_reaped() - Get next reaped entry from a source ring
  * @hal_soc: Opaque HAL SOC handle
  * @hal_ring_hdl: Source ring pointer
+ *
+ * Gets next entry from a source ring that is already reaped using
+ * hal_srng_src_reap_next(), for posting new entries to the ring
  *
  * Return: Opaque pointer for next (reaped) source ring entry; NULL on failire
  */
@@ -1663,12 +2099,13 @@ hal_srng_src_get_next_reaped(void *hal_soc, hal_ring_handle_t hal_ring_hdl)
 }
 
 /**
- * hal_srng_src_pending_reap_next - Reap next entry from a source ring and
- * move reap pointer. This API is used in detach path to release any buffers
- * associated with ring entries which are pending reap.
- *
+ * hal_srng_src_pending_reap_next() - Reap next entry from a source ring
  * @hal_soc: Opaque HAL SOC handle
  * @hal_ring_hdl: Source ring pointer
+ *
+ * Reaps next entry from a source ring and move reap pointer. This API
+ * is used in detach path to release any buffers associated with ring
+ * entries which are pending reap.
  *
  * Return: Opaque pointer for next ring entry; NULL on failire
  */
@@ -1691,8 +2128,7 @@ hal_srng_src_pending_reap_next(void *hal_soc, hal_ring_handle_t hal_ring_hdl)
 }
 
 /**
- * hal_srng_src_done_val -
- *
+ * hal_srng_src_done_val() -
  * @hal_soc: Opaque HAL SOC handle
  * @hal_ring_hdl: Source ring pointer
  *
@@ -1740,7 +2176,7 @@ uint8_t hal_get_entrysize_from_srng(hal_ring_handle_t hal_ring_hdl)
 }
 
 /**
- * hal_get_sw_hptp - Get SW head and tail pointer location for any ring
+ * hal_get_sw_hptp() - Get SW head and tail pointer location for any ring
  * @hal_soc: Opaque HAL SOC handle
  * @hal_ring_hdl: Source ring pointer
  * @tailp: Tail Pointer
@@ -1765,8 +2201,7 @@ void hal_get_sw_hptp(void *hal_soc, hal_ring_handle_t hal_ring_hdl,
 
 #if defined(CLEAR_SW2TCL_CONSUMED_DESC)
 /**
- * hal_srng_src_get_next_consumed - Get the next desc if consumed by HW
- *
+ * hal_srng_src_get_next_consumed() - Get the next desc if consumed by HW
  * @hal_soc: Opaque HAL SOC handle
  * @hal_ring_hdl: Source ring pointer
  *
@@ -1805,12 +2240,37 @@ void *hal_srng_src_get_next_consumed(void *hal_soc,
 #endif /* CLEAR_SW2TCL_CONSUMED_DESC */
 
 /**
- * hal_srng_src_get_next - Get next entry from a source ring and move cached tail pointer
- *
+ * hal_srng_src_peek() - get the HP of the SRC ring
  * @hal_soc: Opaque HAL SOC handle
  * @hal_ring_hdl: Source ring pointer
  *
- * Return: Opaque pointer for next ring entry; NULL on failire
+ * get the head pointer in the src ring but do not increment it
+ *
+ * Return: head descriptor
+ */
+static inline
+void *hal_srng_src_peek(void *hal_soc, hal_ring_handle_t hal_ring_hdl)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+	uint32_t *desc;
+	uint32_t next_hp = (srng->u.src_ring.hp + srng->entry_size) %
+		srng->ring_size;
+
+	if (next_hp != srng->u.src_ring.cached_tp) {
+		desc = &(srng->ring_base_vaddr[srng->u.src_ring.hp]);
+		return (void *)desc;
+	}
+
+	return NULL;
+}
+
+/**
+ * hal_srng_src_get_next() - Get next entry from a source ring and move cached
+ *                           tail pointer
+ * @hal_soc: Opaque HAL SOC handle
+ * @hal_ring_hdl: Source ring pointer
+ *
+ * Return: Opaque pointer for next ring entry; NULL on failure
  */
 static inline
 void *hal_srng_src_get_next(void *hal_soc,
@@ -1843,12 +2303,12 @@ void *hal_srng_src_get_next(void *hal_soc,
 }
 
 /**
- * hal_srng_src_peek_n_get_next - Get next entry from a ring without
- * moving head pointer.
- * hal_srng_src_get_next should be called subsequently to move the head pointer
- *
- * @hal_soc: Opaque HAL SOC handle
+ * hal_srng_src_peek_n_get_next() - Get next entry from a ring without
+ *                                  moving head pointer.
+ * @hal_soc_hdl: Opaque HAL SOC handle
  * @hal_ring_hdl: Source ring pointer
+ *
+ * hal_srng_src_get_next should be called subsequently to move the head pointer
  *
  * Return: Opaque pointer for next ring entry; NULL on failire
  */
@@ -1877,10 +2337,37 @@ void *hal_srng_src_peek_n_get_next(hal_soc_handle_t hal_soc_hdl,
 }
 
 /**
- * hal_srng_src_peek_n_get_next_next - Get next to next, i.e HP + 2 entry
- * from a ring without moving head pointer.
+ * hal_srng_src_dec_hp - Decrement source srng HP to previous index
+ * @hal_soc_hdl: Opaque HAL SOC handle
+ * @hal_ring_hdl: Source ring pointer
  *
- * @hal_soc: Opaque HAL SOC handle
+ * Return: None
+ */
+static inline
+void hal_srng_src_dec_hp(hal_soc_handle_t hal_soc_hdl,
+			 hal_ring_handle_t hal_ring_hdl)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+	uint32_t hp = srng->u.src_ring.hp;
+
+	/* This HP adjustment is mostly done in error cases.
+	 * Only local HP is being decremented not the value
+	 * communicated to consumer or H.W.
+	 */
+	if (hp == srng->u.src_ring.cached_tp)
+		return;
+	else if (hp == 0)
+		hp = srng->ring_size - srng->entry_size;
+	else
+		hp = (hp - srng->entry_size) % srng->ring_size;
+
+	srng->u.src_ring.hp = hp;
+}
+
+/**
+ * hal_srng_src_peek_n_get_next_next() - Get next to next, i.e HP + 2 entry from
+ *                                       a ring without moving head pointer.
+ * @hal_soc_hdl: Opaque HAL SOC handle
  * @hal_ring_hdl: Source ring pointer
  *
  * Return: Opaque pointer for next to next ring entry; NULL on failire
@@ -1912,14 +2399,12 @@ void *hal_srng_src_peek_n_get_next_next(hal_soc_handle_t hal_soc_hdl,
 }
 
 /**
- * hal_srng_src_get_cur_hp_n_move_next () - API returns current hp
- * and move hp to next in src ring
- *
- * Usage: This API should only be used at init time replenish.
- *
+ * hal_srng_src_get_cur_hp_n_move_next() - API returns current hp
+ *                                         and move hp to next in src ring
  * @hal_soc_hdl: HAL soc handle
  * @hal_ring_hdl: Source ring pointer
  *
+ * This API should only be used at init time replenish.
  */
 static inline void *
 hal_srng_src_get_cur_hp_n_move_next(hal_soc_handle_t hal_soc_hdl,
@@ -1941,12 +2426,12 @@ hal_srng_src_get_cur_hp_n_move_next(hal_soc_handle_t hal_soc_hdl,
 }
 
 /**
- * hal_srng_src_num_avail - Returns number of available entries in src ring
- *
+ * hal_srng_src_num_avail() - Returns number of available entries in src ring
  * @hal_soc: Opaque HAL SOC handle
  * @hal_ring_hdl: Source ring pointer
  * @sync_hw_ptr: Sync cached tail pointer with HW
  *
+ * Return: number of available entries
  */
 static inline uint32_t
 hal_srng_src_num_avail(void *hal_soc,
@@ -1969,16 +2454,149 @@ hal_srng_src_num_avail(void *hal_soc,
 		return ((srng->ring_size - hp + tp) / srng->entry_size) - 1;
 }
 
+#ifdef WLAN_DP_SRNG_USAGE_WM_TRACKING
 /**
- * hal_srng_access_end_unlocked - End ring access (unlocked) - update cached
- * ring head/tail pointers to HW.
- * This should be used only if hal_srng_access_start_unlocked to start ring
- * access
+ * hal_srng_clear_ring_usage_wm_locked() - Clear SRNG usage watermark stats
+ * @hal_soc_hdl: HAL soc handle
+ * @hal_ring_hdl: SRNG handle
  *
+ * This function tries to acquire SRNG lock, and hence should not be called
+ * from a context which has already acquired the SRNG lock.
+ *
+ * Return: None
+ */
+static inline
+void hal_srng_clear_ring_usage_wm_locked(hal_soc_handle_t hal_soc_hdl,
+					 hal_ring_handle_t hal_ring_hdl)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+
+	SRNG_LOCK(&srng->lock);
+	srng->high_wm.val = 0;
+	srng->high_wm.timestamp = 0;
+	qdf_mem_zero(&srng->high_wm.bins[0], sizeof(srng->high_wm.bins[0]) *
+					     HAL_SRNG_HIGH_WM_BIN_MAX);
+	SRNG_UNLOCK(&srng->lock);
+}
+
+/**
+ * hal_srng_update_ring_usage_wm_no_lock() - Update the SRNG usage wm stats
+ * @hal_soc_hdl: HAL soc handle
+ * @hal_ring_hdl: SRNG handle
+ *
+ * This function should be called with the SRNG lock held.
+ *
+ * Return: None
+ */
+static inline
+void hal_srng_update_ring_usage_wm_no_lock(hal_soc_handle_t hal_soc_hdl,
+					   hal_ring_handle_t hal_ring_hdl)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+	uint32_t curr_wm_val = 0;
+
+	if (srng->ring_dir == HAL_SRNG_SRC_RING)
+		curr_wm_val = hal_srng_src_num_avail(hal_soc_hdl, hal_ring_hdl,
+						     0);
+	else
+		curr_wm_val = hal_srng_dst_num_valid(hal_soc_hdl, hal_ring_hdl,
+						     0);
+
+	if (curr_wm_val > srng->high_wm.val) {
+		srng->high_wm.val = curr_wm_val;
+		srng->high_wm.timestamp = qdf_get_system_timestamp();
+	}
+
+	if (curr_wm_val >=
+		srng->high_wm.bin_thresh[HAL_SRNG_HIGH_WM_BIN_90_to_100])
+		srng->high_wm.bins[HAL_SRNG_HIGH_WM_BIN_90_to_100]++;
+	else if (curr_wm_val >=
+		 srng->high_wm.bin_thresh[HAL_SRNG_HIGH_WM_BIN_80_to_90])
+		srng->high_wm.bins[HAL_SRNG_HIGH_WM_BIN_80_to_90]++;
+	else if (curr_wm_val >=
+		 srng->high_wm.bin_thresh[HAL_SRNG_HIGH_WM_BIN_70_to_80])
+		srng->high_wm.bins[HAL_SRNG_HIGH_WM_BIN_70_to_80]++;
+	else if (curr_wm_val >=
+		 srng->high_wm.bin_thresh[HAL_SRNG_HIGH_WM_BIN_60_to_70])
+		srng->high_wm.bins[HAL_SRNG_HIGH_WM_BIN_60_to_70]++;
+	else if (curr_wm_val >=
+		 srng->high_wm.bin_thresh[HAL_SRNG_HIGH_WM_BIN_50_to_60])
+		srng->high_wm.bins[HAL_SRNG_HIGH_WM_BIN_50_to_60]++;
+	else
+		srng->high_wm.bins[HAL_SRNG_HIGH_WM_BIN_BELOW_50_PERCENT]++;
+}
+
+static inline
+int hal_dump_srng_high_wm_stats(hal_soc_handle_t hal_soc_hdl,
+				hal_ring_handle_t hal_ring_hdl,
+				char *buf, int buf_len, int pos)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+
+	return qdf_scnprintf(buf + pos, buf_len - pos,
+			     "%8u %7u %12llu %10u %10u %10u %10u %10u %10u",
+			     srng->ring_id, srng->high_wm.val,
+			     srng->high_wm.timestamp,
+			     srng->high_wm.bins[HAL_SRNG_HIGH_WM_BIN_BELOW_50_PERCENT],
+			     srng->high_wm.bins[HAL_SRNG_HIGH_WM_BIN_50_to_60],
+			     srng->high_wm.bins[HAL_SRNG_HIGH_WM_BIN_60_to_70],
+			     srng->high_wm.bins[HAL_SRNG_HIGH_WM_BIN_70_to_80],
+			     srng->high_wm.bins[HAL_SRNG_HIGH_WM_BIN_80_to_90],
+			     srng->high_wm.bins[HAL_SRNG_HIGH_WM_BIN_90_to_100]);
+}
+#else
+/**
+ * hal_srng_clear_ring_usage_wm_locked() - Clear SRNG usage watermark stats
+ * @hal_soc_hdl: HAL soc handle
+ * @hal_ring_hdl: SRNG handle
+ *
+ * This function tries to acquire SRNG lock, and hence should not be called
+ * from a context which has already acquired the SRNG lock.
+ *
+ * Return: None
+ */
+static inline
+void hal_srng_clear_ring_usage_wm_locked(hal_soc_handle_t hal_soc_hdl,
+					 hal_ring_handle_t hal_ring_hdl)
+{
+}
+
+/**
+ * hal_srng_update_ring_usage_wm_no_lock() - Update the SRNG usage wm stats
+ * @hal_soc_hdl: HAL soc handle
+ * @hal_ring_hdl: SRNG handle
+ *
+ * This function should be called with the SRNG lock held.
+ *
+ * Return: None
+ */
+static inline
+void hal_srng_update_ring_usage_wm_no_lock(hal_soc_handle_t hal_soc_hdl,
+					   hal_ring_handle_t hal_ring_hdl)
+{
+}
+
+static inline
+int hal_dump_srng_high_wm_stats(hal_soc_handle_t hal_soc_hdl,
+				hal_ring_handle_t hal_ring_hdl,
+				char *buf, int buf_len, int pos)
+{
+	return 0;
+}
+#endif
+
+/**
+ * hal_srng_access_end_unlocked() - End ring access (unlocked), update cached
+ *                                  ring head/tail pointers to HW.
  * @hal_soc: Opaque HAL SOC handle
  * @hal_ring_hdl: Ring pointer (Source or Destination ring)
  *
- * Return: 0 on success; error on failire
+ * The target expects cached head/tail pointer to be updated to the
+ * shared location in the little-endian order, This API ensures that.
+ * This API should be used only if hal_srng_access_start_unlocked was used to
+ * start ring access
+ *
+ * Return: None
  */
 static inline void
 hal_srng_access_end_unlocked(void *hal_soc, hal_ring_handle_t hal_ring_hdl)
@@ -1991,9 +2609,11 @@ hal_srng_access_end_unlocked(void *hal_soc, hal_ring_handle_t hal_ring_hdl)
 		 * hence written to a shared memory location that is read by FW
 		 */
 		if (srng->ring_dir == HAL_SRNG_SRC_RING) {
-			*(srng->u.src_ring.hp_addr) = srng->u.src_ring.hp;
+			*srng->u.src_ring.hp_addr =
+				qdf_cpu_to_le32(srng->u.src_ring.hp);
 		} else {
-			*(srng->u.dst_ring.tp_addr) = srng->u.dst_ring.tp;
+			*srng->u.dst_ring.tp_addr =
+				qdf_cpu_to_le32(srng->u.dst_ring.tp);
 		}
 	} else {
 		if (srng->ring_dir == HAL_SRNG_SRC_RING)
@@ -2009,15 +2629,23 @@ hal_srng_access_end_unlocked(void *hal_soc, hal_ring_handle_t hal_ring_hdl)
 	}
 }
 
+/* hal_srng_access_end_unlocked already handles endianness conversion,
+ * use the same.
+ */
+#define hal_le_srng_access_end_unlocked_in_cpu_order \
+	hal_srng_access_end_unlocked
+
 /**
- * hal_srng_access_end - Unlock ring access and update cached ring head/tail
- * pointers to HW
- * This should be used only if hal_srng_access_start to start ring access
- *
+ * hal_srng_access_end() - Unlock ring access and update cached ring head/tail
+ *                         pointers to HW
  * @hal_soc: Opaque HAL SOC handle
  * @hal_ring_hdl: Ring pointer (Source or Destination ring)
  *
- * Return: 0 on success; error on failire
+ * The target expects cached head/tail pointer to be updated to the
+ * shared location in the little-endian order, This API ensures that.
+ * This API should be used only if hal_srng_access_start was used to
+ * start ring access
+ *
  */
 static inline void
 hal_srng_access_end(void *hal_soc, hal_ring_handle_t hal_ring_hdl)
@@ -2033,13 +2661,54 @@ hal_srng_access_end(void *hal_soc, hal_ring_handle_t hal_ring_hdl)
 	SRNG_UNLOCK(&(srng->lock));
 }
 
+#ifdef FEATURE_RUNTIME_PM
+#define hal_srng_access_end_v1 hal_srng_rtpm_access_end
+
 /**
- * hal_srng_access_end_reap - Unlock ring access
- * This should be used only if hal_srng_access_start to start ring access
- * and should be used only while reaping SRC ring completions
+ * hal_srng_rtpm_access_end() - RTPM aware, Unlock ring access
+ * @hal_soc_hdl: Opaque HAL SOC handle
+ * @hal_ring_hdl: Ring pointer (Source or Destination ring)
+ * @rtpm_id: RTPM debug id
  *
+ * Function updates the HP/TP value to the hardware register.
+ * The target expects cached head/tail pointer to be updated to the
+ * shared location in the little-endian order, This API ensures that.
+ * This API should be used only if hal_srng_access_start was used to
+ * start ring access
+ *
+ * Return: None
+ */
+void
+hal_srng_rtpm_access_end(hal_soc_handle_t hal_soc_hdl,
+			 hal_ring_handle_t hal_ring_hdl,
+			 uint32_t rtpm_id);
+#else
+#define hal_srng_access_end_v1(hal_soc_hdl, hal_ring_hdl, rtpm_id) \
+	hal_srng_access_end(hal_soc_hdl, hal_ring_hdl)
+#endif
+
+/* hal_srng_access_end already handles endianness conversion, so use the same */
+#define hal_le_srng_access_end_in_cpu_order \
+	hal_srng_access_end
+
+static inline void
+hal_srng_update_hp_direct(void *hal_soc, hal_ring_handle_t hal_ring_hdl)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+
+	if (srng->ring_dir == HAL_SRNG_SRC_RING)
+		hal_write_address_32_mb(hal_soc, srng->u.src_ring.hp_addr,
+					srng->u.src_ring.hp, false);
+	SRNG_UNLOCK(&srng->lock);
+}
+
+/**
+ * hal_srng_access_end_reap() - Unlock ring access
  * @hal_soc: Opaque HAL SOC handle
  * @hal_ring_hdl: Ring pointer (Source or Destination ring)
+ *
+ * This should be used only if hal_srng_access_start to start ring access
+ * and should be used only while reaping SRC ring completions
  *
  * Return: 0 on success; error on failire
  */
@@ -2074,11 +2743,11 @@ hal_srng_access_end_reap(void *hal_soc, hal_ring_handle_t hal_ring_hdl)
 
 
 /**
- * hal_idle_list_scatter_buf_size - Get the size of each scatter buffer
- * in an idle list
+ * hal_idle_list_scatter_buf_size() - Get the size of each scatter buffer
+ *                                    in an idle list
+ * @hal_soc_hdl: Opaque HAL SOC handle
  *
- * @hal_soc: Opaque HAL SOC handle
- *
+ * Return: scatter buffer size
  */
 static inline
 uint32_t hal_idle_list_scatter_buf_size(hal_soc_handle_t hal_soc_hdl)
@@ -2087,10 +2756,10 @@ uint32_t hal_idle_list_scatter_buf_size(hal_soc_handle_t hal_soc_hdl)
 }
 
 /**
- * hal_get_link_desc_size - Get the size of each link descriptor
+ * hal_get_link_desc_size() - Get the size of each link descriptor
+ * @hal_soc_hdl: Opaque HAL SOC handle
  *
- * @hal_soc: Opaque HAL SOC handle
- *
+ * Return: link descriptor size
  */
 static inline uint32_t hal_get_link_desc_size(hal_soc_handle_t hal_soc_hdl)
 {
@@ -2110,11 +2779,11 @@ static inline uint32_t hal_get_link_desc_size(hal_soc_handle_t hal_soc_hdl)
 }
 
 /**
- * hal_get_link_desc_align - Get the required start address alignment for
- * link descriptors
+ * hal_get_link_desc_align() - Get the required start address alignment for
+ *                             link descriptors
+ * @hal_soc_hdl: Opaque HAL SOC handle
  *
- * @hal_soc: Opaque HAL SOC handle
- *
+ * Return: the required alignment
  */
 static inline
 uint32_t hal_get_link_desc_align(hal_soc_handle_t hal_soc_hdl)
@@ -2123,10 +2792,10 @@ uint32_t hal_get_link_desc_align(hal_soc_handle_t hal_soc_hdl)
 }
 
 /**
- * hal_num_mpdus_per_link_desc - Get number of mpdus each link desc can hold
+ * hal_num_mpdus_per_link_desc() - Get number of mpdus each link desc can hold
+ * @hal_soc_hdl: Opaque HAL SOC handle
  *
- * @hal_soc: Opaque HAL SOC handle
- *
+ * Return: number of MPDUs
  */
 static inline
 uint32_t hal_num_mpdus_per_link_desc(hal_soc_handle_t hal_soc_hdl)
@@ -2135,10 +2804,10 @@ uint32_t hal_num_mpdus_per_link_desc(hal_soc_handle_t hal_soc_hdl)
 }
 
 /**
- * hal_num_msdus_per_link_desc - Get number of msdus each link desc can hold
+ * hal_num_msdus_per_link_desc() - Get number of msdus each link desc can hold
+ * @hal_soc_hdl: Opaque HAL SOC handle
  *
- * @hal_soc: Opaque HAL SOC handle
- *
+ * Return: number of MSDUs
  */
 static inline
 uint32_t hal_num_msdus_per_link_desc(hal_soc_handle_t hal_soc_hdl)
@@ -2147,11 +2816,11 @@ uint32_t hal_num_msdus_per_link_desc(hal_soc_handle_t hal_soc_hdl)
 }
 
 /**
- * hal_num_mpdu_links_per_queue_desc - Get number of mpdu links each queue
- * descriptor can hold
+ * hal_num_mpdu_links_per_queue_desc() - Get number of mpdu links each queue
+ *                                       descriptor can hold
+ * @hal_soc_hdl: Opaque HAL SOC handle
  *
- * @hal_soc: Opaque HAL SOC handle
- *
+ * Return: number of links per queue descriptor
  */
 static inline
 uint32_t hal_num_mpdu_links_per_queue_desc(hal_soc_handle_t hal_soc_hdl)
@@ -2160,12 +2829,12 @@ uint32_t hal_num_mpdu_links_per_queue_desc(hal_soc_handle_t hal_soc_hdl)
 }
 
 /**
- * hal_idle_list_scatter_buf_num_entries - Get the number of link desc entries
- * that the given buffer size
- *
- * @hal_soc: Opaque HAL SOC handle
+ * hal_idle_scatter_buf_num_entries() - Get the number of link desc entries
+ *                                      that the given buffer size
+ * @hal_soc_hdl: Opaque HAL SOC handle
  * @scatter_buf_size: Size of scatter buffer
  *
+ * Return: number of entries
  */
 static inline
 uint32_t hal_idle_scatter_buf_num_entries(hal_soc_handle_t hal_soc_hdl,
@@ -2176,13 +2845,13 @@ uint32_t hal_idle_scatter_buf_num_entries(hal_soc_handle_t hal_soc_hdl,
 }
 
 /**
- * hal_idle_list_num_scatter_bufs - Get the number of sctater buffer
- * each given buffer size
- *
- * @hal_soc: Opaque HAL SOC handle
+ * hal_idle_list_num_scatter_bufs() - Get the number of scatter buffer
+ *                                    each given buffer size
+ * @hal_soc_hdl: Opaque HAL SOC handle
  * @total_mem: size of memory to be scattered
  * @scatter_buf_size: Size of scatter buffer
  *
+ * Return: number of idle list scatter buffers
  */
 static inline
 uint32_t hal_idle_list_num_scatter_bufs(hal_soc_handle_t hal_soc_hdl,
@@ -2205,14 +2874,15 @@ enum hal_pn_type {
 	HAL_PN_WAPI_UNEVEN,
 };
 
-#define HAL_RX_MAX_BA_WINDOW 256
+#define HAL_RX_BA_WINDOW_256 256
+#define HAL_RX_BA_WINDOW_1024 1024
 
 /**
- * hal_get_reo_qdesc_align - Get start address alignment for reo
- * queue descriptors
+ * hal_get_reo_qdesc_align() - Get start address alignment for reo
+ *                             queue descriptors
+ * @hal_soc_hdl: Opaque HAL SOC handle
  *
- * @hal_soc: Opaque HAL SOC handle
- *
+ * Return: required start address alignment
  */
 static inline
 uint32_t hal_get_reo_qdesc_align(hal_soc_handle_t hal_soc_hdl)
@@ -2221,28 +2891,11 @@ uint32_t hal_get_reo_qdesc_align(hal_soc_handle_t hal_soc_hdl)
 }
 
 /**
- * hal_reo_qdesc_setup - Setup HW REO queue descriptor
- *
- * @hal_soc: Opaque HAL SOC handle
- * @ba_window_size: BlockAck window size
- * @start_seq: Starting sequence number
- * @hw_qdesc_vaddr: Virtual address of REO queue descriptor memory
- * @hw_qdesc_paddr: Physical address of REO queue descriptor memory
- * @pn_type: PN type (one of the types defined in 'enum hal_pn_type')
- *
- */
-void hal_reo_qdesc_setup(hal_soc_handle_t hal_soc_hdl,
-			 int tid, uint32_t ba_window_size,
-			 uint32_t start_seq, void *hw_qdesc_vaddr,
-			 qdf_dma_addr_t hw_qdesc_paddr,
-			 int pn_type);
-
-/**
- * hal_srng_get_hp_addr - Get head pointer physical address
- *
+ * hal_srng_get_hp_addr() - Get head pointer physical address
  * @hal_soc: Opaque HAL SOC handle
  * @hal_ring_hdl: Ring pointer (Source or Destination ring)
  *
+ * Return: head pointer physical address
  */
 static inline qdf_dma_addr_t
 hal_srng_get_hp_addr(void *hal_soc,
@@ -2252,9 +2905,17 @@ hal_srng_get_hp_addr(void *hal_soc,
 	struct hal_soc *hal = (struct hal_soc *)hal_soc;
 
 	if (srng->ring_dir == HAL_SRNG_SRC_RING) {
-		return hal->shadow_wrptr_mem_paddr +
-		  ((unsigned long)(srng->u.src_ring.hp_addr) -
-		  (unsigned long)(hal->shadow_wrptr_mem_vaddr));
+		if (srng->flags & HAL_SRNG_LMAC_RING)
+			return hal->shadow_wrptr_mem_paddr +
+				 ((unsigned long)(srng->u.src_ring.hp_addr) -
+				  (unsigned long)(hal->shadow_wrptr_mem_vaddr));
+		else if (ignore_shadow)
+			return (qdf_dma_addr_t)srng->u.src_ring.hp_addr;
+		else
+			return ((struct hif_softc *)hal->hif_handle)->mem_pa +
+				((unsigned long)srng->u.src_ring.hp_addr -
+				 (unsigned long)hal->dev_base_addr);
+
 	} else {
 		return hal->shadow_rdptr_mem_paddr +
 		  ((unsigned long)(srng->u.dst_ring.hp_addr) -
@@ -2263,11 +2924,11 @@ hal_srng_get_hp_addr(void *hal_soc,
 }
 
 /**
- * hal_srng_get_tp_addr - Get tail pointer physical address
- *
+ * hal_srng_get_tp_addr() - Get tail pointer physical address
  * @hal_soc: Opaque HAL SOC handle
  * @hal_ring_hdl: Ring pointer (Source or Destination ring)
  *
+ * Return: tail pointer physical address
  */
 static inline qdf_dma_addr_t
 hal_srng_get_tp_addr(void *hal_soc, hal_ring_handle_t hal_ring_hdl)
@@ -2280,16 +2941,22 @@ hal_srng_get_tp_addr(void *hal_soc, hal_ring_handle_t hal_ring_hdl)
 			((unsigned long)(srng->u.src_ring.tp_addr) -
 			(unsigned long)(hal->shadow_rdptr_mem_vaddr));
 	} else {
-		return hal->shadow_wrptr_mem_paddr +
-			((unsigned long)(srng->u.dst_ring.tp_addr) -
-			(unsigned long)(hal->shadow_wrptr_mem_vaddr));
+		if (srng->flags & HAL_SRNG_LMAC_RING)
+			return hal->shadow_wrptr_mem_paddr +
+				((unsigned long)(srng->u.dst_ring.tp_addr) -
+				 (unsigned long)(hal->shadow_wrptr_mem_vaddr));
+		else if (ignore_shadow)
+			return (qdf_dma_addr_t)srng->u.dst_ring.tp_addr;
+		else
+			return ((struct hif_softc *)hal->hif_handle)->mem_pa +
+				((unsigned long)srng->u.dst_ring.tp_addr -
+				 (unsigned long)hal->dev_base_addr);
 	}
 }
 
 /**
- * hal_srng_get_num_entries - Get total entries in the HAL Srng
- *
- * @hal_soc: Opaque HAL SOC handle
+ * hal_srng_get_num_entries() - Get total entries in the HAL Srng
+ * @hal_soc_hdl: Opaque HAL SOC handle
  * @hal_ring_hdl: Ring pointer (Source or Destination ring)
  *
  * Return: total number of entries in hal ring
@@ -2304,9 +2971,8 @@ uint32_t hal_srng_get_num_entries(hal_soc_handle_t hal_soc_hdl,
 }
 
 /**
- * hal_get_srng_params - Retrieve SRNG parameters for a given ring from HAL
- *
- * @hal_soc: Opaque HAL SOC handle
+ * hal_get_srng_params() - Retrieve SRNG parameters for a given ring from HAL
+ * @hal_soc_hdl: Opaque HAL SOC handle
  * @hal_ring_hdl: Ring pointer (Source or Destination ring)
  * @ring_params: SRNG parameters will be returned through this structure
  */
@@ -2315,65 +2981,66 @@ void hal_get_srng_params(hal_soc_handle_t hal_soc_hdl,
 			 struct hal_srng_params *ring_params);
 
 /**
- * hal_mem_info - Retrieve hal memory base address
- *
- * @hal_soc: Opaque HAL SOC handle
+ * hal_get_meminfo() - Retrieve hal memory base address
+ * @hal_soc_hdl: Opaque HAL SOC handle
  * @mem: pointer to structure to be updated with hal mem info
  */
 void hal_get_meminfo(hal_soc_handle_t hal_soc_hdl, struct hal_mem_info *mem);
 
 /**
- * hal_get_target_type - Return target type
+ * hal_get_target_type() - Return target type
+ * @hal_soc_hdl: Opaque HAL SOC handle
  *
- * @hal_soc: Opaque HAL SOC handle
+ * Return: target type
  */
 uint32_t hal_get_target_type(hal_soc_handle_t hal_soc_hdl);
 
 /**
- * hal_get_ba_aging_timeout - Retrieve BA aging timeout
- *
- * @hal_soc: Opaque HAL SOC handle
- * @ac: Access category
- * @value: timeout duration in millisec
- */
-void hal_get_ba_aging_timeout(hal_soc_handle_t hal_soc_hdl, uint8_t ac,
-			      uint32_t *value);
-/**
- * hal_set_aging_timeout - Set BA aging timeout
- *
- * @hal_soc: Opaque HAL SOC handle
- * @ac: Access category in millisec
- * @value: timeout duration value
- */
-void hal_set_ba_aging_timeout(hal_soc_handle_t hal_soc_hdl, uint8_t ac,
-			      uint32_t value);
-/**
- * hal_srng_dst_hw_init - Private function to initialize SRNG
- * destination ring HW
- * @hal_soc: HAL SOC handle
+ * hal_srng_dst_hw_init() - Private function to initialize SRNG
+ *                          destination ring HW
+ * @hal: HAL SOC handle
  * @srng: SRNG ring pointer
+ * @idle_check: Check if ring is idle
+ * @idx: Ring index
  */
 static inline void hal_srng_dst_hw_init(struct hal_soc *hal,
-	struct hal_srng *srng)
+					struct hal_srng *srng, bool idle_check,
+					uint16_t idx)
 {
-	hal->ops->hal_srng_dst_hw_init(hal, srng);
+	hal->ops->hal_srng_dst_hw_init(hal, srng, idle_check, idx);
 }
 
 /**
- * hal_srng_src_hw_init - Private function to initialize SRNG
- * source ring HW
+ * hal_srng_src_hw_init() - Private function to initialize SRNG
+ *                          source ring HW
+ * @hal: HAL SOC handle
+ * @srng: SRNG ring pointer
+ * @idle_check: Check if ring is idle
+ * @idx: Ring index
+ */
+static inline void hal_srng_src_hw_init(struct hal_soc *hal,
+					struct hal_srng *srng, bool idle_check,
+					uint16_t idx)
+{
+	hal->ops->hal_srng_src_hw_init(hal, srng, idle_check, idx);
+}
+
+/**
+ * hal_srng_hw_disable() - Private function to disable SRNG
+ *                         source ring HW
  * @hal_soc: HAL SOC handle
  * @srng: SRNG ring pointer
  */
-static inline void hal_srng_src_hw_init(struct hal_soc *hal,
-	struct hal_srng *srng)
+static inline
+void hal_srng_hw_disable(struct hal_soc *hal_soc, struct hal_srng *srng)
 {
-	hal->ops->hal_srng_src_hw_init(hal, srng);
+	if (hal_soc->ops->hal_srng_hw_disable)
+		hal_soc->ops->hal_srng_hw_disable(hal_soc, srng);
 }
 
 /**
  * hal_get_hw_hptp()  - Get HW head and tail pointer value for any ring
- * @hal_soc: Opaque HAL SOC handle
+ * @hal_soc_hdl: Opaque HAL SOC handle
  * @hal_ring_hdl: Source ring pointer
  * @headp: Head Pointer
  * @tailp: Tail Pointer
@@ -2394,17 +3061,17 @@ void hal_get_hw_hptp(hal_soc_handle_t hal_soc_hdl,
 }
 
 /**
- * hal_reo_setup - Initialize HW REO block
- *
- * @hal_soc: Opaque HAL SOC handle
- * @reo_params: parameters needed by HAL for REO config
+ * hal_reo_setup() - Initialize HW REO block
+ * @hal_soc_hdl: Opaque HAL SOC handle
+ * @reoparams: parameters needed by HAL for REO config
+ * @qref_reset: reset qref
  */
 static inline void hal_reo_setup(hal_soc_handle_t hal_soc_hdl,
-				 void *reoparams)
+				 void *reoparams, int qref_reset)
 {
 	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
 
-	hal_soc->ops->hal_reo_setup(hal_soc, reoparams);
+	hal_soc->ops->hal_reo_setup(hal_soc, reoparams, qref_reset);
 }
 
 static inline
@@ -2428,10 +3095,9 @@ void hal_compute_reo_remap_ix0(hal_soc_handle_t hal_soc_hdl, uint32_t *remap0)
 }
 
 /**
- * hal_setup_link_idle_list - Setup scattered idle list using the
- * buffer list provided
- *
- * @hal_soc: Opaque HAL SOC handle
+ * hal_setup_link_idle_list() - Setup scattered idle list using the
+ *                              buffer list provided
+ * @hal_soc_hdl: Opaque HAL SOC handle
  * @scatter_bufs_base_paddr: Array of physical base addresses
  * @scatter_bufs_base_vaddr: Array of virtual base addresses
  * @num_scatter_bufs: Number of scatter buffers in the above lists
@@ -2532,8 +3198,7 @@ static inline void hal_dump_rx_reo_queue_desc(
 
 /**
  * hal_srng_dump_ring_desc() - Dump ring descriptor info
- *
- * @hal_soc: Opaque HAL SOC handle
+ * @hal_soc_hdl: Opaque HAL SOC handle
  * @hal_ring_hdl: Source ring pointer
  * @ring_desc: Opaque ring descriptor handle
  */
@@ -2549,8 +3214,7 @@ static inline void hal_srng_dump_ring_desc(hal_soc_handle_t hal_soc_hdl,
 
 /**
  * hal_srng_dump_ring() - Dump last 128 descs of the ring
- *
- * @hal_soc: Opaque HAL SOC handle
+ * @hal_soc_hdl: Opaque HAL SOC handle
  * @hal_ring_hdl: Source ring pointer
  */
 static inline void hal_srng_dump_ring(hal_soc_handle_t hal_soc_hdl,
@@ -2575,10 +3239,10 @@ static inline void hal_srng_dump_ring(hal_soc_handle_t hal_soc_hdl,
 	}
 }
 
-/*
- * hal_rxdma_desc_to_hal_ring_desc - API to convert rxdma ring desc
- * to opaque dp_ring desc type
- * @ring_desc - rxdma ring desc
+/**
+ * hal_rxdma_desc_to_hal_ring_desc() - API to convert rxdma ring desc
+ *                                     to opaque dp_ring desc type
+ * @ring_desc: rxdma ring desc
  *
  * Return: hal_rxdma_desc_t type
  */
@@ -2659,8 +3323,7 @@ static inline void hal_srng_inc_flush_cnt(hal_ring_handle_t hal_ring_hdl)
 }
 
 /**
- * hal_rx_sw_mon_desc_info_get () - Get SW monitor desc info
- *
+ * hal_rx_sw_mon_desc_info_get() - Get SW monitor desc info
  * @hal: Core HAL soc handle
  * @ring_desc: Mon dest ring descriptor
  * @desc_info: Desc info to be populated
@@ -2691,13 +3354,32 @@ static inline void hal_reo_set_err_dst_remap(hal_soc_handle_t hal_soc_hdl)
 		hal_soc->ops->hal_reo_set_err_dst_remap(hal_soc);
 }
 
+/**
+ * hal_reo_enable_pn_in_dest() - Subscribe for previous PN for 2k-jump or
+ *			OOR error frames
+ * @hal_soc_hdl: Opaque HAL soc handle
+ *
+ * Return: true if feature is enabled,
+ *	false, otherwise.
+ */
+static inline uint8_t
+hal_reo_enable_pn_in_dest(hal_soc_handle_t hal_soc_hdl)
+{
+	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
+
+	if (hal_soc->ops->hal_reo_enable_pn_in_dest)
+		return hal_soc->ops->hal_reo_enable_pn_in_dest(hal_soc);
+
+	return 0;
+}
+
 #ifdef GENERIC_SHADOW_REGISTER_ACCESS_ENABLE
 
 /**
  * hal_set_one_target_reg_config() - Populate the target reg
  * offset in hal_soc for one non srng related register at the
  * given list index
- * @hal_soc: hal handle
+ * @hal: hal handle
  * @target_reg_offset: target register offset
  * @list_index: index in hal list for shadow regs
  *
@@ -2749,7 +3431,7 @@ static inline QDF_STATUS hal_construct_shadow_regs(void *hal_soc)
 #ifdef FEATURE_HAL_DELAYED_REG_WRITE
 /**
  * hal_flush_reg_write_work() - flush all writes from register write queue
- * @arg: hal_soc pointer
+ * @hal_handle: hal_soc pointer
  *
  * Return: None
  */
@@ -2759,4 +3441,450 @@ void hal_flush_reg_write_work(hal_soc_handle_t hal_handle);
 static inline void hal_flush_reg_write_work(hal_soc_handle_t hal_handle) { }
 #endif
 
+/**
+ * hal_get_ring_usage() - Calculate the ring usage percentage
+ * @hal_ring_hdl: Ring pointer
+ * @ring_type: Ring type
+ * @headp: pointer to head value
+ * @tailp: pointer to tail value
+ *
+ * Calculate the ring usage percentage for src and dest rings
+ *
+ * Return: Ring usage percentage
+ */
+static inline
+uint32_t hal_get_ring_usage(
+	hal_ring_handle_t hal_ring_hdl,
+	enum hal_ring_type ring_type, uint32_t *headp, uint32_t *tailp)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+	uint32_t num_avail, num_valid = 0;
+	uint32_t ring_usage;
+
+	if (srng->ring_dir == HAL_SRNG_SRC_RING) {
+		if (*tailp > *headp)
+			num_avail =  ((*tailp - *headp) / srng->entry_size) - 1;
+		else
+			num_avail = ((srng->ring_size - *headp + *tailp) /
+				     srng->entry_size) - 1;
+		if (ring_type == WBM_IDLE_LINK)
+			num_valid = num_avail;
+		else
+			num_valid = srng->num_entries - num_avail;
+	} else {
+		if (*headp >= *tailp)
+			num_valid = ((*headp - *tailp) / srng->entry_size);
+		else
+			num_valid = ((srng->ring_size - *tailp + *headp) /
+				     srng->entry_size);
+	}
+	ring_usage = (100 * num_valid) / srng->num_entries;
+	return ring_usage;
+}
+
+/*
+ * hal_update_ring_util_stats - API for tracking ring utlization
+ * @hal_soc: Opaque HAL SOC handle
+ * @hal_ring_hdl: Source ring pointer
+ * @ring_type: Ring type
+ * @ring_util_stats: Ring utilisation structure
+ */
+static inline
+void hal_update_ring_util(void *hal_soc, hal_ring_handle_t hal_ring_hdl,
+			  enum hal_ring_type ring_type,
+			  struct ring_util_stats *ring_utilisation)
+{
+	uint32_t tailp, headp, ring_usage;
+
+	hal_get_sw_hptp(hal_soc, hal_ring_hdl, &tailp, &headp);
+	ring_usage = hal_get_ring_usage(hal_ring_hdl, ring_type, &headp,
+					&tailp);
+
+	if (ring_usage == RING_USAGE_100_PERCENTAGE) {
+		ring_utilisation->util[RING_USAGE_100]++;
+	} else if (ring_usage > RING_USAGE_90_PERCENTAGE) {
+		ring_utilisation->util[RING_USAGE_GREAT_90]++;
+	} else if ((ring_usage > RING_USAGE_70_PERCENTAGE) &&
+		   (ring_usage <= RING_USAGE_90_PERCENTAGE)) {
+		ring_utilisation->util[RING_USAGE_70_TO_90]++;
+	} else if ((ring_usage > RING_USAGE_50_PERCENTAGE) &&
+		   (ring_usage <= RING_USAGE_70_PERCENTAGE)) {
+		ring_utilisation->util[RING_USAGE_50_TO_70]++;
+	} else {
+		ring_utilisation->util[RING_USAGE_LESS_50]++;
+	}
+}
+
+/**
+ * hal_umac_reset_read() - To check if the interrupt reset is successful
+ * @hal_soc_hdl: HAL SoC context
+ * @offset: Physical address of PCIE
+ * @addr: IOremapped address
+ *
+ * Return: void
+ */
+static inline
+uint32_t hal_umac_reset_read(hal_soc_handle_t hal_soc_hdl,
+			     uint32_t offset, void __iomem *addr)
+{
+	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
+
+	if (hal_soc->ops->hal_umac_reset_read)
+		return hal_soc->ops->hal_umac_reset_read(hal_soc_hdl,
+							 offset, addr);
+
+	return 0;
+}
+
+/**
+ * hal_umac_reset_intr() - function to reset the interrupt
+ * @hal_soc_hdl: HAL SOC handle
+ * @offset: Physical address of PCIE
+ * @value: (Reset) value to write
+ * @addr: IOremapped address
+ *
+ * Return: None.
+ */
+static inline
+void hal_umac_reset_intr(hal_soc_handle_t hal_soc_hdl,
+			 uint32_t offset, uint32_t value,
+			 void __iomem *addr)
+{
+	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
+
+	if (hal_soc->ops->hal_umac_reset_intr)
+		hal_soc->ops->hal_umac_reset_intr(hal_soc_hdl, offset,
+						  value, addr);
+}
+
+/**
+ * hal_cmem_write() - function for CMEM buffer writing
+ * @hal_soc_hdl: HAL SOC handle
+ * @offset: CMEM address
+ * @value: value to write
+ *
+ * Return: None.
+ */
+static inline void
+hal_cmem_write(hal_soc_handle_t hal_soc_hdl, uint32_t offset,
+	       uint32_t value)
+{
+	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
+
+	if (hal_soc->ops->hal_cmem_write)
+		hal_soc->ops->hal_cmem_write(hal_soc_hdl, offset, value);
+
+	return;
+}
+
+static inline bool
+hal_dmac_cmn_src_rxbuf_ring_get(hal_soc_handle_t hal_soc_hdl)
+{
+	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
+
+	return hal_soc->dmac_cmn_src_rxbuf_ring;
+}
+
+/**
+ * hal_srng_dst_prefetch() - function to prefetch 4 destination ring descs
+ * @hal_soc_hdl: HAL SOC handle
+ * @hal_ring_hdl: Destination ring pointer
+ * @num_valid: valid entries in the ring
+ *
+ * Return: last prefetched destination ring descriptor
+ */
+static inline
+void *hal_srng_dst_prefetch(hal_soc_handle_t hal_soc_hdl,
+			    hal_ring_handle_t hal_ring_hdl,
+			    uint16_t num_valid)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+	uint8_t *desc;
+	uint32_t cnt;
+	/*
+	 * prefetching 4 HW descriptors will ensure atleast by the time
+	 * 5th HW descriptor is being processed it is guaranteed that the
+	 * 5th HW descriptor, its SW Desc, its nbuf and its nbuf's data
+	 * are in cache line. basically ensuring all the 4 (HW, SW, nbuf
+	 * & nbuf->data) are prefetched.
+	 */
+	uint32_t max_prefetch = 4;
+
+	if (srng->u.dst_ring.tp == srng->u.dst_ring.cached_hp)
+		return NULL;
+
+	desc = (uint8_t *)&srng->ring_base_vaddr[srng->u.dst_ring.tp];
+
+	if (num_valid < max_prefetch)
+		max_prefetch = num_valid;
+
+	for (cnt = 0; cnt < max_prefetch; cnt++) {
+		desc += srng->entry_size * sizeof(uint32_t);
+		if (desc  == ((uint8_t *)srng->ring_vaddr_end))
+			desc = (uint8_t *)&srng->ring_base_vaddr[0];
+
+		qdf_prefetch(desc);
+	}
+	return (void *)desc;
+}
+
+/**
+ * hal_srng_dst_prefetch_next_cached_desc() - function to prefetch next desc
+ * @hal_soc_hdl: HAL SOC handle
+ * @hal_ring_hdl: Destination ring pointer
+ * @last_prefetched_hw_desc: last prefetched HW descriptor
+ *
+ * Return: next prefetched destination descriptor
+ */
+static inline
+void *hal_srng_dst_prefetch_next_cached_desc(hal_soc_handle_t hal_soc_hdl,
+					     hal_ring_handle_t hal_ring_hdl,
+					     uint8_t *last_prefetched_hw_desc)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+
+	if (srng->u.dst_ring.tp == srng->u.dst_ring.cached_hp)
+		return NULL;
+
+	last_prefetched_hw_desc += srng->entry_size * sizeof(uint32_t);
+	if (last_prefetched_hw_desc == ((uint8_t *)srng->ring_vaddr_end))
+		last_prefetched_hw_desc = (uint8_t *)&srng->ring_base_vaddr[0];
+
+	qdf_prefetch(last_prefetched_hw_desc);
+	return (void *)last_prefetched_hw_desc;
+}
+
+/**
+ * hal_srng_dst_prefetch_32_byte_desc() - function to prefetch a desc at
+ *					  64 byte offset
+ * @hal_soc_hdl: HAL SOC handle
+ * @hal_ring_hdl: Destination ring pointer
+ * @num_valid: valid entries in the ring
+ *
+ * Return: last prefetched destination ring descriptor
+ */
+static inline
+void *hal_srng_dst_prefetch_32_byte_desc(hal_soc_handle_t hal_soc_hdl,
+					 hal_ring_handle_t hal_ring_hdl,
+					 uint16_t num_valid)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+	uint8_t *desc;
+
+	if (srng->u.dst_ring.tp == srng->u.dst_ring.cached_hp)
+		return NULL;
+
+	desc = (uint8_t *)&srng->ring_base_vaddr[srng->u.dst_ring.tp];
+
+	if ((uintptr_t)desc & 0x3f)
+		desc += srng->entry_size * sizeof(uint32_t);
+	else
+		desc += (srng->entry_size * sizeof(uint32_t)) * 2;
+
+	if (desc  == ((uint8_t *)srng->ring_vaddr_end))
+		desc = (uint8_t *)&srng->ring_base_vaddr[0];
+
+	qdf_prefetch(desc);
+
+	return (void *)(desc + srng->entry_size * sizeof(uint32_t));
+}
+
+/**
+ * hal_srng_dst_get_next_32_byte_desc() - function to prefetch next desc
+ * @hal_soc_hdl: HAL SOC handle
+ * @hal_ring_hdl: Destination ring pointer
+ * @last_prefetched_hw_desc: last prefetched HW descriptor
+ *
+ * Return: next prefetched destination descriptor
+ */
+static inline
+void *hal_srng_dst_get_next_32_byte_desc(hal_soc_handle_t hal_soc_hdl,
+					 hal_ring_handle_t hal_ring_hdl,
+					 uint8_t *last_prefetched_hw_desc)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+
+	if (srng->u.dst_ring.tp == srng->u.dst_ring.cached_hp)
+		return NULL;
+
+	last_prefetched_hw_desc += srng->entry_size * sizeof(uint32_t);
+	if (last_prefetched_hw_desc == ((uint8_t *)srng->ring_vaddr_end))
+		last_prefetched_hw_desc = (uint8_t *)&srng->ring_base_vaddr[0];
+
+	return (void *)last_prefetched_hw_desc;
+}
+
+/**
+ * hal_srng_src_set_hp() - set head idx.
+ * @hal_ring_hdl: srng handle
+ * @idx: head idx
+ *
+ * Return: none
+ */
+static inline
+void hal_srng_src_set_hp(hal_ring_handle_t hal_ring_hdl, uint16_t idx)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+
+	srng->u.src_ring.hp = idx * srng->entry_size;
+}
+
+/**
+ * hal_srng_dst_set_tp() - set tail idx.
+ * @hal_ring_hdl: srng handle
+ * @idx: tail idx
+ *
+ * Return: none
+ */
+static inline
+void hal_srng_dst_set_tp(hal_ring_handle_t hal_ring_hdl, uint16_t idx)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+
+	srng->u.dst_ring.tp = idx * srng->entry_size;
+}
+
+/**
+ * hal_srng_src_get_hp() - get head idx.
+ * @hal_ring_hdl: srng handle
+ *
+ * Return: head idx
+ */
+static inline
+uint32_t hal_srng_src_get_hp(hal_ring_handle_t hal_ring_hdl)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+
+	return srng->u.src_ring.hp;
+}
+
+/**
+ * hal_srng_src_get_cached_tp() - get cached tp idx.
+ * @hal_ring_hdl: srng handle
+ *
+ * Return: Cached tail idx
+ */
+static inline
+uint32_t hal_srng_src_get_cached_tp(hal_ring_handle_t hal_ring_hdl)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+
+	return srng->u.src_ring.cached_tp;
+}
+
+/**
+ * hal_srng_dst_get_tp() - get tail idx.
+ * @hal_ring_hdl: srng handle
+ *
+ * Return: head idx
+ */
+static inline
+uint32_t hal_srng_dst_get_tp(hal_ring_handle_t hal_ring_hdl)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+
+	return srng->u.dst_ring.tp;
+}
+
+/**
+ * hal_srng_src_get_tpidx() - get tail idx
+ * @hal_ring_hdl: srng handle
+ *
+ * Return: tail idx
+ */
+static inline
+uint16_t hal_srng_src_get_tpidx(hal_ring_handle_t hal_ring_hdl)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+	uint32_t tp = *(volatile uint32_t *)(srng->u.src_ring.tp_addr);
+
+	return tp / srng->entry_size;
+}
+
+/**
+ * hal_srng_dst_get_hpidx() - get head idx
+ * @hal_ring_hdl: srng handle
+ *
+ * Return: head idx
+ */
+static inline
+uint16_t hal_srng_dst_get_hpidx(hal_ring_handle_t hal_ring_hdl)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+	uint32_t hp = *(volatile uint32_t *)(srng->u.dst_ring.hp_addr);
+
+	return hp / srng->entry_size;
+}
+
+/**
+ * hal_srng_batch_threshold_irq_enabled() - check if srng batch count
+ *                                          threshold irq enabled
+ * @hal_ring_hdl: srng handle
+ *
+ * Return: true if enabled, false if not.
+ */
+static inline
+bool hal_srng_batch_threshold_irq_enabled(hal_ring_handle_t hal_ring_hdl)
+{
+	struct hal_srng *srng = (struct hal_srng *)hal_ring_hdl;
+
+	if (srng->intr_batch_cntr_thres_entries &&
+	    srng->flags & HAL_SRNG_MSI_INTR)
+		return true;
+	else
+		return false;
+}
+
+#ifdef FEATURE_DIRECT_LINK
+/**
+ * hal_srng_set_msi_irq_config() - Set the MSI irq configuration for srng
+ * @hal_soc_hdl: hal soc handle
+ * @hal_ring_hdl: srng handle
+ * @ring_params: ring parameters
+ *
+ * Return: QDF status
+ */
+static inline QDF_STATUS
+hal_srng_set_msi_irq_config(hal_soc_handle_t hal_soc_hdl,
+			    hal_ring_handle_t hal_ring_hdl,
+			    struct hal_srng_params *ring_params)
+{
+	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
+
+	return hal_soc->ops->hal_srng_set_msi_config(hal_ring_hdl, ring_params);
+}
+#else
+static inline QDF_STATUS
+hal_srng_set_msi_irq_config(hal_soc_handle_t hal_soc_hdl,
+			    hal_ring_handle_t hal_ring_hdl,
+			    struct hal_srng_params *ring_params)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+#endif
+
+/**
+ * hal_srng_dst_get_num_avail_words() - Get num available words in dst ring
+ *
+ * @hal_soc_hdl: hal soc handle
+ * @hal_ring_hdl: srng handle
+ * @num_avail: Num available words
+ *
+ * Return: QDF status
+ */
+static inline QDF_STATUS
+hal_srng_dst_get_num_avail_words(hal_soc_handle_t hal_soc_hdl,
+				 hal_ring_handle_t hal_ring_hdl,
+				 uint16_t *num_avail)
+{
+	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
+
+	if (!hal_soc->ops->hal_srng_dst_get_num_avail_words)
+		return QDF_STATUS_E_NOSUPPORT;
+
+	*num_avail =
+		hal_soc->ops->hal_srng_dst_get_num_avail_words(hal_ring_hdl);
+
+	return QDF_STATUS_SUCCESS;
+}
 #endif /* _HAL_APIH_ */

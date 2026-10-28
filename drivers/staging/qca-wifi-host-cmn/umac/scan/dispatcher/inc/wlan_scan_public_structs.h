@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2017-2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -18,7 +18,7 @@
  */
 
 /*
- * DOC: contains scan structure definations
+ * DOC: contains scan structure definitions
  */
 
 #ifndef _WLAN_SCAN_STRUCTS_H_
@@ -30,13 +30,20 @@
 #include <wlan_cmn_ieee80211.h>
 #include <wlan_mgmt_txrx_utils_api.h>
 #include <reg_services_public_struct.h>
+#ifdef WLAN_FEATURE_11BE_MLO
+#include "wlan_mlo_mgr_public_structs.h"
+#endif
 
 typedef uint16_t wlan_scan_requester;
 typedef uint32_t wlan_scan_id;
 
 #define WLAN_SCAN_MAX_HINT_S_SSID        10
 #define WLAN_SCAN_MAX_HINT_BSSID         10
-#define MAX_RNR_BSS                      5
+/*
+ * For N(4 LINK) link MLO, Max RNR BSS will be given:
+ * 16(N_6G_LINKS) + N - (N_6G_LINKS) - 1(SELF_LINK) = 16*2 + N-2-1 = 33
+ */
+#define MAX_RNR_BSS                      33
 #define WLAN_SCAN_MAX_NUM_SSID          16
 #define WLAN_SCAN_MAX_NUM_BSSID         4
 
@@ -61,21 +68,7 @@ typedef uint32_t wlan_scan_id;
 
 #define TBTT_INFO_COUNT 16
 
-/* Active dwell time in low span scan mode(NL80211_SCAN_FLAG_LOW_SPAN)
- * in msec
- */
-#define LOW_SPAN_ACTIVE_DWELL_TIME 40
-/* passive dwell time in low span scan mode (NL80211_SCAN_FLAG_LOW_SPAN)
- * in msec
- */
-#define LOW_SPAN_PASSIVE_DWELL_TIME 110
-
-/* forward declaration */
-struct wlan_objmgr_vdev;
-struct wlan_objmgr_pdev;
-struct wlan_objmgr_psoc;
-
-/**
+/*
  * IE Field nomenclature
  * @MBSSID_INDICATOR_POS: Position of MaxBSSID indicator inside MBSSID tag
  * @MIN_IE_LEN: 2bytes, which includes Tag Number and Tag length field
@@ -103,7 +96,7 @@ struct wlan_objmgr_psoc;
  * length + atleast 1 byte of datai
  * @BSS_INDEX_POS: Position of BSSID index field in Multiple BSSID index tag
  * @MIN_VENDOR_TAG_LEN: Minimum length of a vendor specific tag
- * @OUI_LEN: OUI + OUI Type + Min DATA
+ * @OUI_LEN: OUI + OUI Type
  * @ELEM_ID_EXTN_POS: Position of element ID extension in an extension element
  * @ELEM_ID_LIST_LEN_POS: Position of length field in list of element IDs
  * @ELEM_ID_LIST_POS: Position to the start of element ID list
@@ -125,22 +118,50 @@ struct wlan_objmgr_psoc;
 #define SPLIT_PROF_DATA_LEAST_LEN 3
 #define BSS_INDEX_POS 2
 #define MIN_VENDOR_TAG_LEN 7
-#define OUI_LEN 5
+#define OUI_LEN 4
 #define ELEM_ID_EXTN_POS 2
 #define ELEM_ID_LIST_LEN_POS 3
 #define ELEM_ID_LIST_POS 4
+
+/* Active dwell time and repeat probe time for p2p scan with bssid
+ * in msec
+ */
+#define P2P_ACTIVE_DWELL_TIME_WITH_BSSID 100
+#define P2P_REPEAT_PROBE_TIME_WITH_BSSID 10
+
+/* Active dwell time in low span scan mode(NL80211_SCAN_FLAG_LOW_SPAN)
+ * in msec
+ */
+#define LOW_SPAN_ACTIVE_DWELL_TIME 40
+/* passive dwell time in low span scan mode (NL80211_SCAN_FLAG_LOW_SPAN)
+ * in msec
+ */
+#define LOW_SPAN_PASSIVE_DWELL_TIME 110
+
+/* Min & Max offset from TBTT, after which Scan can start */
+#define SCAN_START_OFFSET_MIN 26 /* msec */
+#define SCAN_START_OFFSET_MAX 90 /* msec */
+
+/* forward declaration */
+struct wlan_objmgr_vdev;
+struct wlan_objmgr_pdev;
+struct wlan_objmgr_psoc;
 
 /**
  * struct channel_info - BSS channel information
  * @chan_freq: channel frequency
  * @cfreq0: channel frequency index0
  * @cfreq1: channel frequency index1
+ * @puncture_bitmap: puncture bitmap advertised in beacon
  * @priv: channel private information
  */
 struct channel_info {
 	uint32_t chan_freq;
 	uint32_t cfreq0;
 	uint32_t cfreq1;
+#ifdef WLAN_FEATURE_11BE
+	uint16_t puncture_bitmap;
+#endif
 	void *priv;
 };
 
@@ -178,6 +199,7 @@ struct channel_info {
  * @vhtcap:     pointer to vhtcap ie
  * @vhtop:      pointer to vhtop ie
  * @opmode:     pointer to opmode ie
+ * @tpe:        array of pointers to transmit power envelope ie
  * @cswrp:      pointer to channel switch announcement wrapper ie
  * @widebw:     pointer to wide band channel switch sub ie
  * @txpwrenvlp: pointer to tx power envelop sub ie
@@ -191,6 +213,22 @@ struct channel_info {
  * @adaptive_11r: pointer to adaptive 11r IE
  * @single_pmk: Pointer to sae single pmk IE
  * @rsnxe: Pointer to rsnxe IE
+ * @ehtcap: pointer to ehtcap ie
+ * @ehtop: pointer to eht op ie
+ * @bw_ind: pointer to bandwidth indication element sub ie
+ * @multi_link_bv: pointer to multi link basic variant IE
+ * @multi_link_rv: pointer to multi link reconfig IE
+ * @t2lm: array of pointers to t2lm op ie
+ * @bwnss_map: pointer to NSS map IE
+ * @secchanoff: pointer to secondary chan IE
+ * @mdie: pointer to md IE
+ * @heop: pointer to HE op IE
+ * @muedca: pointer to muedca IE
+ * @extender: pointer to extended IE
+ * @qcn: pointer to QCN IE
+ * @wifi6_rsno: pointer to Wifi-6 vendor RSNO IE
+ * @rsnxo: pointer to vendor RSNX override IE
+ * @wifi7_rsno: pointer to Wifi-7 vendor RSNO IE
  */
 struct ie_list {
 	uint8_t *tim;
@@ -225,6 +263,7 @@ struct ie_list {
 	uint8_t *vhtcap;
 	uint8_t *vhtop;
 	uint8_t *opmode;
+	uint8_t *tpe[WLAN_MAX_NUM_TPE_IE];
 	uint8_t *cswrp;
 	uint8_t *widebw;
 	uint8_t *txpwrenvlp;
@@ -244,6 +283,25 @@ struct ie_list {
 	uint8_t *adaptive_11r;
 	uint8_t *single_pmk;
 	uint8_t *rsnxe;
+#ifdef WLAN_FEATURE_11BE
+	uint8_t *ehtcap;
+	uint8_t *ehtop;
+	uint8_t *bw_ind;
+#endif
+#ifdef WLAN_FEATURE_11BE_MLO
+	uint8_t *multi_link_bv;
+	uint8_t *multi_link_rv;
+	uint8_t *t2lm[WLAN_MAX_T2LM_IE];
+#endif
+	uint8_t *qcn;
+	uint8_t *wifi6_rsno;
+	uint8_t *rsnxo;
+	uint8_t *wifi7_rsno;
+
+/*
+ * For any new IEs in this structure, add handling in
+ * util_scan_copy_beacon_data API.
+ */
 };
 
 enum scan_entry_connection_state {
@@ -307,6 +365,7 @@ struct scan_cache_node {
  * @mcastcipherset: multicast cipher set
  * @mgmtcipherset: mgmt cipher set
  * @rsn_caps: rsn caps of scan entry
+ * @rsn_gen_selected: rsn gen for the security match
  */
 struct security_info {
 	uint32_t authmodeset;
@@ -315,6 +374,7 @@ struct security_info {
 	uint32_t mcastcipherset;
 	uint32_t mgmtcipherset;
 	uint16_t rsn_caps;
+	uint8_t rsn_gen_selected;
 };
 
 /**
@@ -322,22 +382,24 @@ struct security_info {
  * @profile_num: profile number
  * @profile_count: total profile count
  * @trans_bssid: TX BSSID address
+ * @non_trans_bssid: non TX BSSID address
  * @split_profile: Indicates if next MBSSID tag has the other part
  *                 of the non tx profile
  * @prof_residue: Set prof_residue to true, if the first non TX
- *                profile of the subsequent MBSSID IE does not contain
- *                nontx BSSID Capability as the 1st tag of the payload
- *                of nontx profile
+ *                     profile of the subsequent MBSSID IE does not contain
+ *                     nontx BSSID Capability as the 1st tag of the payload
+ *                     of nontx profile
  * @split_prof_continue: Indicates if we are evaluating the fragmented part
- *                       present in the subsequent MBSSID tag
+ *                      present in the subsequent MBSSID tag
  * @skip_bssid_copy: For the 2nd fragmented part of the split profile
- *                   skip copying bssid if BSSID index is already found
- *                   in the previous part of split profile
+ *                  skip copying bssid if BSSID index is already found
+ *                  in the previous part of split profile
  */
 struct scan_mbssid_info {
 	uint8_t profile_num;
 	uint8_t profile_count;
 	uint8_t trans_bssid[QDF_MAC_ADDR_SIZE];
+	uint8_t non_trans_bssid[QDF_MAC_ADDR_SIZE];
 	bool split_profile;
 	bool prof_residue;
 	bool split_prof_continue;
@@ -375,6 +437,11 @@ struct non_inheritance_ie {
 	bool non_inh_ie_found;
 };
 
+#define TBTT_BSS_PARAM_MBSSID_BIT      0x04
+#define TBTT_BSS_PARAM_TRANS_BSSID_BIT 0x08
+#define TBTT_BSS_PARAM_MBSSID_TX_MASK  (TBTT_BSS_PARAM_MBSSID_BIT |\
+					TBTT_BSS_PARAM_TRANS_BSSID_BIT)
+#define TBTT_BSS_PARAM_MBSSID_NONTX_MASK TBTT_BSS_PARAM_MBSSID_BIT
 /**
  * struct rnr_bss_info - Reduced Neighbor Report BSS information
  * @neighbor_ap_tbtt_offset: Neighbor AP TBTT offset
@@ -384,6 +451,8 @@ struct non_inheritance_ie {
  * @short_ssid: short ssid
  * @bss_params: BSS parameters
  * @psd_20mhz: 20MHz power spectral density
+ * @mld_info_valid: valid MLD info
+ * @mld_info: MLD information
  */
 struct rnr_bss_info {
 	uint8_t neighbor_ap_tbtt_offset;
@@ -393,32 +462,21 @@ struct rnr_bss_info {
 	uint32_t short_ssid;
 	uint8_t bss_params;
 	uint8_t psd_20mhz;
-};
-
-/**
- * struct tbtt_information_header - TBTT information header
- * @tbbt_info_fieldtype: TBTT information field type
- * @filter_neighbor_ap: filtered neighbor ap
- * @tbbt_info_count: TBTT information count
- * @tbtt_info_length: TBTT informaiton length
- */
-struct tbtt_information_header {
-	uint16_t tbbt_info_fieldtype:2;
-	uint16_t filtered_neighbor_ap:1;
-	uint16_t reserved:1;
-	uint16_t tbtt_info_count:4;
-	uint16_t tbtt_info_length:8;
+#ifdef WLAN_FEATURE_11BE_MLO
+	bool mld_info_valid;
+	struct rnr_mld_info mld_info;
+#endif
 };
 
 /**
  * struct neighbor_ap_info_field - Neighbor information field
- * @tbtt_info_header: TBTT information header
- * @operting_class: operating class
+ * @tbtt_header: TBTT information header
+ * @operating_class: operating class
  * @channel_number: channel number
  */
 struct neighbor_ap_info_field {
 	struct tbtt_information_header tbtt_header;
-	uint8_t operting_class;
+	uint8_t operating_class;
 	uint8_t channel_number;
 };
 
@@ -437,6 +495,11 @@ struct neighbor_ap_info_field {
  * and bss params
  * @TBTT_NEIGHBOR_AP_BSSID_S_SSID_BSS_PARAM_20MHZ_PSD: neighbor AP, bssid,
  * short ssid, bss params and 20MHz PSD
+ * bssid, short ssid, bss params, 20MHz PSD and MLD param
+ * @TBTT_NEIGHBOR_AP_BSSID_S_SSID_BSS_PARAM_20MHZ_PSD_MLD_PARAM:
+ * @TBTT_NEIGHBOR_AP_PARAM_AFTER_LAST: This is to calculate the max supported
+ * param length and maintain it in TBTT_NEIGHBOR_AP_PARAM_MAX
+ * @TBTT_NEIGHBOR_AP_PARAM_MAX: This is to track the max supported param length
  */
 enum tbtt_information_field {
 	TBTT_NEIGHBOR_AP_OFFSET_ONLY = 1,
@@ -448,21 +511,90 @@ enum tbtt_information_field {
 	TBTT_NEIGHBOR_AP_BSSID_BSS_PARAM_20MHZ_PSD = 9,
 	TBTT_NEIGHBOR_AP_BSSSID_S_SSID = 11,
 	TBTT_NEIGHBOR_AP_BSSID_S_SSID_BSS_PARAM = 12,
-	TBTT_NEIGHBOR_AP_BSSID_S_SSID_BSS_PARAM_20MHZ_PSD = 13
+	TBTT_NEIGHBOR_AP_BSSID_S_SSID_BSS_PARAM_20MHZ_PSD = 13,
+	TBTT_NEIGHBOR_AP_BSSID_S_SSID_BSS_PARAM_20MHZ_PSD_MLD_PARAM = 16,
+
+	/* keep last */
+	TBTT_NEIGHBOR_AP_PARAM_AFTER_LAST,
+	TBTT_NEIGHBOR_AP_PARAM_MAX = TBTT_NEIGHBOR_AP_PARAM_AFTER_LAST - 1,
 };
 
 /**
  * struct reduced_neighbor_report - Reduced Neighbor Report
+ * @count: number of RNR info
  * @bss_info: RNR BSS Information
  */
 struct reduced_neighbor_report {
+	uint8_t count;
 	struct rnr_bss_info bss_info[MAX_RNR_BSS];
 };
 
-#define SCAN_SECURITY_TYPE_WEP 0x01
-#define SCAN_SECURITY_TYPE_WPA 0x02
-#define SCAN_SECURITY_TYPE_WAPI 0x04
-#define SCAN_SECURITY_TYPE_RSN 0x08
+#define SCAN_SECURITY_TYPE_WEP    0x01
+#define SCAN_SECURITY_TYPE_WPA    0x02
+#define SCAN_SECURITY_TYPE_WAPI   0x04
+#define SCAN_SECURITY_TYPE_RSN    0x08
+#define SCAN_SECURITY_TYPE_RSNO   0x10
+
+#ifdef WLAN_FEATURE_11BE_MLO
+#define MLD_MAX_LINKS 4
+#define UNKNOWN_MLD_ID 0xFF
+
+/**
+ * struct partner_link_info: Partner link information of an ML
+ * @link_addr: BSSID of the link
+ * @freq: center frequency in MHz
+ * @cfreq2: center frequency of the secondary channel in MHz
+ * @link_id: Link id advertised by the AP
+ * @csa_ie: Pointer to CSA IE
+ * @ecsa_ie: Pointer to eCSA IE
+ * @max_cst_ie: Pointer to Max Channel Switch Time IE
+ * @is_valid_link: The partner link can be used if true
+ * @op_class: Operating class
+ */
+struct partner_link_info {
+	struct qdf_mac_addr link_addr;
+	uint16_t freq;
+	uint16_t cfreq2;
+	uint8_t link_id;
+	const uint8_t *csa_ie;
+	const uint8_t *ecsa_ie;
+	const uint8_t *max_cst_ie;
+	bool is_valid_link;
+	uint8_t op_class;
+};
+
+/**
+ * struct ml_info: Multi link formation of a 11be beacon
+ * @mld_mac_addr: MLD mac address
+ * @num_links: Number of links supported by ML AP
+ * @self_link_id: Link id of the scan entry
+ * @link_info: Array containing partner links information
+ * @ml_bss_score: Multi link BSS score
+ * @link_score: MLO link score
+ */
+struct ml_info {
+	struct qdf_mac_addr mld_mac_addr;
+	uint8_t num_links;
+	uint8_t self_link_id;
+	struct partner_link_info link_info[MLD_MAX_LINKS - 1];
+	uint16_t ml_bss_score;
+	uint16_t link_score;
+};
+
+/**
+ * enum number_of_partner_link: Enumeration for number of partner links
+ * @NO_LINK:    Default value
+ * @ONE_LINK:   Single Link
+ * @TWO_LINK:   2 Links
+ * @THREE_LINK: 3 Links
+ */
+enum number_of_partner_link {
+	NO_LINK,
+	ONE_LINK,
+	TWO_LINK,
+	THREE_LINK,
+};
+#endif
 
 /**
  * struct scan_cache_entry: structure containing scan entry
@@ -473,6 +605,8 @@ struct reduced_neighbor_report {
  * @is_hidden_ssid: is AP having hidden ssid.
  * @security_type: security supported
  * @seq_num: sequence number
+ * @is_gen_entry: is locally generated scan entry
+ * @reserved: reserved
  * @phy_mode: Phy mode of the AP
  * @avg_rssi: Average RSSI of the AP
  * @rssi_raw: The rssi of the last beacon/probe received
@@ -486,7 +620,7 @@ struct reduced_neighbor_report {
  * @air_time_fraction: Air time fraction from ESP param
  * @qbss_chan_load: Qbss channel load
  * @nss: supported NSS information
- * @is_p2p_ssid: is P2P entry
+ * @is_p2p: is P2P entry
  * @adaptive_11r_ap: flag to check if AP supports adaptive 11r
  * @scan_entry_time: boottime in microsec when last beacon/probe is received
  * @rssi_timestamp: boottime in microsec when RSSI was updated
@@ -496,18 +630,23 @@ struct reduced_neighbor_report {
  * @rnr: Reduced neighbor report information
  * @channel: channel info on which AP is present
  * @channel_mismatch: if channel received in metadata
- *                    doesnot match the one in beacon
+ *                    doesn't match the one in beacon
+ * @mlme_info: Mlme info, this will be updated by MLME for the scan entry
  * @tsf_delta: TSF delta
  * @bss_score: bss score calculated on basis of RSSI/caps etc.
  * @neg_sec_info: negotiated security info
  * @per_chain_rssi: per chain RSSI value received.
- * boottime_ns: boottime in ns.
+ * @boottime_ns: boottime in ns.
  * @rrm_parent_tsf: RRM parent tsf
- * @mlme_info: Mlme info, this will be updated by MLME for the scan entry
  * @alt_wcn_ie: alternate WCN IE
  * @ie_list: IE list pointers
  * @raw_frame: contain raw frame and the length of the raw frame
  * @pdev_id: pdev id
+ * @ml_info: Multi link information
+ * @mlo_max_recom_simult_links: Max recommended simultaneous link
+ * @non_intersected_phymode: Non intersected phy mode of the AP
+ * @recv_freq: Frequency on which the frame is received
+ * @ap_pwr_type_6g: 6GHz AP power type
  */
 struct scan_cache_entry {
 	uint8_t frm_subtype;
@@ -517,6 +656,8 @@ struct scan_cache_entry {
 	bool is_hidden_ssid;
 	uint8_t security_type;
 	uint16_t seq_num;
+	uint8_t is_gen_entry:1,
+		reserved:7;
 	enum wlan_phymode phy_mode;
 	int32_t avg_rssi;
 	int8_t rssi_raw;
@@ -558,6 +699,13 @@ struct scan_cache_entry {
 	 * channel as regulatory apis requires pdev as argument
 	 */
 	uint8_t pdev_id;
+#ifdef WLAN_FEATURE_11BE_MLO
+	struct ml_info ml_info;
+	uint8_t mlo_max_recom_simult_links;
+#endif
+	enum wlan_phymode non_intersected_phymode;
+	uint32_t recv_freq;
+	uint8_t ap_pwr_type_6g;
 };
 
 #define MAX_FAVORED_BSSID 16
@@ -566,7 +714,7 @@ struct scan_cache_entry {
 #define WLAN_SCAN_FILTER_NUM_SSID 5
 #define WLAN_SCAN_FILTER_NUM_BSSID 5
 
-#define REAM_HASH_LEN 2
+#define REALM_HASH_LEN 2
 #define CACHE_IDENTIFIER_LEN 2
 #define HESSID_LEN 6
 
@@ -579,7 +727,7 @@ struct scan_cache_entry {
  */
 struct fils_filter_info {
 	bool realm_check;
-	uint8_t fils_realm[REAM_HASH_LEN];
+	uint8_t fils_realm[REALM_HASH_LEN];
 	uint8_t security_type;
 };
 #endif
@@ -596,12 +744,14 @@ typedef struct filter_arg *bss_filter_arg_t;
  * @ALLOW_11N_ONLY: allow only 11n AP
  * @ALLOW_11AC_ONLY: allow only 11ac AP
  * @ALLOW_11AX_ONLY: allow only 11ax AP
+ * @ALLOW_11BE_ONLY: allow only 11be AP
  */
 enum dot11_mode_filter {
 	ALLOW_ALL,
 	ALLOW_11N_ONLY,
 	ALLOW_11AC_ONLY,
 	ALLOW_11AX_ONLY,
+	ALLOW_11BE_ONLY,
 };
 
 /**
@@ -613,13 +763,20 @@ enum dot11_mode_filter {
  * @ignore_auth_enc_type: Ignore enc type if
  *                        this is set (For WPS/OSEN connection)
  * @ignore_nol_chan: Ignore entry with channel in the NOL list
+ * @ignore_6ghz_channel: ignore 6Ghz channels
+ * @match_mld_addr: Flag to match mld addr of scan entry
+ * @match_link_id: Flag to match self IEEE link id of scan entry
+ * @flush_all_except_conn_entry: FLag to flush all the scan entry except entry
+ *                               which are connected
+ * @flush_local_gen: Flag to match and flush locally generated entries
+ * @reserved: Reserved
  * @age_threshold: If set return entry which are newer than the age_threshold
  * @num_of_bssid: number of bssid passed
  * @num_of_ssid: number of ssid
  * @num_of_channels: number of  channels
+ * @bss_type: bss type IBSS or BSS or ANY
  * @pmf_cap: Pmf capability
  * @dot11mode: Filter APs based upon dot11mode
- * @band: to get specific band 2.4G, 5G or 4.9 G
  * @rssi_threshold: AP having RSSI greater than
  *                  rssi threasholed (ignored if set 0)
  * @mobility_domain: Mobility domain for 11r
@@ -637,20 +794,30 @@ enum dot11_mode_filter {
  * @match_security_func_arg: Function argument to custom security filter
  * @ccx_validate_bss: Function pointer to custom bssid filter
  * @ccx_validate_bss_arg: Function argument to custom bssid filter
+ * @band_bitmap: Allowed band bit map, BIT0: 2G, BIT1: 5G, BIT2: 6G
+ * @link_id: IEEE link ID to match if @match_link_id is set to %true
+ * @mld_addr: MLD addr to match if @match_mld_addr is set to true.
+ * @mrsno_gen: MRSNO generation supported
  */
 struct scan_filter {
-	uint8_t enable_adaptive_11r:1,
+	uint16_t enable_adaptive_11r:1,
 		rrm_measurement_filter:1,
 		ignore_pmf_cap:1,
 		ignore_auth_enc_type:1,
-		ignore_nol_chan:1;
+		ignore_nol_chan:1,
+		ignore_6ghz_channel:1,
+		match_mld_addr:1,
+		match_link_id:1,
+		flush_all_except_conn_entry:1,
+		flush_local_gen:1,
+		reserved:6;
 	qdf_time_t age_threshold;
 	uint8_t num_of_bssid;
 	uint8_t num_of_ssid;
 	uint16_t num_of_channels;
+	enum wlan_bss_type bss_type;
 	enum wlan_pmf_cap pmf_cap;
 	enum dot11_mode_filter dot11mode;
-	enum wlan_band band;
 	uint8_t rssi_threshold;
 	uint32_t mobility_domain;
 	uint32_t authmodeset;
@@ -670,6 +837,12 @@ struct scan_filter {
 	bss_filter_arg_t match_security_func_arg;
 	bool (*ccx_validate_bss)(void *, struct scan_cache_entry *, int);
 	bss_filter_arg_t ccx_validate_bss_arg;
+#ifdef WLAN_FEATURE_11BE_MLO
+	uint32_t band_bitmap;
+	uint8_t link_id;
+	struct qdf_mac_addr mld_addr;
+#endif
+	uint8_t mrsno_gen;
 };
 
 /**
@@ -730,6 +903,16 @@ enum scan_priority {
  * @SCAN_PHY_MODE_11AX_HE20_2G: 2GHz 11ax he20 mode
  * @SCAN_PHY_MODE_11AX_HE40_2G: 2GHz 11ax he40 mode
  * @SCAN_PHY_MODE_11AX_HE80_2G: 2GHz 11ax he80 mode
+ * @SCAN_PHY_MODE_11BE_EHT20: 11be EHT 20 mode
+ * @SCAN_PHY_MODE_11BE_EHT40: 11be EHT 40 mode
+ * @SCAN_PHY_MODE_11BE_EHT80: 11be EHT 80 mode
+ * @SCAN_PHY_MODE_11BE_EHT80_80: 11be EHT 80+80 mode
+ * @SCAN_PHY_MODE_11BE_EHT160: 11be EHT 160 mode
+ * @SCAN_PHY_MODE_11BE_EHT160_160: 11be EHT 160+160 mode
+ * @SCAN_PHY_MODE_11BE_EHT320: 11be EHT 320 mode
+ * @SCAN_PHY_MODE_11BE_EHT20_2G: 2GHz 11be EHT 20 mode
+ * @SCAN_PHY_MODE_11BE_EHT40_2G: 2GHz 11be EHT 40 mode
+ * @SCAN_PHY_MODE_11BE_EHT80_2G: 2GHz 11be EHT 80 mode
  * @SCAN_PHY_MODE_UNKNOWN: unknown phy mode
  * @SCAN_PHY_MODE_MAX: max valid phymode
  */
@@ -758,8 +941,20 @@ enum scan_phy_mode {
 	SCAN_PHY_MODE_11AX_HE20_2G = 21,
 	SCAN_PHY_MODE_11AX_HE40_2G = 22,
 	SCAN_PHY_MODE_11AX_HE80_2G = 23,
-	SCAN_PHY_MODE_UNKNOWN = 24,
-	SCAN_PHY_MODE_MAX = 24
+#ifdef WLAN_FEATURE_11BE
+	SCAN_PHY_MODE_11BE_EHT20 = 24,
+	SCAN_PHY_MODE_11BE_EHT40 = 25,
+	SCAN_PHY_MODE_11BE_EHT80 = 26,
+	SCAN_PHY_MODE_11BE_EHT80_80 = 27,
+	SCAN_PHY_MODE_11BE_EHT160 = 28,
+	SCAN_PHY_MODE_11BE_EHT160_160 = 29,
+	SCAN_PHY_MODE_11BE_EHT320 = 30,
+	SCAN_PHY_MODE_11BE_EHT20_2G = 31,
+	SCAN_PHY_MODE_11BE_EHT40_2G = 32,
+	SCAN_PHY_MODE_11BE_EHT80_2G = 33,
+#endif
+	SCAN_PHY_MODE_UNKNOWN = 34,
+	SCAN_PHY_MODE_MAX = 34
 };
 
 /**
@@ -791,14 +986,14 @@ struct scan_random_attr {
 };
 
 /**
- * struct probe_req_whitelist_attr - holds probe req ie whitelist attrs
- * @white_list: enable/disable whitelist
+ * struct probe_req_allowlist_attr - holds probe req ie allowlist attrs
+ * @allow_list: enable/disable allowlist
  * @ie_bitmap: bitmap of IEs to be enabled
  * @num_vendor_oui: number of vendor OUIs
  * @voui: vendor oui buffer
  */
-struct probe_req_whitelist_attr {
-	bool white_list;
+struct probe_req_allowlist_attr {
+	bool allow_list;
 	uint32_t ie_bitmap[PROBE_REQ_BITMAP_LEN];
 	uint32_t num_vendor_oui;
 	uint32_t voui[MAX_PROBE_REQ_OUIS];
@@ -826,6 +1021,16 @@ struct chan_info {
 	enum scan_flags flags;
 };
 
+struct chan_list_info {
+	qdf_freq_t freq;
+	uint32_t last_scan_time;
+};
+
+struct chan_list_scan_info {
+	uint8_t num_chan;
+	struct chan_list_info ch_scan_info[NUM_CHANNELS];
+};
+
 /**
  * struct chan_list - list of frequencies to be scanned
  *  and their phymode
@@ -836,6 +1041,9 @@ struct chan_list {
 	uint8_t num_chan;
 	struct chan_info chan[NUM_CHANNELS];
 };
+
+#define WLAN_SCM_GET_FREQ_FROM_FREQ_FLAG(freq_flags) ((freq_flags >> 16) & 0xffff)
+#define WLAN_SCM_GET_FLAG_FROM_FREQ_FLAG(freq_flags) (freq_flags & 0xffff)
 
 /**
  * struct hint_short_ssid - short SSID hint
@@ -884,11 +1092,12 @@ enum scan_request_type {
  * @vdev_id: vdev id where scan was originated
  * @pdev_id: pdev id of parent pdev
  * @scan_priority: scan priority
+ * @scan_type: scan request type
  * @scan_ev_started: notify scan started event
  * @scan_ev_completed: notify scan completed event
  * @scan_ev_bss_chan: notify bss chan event
  * @scan_ev_foreign_chan: notify foreign chan event
- * @scan_ev_dequeued: notify scan request dequed event
+ * @scan_ev_dequeued: notify scan request dequeued event
  * @scan_ev_preempted: notify scan preempted event
  * @scan_ev_start_failed: notify scan start failed event
  * @scan_ev_restarted: notify scan restarted event
@@ -921,11 +1130,11 @@ enum scan_request_type {
  * @scan_f_chan_stat_evnt: enable indication of chan load and noise floor
  * @scan_f_filter_prb_req: filter Probe request frames
  * @scan_f_bypass_dfs_chn: when set, do not scan DFS channels
- * @scan_f_continue_on_err:continue scan even if few certain erros have occurred
+ * @scan_f_continue_on_err:continue scan even if few certain errors have occurred
  * @scan_f_offchan_mgmt_tx: allow mgmt transmission during off channel scan
  * @scan_f_offchan_data_tx: allow data transmission during off channel scan
  * @scan_f_promisc_mode: scan with promiscuous mode
- * @scan_f_capture_phy_err: enable capture ppdu with phy errrors
+ * @scan_f_capture_phy_err: enable capture ppdu with phy errors
  * @scan_f_strict_passive_pch: do passive scan on passive channels
  * @scan_f_half_rate: enable HALF (10MHz) rate support
  * @scan_f_quarter_rate: set Quarter (5MHz) rate support
@@ -934,13 +1143,24 @@ enum scan_request_type {
  * @scan_f_add_ds_ie_in_probe: add DS ie in probe req frame
  * @scan_f_add_spoofed_mac_in_probe: use random mac address for TA in probe
  * @scan_f_add_rand_seq_in_probe: use random sequence number in probe
- * @scan_f_en_ie_whitelist_in_probe: enable ie whitelist in probe
+ * @scan_f_en_ie_allowlist_in_probe: enable ie allowlist in probe
  * @scan_f_forced: force scan even in presence of data traffic
  * @scan_f_2ghz: scan 2.4 GHz channels
  * @scan_f_5ghz: scan 5 GHz channels
  * @scan_f_wide_band: scan in 40 MHz or higher bandwidth
+ * @scan_f_pause_home_channel: To pause home channel in FW when scan channel is
+ * same as home channel
+ * @scan_f_report_cca_busy_for_each_20mhz: Allow FW to report CCA busy for each
+ * @scan_f_skip_6ghz: indicates whether 6GHz channels can be skipped in scan
+ * possible 20Mhz subbands of the wideband scan channel
  * @scan_flags: variable to read and set scan_f_* flags in one shot
  *              can be used to dump all scan_f_* flags for debug
+ * @scan_policy_high_accuracy:
+ * @scan_policy_low_span:
+ * @scan_policy_low_power:
+ * @scan_policy_colocated_6ghz:
+ * @scan_policy_type: variable to read and set all scan_policy_* flags
+ * @adaptive_dwell_time_mode:
  * @burst_duration: burst duration
  * @num_bssid: no of bssid
  * @num_ssids: no of ssid
@@ -949,7 +1169,7 @@ enum scan_request_type {
  * @ssid: ssid list
  * @bssid_list: Lisst of bssid to scan
  * @scan_random: scan randomization params
- * @ie_whitelist: probe req IE whitelist attrs
+ * @ie_allowlist: probe req IE allowlist attrs
  * @extraie: list of optional/vendor specific ie's to be added in probe requests
  * @htcap: htcap ie
  * @vhtcap: vhtcap ie
@@ -958,8 +1178,8 @@ enum scan_request_type {
  * @num_hint_bssid: number of BSSID hints
  * @hint_s_ssid: short SSID hints
  * @hint_bssid: BSSID hints
+ * @mld_id: MLD ID of the requested BSS within ML probe request
  */
-
 struct scan_req_params {
 	uint32_t scan_id;
 	uint32_t scan_req_id;
@@ -1021,11 +1241,14 @@ struct scan_req_params {
 				 scan_f_add_ds_ie_in_probe:1,
 				 scan_f_add_spoofed_mac_in_probe:1,
 				 scan_f_add_rand_seq_in_probe:1,
-				 scan_f_en_ie_whitelist_in_probe:1,
+				 scan_f_en_ie_allowlist_in_probe:1,
 				 scan_f_forced:1,
 				 scan_f_2ghz:1,
 				 scan_f_5ghz:1,
-				 scan_f_wide_band:1;
+				 scan_f_wide_band:1,
+				 scan_f_pause_home_channel:1,
+				 scan_f_report_cca_busy_for_each_20mhz:1,
+				 scan_f_skip_6ghz:1;
 		};
 		uint32_t scan_flags;
 	};
@@ -1048,7 +1271,7 @@ struct scan_req_params {
 	struct wlan_ssid ssid[WLAN_SCAN_MAX_NUM_SSID];
 	struct qdf_mac_addr bssid_list[WLAN_SCAN_MAX_NUM_BSSID];
 	struct scan_random_attr scan_random;
-	struct probe_req_whitelist_attr ie_whitelist;
+	struct probe_req_allowlist_attr ie_allowlist;
 	struct element_info extraie;
 	struct element_info htcap;
 	struct element_info vhtcap;
@@ -1057,6 +1280,7 @@ struct scan_req_params {
 	uint32_t num_hint_bssid;
 	struct hint_short_ssid hint_s_ssid[WLAN_SCAN_MAX_HINT_S_SSID];
 	struct hint_bssid hint_bssid[WLAN_SCAN_MAX_HINT_BSSID];
+	uint8_t mld_id;
 };
 
 /**
@@ -1070,9 +1294,9 @@ struct scan_start_request {
 };
 
 /**
- * enum scan_cancel_type - type specifiers for cancel scan request
+ * enum scan_cancel_req_type - type specifiers for cancel scan request
  * @WLAN_SCAN_CANCEL_SINGLE: cancel particular scan specified by scan_id
- * @WLAN_SCAN_CANCEL_VAP_ALL: cancel all scans running on a particular vdevid
+ * @WLAN_SCAN_CANCEL_VDEV_ALL: cancel all scans running on a particular vdevid
  * @WLAN_SCAN_CANCEL_PDEV_ALL: cancel all scans running on parent pdev of vdevid
  * @WLAN_SCAN_CANCEL_HOST_VDEV_ALL: Cancel all host triggered scans alone on
  * vdev
@@ -1166,12 +1390,12 @@ enum scan_event_type {
  * @SCAN_REASON_COMPLETED: scan successfully completed
  * @SCAN_REASON_CANCELLED: scan got cancelled
  * @SCAN_REASON_PREEMPTED: scan got preempted
- * @SCAN_REASON_TIMEDOUT: couldnt complete within specified time
+ * @SCAN_REASON_TIMEDOUT: couldn't complete within specified time
  * @SCAN_REASON_INTERNAL_FAILURE: cancelled because of some failure
  * @SCAN_REASON_SUSPENDED: scan suspended
  * @SCAN_REASON_RUN_FAILED: run failed
  * @SCAN_REASON_TERMINATION_FUNCTION: termination function
- * @SCAN_REASON_MAX_OFFCHAN_RETRIES: max retries exceeded thresold
+ * @SCAN_REASON_MAX_OFFCHAN_RETRIES: max retries exceeded threshold
  * @SCAN_REASON_DFS_VIOLATION: Scan start failure due to DFS violation.
  * @SCAN_REASON_MAX: invalid completion reason marker
  */
@@ -1200,6 +1424,8 @@ enum scan_completion_reason {
  * @scan_id: scan id
  * @timestamp: timestamp in microsec recorded by target for the scan event
  * @scan_start_req: scan request object used to start this scan
+ * @flag: Indicate scan type. BIT[0] indicate if scan type is for p2p or
+ * not when sta vdev gets use for p2p device operation
  */
 struct scan_event {
 	uint32_t vdev_id;
@@ -1210,6 +1436,7 @@ struct scan_event {
 	uint32_t scan_id;
 	uint32_t timestamp;
 	struct scan_start_request *scan_start_req;
+	uint32_t flag;
 };
 
 /**
@@ -1238,22 +1465,22 @@ enum scm_scan_status {
 };
 
 /**
- * scan_event_handler() - function prototype of scan event handlers
+ * typedef scan_event_handler() - function prototype of scan event handlers
  * @vdev: vdev object
  * @event: scan event
  * @arg: argument
  *
  * PROTO TYPE, scan event handler call back function prototype
  *
- * @Return: void
+ * Return: void
  */
 typedef void (*scan_event_handler) (struct wlan_objmgr_vdev *vdev,
 	struct scan_event *event, void *arg);
 
 /**
  * enum scan_cb_type - update beacon cb type
- * @SCAN_CB_TYPE_INFORM_BCN: Calback to indicate beacon to OS
- * @SCAN_CB_TYPE_UPDATE_BCN: Calback to indicate beacon
+ * @SCAN_CB_TYPE_INFORM_BCN: Callback to indicate beacon to OS
+ * @SCAN_CB_TYPE_UPDATE_BCN: Callback to indicate beacon
  * @SCAN_CB_TYPE_UNLINK_BSS: cb to unlink bss entry
  *                    to MLME and update MLME info
  *
@@ -1305,15 +1532,13 @@ struct pno_nw_type {
 	uint32_t encryption;
 	uint32_t bc_new_type;
 	struct chan_list pno_chan_list;
-
 	int32_t rssi_thresh;
 };
 
 /**
- * struct connected_pno_band_rssi_pref - BSS preference based on band
- * and RSSI
+ * struct cpno_band_rssi_pref - BSS preference based on band and RSSI
  * @band: band preference
- * @rssi_pref: RSSI preference
+ * @rssi: RSSI preference
  */
 struct cpno_band_rssi_pref {
 	int8_t band;
@@ -1349,8 +1574,8 @@ struct nlo_mawc_params {
  * @fast_scan_max_cycles: Fast scan max cycles
  * @scan_backoff_multiplier: multiply fast scan period by this after max cycles
  * @pno_channel_prediction: PNO channel prediction feature status
- * @uint32_t active_dwell_time: active dwell time
- * @uint32_t passive_dwell_time: passive dwell time
+ * @active_dwell_time: active dwell time
+ * @passive_dwell_time: passive dwell time
  * @top_k_num_of_channels: top K number of channels are used for tanimoto
  * distance calculation.
  * @stationary_thresh: threshold value to determine that the STA is stationary.
@@ -1359,7 +1584,7 @@ struct nlo_mawc_params {
  * to be triggered.
  * @networks_list: Preferred network list
  * @scan_random: scan randomization params
- * @ie_whitelist: probe req IE whitelist attrs
+ * @ie_allowlist: probe req IE allowlist attrs
  * @relative_rssi_set: Flag to check whether realtive_rssi is set or not
  * @relative_rssi: Relative rssi threshold, used for connected pno
  * @band_rssi_pref: Band and RSSI preference that can be given to one BSS
@@ -1391,7 +1616,7 @@ struct pno_scan_req_params {
 	uint32_t channel_prediction_full_scan;
 	struct pno_nw_type networks_list[SCAN_PNO_MAX_SUPP_NETWORKS];
 	struct scan_random_attr scan_random;
-	struct probe_req_whitelist_attr ie_whitelist;
+	struct probe_req_allowlist_attr ie_allowlist;
 	bool relative_rssi_set;
 	int8_t relative_rssi;
 	struct cpno_band_rssi_pref band_rssi_pref;
@@ -1401,38 +1626,120 @@ struct pno_scan_req_params {
 
 /**
  * struct scan_user_cfg - user configuration required for for scan
- * @ie_whitelist: probe req IE whitelist attrs
+ * @ie_allowlist: probe req IE allowlist attrs
  * @sta_miracast_mcc_rest_time: sta miracast mcc rest time
  */
 struct scan_user_cfg {
-	struct probe_req_whitelist_attr ie_whitelist;
+	struct probe_req_allowlist_attr ie_allowlist;
 	uint32_t sta_miracast_mcc_rest_time;
 };
 
+#ifdef FEATURE_WLAN_ZERO_POWER_SCAN
 /**
- * update_beacon_cb() - cb to inform/update beacon
- * @psoc: psoc pointer
- * @scan_params:  scan entry to inform/update
+ * enum wlan_scan_cache_bss_flags - Flags to indicate presence of certain
+ * capabilities for the BSS entry in beacon or probe response.
+ * @WLAN_SCAN_CACHE_BSS_HT_OPS: The BSS has HT operation IE.
+ * @WLAN_SCAN_CACHE_BSS_VHT_OPS: The BSS has VHT operation IE.
+ * @WLAN_SCAN_CACHE_BSS_HE_OPS: The BSS has HE operation IE.
+ * @WLAN_SCAN_CACHE_BSS_EHT_OPS: The BSS has EHT operation IE.
+ * @WLAN_SCAN_CACHE_BSS_FTM_RESPONDER: The FTM responder capability is set to
+ * %true in extended capabilities.
+ * @WLAN_SCAN_CACHE_BSS_MAX_CAP: Max capability flag
+ */
+enum wlan_scan_cache_bss_flags {
+	WLAN_SCAN_CACHE_BSS_HT_OPS = 0,
+	WLAN_SCAN_CACHE_BSS_VHT_OPS = 1,
+	WLAN_SCAN_CACHE_BSS_HE_OPS = 2,
+	WLAN_SCAN_CACHE_BSS_EHT_OPS = 3,
+	WLAN_SCAN_CACHE_BSS_FTM_RESPONDER = 4,
+
+	WLAN_SCAN_CACHE_BSS_MAX_CAP, /* keep last */
+};
+
+/**
+ * struct wlan_scan_cache_bss - Cached scan entry BSS info
+ * @rssi: RSSI of the received bss frame
+ * @cap_info: Capability Information field in beacon or probe resp fixed fields.
+ * @age_ms: Time elapsed between the time this bss scan entry is received and
+ * the time since the cached scan report is request.
+ * @flags: Bitmap representing the presence of IEs/capabilities refer
+ * enum wlan_scan_cache_bss_flags
+ * @primary_freq: Value of primary operating freq in MHz
+ * @ccfs0_mhz: Value of CCFS0 segment in MHz
+ * @ccfs1_mhz: Value of CCFS1 segment in MHz
+ * @ch_width: Channel width of the bss.
+ * @bssid: BSSID of the bss
+ * @ssid: SSID of the bss
+ */
+struct wlan_scan_cache_bss {
+	int8_t rssi;
+	uint16_t cap_info;
+	uint32_t age_ms;
+	uint32_t flags;
+	uint32_t primary_freq;
+	uint32_t ccfs0_mhz;
+	uint32_t ccfs1_mhz;
+	enum phy_ch_width ch_width;
+	struct qdf_mac_addr bssid;
+	struct wlan_ssid ssid;
+};
+
+/**
+ * struct wlan_scan_cache_scan_report - Report of cached scan entry received
+ * in WOW mode.
+ * @num_freq: Count of frequencies scanned in current reg domain.
+ * @num_bss: Count of BSS entries in the report.
+ * @ts: Timestamp since the boottime at which report is generated.
+ * @freq_list: Array of frequency values.
+ * @bss_list: Array of BSS part of current report.
+ */
+struct wlan_scan_cache_scan_report {
+	uint16_t num_freq;
+	uint16_t num_bss;
+	uint64_t ts;
+	uint32_t *freq_list;
+	struct wlan_scan_cache_bss *bss_list;
+};
+#endif
+
+/**
+ * typedef update_mbssid_bcn_prb_rsp() - cb to inform mbssid beacon or prob resp
+ * @frame: the pointer of frame data
+ * @frame_len: the length of frame data
+ * @frm_subtype: frame type
+ * @bssid: the pointer of bssid
  *
- * @Return: void
+ * Return: QDF_STATUS
+ */
+typedef QDF_STATUS (*update_mbssid_bcn_prb_rsp)(uint8_t *frame,
+						uint32_t frame_len,
+						uint8_t frm_subtype,
+						char *bssid);
+
+/**
+ * typedef update_beacon_cb() - cb to inform/update beacon
+ * @pdev: pdev pointer
+ * @scan_entry:  scan entry to inform/update
+ *
+ * Return: void
  */
 typedef void (*update_beacon_cb) (struct wlan_objmgr_pdev *pdev,
 	struct scan_cache_entry *scan_entry);
 
 /**
- * scan_iterator_func() - function prototype of scan iterator function
- * @scan_entry: scan entry object
+ * typedef scan_iterator_func() - function prototype of scan iterator function
  * @arg: extra argument
+ * @scan_entry: scan entry object
  *
  * PROTO TYPE, scan iterator function prototype
  *
- * @Return: QDF_STATUS
+ * Return: QDF_STATUS
  */
 typedef QDF_STATUS (*scan_iterator_func) (void *arg,
 	struct scan_cache_entry *scan_entry);
 
 /**
- * enum scan_priority - scan priority definitions
+ * enum scan_config - scan configuration definitions
  * @SCAN_CFG_DISABLE_SCAN_COMMAND_TIMEOUT: disable scan command timeout
  * @SCAN_CFG_DROP_BCN_ON_CHANNEL_MISMATCH: config to drop beacon/probe
  *  response frames if received channel and IE channels do not match
@@ -1454,7 +1761,7 @@ enum ext_cap_bit_field {
 };
 
 /**
- * scan_rnr_info - RNR information
+ * struct scan_rnr_info - RNR information
  * @timestamp: time stamp of beacon/probe
  * @short_ssid: Short SSID
  * @bssid: BSSID
@@ -1478,7 +1785,7 @@ struct scan_rnr_node {
 };
 
 /**
- * meta_rnr_channel - Channel information for scan priority algorithm
+ * struct meta_rnr_channel - Channel information for scan priority algorithm
  * @chan_freq: channel frequency
  * @bss_beacon_probe_count: Beacon and probe request count
  * @saved_profile_count: Saved profile count
@@ -1495,17 +1802,19 @@ struct meta_rnr_channel {
 
 #define RNR_UPDATE_SCAN_CNT_THRESHOLD 2
 /**
- * channel_list_db - Database for channel information
+ * struct channel_list_db - Database for channel information
  * @channel: channel meta information
  * @scan_count: scan count since the db was updated
+ * @rnr_db_lock: mutex lock
  */
 struct channel_list_db {
 	struct meta_rnr_channel channel[NUM_6GHZ_CHANNELS];
 	uint8_t scan_count;
+	qdf_mutex_t rnr_db_lock;
 };
 
 /**
- * rnr_chan_weight - RNR channel weightage
+ * struct rnr_chan_weight - RNR channel weightage
  * @chan_freq: channel frequency
  * @weight: weightage of the channel
  * @phymode: phymode in which @frequency should be scanned
@@ -1518,4 +1827,28 @@ struct rnr_chan_weight {
 	enum scan_phy_mode phymode;
 	enum scan_flags flags;
 };
+
+/**
+ * enum trim_channel_list - which channel list need trim
+ * @TRIM_CHANNEL_LIST_NONE: no channel need trim
+ * @TRIM_CHANNEL_LIST_5G: 5G channel need trim
+ * @TRIM_CHANNEL_LIST_24G: 2.4G channel need trim
+ */
+enum trim_channel_list {
+	TRIM_CHANNEL_LIST_NONE,
+	TRIM_CHANNEL_LIST_5G,
+	TRIM_CHANNEL_LIST_24G,
+};
+
+#ifdef FEATURE_SET
+/**
+ * struct wlan_scan_features - Scan feature set structure
+ * @pno_in_unassoc_state: is pno supported in unassoc state
+ * @pno_in_assoc_state: is pno supported in assoc state
+ */
+struct wlan_scan_features {
+	bool pno_in_unassoc_state;
+	bool pno_in_assoc_state;
+};
+#endif
 #endif

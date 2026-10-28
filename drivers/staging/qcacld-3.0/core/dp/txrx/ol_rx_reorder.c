@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2011-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -113,7 +114,7 @@ ol_rx_reorder_seq_num_check(
 	 * should be the one with retry bit set.
 	 * However, since many implementations do not set the retry bit,
 	 * and since this same function is also used for filtering out
-	 * late-arriving frames (frames that arive after their rx reorder
+	 * late-arriving frames (frames that arrive after their rx reorder
 	 * timeout has expired) which are not retries, don't bother checking
 	 * the retry bit for now.
 	 */
@@ -201,7 +202,7 @@ ol_rx_seq_num_check(struct ol_txrx_pdev_t *pdev,
 		 * b) Mcast packets are not aggregated & hence single
 		 * c) Result of b) is that, flush / release bit is set
 		 *    always on the mcast packets, so likely to be
-		 *    immediatedly released.
+		 *    immediately released.
 		 */
 		peer->tids_mcast_last_seq[pkt_tid] = seq_num;
 		return htt_rx_status_ok;
@@ -458,7 +459,7 @@ static void ol_rx_reorder_detect_hole(struct ol_txrx_peer_t *peer,
 	uint32_t win_sz_mask, next_rel_idx, hole_size;
 
 	if (tid >= OL_TXRX_NUM_EXT_TIDS) {
-		ol_txrx_err("%s:  invalid tid, %u\n", __FUNCTION__, tid);
+		ol_txrx_err("Invalid tid: %u", tid);
 		return;
 	}
 
@@ -508,8 +509,10 @@ ol_rx_reorder_peer_cleanup(struct ol_txrx_vdev_t *vdev,
 	int tid;
 
 	for (tid = 0; tid < OL_TXRX_NUM_EXT_TIDS; tid++) {
+		qdf_spin_lock_bh(&peer->tids_rx_reorder[tid].defrag_tid_lock);
 		ol_rx_reorder_flush(vdev, peer, tid, 0, 0,
 				    htt_rx_flush_discard);
+		qdf_spin_unlock_bh(&peer->tids_rx_reorder[tid].defrag_tid_lock);
 	}
 	OL_RX_REORDER_TIMEOUT_PEER_CLEANUP(peer);
 }
@@ -631,7 +634,7 @@ ol_rx_flush_handler(ol_txrx_pdev_handle pdev,
 	htt_pdev_handle htt_pdev = pdev->htt_pdev;
 
 	if (tid >= OL_TXRX_NUM_EXT_TIDS) {
-		ol_txrx_err("%s:  invalid tid, %u\n", __FUNCTION__, tid);
+		ol_txrx_err("Invalid tid: %u", tid);
 		return;
 	}
 
@@ -692,7 +695,7 @@ ol_rx_pn_ind_handler(ol_txrx_pdev_handle pdev,
 	int i = 0;
 
 	if (tid >= OL_TXRX_NUM_EXT_TIDS) {
-		ol_txrx_err("%s:  invalid tid, %u\n", __FUNCTION__, tid);
+		ol_txrx_err("Invalid tid: %u", tid);
 		WARN_ON(1);
 		return;
 	}

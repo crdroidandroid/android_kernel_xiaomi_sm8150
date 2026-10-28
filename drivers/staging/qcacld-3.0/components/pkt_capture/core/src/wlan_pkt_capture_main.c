@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2020-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -35,7 +35,6 @@
 #include "wlan_pkt_capture_tgt_api.h"
 #include <cds_ieee80211_common.h>
 #include "wlan_vdev_mgr_utils_api.h"
-#include "host_diag_core_event.h"
 
 static struct wlan_objmgr_vdev *gp_pkt_capture_vdev;
 
@@ -139,7 +138,7 @@ static void pkt_capture_wdi_event_unsubscribe(struct wlan_objmgr_psoc *psoc)
 }
 
 enum pkt_capture_mode
-pkt_capture_get_pktcap_mode_v2(void)
+pkt_capture_get_pktcap_mode_v2()
 {
 	enum pkt_capture_mode mode = PACKET_CAPTURE_MODE_DISABLE;
 	struct pkt_capture_vdev_priv *vdev_priv;
@@ -177,7 +176,7 @@ pkt_capture_process_rx_data_no_peer(void *soc, uint16_t vdev_id, uint8_t *bssid,
 	rx_tlv_hdr = qdf_nbuf_data(nbuf);
 	l3_hdr_pad = hal_rx_msdu_end_l3_hdr_padding_get(psoc->hal_soc,
 							rx_tlv_hdr);
-	pkt_len = nbuf_len + l3_hdr_pad + RX_PKT_TLVS_LEN;
+	pkt_len = nbuf_len + l3_hdr_pad + psoc->rx_pkt_tlv_size;
 	qdf_nbuf_set_pktlen(nbuf, pkt_len);
 
 	/*
@@ -196,7 +195,7 @@ pkt_capture_process_rx_data_no_peer(void *soc, uint16_t vdev_id, uint8_t *bssid,
 
 	QDF_NBUF_CB_RX_PACKET_L3_HDR_PAD(msdu) = l3_hdr_pad;
 
-	qdf_nbuf_pull_head(msdu, l3_hdr_pad + RX_PKT_TLVS_LEN);
+	qdf_nbuf_pull_head(msdu, l3_hdr_pad + psoc->rx_pkt_tlv_size);
 	pkt_capture_datapkt_process(
 			vdev_id, msdu,
 			TXRX_PROCESS_TYPE_DATA_RX, 0, 0,
@@ -231,12 +230,12 @@ pkt_capture_process_ppdu_stats(void *log_data)
 	qdf_spin_lock_bh(&vdev_priv->lock_q);
 	if (qdf_list_size(&vdev_priv->ppdu_stats_q) <
 					PPDU_STATS_Q_MAX_SIZE) {
+		qdf_spin_unlock_bh(&vdev_priv->lock_q);
 		/*
 		 * win size indicates the size of block ack bitmap, currently
 		 * we support only 256 bit ba bitmap.
 		 */
 		if (smu->win_size > 8) {
-			qdf_spin_unlock_bh(&vdev_priv->lock_q);
 			pkt_capture_vdev_put_ref(vdev);
 			pkt_capture_err("win size %d > 8 not supported\n",
 					smu->win_size);
@@ -247,8 +246,7 @@ pkt_capture_process_ppdu_stats(void *log_data)
 				smu->win_size * sizeof(uint32_t);
 
 		q_node = qdf_mem_malloc(sizeof(*q_node) + stats_len);
-		if (q_node == NULL) {
-			qdf_spin_unlock_bh(&vdev_priv->lock_q);
+		if (!q_node) {
 			pkt_capture_vdev_put_ref(vdev);
 			pkt_capture_err("stats node and buf allocation fail\n");
 			return;
@@ -256,6 +254,7 @@ pkt_capture_process_ppdu_stats(void *log_data)
 
 		qdf_mem_copy(q_node->buf, log_data, stats_len);
 		/* Insert received ppdu stats in queue */
+		qdf_spin_lock_bh(&vdev_priv->lock_q);
 		qdf_list_insert_back(&vdev_priv->ppdu_stats_q,
 				     &q_node->node);
 	}
@@ -309,9 +308,9 @@ pkt_capture_process_tx_data(void *soc, void *log_data, u_int16_t vdev_id,
 	status = tx_comp_status.status;
 
 	if (desc->frm_type == dp_tx_frm_tso) {
-		if (!desc->tso_desc)
+		if (!desc->msdu_ext_desc->tso_desc)
 			return;
-		tso_seg = desc->tso_desc;
+		tso_seg = desc->msdu_ext_desc->tso_desc;
 		nbuf_len = tso_seg->seg.total_len;
 	} else {
 		nbuf_len = qdf_nbuf_len(desc->nbuf);
@@ -400,7 +399,7 @@ pkt_capture_process_tx_data(void *soc, void *log_data, u_int16_t vdev_id,
 
 /**
  * pkt_capture_is_frame_filter_set() - Check frame filter is set
- * @nbuf: buffer address
+ * @buf: buffer address
  * @frame_filter: frame filter address
  * @direction: frame direction
  *
@@ -565,7 +564,7 @@ void pkt_capture_callback(void *soc, enum WDI_EVENT event, void *log_data,
 		if (!frame_filter->data_rx_frame_filter) {
 			/*
 			 * Rx offload packets are delivered only to pkt capture
-			 * component and not to stack so free them
+			 * component and not to stack so free them.
 			 */
 			if (status == RX_OFFLOAD_PKT)
 				qdf_nbuf_free(nbuf);
@@ -640,7 +639,7 @@ static void pkt_capture_wdi_event_unsubscribe(struct wlan_objmgr_psoc *psoc)
 }
 #endif
 
-struct wlan_objmgr_vdev *pkt_capture_get_vdev(void)
+struct wlan_objmgr_vdev *pkt_capture_get_vdev()
 {
 	return gp_pkt_capture_vdev;
 }
@@ -1230,11 +1229,11 @@ void pkt_capture_record_channel(struct wlan_objmgr_vdev *vdev)
 	 * Record packet capture channel here
 	 */
 	des_chan = vdev->vdev_mlme.des_chan;
-	val.cdp_pdev_param_monitor_chan = des_chan->ch_ieee;
-	cdp_txrx_set_pdev_param(soc, wlan_objmgr_pdev_get_pdev_id(pdev),
+	val.cdp_vdev_param_monitor_chan = des_chan->ch_ieee;
+	cdp_txrx_set_vdev_param(soc, wlan_vdev_get_id(vdev),
 				CDP_MONITOR_CHANNEL, val);
-	val.cdp_pdev_param_mon_freq = des_chan->ch_freq;
-	cdp_txrx_set_pdev_param(soc, wlan_objmgr_pdev_get_pdev_id(pdev),
+	val.cdp_vdev_param_mon_freq = des_chan->ch_freq;
+	cdp_txrx_set_vdev_param(soc, wlan_vdev_get_id(vdev),
 				CDP_MONITOR_FREQUENCY, val);
 }
 
@@ -1391,7 +1390,10 @@ QDF_STATUS pkt_capture_set_filter(struct pkt_capture_frame_filter frame_filter,
 					      WLAN_MLME_CFG_BEACON_INTERVAL,
 					      &bcn_interval);
 
-		if (bcn_interval) {
+		if (bcn_interval &&
+		    (vdev_priv->frame_filter.connected_beacon_interval >
+		    bcn_interval || vdev_priv->
+		    frame_filter.connected_beacon_interval == 0)) {
 			nth_beacon_value =
 				vdev_priv->
 				frame_filter.connected_beacon_interval /
@@ -1405,6 +1407,11 @@ QDF_STATUS pkt_capture_set_filter(struct pkt_capture_frame_filter frame_filter,
 				pkt_capture_err("send beacon interval fail");
 				return status;
 			}
+		} else {
+			pkt_capture_debug(
+			"Failed to set beacon interval %d, it should be >= %d",
+			vdev_priv->frame_filter.connected_beacon_interval,
+			bcn_interval);
 		}
 	}
 	return QDF_STATUS_SUCCESS;

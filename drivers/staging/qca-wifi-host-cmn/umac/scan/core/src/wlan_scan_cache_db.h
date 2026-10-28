@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -17,7 +17,7 @@
  * PERFORMANCE OF THIS SOFTWARE.
  */
 
-/*
+/**
  * DOC: contains scan cache entry api
  */
 
@@ -35,10 +35,12 @@
 	(((const uint8_t *)(addr))[QDF_MAC_ADDR_SIZE - 1] % SCAN_HASH_SIZE)
 
 #define ADJACENT_CHANNEL_RSSI_THRESHOLD -80
+#define ADJACENT_CHANNEL_RSSI_DIFF_THRESHOLD 30
 
 /**
  * struct scan_dbs - scan cache data base definition
  * @num_entries: number of scan entries
+ * @scan_db_lock: lock for @scan_hash_tbl
  * @scan_hash_tbl: link list of bssid hashed scan cache entries for a pdev
  */
 struct scan_dbs {
@@ -52,12 +54,16 @@ struct scan_dbs {
  * @frm_type: frame type
  * @rx_data: mgmt rx data
  * @psoc: psoc pointer
+ * @save_rnr_info: save the RNR entries into RNR db
+ * @is_gen_entry: is generated scan entry
  * @buf: rx frame
  */
 struct scan_bcn_probe_event {
 	uint32_t frm_type;
 	struct mgmt_rx_event_params *rx_data;
 	struct wlan_objmgr_psoc *psoc;
+	bool save_rnr_info;
+	bool is_gen_entry;
 	qdf_nbuf_t buf;
 };
 
@@ -116,18 +122,6 @@ qdf_list_t *scm_get_scan_result(struct wlan_objmgr_pdev *pdev,
 QDF_STATUS scm_purge_scan_results(qdf_list_t *scan_result);
 
 /**
- * scm_update_scan_mlme_info() - updates scan entry with mlme data
- * @pdev: pdev object
- * @scan_entry: source scan entry to read mlme info
- *
- * This function updates scan db with scan_entry->mlme_info
- *
- * Return: QDF_STATUS
- */
-QDF_STATUS scm_update_scan_mlme_info(struct wlan_objmgr_pdev *pdev,
-	struct scan_cache_entry *scan_entry);
-
-/**
  * scm_flush_results() - flush scan entries matching the filter
  * @pdev: vdev object
  * @filter: filter to flush the scan entries
@@ -172,7 +166,7 @@ scm_iterate_scan_db(struct wlan_objmgr_pdev *pdev,
 /**
  * scm_scan_register_bcn_cb() - API to register api to indicate bcn/probe
  * as soon as they are received
- * @pdev: psoc
+ * @psoc: psoc
  * @cb: callback to be registered
  * @type: Type of callback to be registered
  *
@@ -180,6 +174,26 @@ scm_iterate_scan_db(struct wlan_objmgr_pdev *pdev,
  */
 QDF_STATUS scm_scan_register_bcn_cb(struct wlan_objmgr_psoc *psoc,
 	update_beacon_cb cb, enum scan_cb_type type);
+
+/**
+ * scm_scan_register_mbssid_cb() - API to register api to handle bcn/probe
+ * as soon as they are generated
+ * @psoc: psoc object
+ * @cb: callback to be registered
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS scm_scan_register_mbssid_cb(struct wlan_objmgr_psoc *psoc,
+				       update_mbssid_bcn_prb_rsp cb);
+
+/**
+ * scm_reset_scan_chan_info() - API to reset the scan channel info
+ * @psoc: psoc object
+ * @pdev_id: pdev id of which info need to be reset
+ *
+ * Return: void
+ */
+void scm_reset_scan_chan_info(struct wlan_objmgr_psoc *psoc, uint8_t pdev_id);
 
 /**
  * scm_db_init() - API to init scan db
@@ -210,7 +224,10 @@ struct channel_list_db *scm_get_rnr_channel_db(struct wlan_objmgr_psoc *psoc);
 /**
  * scm_get_chan_meta() - API to return channel meta
  * @psoc: psoc
- * @freq: channel frequency
+ * @chan_freq: channel frequency
+ *
+ * This API needs to be called while holding the mutex lock "rnr_db_lock"
+ * defined in the struct channel_list_db.
  *
  * Return: channel meta information
  */
@@ -255,7 +272,7 @@ void scm_update_rnr_from_scan_cache(struct wlan_objmgr_pdev *pdev);
  *                             during pno scan request
  * @vdev: vdev
  * @short_ssid: short ssid
- * @pno_chan_list: channel list
+ * @chan_list: channel list
  *
  * Remove FLAG_SCAN_ONLY_IF_RNR_FOUND flag in channel if ssid is different for
  * colocated AP, in pno scan request
@@ -268,6 +285,12 @@ scm_filter_rnr_flag_pno(struct wlan_objmgr_vdev *vdev,
 			struct chan_list *chan_list);
 
 #else
+static inline struct channel_list_db *
+scm_get_rnr_channel_db(struct wlan_objmgr_psoc *psoc)
+{
+	return NULL;
+}
+
 static inline QDF_STATUS scm_channel_list_db_init(struct wlan_objmgr_psoc *psoc)
 {
 	return QDF_STATUS_SUCCESS;
@@ -288,9 +311,29 @@ scm_filter_rnr_flag_pno(struct wlan_objmgr_vdev *vdev,
 #endif
 
 /**
+ * scm_update_assoc_state_con_for_bss() - Update assoc_state to
+ *                                         SCAN_ENTRY_CON_STATE_ASSOC for
+ *                                         the given BSS
+ * @pdev: pdev object
+ * @bssid: BSSID of the BSS
+ * @ssid: SSID of the BSS
+ * @freq: operating frequency of the BSS
+ *
+ * Helper to mark a specific scan entry as connected by setting its
+ * assoc_state to SCAN_ENTRY_CON_STATE_ASSOC.
+ *
+ * Return: void
+ */
+void scm_update_assoc_state_con_for_bss(struct wlan_objmgr_pdev *pdev,
+					struct qdf_mac_addr *bssid,
+					struct wlan_ssid *ssid,
+					uint32_t freq);
+
+/**
  * scm_scan_update_mlme_by_bssinfo() - updates scan entry with mlme data
  * @pdev: pdev object
  * @bss_info: BSS information
+ * @mlme: scan entry MLME info
  *
  * This function updates scan db with scan_entry->mlme_info
  *
@@ -298,4 +341,121 @@ scm_filter_rnr_flag_pno(struct wlan_objmgr_vdev *vdev,
  */
 QDF_STATUS scm_scan_update_mlme_by_bssinfo(struct wlan_objmgr_pdev *pdev,
 		struct bss_info *bss_info, struct mlme_info *mlme);
+
+uint32_t scm_get_last_scan_time_per_channel(struct wlan_objmgr_vdev *vdev,
+					    uint32_t freq);
+
+/**
+ * scm_scan_get_scan_entry_by_mac_freq() - Get scan entry by mac and freq
+ * @pdev: pdev info
+ * @bssid: BSSID of the bcn/probe response to be fetched from scan db
+ * @freq: freq for scan filter
+ *
+ * Return: scan entry if found, else NULL
+ */
+struct scan_cache_entry *
+scm_scan_get_scan_entry_by_mac_freq(struct wlan_objmgr_pdev *pdev,
+				    struct qdf_mac_addr *bssid,
+				    uint16_t freq);
+
+/**
+ * scm_scan_get_entry_by_mac_addr() - Get bcn/probe rsp from scan db
+ * @pdev: pdev info
+ * @bssid: BSSID of the bcn/probe response to be fetched from scan db
+ * @frame: Frame from scan db with given bssid.
+ *
+ * This API allocates the memory for bcn/probe rsp frame and returns
+ * to caller through @frame->ptr. It's caller responsibility to free
+ * the memory once it's done with the usage.
+ *
+ * Return: QDF_STATUS_SUCCESS if scan entry is present in db
+ */
+QDF_STATUS
+scm_scan_get_entry_by_mac_addr(struct wlan_objmgr_pdev *pdev,
+			       struct qdf_mac_addr *bssid,
+			       struct element_info *frame);
+
+/**
+ * scm_scan_get_entry_by_bssid() - function to get scan entry by bssid
+ * @pdev: pdev object
+ * @bssid: bssid to be fetched from scan db
+ *
+ * Return : scan entry if found, else NULL
+ */
+struct scan_cache_entry *
+scm_scan_get_entry_by_bssid(struct wlan_objmgr_pdev *pdev,
+			    struct qdf_mac_addr *bssid);
+
+/*
+ * scm_scan_get_entry_by_bssid_and_security() - function to get scan entry
+ * from bssid and the crypto params of the vdev
+ * @pdev: pdev object
+ * @bssid: bssid to be fetched from scan db
+ * @vdev_id: vdev id
+ * @ch_freq: channel frequency
+ *
+ * This API returns the scan entry with proper security_info.
+ *
+ * Return : scan entry if found, else NULL
+ */
+struct scan_cache_entry *
+scm_scan_get_entry_by_bssid_and_security(struct wlan_objmgr_pdev *pdev,
+					 struct qdf_mac_addr *bssid,
+					 uint8_t vdev_id,
+					 qdf_freq_t ch_freq);
+
+#ifdef WLAN_FEATURE_11BE_MLO
+/**
+ * scm_get_mld_addr_by_link_addr() - function to fetch the peer mld address from
+ * the scan entry for the given link address.
+ * @pdev: pdev object
+ * @link_addr: link address
+ * @mld_mac_addr: pointer to mld_mac_address
+ *
+ * Return : scan entry if found, else NULL
+ */
+QDF_STATUS
+scm_get_mld_addr_by_link_addr(struct wlan_objmgr_pdev *pdev,
+			      struct qdf_mac_addr *link_addr,
+			      struct qdf_mac_addr *mld_mac_addr);
+#else
+static inline QDF_STATUS
+scm_get_mld_addr_by_link_addr(struct wlan_objmgr_pdev *pdev,
+			      struct qdf_mac_addr *link_addr,
+			      struct qdf_mac_addr *mld_mac_addr)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+#endif
+
+/**
+ * scm_scan_entries_contain_cmn_akm() - Check if two entries have common
+ * RSN capabilities.
+ * @entry1: Primary scan entry for comparison
+ * @entry2: Secondary scan entry for comparison
+ *
+ * Checks various RSN parameters of two scan entries to determine
+ * whether both have similar capabilities or not.
+ *
+ * Return: bool
+ */
+bool scm_scan_entries_contain_cmn_akm(struct scan_cache_entry *entry1,
+				      struct scan_cache_entry *entry2);
+
+#ifdef CONFIG_BAND_6GHZ
+/**
+ * util_scan_get_he_6g_params() - Function provides HE 6GHz params from HE ops
+ * @he_ops: HE ops
+ *
+ * Return: HE 6GHz params
+ */
+struct he_oper_6g_param *util_scan_get_he_6g_params(uint8_t *he_ops);
+#else
+static inline struct
+he_oper_6g_param *util_scan_get_he_6g_params(uint8_t *he_ops)
+{
+	return NULL;
+}
+#endif
+
 #endif

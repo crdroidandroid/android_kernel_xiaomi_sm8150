@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2014-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2014-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -56,7 +57,17 @@
 #include <linux/byteorder/generic.h>
 #endif
 
+#include <linux/rcupdate.h>
+#include <linux/siphash.h>
+
 typedef wait_queue_head_t __qdf_wait_queue_head_t;
+#if LINUX_VERSION_CODE  >= KERNEL_VERSION(5, 17, 0)
+typedef siphash_aligned_key_t __qdf_siphash_aligned_key_t;
+#else
+typedef siphash_key_t __qdf_siphash_aligned_key_t;
+#endif
+
+typedef struct page *__qdf_page_t;
 
 /* Generic compiler-dependent macros if defined by the OS */
 #define __qdf_wait_queue_interruptible(wait_queue, condition) \
@@ -163,21 +174,18 @@ static inline void __qdf_zero_macaddr(struct qdf_mac_addr *mac_addr)
  * Return: true if the MacAddress's are equal
  *      not true if the MacAddress's are not equal
  */
-static inline bool __qdf_is_macaddr_equal(struct qdf_mac_addr *mac_addr1,
-					  struct qdf_mac_addr *mac_addr2)
+static inline bool __qdf_is_macaddr_equal(const struct qdf_mac_addr *mac_addr1,
+					  const struct qdf_mac_addr *mac_addr2)
 {
 	return 0 == memcmp(mac_addr1, mac_addr2, QDF_MAC_ADDR_SIZE);
 }
 
-/**
- * qdf_in_interrupt - returns true if in interrupt context
- */
-#define qdf_in_interrupt          in_interrupt
+#define __qdf_in_interrupt in_interrupt
 
 #define __qdf_min(_a, _b) min(_a, _b)
 #define __qdf_max(_a, _b) max(_a, _b)
 
-/**
+/*
  * Setting it to blank as feature is not intended to be supported
  * on linux version less than 4.3
  */
@@ -203,21 +211,27 @@ static inline bool __qdf_is_macaddr_equal(struct qdf_mac_addr *mac_addr1,
 
 #define MEMINFO_KB(x)  ((x) << (PAGE_SHIFT - 10))   /* In kilobytes */
 
-/**
- * @brief Assert
- */
 #define __qdf_assert(expr)  do { \
 		if (unlikely(!(expr))) { \
-			pr_err("Assertion failed! %s:%s %s:%d\n", \
+			pr_err(__QDF_ASSERT_MSG, \
 			       # expr, __func__, __FILE__, __LINE__); \
 			dump_stack(); \
 			QDF_BUG_ON_ASSERT(0); \
 		} \
 } while (0)
 
-/**
- * @brief Assert
- */
+#define __qdf_assert_with_debug(expr, debug_fp, ...)			\
+	do {								\
+		typeof(debug_fp) _debug_fp = debug_fp;			\
+		if (unlikely(!(expr))) {				\
+			pr_err("Assertion failed! %s:%s %s:%d\n",	\
+			       # expr, __func__, __FILE__, __LINE__);	\
+			if (_debug_fp)					\
+				_debug_fp(__VA_ARGS__);			\
+			QDF_BUG_ON_ASSERT(0);				\
+		}							\
+	} while (0)
+
 #define __qdf_target_assert(expr)  do {    \
 	if (unlikely(!(expr))) {                                 \
 		qdf_err("Assertion failed! %s:%s %s:%d",   \
@@ -227,9 +241,6 @@ static inline bool __qdf_is_macaddr_equal(struct qdf_mac_addr *mac_addr1,
 	}     \
 } while (0)
 
-/**
- * @brief Compile time Assert
- */
 #define QDF_COMPILE_TIME_ASSERT(assertion_name, predicate) \
     typedef char assertion_name[(predicate) ? 1 : -1]
 
@@ -257,9 +268,6 @@ static inline bool __qdf_is_macaddr_equal(struct qdf_mac_addr *mac_addr1,
 #define __qdf_be32_to_cpu be32_to_cpu
 #define __qdf_be64_to_cpu be64_to_cpu
 
-/**
- * @brief memory barriers.
- */
 #define __qdf_wmb()                wmb()
 #define __qdf_rmb()                rmb()
 #define __qdf_mb()                 mb()
@@ -268,6 +276,7 @@ static inline bool __qdf_is_macaddr_equal(struct qdf_mac_addr *mac_addr1,
 
 #define __qdf_roundup(x, y) roundup(x, y)
 #define __qdf_ceil(x, y) DIV_ROUND_UP(x, y)
+#define __qdf_abs(x) abs(x)
 
 #if LINUX_VERSION_CODE  < KERNEL_VERSION(4, 3, 0)
 #define  __qdf_ewma_tx_lag_init(tx_lag)
@@ -420,10 +429,11 @@ int __qdf_set_dma_coherent_mask(struct device *dev, uint8_t addr_bits)
 }
 #endif
 /**
- * qdf_get_random_bytes() - returns nbytes bytes of random
- * data
+ * __qdf_get_random_bytes() - returns nbytes bytes of random data
+ * @buf: buffer to fill
+ * @nbytes: number of bytes to fill
  *
- * Return: random bytes of data
+ * Return: void
  */
 static inline
 void __qdf_get_random_bytes(void *buf, int nbytes)
@@ -503,4 +513,94 @@ int __qdf_fls(uint32_t x)
 	return fls(x);
 }
 
+/**
+ * __qdf_ffs() - find first set bit in a given 32 bit input
+ * @x: 32 bit mask
+ *
+ * Return: zero if the input is zero, otherwise returns the bit
+ * position of the first set bit, where the LSB is 1 and MSB is 32.
+ */
+static inline
+int __qdf_ffs(uint32_t x)
+{
+	return ffs(x);
+}
+
+/**
+ * __qdf_ffs64() - find first set bit in a given 64 bit input
+ * @x: 64 bit mask
+ *
+ * Return: zero if the input is zero, otherwise returns the bit
+ * position of the first set bit, where the LSB is 1 and MSB is 64.
+ */
+static inline int __qdf_ffs64(uint64_t x)
+{
+	if (!x)
+		return 0;
+
+	return __ffs(x) + 1;
+}
+
+/**
+ * __qdf_get_smp_processor_id() - Get the current CPU id
+ *
+ * Return: current CPU id
+ */
+static inline int __qdf_get_smp_processor_id(void)
+{
+	return smp_processor_id();
+}
+
+/**
+ * __qdf_get_raw_smp_processor_id() - Get the current CPU id
+ *
+ * This API should be called with pre-emption disabled,
+ * otherwise the value will be stale at use.
+ *
+ * Return: current CPU id
+ */
+static inline int __qdf_get_raw_smp_processor_id(void)
+{
+	return raw_smp_processor_id();
+}
+
+/**
+ * __qdf_in_atomic: Check whether current thread running in atomic context
+ *
+ * Return: true if current thread is running in the atomic context
+ *	   else it will be return false.
+ */
+static inline bool __qdf_in_atomic(void)
+{
+	if (in_interrupt() || !preemptible() || rcu_preempt_depth())
+		return true;
+
+	return false;
+}
+
+/**
+ * __qdf_siphash() - Return siphash
+ * @data: pointer to the data for which siphash has to be generated
+ * @len: length of data in the buffer for which siphash has to be generated
+ * @key: key to be used for generating siphash
+ *
+ * Return: 64-bit hash
+ */
+static inline uint64_t __qdf_siphash(const void *data, size_t len,
+				     const __qdf_siphash_aligned_key_t *key)
+{
+	return siphash(data, len, key);
+}
+
+/**
+ * __qdf_virt_to_head_page: Get head page reference for the address
+ *
+ * @addr: virtual address
+ *
+ * Return: Page reference
+ */
+static inline __qdf_page_t __qdf_virt_to_head_page(void *addr)
+{
+	return virt_to_head_page(addr);
+}
 #endif /*_I_QDF_UTIL_H*/

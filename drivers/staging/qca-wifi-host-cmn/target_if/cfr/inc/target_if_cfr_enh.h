@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2019-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2019-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -93,15 +94,129 @@
 
 #define STREAMFS_NUM_SUBBUF_PINE 255
 
+/* Max 37 users in MU case for Waikiki */
+#define WAIKIKI_CFR_MU_USERS 37
+
+#define WAIKIKI_MAX_HEADER_LENGTH_WORDS 90
+
+#define WAIKIKI_MAX_DATA_LENGTH_BYTES 64512
+
+/* Max size :
+ * sizeof(csi_cfr_header) + 368 bytes(cfr header) + 64512 bytes(cfr payload)
+ * where cfr_header size = rtt upload header len + freeze_tlv len +
+ *                         uplink user setup info + alignment/reserved bytes
+ *                       = 32bytes + 32bytes + (8bytes * 37users) + 8bytes
+ */
+#define STREAMFS_MAX_SUBBUF_WAIKIKI \
+	(sizeof(struct csi_cfr_header) + \
+	 (WAIKIKI_MAX_HEADER_LENGTH_WORDS * 4) + \
+	 WAIKIKI_MAX_DATA_LENGTH_BYTES)
+
+#define STREAMFS_NUM_SUBBUF_WAIKIKI  127
+
+/* Max 4 users in MU case for Spruce */
+#define SPRUCE_CFR_MU_USERS 4
+
+#define SPRUCE_MAX_HEADER_LENGTH_WORDS 16
+
+#define SPRUCE_MAX_DATA_LENGTH_BYTES 16384
+
+/* Max size :
+ * sizeof(csi_cfr_header) + 200 bytes(cfr header) + 16384 bytes(cfr payload)
+ */
+#define STREAMFS_MAX_SUBBUF_SPRUCE \
+	(sizeof(struct csi_cfr_header) + \
+	 (SPRUCE_MAX_HEADER_LENGTH_WORDS * 4) + \
+	 SPRUCE_MAX_DATA_LENGTH_BYTES)
+
+#define STREAMFS_NUM_SUBBUF_SPRUCE 255
+
+/* Max 8 users in MU case for QCN6432 */
+#define QCN6432_CFR_MU_USERS 8
+
+/* uCode header = (16 + (max number of MU users supported *2))*4 Bytes */
+#define QCN6432_MAX_HEADER_LENGTH_WORDS 32
+
+/* Maximum number of tones that can be uploaded is 1001
+ * Max data len = Num tones per stream per chain * max chains
+ * max nss * size of tone
+ *              = 1001 * 2 * 4 * 4 = 32032 Bytes
+ * Max CFR buffer length received from ucode = Max data len + ucode header
+ *					     = 32032 + 128 = 32160 Bytes
+ */
+#define QCN6432_MAX_DATA_LENGTH_BYTES 32032
+
+/* Max size :
+ * sizeof(csi_cfr_header) + 128 bytes(ucode header) + 32032 bytes(cfr payload)
+ */
+#define STREAMFS_MAX_SUBBUF_QCN6432 \
+	(sizeof(struct csi_cfr_header) + \
+	 (QCN6432_MAX_HEADER_LENGTH_WORDS * 4) + \
+	 QCN6432_MAX_DATA_LENGTH_BYTES)
+
+/* The number of buffers allotted by two IPC rings is 103.
+ * Hence, the relayFS should be have more than 103 buffers.
+ * Considering the maximum size of CFR log size to be 8MB
+ * and which should be multiple of relayFS buffer pool memory.
+ *
+ * csi metadata = Host metadata + ucode header
+ *		= sizeof(csi_cfr_header) + 128 bytes
+ *		= 360 + 128 = 488 bytes
+ *
+ * Size of a relayFS buffer = csi metadata + QCN6432_MAX_DATA_LENGTH_BYTES
+ *                          = 488 + 32032
+ *                          = 32520 Bytes
+ *
+ * Num of streamfs sub buffers = 4MB / 32520B
+ *                             = 128 (approax)
+ */
+#define STREAMFS_NUM_SUBBUF_QCN6432 128
+
+/* Max 4 users in MU case for QCA5332 */
+#define QCA5332_CFR_MU_USERS 4
+
+#define QCA5332_MAX_HEADER_LENGTH_WORDS 24
+
+#define QCA5332_MAX_DATA_LENGTH_BYTES 8192
+
+/* Max size :
+ * sizeof(csi_cfr_header) + 96 bytes(cfr header) + 8192 bytes(cfr payload)
+ * where cfr_header size = rtt upload header len + freeze_tlv len +
+ *                         uplink user setup info
+ *                       = 32bytes + 32bytes + (8bytes * 4users)
+ */
+#define STREAMFS_MAX_SUBBUF_QCA5332 \
+	(sizeof(struct csi_cfr_header) + \
+	 (QCA5332_MAX_HEADER_LENGTH_WORDS * 4) + \
+	QCA5332_MAX_DATA_LENGTH_BYTES)
+
+#define STREAMFS_NUM_SUBBUF_QCA5332 255
+
 /* enum macrx_freeze_tlv_version: Reported by uCode in enh_dma_header
- * MACRX_FREEZE_TLV_VERSION_1: Single MU UL user info reported by MAC
- * MACRX_FREEZE_TLV_VERSION_2: Upto 4 MU UL user info reported by MAC
- * MACRX_FREEZE_TLV_VERSION_3: Upto 37 MU UL user info reported by MAC
+ * MACRX_FREEZE_TLV_VERSION_1: Single MU UL user info reported by MAC.
+ * This is used in Cypress/HastingsPrime chips. Corresponding structures are
+ * macrx_freeze_capture_channel and 1 uplink_user_setup_info.
+ *
+ * MACRX_FREEZE_TLV_VERSION_2: Upto 4 MU UL user info reported by MAC.
+ * This is used in Maple/Spruce/Moselle chips. Corresponding structures are
+ * macrx_freeze_capture_channel and 2 uplink_user_setup_info.
+ *
+ * MACRX_FREEZE_TLV_VERSION_3: Upto 37 MU UL user info reported by MAC.
+ * This is used in Pine chip. The corresponding structures are
+ * macrx_freeze_capture_channel_v3 and 37 uplink_user_setup_info.
+ *
+ * MACRX_FREEZE_TLV_VERSION_4: Upto 37 MU UL user info reported by MAC.
+ * This is used in Hamilton 1/2.
+ *
+ * MACRX_FREEZE_TLV_VERSION_5: Upto 37 MU UL user info reported by MAC.
+ * This is used in Waikiki chipsets.
  */
 enum macrx_freeze_tlv_version {
 	MACRX_FREEZE_TLV_VERSION_1 = 1,
 	MACRX_FREEZE_TLV_VERSION_2 = 2,
 	MACRX_FREEZE_TLV_VERSION_3 = 3,
+	MACRX_FREEZE_TLV_VERSION_4 = 4,
+	MACRX_FREEZE_TLV_VERSION_5 = 5,
 	MACRX_FREEZE_TLV_VERSION_MAX
 };
 
@@ -121,23 +236,7 @@ enum macrx_freeze_tlv_version {
 	 (MAPLE_MAX_HEADER_LENGTH_WORDS * 4) + \
 	 MAPLE_MAX_DATA_LENGTH_BYTES)
 
-/* The number 470 has come up by considering the 2MB benchmark
- * for Relay FS buffer pool. For Cascade, dakota and HK, the
- * Relay FS buffer pool has been considered as 2MB and based
- * on that the number of sub buffers are 1100, 2200 and 255.
- * For Cypress and pine, since the buffer size has increased
- * to 16K, if we would have considered to keep the relay FS
- * buffer pool size as 2MB then the number of sub buffers /
- * CFR records would have been lesser in number (around 130)
- * So, the decision had been taken to keep the sub buffer
- * count to 255 and as result the relay fs buffer pool size
- * in case of Cypress and Pine exceeded 4MB.
- *
- * In case of Maple, since the Buffer size is small (4470B)
- * we have decided to maintain the relay fs buffer pool size
- * as 2MB, as a result the number of sub buffers has become
- * 470.
- *
+/*
  * RelayFS memory required:
  * Max sub buffer size * Number of sub buffers
  *
@@ -146,10 +245,20 @@ enum macrx_freeze_tlv_version {
  * Hawkeye: (8200B  * 255 ) ~= 2MB
  * Cypress: (16438B * 255 ) ~= 4MB
  * Pine   : (16894B * 255 ) ~= 4MB
- * Maple  : (4470B *  470 ) ~= 2MB
+ * Maple  : (4470B *  255 ) ~= 1MB
  *
  */
-#define STREAMFS_NUM_SUBBUF_MAPLE 470
+#define STREAMFS_NUM_SUBBUF_MAPLE 255
+
+enum UCODE_UPLOAD_HEADER_VERSION {
+	UPLOAD_HEADER_VERSION_1 = 1,
+	UPLOAD_HEADER_VERSION_2 = 2,
+	UPLOAD_HEADER_VERSION_3 = 3,
+	UPLOAD_HEADER_VERSION_4 = 4,
+	UPLOAD_HEADER_VERSION_8 = 8,
+	UPLOAD_HEADER_VERSION_9 = 9,
+	UPLOAD_HEADER_VERSION_MAX
+};
 
 /*
  * @tag: ucode fills this with 0xBA
@@ -209,6 +318,11 @@ enum macrx_freeze_tlv_version {
  *
  *			1 - HKV2/Hastings
  *			2 - Cypress
+ *			2 - Hasting Prime
+ *			2 - Pine
+ *			2 - Evros
+ *			2 - Hamilton
+ *			3 - Waikiki
  *
  * @target_id:
  *
@@ -216,6 +330,9 @@ enum macrx_freeze_tlv_version {
  *			2 - Cypress
  *			3 - Hastings Prime
  *			4 - Pine
+ *			7 - Evros
+ *			8 - Hamilton
+ *			9 - Waikiki
  *
  * @cfr_fmt:
  *
@@ -228,7 +345,7 @@ enum macrx_freeze_tlv_version {
  * MACRX_FREEZE_CAPTURE_CHANNEL TLV
  *
  * @freeze_tlv_version: Indicates the version of freeze_tlv
- *			1 - HSP, Cypress
+ *			1 - HSP, Cypress, Evros
  *			2 - Maple/Spruce/Moselle
  *			3 - Pine
  *
@@ -267,6 +384,170 @@ struct whal_cfir_enhanced_hdr {
 		 rsvd3             :4;
 
 	uint16_t rsvd4;
+};
+
+/*
+ * @tag: ucode fills this with 0xBA
+ *
+ * @length: length of CFR header in words (32-bit)
+ *
+ * @upload_done: ucode sets this to 1 to indicate DMA completion
+ *
+ * @capture_type:
+ *
+ *			0 - None
+ *			1 - RTT-H (Nss = 1, Nrx)
+ *			2 - Debug-H (Nss, Nrx)
+ *			3 - Reserved
+ *			5 - RTT-H + CIR(Nss, Nrx)
+ *
+ * @preamble_type:
+ *
+ *			0 - Legacy
+ *			1 - HT
+ *			2 - VHT
+ *			3 - HE
+ *
+ * @nss:
+ *
+ *			0 - 1-stream
+ *			1 - 2-stream
+ *			..	..
+ *			7 - 8-stream
+ *
+ *@num_chains:
+ *
+ *			0 - 1-chain
+ *			1 - 2-chain
+ *			..  ..
+ *			7 - 8-chain
+ *
+ *@upload_bw_pkt:
+ *
+ *			0 - 20 MHz
+ *			1 - 40 MHz
+ *			2 - 80 MHz
+ *			3 - 160 MHz
+ *
+ * @sw_peer_id_valid: Indicates whether sw_peer_id field is valid or not,
+ * sent from MAC to PHY via the MACRX_FREEZE_CAPTURE_CHANNEL TLV
+ *
+ * @sw_peer_id: Indicates peer id based on AST search, sent from MAC to PHY
+ * via the MACRX_FREEZE_CAPTURE_CHANNEL TLV
+ *
+ * @phy_ppdu_id: sent from PHY to MAC, copied to MACRX_FREEZE_CAPTURE_CHANNEL
+ * TLV
+ *
+ * @total_bytes: Total size of CFR payload (FFT bins)
+ *
+ * @header_version:
+ *
+ *			1 - HKV2/Hastings
+ *			2 - Cypress
+ *			2 - Hasting Prime
+ *			2 - Pine
+ *			2 - Evros
+ *			2 - Hamilton
+ *			2 - Ganges
+ *			2 - Orne/Colonge
+ *			3 - Waikiki
+ *			3 - Congo
+ *
+ * @target_id:
+ *
+ *			1 - Hastings
+ *			1 - Congo
+ *			2 - Cypress
+ *			3 - Hastings Prime
+ *			4 - Pine
+ *			7 - Evros
+ *			8 - Hamilton
+ *			9 - Waikiki
+ *			12 - Ganges
+ *			14 - Orne/Colonge
+ *
+ * @cfr_fmt:
+ *
+ *			0 - raw (32-bit format)
+ *			1 - compressed (24-bit format)
+ *
+ * @mu_rx_data_incl: Indicates whether CFR header contains UL-MU-MIMO info
+ *
+ * @freeze_data_incl: Indicates whether CFR header contains
+ * MACRX_FREEZE_CAPTURE_CHANNEL TLV
+ *
+ * @freeze_tlv_version: Indicates the version of freeze_tlv
+ *			1 - HSP, Cypress, Evros
+ *			2 - Maple/Spruce/Moselle
+ *			3 - Pine
+ *
+ * @decimation_factor: FFT bins decimation
+ * @mu_rx_num_users: Number of users in UL-MU-PPDU
+ * @he_ltf_type:
+ * @ext_preamble_type:
+ * @amplitude_gain_ratio_0_3:
+ * @rescale_amt_shift_pri80:
+ * @rescale_amt_shift_sec80:
+ * @cgim_status:
+ * @cgim_filter:
+ * @phy_mode:
+ * @demf_turbo_mode:
+ * @demf_pbs_en:
+ * @leg_cfr_mode:
+ * @puncture_pattern:
+ * @pri20_location:
+ * @channel_bandwidth:
+ * @_11az_mode:
+ * @_11az_node:
+ */
+struct whal_cfir_enhanced_hdr_v3 {
+	uint16_t tag              :  8,
+		 length           :  6,
+		 rsvd1            :  2;
+
+	uint16_t upload_done        :  1,
+		 capture_type       :  3,
+		 preamble_type      :  2,
+		 nss                :  3,
+		 num_chains         :  3,
+		 upload_pkt_bw      :  3,
+		 sw_peer_id_valid   :  1;
+
+	uint16_t sw_peer_id         : 16;
+
+	uint16_t phy_ppdu_id        : 16;
+
+	uint16_t total_bytes;
+
+	uint16_t header_version     :4,
+		 target_id          :4,
+		 cfr_fmt            :1,
+		 cir_fmt            :1,
+		 mu_rx_data_incl    :1,
+		 freeze_data_incl   :1,
+		 freeze_tlv_version :4;
+	uint16_t mu_rx_num_users    :8,
+		 decimation_factor  :4,
+		 he_ltf_type        :4;
+	uint16_t ext_preamble_type  :1,
+		 rsvd2              :15;
+	uint32_t amplitude_gain_ratio_0_3;
+	uint16_t rescale_amt_shift_pri80    : 8,
+		 rescale_amt_shift_sec80    : 8;
+	uint16_t cgim_status        : 1,
+		 cgim_filter        : 1,
+		 phy_mode           : 1,
+		 demf_turbo_mode    : 1,
+		 demf_pbs_en        : 2,
+		 leg_cfr_mode       : 2,
+		 puncture_pattern   : 8;
+	uint16_t pri20_location     : 8,
+		 channel_bandwidth  : 3,
+		 _11az_mode         : 4,
+		 _11az_node         : 1;
+	uint16_t rsvd3;
+	uint16_t rsvd4;
+	uint16_t rsvd5;
 };
 
 /*
@@ -482,6 +763,56 @@ struct uplink_user_setup_info {
 		 reserved_0c                     :  1; //[31]
 };
 
+struct macrx_freeze_capture_channel_v5 {
+	uint16_t freeze                          :  1, //[0]
+		 capture_reason                  :  3, //[3:1]
+		 packet_type                     :  2, //[5:4]
+		 packet_sub_type                 :  4, //[9:6]
+		 reserved                        :  5, //[14:10]
+		 sw_peer_id_valid                :  1; //[15]
+	uint16_t sw_peer_id                      : 16; //[15:0]
+	uint16_t phy_ppdu_id                     : 16; //[15:0]
+	uint16_t packet_ta_lower_16              : 16; //[15:0]
+	uint16_t packet_ta_mid_16                : 16; //[15:0]
+	uint16_t packet_ta_upper_16              : 16; //[15:0]
+	uint16_t packet_ra_lower_16              : 16; //[15:0]
+	uint16_t packet_ra_mid_16                : 16; //[15:0]
+	uint16_t packet_ra_upper_16              : 16; //[15:0]
+	uint16_t tsf_timestamp_15_0              : 16; //[15:0]
+	uint16_t tsf_timestamp_31_16             : 16; //[15:0]
+	uint16_t tsf_timestamp_47_32             : 16; //[15:0]
+	uint16_t tsf_timestamp_63_48             : 16; //[15:0]
+	uint16_t user_index_or_user_mask_5_0     :  6, //[5:0]
+		 directed                        :  1, //[6]
+		 reserved_13                     :  9; //[15:7]
+	uint16_t user_mask_21_6                  : 16; //[15:0]
+	uint16_t user_mask_36_22                 : 15, //[14:0]
+		 reserved_15a                    :  1; //[15]
+};
+
+struct uplink_user_setup_info_v2 {
+	uint32_t bw_info_valid                   :  1, //[0]
+		 uplink_receive_type             :  2, //[2:1]
+		 reserved_0a                     :  1, //[3]
+		 uplink_11ax_mcs                 :  4, //[7:4]
+		 nss                             :  3, //[10:8]
+		 stream_offset                   :  3, //[13:11]
+		 sta_dcm                         :  1, //[14]
+		 sta_coding                      :  1, //[15]
+		 ru_type_80_0                    :  4, //[19:16]
+		 ru_type_80_1                    :  4, //[23:20]
+		 ru_type_80_2                    :  4, //[27:24]
+		 ru_type_80_3                    :  4; //[31:28]
+	uint32_t ru_start_index_80_0             :  6, //[5:0]
+		 reserved_1a                     :  2, //[7:6]
+		 ru_start_index_80_1             :  6, //[13:8]
+		 reserved_1b                     :  2, //[15:14]
+		 ru_start_index_80_2             :  6, //[21:16]
+		 reserved_1c                     :  2, //[23:22]
+		 ru_start_index_80_3             :  6, //[29:24]
+		 reserved_1d                     :  2; //[31-30]
+};
+
 /**
  * cfr_enh_init_pdev() - Inits cfr pdev and registers necessary handlers.
  * @psoc: pointer to psoc object
@@ -503,24 +834,6 @@ QDF_STATUS cfr_enh_init_pdev(
 QDF_STATUS cfr_enh_deinit_pdev(
 		struct wlan_objmgr_psoc *psoc,
 		struct wlan_objmgr_pdev *pdev);
-
-/**
- * target_if_cfr_start_lut_age_timer() - Start timer to flush aged-out LUT
- * entries
- * @pdev: pointer to pdev object
- *
- * Return: None
- */
-void target_if_cfr_start_lut_age_timer(struct wlan_objmgr_pdev *pdev);
-
-/**
- * target_if_cfr_stop_lut_age_timer() - Stop timer to flush aged-out LUT
- * entries
- * @pdev: pointer to pdev object
- *
- * Return: None
- */
-void target_if_cfr_stop_lut_age_timer(struct wlan_objmgr_pdev *pdev);
 
 /**
  * target_if_cfr_dump_lut_enh() - Dump all valid LUT entries

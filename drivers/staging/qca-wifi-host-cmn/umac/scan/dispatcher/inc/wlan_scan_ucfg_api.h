@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -17,7 +17,7 @@
  * PERFORMANCE OF THIS SOFTWARE.
  */
 
-/*
+/**
  * DOC: contains scan north bound interface api
  */
 
@@ -32,14 +32,14 @@
 #include "wlan_scan_api.h"
 
 /**
- * ucfg_scan_register_requester() - assigns requester ID to caller and
- * registers scan event call back handler
+ * ucfg_scan_register_requester() - Public ucfg API, assigns requester ID
+ * to caller and registers scan event call back handler
  * @psoc:       psoc object
  * @module_name:name of requester module
  * @event_cb:   event callback function pointer
  * @arg:        argument to @event_cb
  *
- * API, allows other components to allocate requester id
+ * API, allows other components to allocate requester id.
  * Normally used by modules at init time to register their callback
  * and get one requester id. @event_cb will be invoked for
  * all scan events whose requester id matches with @requester.
@@ -47,23 +47,29 @@
  * Return: assigned non zero requester id for success
  *         zero (0) for failure
  */
-wlan_scan_requester
+static inline wlan_scan_requester
 ucfg_scan_register_requester(struct wlan_objmgr_psoc *psoc,
-	uint8_t *module_name, scan_event_handler event_cb, void *arg);
+	uint8_t *module_name, scan_event_handler event_cb, void *arg)
+{
+	return wlan_scan_register_requester(psoc, module_name, event_cb, arg);
+}
 
 /**
- * ucfg_scan_unregister_requester() -reclaims previously allocated requester ID
+ * ucfg_scan_unregister_requester() -Public ucfg API, reclaims previously
+ * allocated requester ID
  * @psoc:       psoc object
  * @requester:  requester ID to reclaim.
  *
- * API, reclaims previously allocated requester id by
- * ucfg_scan_get_req_id_reg_cb()
+ * API, reclaims previously allocated requester id.
  *
  * Return: void
  */
+static inline
 void ucfg_scan_unregister_requester(struct wlan_objmgr_psoc *psoc,
-	wlan_scan_requester requester);
-
+	wlan_scan_requester requester)
+{
+	return wlan_scan_unregister_requester(psoc, requester);
+}
 
 /**
  * ucfg_get_scan_requester_name()- returns module name of requester ID owner
@@ -77,18 +83,27 @@ void ucfg_scan_unregister_requester(struct wlan_objmgr_psoc *psoc,
 uint8_t *ucfg_get_scan_requester_name(struct wlan_objmgr_psoc *psoc,
 	wlan_scan_requester requester);
 
-
-
 /**
- * ucfg_scan_get_scan_id() - allocates scan ID
+ * ucfg_scan_get_scan_id() - Public ucfg API to allocate scan ID
  * @psoc: psoc object
  *
- * API, allocates a new scan id for caller
+ * Public ucfg API, allocates a new scan id for caller
  *
  * Return: newly allocated scan ID
  */
-wlan_scan_id
-ucfg_scan_get_scan_id(struct wlan_objmgr_psoc *psoc);
+static inline
+wlan_scan_id ucfg_scan_get_scan_id(struct wlan_objmgr_psoc *psoc)
+{
+	return wlan_scan_get_scan_id(psoc);
+}
+
+/**
+ * ucfg_scan_get_entry_frame_len() - API to get scan entry frame length
+ * @scan_entry: Scan entry
+ *
+ * Return: scan entry frame length
+ */
+uint32_t ucfg_scan_get_entry_frame_len(struct scan_cache_entry *scan_entry);
 
 #ifdef FEATURE_WLAN_SCAN_PNO
 /**
@@ -120,7 +135,7 @@ void ucfg_scan_add_flags_to_pno_chan_list(struct wlan_objmgr_vdev *vdev,
 
 /**
  * ucfg_is_6ghz_pno_scan_optimization_supported() - Public API to check
- * 6ghz pno scan optimization supported in fw
+ * 6 GHz pno scan optimization supported in fw
  * @psoc: psoc object
  *
  * Return: 0 for success.
@@ -131,7 +146,6 @@ ucfg_is_6ghz_pno_scan_optimization_supported(struct wlan_objmgr_psoc *psoc);
 /**
  * ucfg_scan_pno_stop() - Public API to stop PNO
  * @vdev: vdev pointer
- * @req: pno req params
  *
  * Return: 0 for success or error code.
  */
@@ -212,7 +226,7 @@ static inline QDF_STATUS ucfg_scan_start(struct scan_start_request *req)
 }
 
 /**
- * ucfg_scan_set_psoc_enable() - Public API to enable scans for psoc
+ * ucfg_scan_psoc_set_enable() - Public API to enable scans for psoc
  * @psoc: psoc on which scans need to be disabled
  * @reason: reason for enable/disabled
  *
@@ -233,7 +247,7 @@ QDF_STATUS ucfg_scan_psoc_set_disable(struct wlan_objmgr_psoc *psoc,
 
 /**
  * ucfg_scan_vdev_set_enable() - Public API to enable scans for vdev
- * @psoc: psoc on which scans need to be disabled
+ * @vdev: vdev on which scans need to be disabled
  * @reason: reason for enable/disabled
  *
  * Return: QDF_STATUS.
@@ -243,15 +257,13 @@ QDF_STATUS ucfg_scan_vdev_set_enable(struct wlan_objmgr_vdev *vdev,
 
 /**
  * ucfg_scan_vdev_set_disable() - Public API to disable scans for vdev
- * @psoc: psoc on which scans need to be disabled
+ * @vdev: vdev on which scans need to be disabled
  * @reason: reason for enable/disabled
  *
  * Return: QDF_STATUS.
  */
 QDF_STATUS ucfg_scan_vdev_set_disable(struct wlan_objmgr_vdev *vdev,
 				      enum scan_disable_reason reason);
-
-
 
 /**
  * ucfg_scan_set_miracast() - Public API to disable/enable miracast flag
@@ -288,6 +300,15 @@ ucfg_scan_get_global_config(struct wlan_objmgr_psoc *psoc,
 		enum scan_config config, uint32_t *val);
 
 /**
+ * ucfg_scan_set_obss_scan_offload() - Public API to set obss scan flag
+ * @psoc: psoc context
+ * @value: the value to be set
+ *
+ * Return: void.
+ */
+void ucfg_scan_set_obss_scan_offload(struct wlan_objmgr_psoc *psoc, bool value);
+
+/**
  * ucfg_scan_set_wide_band_scan() - Public API to disable/enable wide band scan
  * @pdev: psoc on which scans need to be disabled
  * @enable: enable wide band scan if @enable is true, disable otherwise
@@ -316,8 +337,9 @@ bool ucfg_scan_get_wide_band_scan(struct wlan_objmgr_pdev *pdev);
  */
 QDF_STATUS ucfg_scan_set_custom_scan_chan_list(
 		struct wlan_objmgr_pdev *pdev, struct chan_list *chan_list);
+
 /**
- * ucfg_scan_set_ssid_bssid_hidden_ssid_beacon() - API to configure
+ * ucfg_scan_config_hidden_ssid_for_bssid() - API to configure
  * ssid, bssid of hidden beacon
  * @pdev: psoc on which ssid bssid need to configure
  * @bssid: bssid of the hidden AP
@@ -431,23 +453,6 @@ ucfg_scan_db_iterate(struct wlan_objmgr_pdev *pdev,
 	scan_iterator_func func, void *arg);
 
 /**
- * ucfg_scan_update_mlme_by_bssinfo() - The Public API to update mlme
- * info in the scan entry
- * @pdev: pdev object
- * @bssid: bssid info to find the matching scan entry
- * @mlme_info: mlme info to be updated.
- *
- * The Public API to update mlme info in the scan entry.
- * Post a msg to target_if queue
- *
- * Return: 0 for success or error code.
- */
-QDF_STATUS
-ucfg_scan_update_mlme_by_bssinfo(struct wlan_objmgr_pdev *pdev,
-	struct bss_info *bss_info,
-	struct mlme_info *mlme_info);
-
-/**
  * ucfg_scan_register_event_handler() - The Public API to register
  * an event cb handler
  * @pdev: pdev object
@@ -472,7 +477,7 @@ ucfg_scan_register_event_handler(struct wlan_objmgr_pdev *pdev,
  * @arg: component specific priv argument to @event_cb callback function
  *
  * Unregister a event cb handler. cb and arg will be used to
- * find the calback.
+ * find the callback.
  *
  * Return: void
  */
@@ -482,17 +487,20 @@ ucfg_scan_unregister_event_handler(struct wlan_objmgr_pdev *pdev,
 	scan_event_handler event_cb, void *arg);
 
 /**
- * ucfg_scan_init_default_params() - get the defaults scan params
+ * ucfg_scan_init_default_params() - Public ucfg API to initialize scan params
  * @vdev: vdev object
  * @req: scan request object
  *
- * get the defaults scan params
+ * Public ucfg API to initialize scan start request with defaults scan params
  *
  * Return: QDF_STATUS_SUCCESS or error code
  */
-QDF_STATUS
+static inline QDF_STATUS
 ucfg_scan_init_default_params(struct wlan_objmgr_vdev *vdev,
-	struct scan_start_request *req);
+	struct scan_start_request *req)
+{
+	return wlan_scan_init_default_params(vdev, req);
+}
 
 /**
  * ucfg_scan_init_ssid_params() - initialize scan request ssid list
@@ -543,7 +551,7 @@ ucfg_scan_get_vdev_status(struct wlan_objmgr_vdev *vdev);
 
 /**
  * ucfg_scan_get_pdev_status() - API to check pdev scan status
- * @pdev: vdev object
+ * @pdev: pdev object
  *
  * Return: enum scm_scan_status
  */
@@ -553,7 +561,7 @@ ucfg_scan_get_pdev_status(struct wlan_objmgr_pdev *pdev);
 /**
  * ucfg_scan_register_bcn_cb() - API to register api
  * to inform/update bcn/probe as soon as they are received
- * @pdev: psoc
+ * @psoc: psoc
  * @cb: callback to be registered
  * @type: Type of callback to be registered
  *
@@ -562,7 +570,7 @@ ucfg_scan_get_pdev_status(struct wlan_objmgr_pdev *pdev);
 QDF_STATUS ucfg_scan_register_bcn_cb(struct wlan_objmgr_psoc *psoc,
 	update_beacon_cb cb, enum scan_cb_type type);
 
-/*
+/**
  * ucfg_scan_update_user_config() - Update scan cache user config
  * @psoc: psoc
  * @scan_cfg: scan user config
@@ -572,7 +580,7 @@ QDF_STATUS ucfg_scan_register_bcn_cb(struct wlan_objmgr_psoc *psoc,
 QDF_STATUS ucfg_scan_update_user_config(struct wlan_objmgr_psoc *psoc,
 	struct scan_user_cfg *scan_cfg);
 
-/*
+/**
  * ucfg_scan_init() - Scan module initialization API
  *
  * Return: QDF_STATUS
@@ -595,7 +603,7 @@ QDF_STATUS ucfg_scan_deinit(void);
 QDF_STATUS ucfg_scan_psoc_enable(struct wlan_objmgr_psoc *psoc);
 
 /**
- * ucfg_scan_psoc_enable() - Scan module disable API
+ * ucfg_scan_psoc_disable() - Scan module disable API
  * @psoc: psoc object
  *
  * Return: QDF_STATUS
@@ -628,30 +636,31 @@ QDF_STATUS ucfg_scan_psoc_close(struct wlan_objmgr_psoc *psoc);
 uint32_t ucfg_scan_get_max_active_scans(struct wlan_objmgr_psoc *psoc);
 
 /**
- * ucfg_ie_whitelist_enabled() - Checks for IE whitelisting enable
+ * ucfg_ie_allowlist_enabled() - Checks for IE allowlisting enable
  * @psoc: pointer to psoc object
  * @vdev: pointer to vdev
  *
- * This function is used to check whether IE whitelisting is enabled or not
+ * This function is used to check whether IE allowlisting is enabled or not
  *
  * Return: If enabled returns true else returns false
  */
-bool ucfg_ie_whitelist_enabled(struct wlan_objmgr_psoc *psoc,
+bool ucfg_ie_allowlist_enabled(struct wlan_objmgr_psoc *psoc,
 			       struct wlan_objmgr_vdev *vdev);
 
 /**
- * ucfg_copy_ie_whitelist_attrs() - Populate probe req IE whitelist attrs
+ * ucfg_copy_ie_allowlist_attrs() - Populate probe req IE allowlist attrs
  * @psoc: pointer to psoc object
- * @ie_whitelist: output parameter to hold ie whitelist attrs
+ * @ie_allowlist: output parameter to hold ie allowlist attrs
  *
- * If IE whitelisting is enabled then invoke this function to copy
- * IE whitelisting attrs from wlan scan object
+ * If IE allowlisting is enabled then invoke this function to copy
+ * IE allowlisting attrs from wlan scan object
  *
  * Return: true - successful copy
  *         false - copy failed
  */
-bool ucfg_copy_ie_whitelist_attrs(struct wlan_objmgr_psoc *psoc,
-				struct probe_req_whitelist_attr *ie_whitelist);
+bool
+ucfg_copy_ie_allowlist_attrs(struct wlan_objmgr_psoc *psoc,
+			     struct probe_req_allowlist_attr *ie_allowlist);
 
 /**
  * ucfg_scan_set_bt_activity() - API to set bt activity
@@ -889,7 +898,7 @@ void ucfg_scan_cfg_set_conc_passive_dwelltime(struct wlan_objmgr_psoc *psoc,
 /**
  * ucfg_scan_cfg_get_dfs_chan_scan_allowed() - API to get dfs scan enabled
  * @psoc: pointer to psoc object
- * @enable_dfs_scan: DFS scan enabled or not.
+ * @dfs_scan_enable: Set DFS scan enabled or not.
  *
  * Return: None
  */
@@ -901,9 +910,9 @@ void ucfg_scan_cfg_get_dfs_chan_scan_allowed(struct wlan_objmgr_psoc *psoc,
 }
 
 /**
- * ucfg_scan_cfg_set_dfs_channel_scan() - API to set dfs scan enabled
+ * ucfg_scan_cfg_set_dfs_chan_scan_allowed() - API to set dfs scan enabled
  * @psoc: pointer to psoc object
- * @enable_dfs_scan: Set DFS scan enabled or not.
+ * @dfs_scan_enable: Set DFS scan enabled or not.
  *
  * Return: None
  */
@@ -977,7 +986,7 @@ bool ucfg_scan_is_pno_offload_enabled(struct wlan_objmgr_psoc *psoc);
  * ucfg_scan_set_pno_offload() - API to set pno offload flag based on the
  * capability received from the firmware.
  * @psoc: pointer to psoc object
- * @rest_time: scan concurrent min rest time
+ * @value: pno offload flag value
  *
  * Return: scan concurrent min rest time
  */
@@ -1056,6 +1065,23 @@ ucfg_scan_get_max_sched_scan_plan_iterations(struct wlan_objmgr_psoc *psoc);
 bool
 ucfg_scan_get_user_config_sched_scan_plan(struct wlan_objmgr_psoc *psoc);
 
+/**
+ * ucfg_scan_update_pno_dwell_time() - update active and passive dwell time
+ * depending on active concurrency modes
+ * @vdev: vdev object pointer
+ * @req: pno scan request parameters
+ * @scan_def: scan default parameters
+ *
+ * Return: void
+ */
+static inline
+void ucfg_scan_update_pno_dwell_time(struct wlan_objmgr_vdev *vdev,
+				     struct pno_scan_req_params *req,
+				     struct scan_default_params *scan_def)
+{
+	wlan_scan_update_pno_dwell_time(vdev, req, scan_def);
+}
+
 #else
 static inline
 bool ucfg_scan_is_pno_offload_enabled(struct wlan_objmgr_psoc *psoc)
@@ -1127,6 +1153,16 @@ ucfg_scan_get_user_config_sched_scan_plan(struct wlan_objmgr_psoc *psoc)
 bool ucfg_scan_is_connected_scan_enabled(struct wlan_objmgr_psoc *psoc);
 
 /**
+ * ucfg_scan_get_scan_cache_report_max_time_in_sec() - API to get scan cache
+ * report max time in seconds
+ * @psoc: pointer to psoc object
+ *
+ * Return: value
+ */
+uint64_t
+ucfg_scan_get_scan_cache_report_max_time_in_sec(struct wlan_objmgr_psoc *psoc);
+
+/**
  * ucfg_scan_is_snr_monitor_enabled() - API to get SNR monitoring enabled or not
  * @psoc: pointer to psoc object
  *
@@ -1136,5 +1172,11 @@ static inline
 bool ucfg_scan_is_snr_monitor_enabled(struct wlan_objmgr_psoc *psoc)
 {
 	return wlan_scan_is_snr_monitor_enabled(psoc);
+}
+
+static inline bool
+ucfg_scan_get_cached_scan_report_fw_cap(struct wlan_objmgr_pdev *pdev)
+{
+	return scm_scan_get_cached_scan_report_fw_cap(pdev);
 }
 #endif

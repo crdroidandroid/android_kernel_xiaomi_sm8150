@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2017-2018 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -28,6 +29,7 @@
 struct wlan_objmgr_psoc;
 struct wlan_objmgr_vdev;
 struct ieee80211_channel;
+struct hdd_adapter;
 
 /**
  * p2p_psoc_enable() - psoc API to enable p2p component
@@ -55,6 +57,7 @@ QDF_STATUS p2p_psoc_disable(struct wlan_objmgr_psoc *psoc);
  * @chan: Pointer to channel
  * @duration: Duration for this roc request
  * @cookie: Pointer to return cookie to up layer
+ * @opmode: Interface type
  *
  * API to trigger remain on channel request. It returns cookie
  * as the identifier of roc.
@@ -63,31 +66,34 @@ QDF_STATUS p2p_psoc_disable(struct wlan_objmgr_psoc *psoc);
  */
 int wlan_cfg80211_roc(struct wlan_objmgr_vdev *vdev,
 	struct ieee80211_channel *chan, uint32_t duration,
-	uint64_t *cookie);
+	uint64_t *cookie, enum QDF_OPMODE opmode);
 
 /**
  * wlan_cfg80211_cancel_roc() - API to process cfg80211 cancel remain
  * on channel request
  * @vdev: Pointer to vdev object
  * @cookie: Find out the roc request by cookie
+ * @opmode: OPMODE for which the current roc_cancel is issued
  *
  * API to trigger cancel remain on channel request.
  *
  * Return: 0 for success, non zero for failure
  */
-int wlan_cfg80211_cancel_roc(struct wlan_objmgr_vdev *vdev,
-	uint64_t cookie);
+int wlan_cfg80211_cancel_roc(struct wlan_objmgr_vdev *vdev, uint64_t cookie,
+			     enum QDF_OPMODE opmode);
 
 /**
  * wlan_cfg80211_mgmt_tx() - API to process cfg80211 mgmt tx request
  * @vdev: Pointer to vdev object
  * @chan: Pointer to channel
+ * @offchan: true if this is an off-channel frame
  * @wait: wait time for this mgmt tx request
  * @buf: TX buffer
  * @len: Length of tx buffer
  * @no_cck: Required cck or not
  * @dont_wait_for_ack: Wait for ack or not
  * @cookie: Return the cookie to caller
+ * @opmode: Interface type
  *
  * API to trigger mgmt frame tx request. It returns cookie as the
  * identifier of this tx.
@@ -95,21 +101,107 @@ int wlan_cfg80211_cancel_roc(struct wlan_objmgr_vdev *vdev,
  * Return: 0 for success, non zero for failure
  */
 int wlan_cfg80211_mgmt_tx(struct wlan_objmgr_vdev *vdev,
-	struct ieee80211_channel *chan, bool offchan, uint32_t wait,
-	const uint8_t *buf, uint32_t len, bool no_cck,
-	bool dont_wait_for_ack, uint64_t *cookie);
+			  struct ieee80211_channel *chan, bool offchan,
+			  uint32_t wait, const uint8_t *buf, uint32_t len,
+			  bool no_cck, bool dont_wait_for_ack, uint64_t *cookie,
+			  enum QDF_OPMODE opmode);
 
 /**
  * wlan_cfg80211_mgmt_tx_cancel() - API to process cfg80211 cancel to
  * wait mgmt tx
  * @vdev: Pointer to vdev object
  * @cookie: Find out the mgmt tx request by cookie
+ * @opmode: OPMODE for which the current mgmt_tx_cancel is issued
  *
  * API to trigger cancel mgmt frame tx request.
  *
  * Return: 0 for success, non zero for failure
  */
 int wlan_cfg80211_mgmt_tx_cancel(struct wlan_objmgr_vdev *vdev,
-		uint64_t cookie);
+				 uint64_t cookie, enum QDF_OPMODE opmode);
+
+#if defined(FEATURE_WLAN_SUPPORT_USD) || defined(FEATURE_WLAN_SUPPORT_P2P_R2)
+/**
+ * osif_p2p_send_usd_params() - This function parse USD vendor command and
+ * send the USD params to P2P module.
+ * @psoc: PSOC object
+ * @vdev_id: VDEV ID
+ * @data: pointer to data
+ * @data_len: data length
+ *
+ * Return: 0 on success, negative errno if error
+ */
+int osif_p2p_send_usd_params(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
+			     const void *data, int data_len);
+
+/**
+ * wlan_hdd_cfg80211_p2p_send_usd_cmd - This function send USD command to lower
+ * layers
+ * @wiphy: pointer to wiphy structure
+ * @wdev: pointer to wireless device
+ * @data: pointer to data
+ * @data_len: data length
+ *
+ * Return: 0 on success, negative errno if error
+ */
+int wlan_hdd_cfg80211_p2p_send_usd_cmd(struct wiphy *wiphy,
+				       struct wireless_dev *wdev,
+				       const void *data, int data_len);
+
+extern const struct nla_policy
+p2p_usd_attr_policy[QCA_WLAN_VENDOR_ATTR_USD_MAX + 1];
+
+#define FEATURE_P2P_SECURE_USD_VENDOR_COMMANDS			\
+{								\
+	.info.vendor_id = QCA_NL80211_VENDOR_ID,		\
+	.info.subcmd =						\
+		QCA_NL80211_VENDOR_SUBCMD_USD,			\
+	.flags = WIPHY_VENDOR_CMD_NEED_WDEV |			\
+			WIPHY_VENDOR_CMD_NEED_NETDEV |		\
+			WIPHY_VENDOR_CMD_NEED_RUNNING,		\
+	.doit = wlan_hdd_cfg80211_p2p_send_usd_cmd,		\
+	vendor_command_policy(p2p_usd_attr_policy,		\
+			      QCA_WLAN_VENDOR_ATTR_USD_MAX)	\
+},
+
+/**
+ * osif_p2p_parse_wfd_params - This function parse P2P mode params
+ * @adapter: pointer to adapter object
+ * @data: pointer to data
+ * @data_len: data length
+ *
+ * Return: 0 on success, negative errno if error
+ */
+int osif_p2p_parse_wfd_params(struct hdd_adapter *adapter, const void *data,
+			      int data_len);
+
+#else
+#define FEATURE_P2P_SECURE_USD_VENDOR_COMMANDS
+#endif /* FEATURE_WLAN_SUPPORT_USD  || FEATURE_WLAN_SUPPORT_P2P_R2 */
+
+/**
+ * osif_p2p_noa_cancel - Handle P2P NoA cancellation commands
+ * @adapter: pointer to adapter object
+ * @data: pointer to data
+ * @data_len: data length
+ *
+ * Return: 0 on success, -ENOENT if no cancellation attributes present,
+ *         negative errno on error
+ */
+int osif_p2p_noa_cancel(struct hdd_adapter *adapter, const void *data,
+			int data_len);
+
+/**
+ * osif_p2p_parse_noa_params - This function parse P2P NOA params
+ * @adapter: pointer to adapter object
+ * @noa: pointer to power save configure
+ * @data: pointer to data
+ * @data_len: data length
+ *
+ * Return: 0 on success, negative errno if error
+ */
+int osif_p2p_parse_noa_params(struct hdd_adapter *adapter,
+			      struct p2p_ps_config *noa, const void *data,
+			      int data_len);
 
 #endif /* _WLAN_CFG80211_P2P_H_ */

@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2016-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -21,6 +22,7 @@
 #include "qdf_types.h"
 #include "qdf_lock.h"
 #include "qdf_mem.h"
+#include "qdf_trace.h"
 #include "rx_msdu_link.h"
 #include "rx_reo_queue.h"
 #include "rx_reo_queue_ext.h"
@@ -28,24 +30,20 @@
 #include "tlv_hdr.h"
 #include "tlv_tag_def.h"
 #include "reo_destination_ring.h"
-#include "reo_reg_seq_hwioreg.h"
 #include "reo_entrance_ring.h"
 #include "reo_get_queue_stats.h"
 #include "reo_get_queue_stats_status.h"
+#ifdef CONFIG_BORON
+#include "tcl_assist_cmd.h"
+#include "tqm2sw_completion_ring.h"
+#else /* CONFIG_BORON */
 #include "tcl_data_cmd.h"
+#endif /* !CONFIG_BORON */
 #include "tcl_gse_cmd.h"
 #include "tcl_status_ring.h"
-#include "mac_tcl_reg_seq_hwioreg.h"
 #include "ce_src_desc.h"
 #include "ce_stat_desc.h"
-#ifdef QCA_WIFI_QCA6490
-#include "wfss_ce_channel_dst_reg_seq_hwioreg.h"
-#include "wfss_ce_channel_src_reg_seq_hwioreg.h"
-#else
-#include "wfss_ce_reg_seq_hwioreg.h"
-#endif /* QCA_WIFI_QCA6490 */
 #include "wbm_link_descriptor_ring.h"
-#include "wbm_reg_seq_hwioreg.h"
 #include "wbm_buffer_ring.h"
 #include "wbm_release_ring.h"
 #include "rx_msdu_desc_info.h"
@@ -87,6 +85,51 @@
 /* TODO: Check if the following can be provided directly by HW headers */
 #define SRNG_LOOP_CNT_MASK REO_DESTINATION_RING_15_LOOPING_COUNT_MASK
 #define SRNG_LOOP_CNT_LSB REO_DESTINATION_RING_15_LOOPING_COUNT_LSB
+
+#define HAL_REO_R0_REO2SW1_RING_MSI1_BASE_MSB_ADDR_SHFT		0x0
+#define HAL_REO_R0_REO2SW1_RING_MSI1_BASE_MSB_ADDR_BMSK		0xff
+
+#define HAL_REO_R0_REO2SW1_RING_MSI1_BASE_MSB_MSI1_ENABLE_SHFT	0x8
+#define HAL_REO_R0_REO2SW1_RING_MSI1_BASE_MSB_MSI1_ENABLE_BMSK	0x100
+
+#define HAL_REO_R0_REO2SW1_RING_MSI2_BASE_MSB_ADDR_SHFT		0x0
+#define HAL_REO_R0_REO2SW1_RING_MSI2_BASE_MSB_ADDR_BMSK		0xff
+
+#define HAL_REO_R0_REO2SW1_RING_MSI2_BASE_MSB_MSI2_ENABLE_SHFT	0x8
+#define HAL_REO_R0_REO2SW1_RING_MSI2_BASE_MSB_MSI2_ENABLE_BMSK	0x100
+
+#define HAL_REO_R0_REO2SW1_RING_BASE_MSB_RING_BASE_ADDR_MSB_SHFT	0x0
+#define HAL_REO_R0_REO2SW1_RING_BASE_MSB_RING_BASE_ADDR_MSB_BMSK	0xff
+
+#define HAL_REO_R0_REO2SW1_RING_BASE_MSB_RING_SIZE_SHFT		0x8
+#define HAL_REO_R0_REO2SW1_RING_BASE_MSB_RING_SIZE_BMSK		0xfffff00
+
+#define HAL_REO_R0_REO2SW1_RING_ID_RING_ID_SHFT		0x8
+#define HAL_REO_R0_REO2SW1_RING_ID_RING_ID_BMSK		0x0000ff00
+
+#define HAL_REO_R0_REO2SW1_RING_ID_ENTRY_SIZE_SHFT	0x0
+#define HAL_REO_R0_REO2SW1_RING_ID_ENTRY_SIZE_BMSK	0xff
+
+#define HAL_REO_R0_REO2SW1_RING_PRODUCER_INT_SETUP_INTERRUPT_TIMER_THRESHOLD_SHFT	0x10
+#define HAL_REO_R0_REO2SW1_RING_PRODUCER_INT_SETUP_INTERRUPT_TIMER_THRESHOLD_BMSK	0xffff0000
+
+#define HAL_REO_R0_REO2SW1_RING_PRODUCER_INT_SETUP_BATCH_COUNTER_THRESHOLD_SHFT		0x0
+#define HAL_REO_R0_REO2SW1_RING_PRODUCER_INT_SETUP_BATCH_COUNTER_THRESHOLD_BMSK		0x00007fff
+
+#define HAL_REO_R0_REO2SW1_RING_PRODUCER_INT2_SETUP_INTERRUPT2_TIMER_THRESHOLD_SHFT	24
+#define HAL_REO_R0_REO2SW1_RING_PRODUCER_INT2_SETUP_INTERRUPT2_TIMER_THRESHOLD_BMSK	0xff000000
+
+#define HAL_REO_R0_REO2SW1_RING_PRODUCER_INT2_SETUP_HIGH_THRESHOLD_SHFT		0
+#define HAL_REO_R0_REO2SW1_RING_PRODUCER_INT2_SETUP_HIGH_THRESHOLD_BMSK		0xfffff
+
+#define HAL_REO_R0_REO2SW1_RING_MISC_DATA_TLV_SWAP_BIT_SHFT	0x5
+#define HAL_REO_R0_REO2SW1_RING_MISC_DATA_TLV_SWAP_BIT_BMSK	0x20
+
+#define HAL_REO_R0_REO2SW1_RING_MISC_HOST_FW_SWAP_BIT_SHFT	0x4
+#define HAL_REO_R0_REO2SW1_RING_MISC_HOST_FW_SWAP_BIT_BMSK	0x10
+
+#define HAL_REO_R0_REO2SW1_RING_MISC_MSI_SWAP_BIT_SHFT		0x3
+#define HAL_REO_R0_REO2SW1_RING_MISC_MSI_SWAP_BIT_BMSK		0x8
 
 /* HAL Macro to get the buffer info size */
 #define HAL_RX_BUFFINFO_NUM_DWORDS NUM_OF_DWORDS_BUFFER_ADDR_INFO
@@ -130,7 +173,7 @@
 
 #define WBM_IDLE_DESC_LIST 1
 
-/**
+/*
  * Common SRNG register access macros:
  * The SRNG registers are distributed across various UMAC and LMAC HW blocks,
  * but the register group and format is exactly same for all rings, with some
@@ -155,14 +198,19 @@
 #define ID_GROUP R0
 #define STATUS_GROUP R0
 #define MISC_GROUP R0
+#define MISC_1_GROUP R0
 #define HP_ADDR_LSB_GROUP R0
 #define HP_ADDR_MSB_GROUP R0
 #define PRODUCER_INT_SETUP_GROUP R0
+#define PRODUCER_INT2_SETUP_GROUP R0
 #define PRODUCER_INT_STATUS_GROUP R0
 #define PRODUCER_FULL_COUNTER_GROUP R0
 #define MSI1_BASE_LSB_GROUP R0
 #define MSI1_BASE_MSB_GROUP R0
 #define MSI1_DATA_GROUP R0
+#define MSI2_BASE_LSB_GROUP R0
+#define MSI2_BASE_MSB_GROUP R0
+#define MSI2_DATA_GROUP R0
 #define HP_TP_SW_OFFSET_GROUP R0
 #define TP_ADDR_LSB_GROUP R0
 #define TP_ADDR_MSB_GROUP R0
@@ -177,7 +225,7 @@
 #define HP_GROUP R2
 #define TP_GROUP R2
 
-/**
+/*
  * Register definitions for all SRNG based rings are same, except few
  * differences between source (HW consumer) and destination (HW producer)
  * registers. Following macros definitions provide generic access to all
@@ -201,14 +249,20 @@
 	HWIO_TCL_ ## _reg_group ## _SW2TCL1_RING_ ## _reg ## _ADDR(0)
 
 #define _SRNG_DST_FLD(_reg_group, _reg_fld) \
+	HAL_REO_ ## _reg_group ## _REO2SW1_RING_ ## _reg_fld
+#define _SRNG_DST_HW_FLD(_reg_group, _reg_fld) \
 	HWIO_REO_ ## _reg_group ## _REO2SW1_RING_ ## _reg_fld
 #define _SRNG_SRC_FLD(_reg_group, _reg_fld) \
 	HWIO_TCL_ ## _reg_group ## _SW2TCL1_RING_ ## _reg_fld
 
 #define _SRNG_FLD(_reg_group, _reg_fld, _dir) \
 	_SRNG_ ## _dir ## _FLD(_reg_group, _reg_fld)
+#define _SRNG_HW_FLD(_reg_group, _reg_fld, _dir) \
+	_SRNG_ ## _dir ## _HW_FLD(_reg_group, _reg_fld)
 
 #define SRNG_DST_FLD(_reg, _f) _SRNG_FLD(_reg ## _GROUP, _reg ## _ ## _f, DST)
+#define SRNG_DST_HW_FLD(_reg, _f) \
+	_SRNG_HW_FLD(_reg ## _GROUP, _reg ## _ ## _f, DST)
 #define SRNG_SRC_FLD(_reg, _f) _SRNG_FLD(_reg ## _GROUP, _reg ## _ ## _f, SRC)
 
 #define SRNG_SRC_R0_START_OFFSET SRNG_SRC_REG_OFFSET(BASE_LSB, R0)
@@ -277,7 +331,7 @@
 #define SRNG_MAX_SIZE_DWORDS \
 	(SRNG_MS(SRNG_SRC_FLD(BASE_MSB, RING_SIZE), 0xffffffff))
 
-/**
+/*
  * HW ring configuration table to identify hardware ring attributes like
  * register addresses, number of rings, ring entry size etc., for each type
  * of SRNG ring.
@@ -289,63 +343,37 @@
 #define HAL_SRNG_CONFIG(_hal_soc, _ring_type) \
 			(&_hal_soc->hw_srng_table[_ring_type])
 
-enum SRNG_REGISTERS {
-DST_HP = 0,
-DST_TP,
-DST_ID,
-DST_MISC,
-DST_HP_ADDR_LSB,
-DST_HP_ADDR_MSB,
-DST_MSI1_BASE_LSB,
-DST_MSI1_BASE_MSB,
-DST_MSI1_DATA,
-DST_BASE_LSB,
-DST_BASE_MSB,
-DST_PRODUCER_INT_SETUP,
-
-SRC_HP,
-SRC_TP,
-SRC_ID,
-SRC_MISC,
-SRC_TP_ADDR_LSB,
-SRC_TP_ADDR_MSB,
-SRC_MSI1_BASE_LSB,
-SRC_MSI1_BASE_MSB,
-SRC_MSI1_DATA,
-SRC_BASE_LSB,
-SRC_BASE_MSB,
-SRC_CONSUMER_INT_SETUP_IX0,
-SRC_CONSUMER_INT_SETUP_IX1,
-};
-
 /**
- * hal_set_link_desc_addr - Setup link descriptor in a buffer_addr_info
- * HW structure
- *
+ * hal_set_link_desc_addr() - Setup link descriptor in a buffer_addr_info
+ *                            HW structure
+ * @hal_soc_hdl: HAL soc handle
  * @desc: Descriptor entry (from WBM_IDLE_LINK ring)
  * @cookie: SW cookie for the buffer/descriptor
  * @link_desc_paddr: Physical address of link descriptor entry
- *
+ * @bm_id: idle link BM id
  */
-static inline void hal_set_link_desc_addr(void *desc, uint32_t cookie,
-	qdf_dma_addr_t link_desc_paddr)
+static inline void hal_set_link_desc_addr(hal_soc_handle_t hal_soc_hdl,
+					  void *desc, uint32_t cookie,
+					  qdf_dma_addr_t link_desc_paddr,
+					  uint8_t bm_id)
 {
-	uint32_t *buf_addr = (uint32_t *)desc;
+	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
 
-	HAL_DESC_SET_FIELD(buf_addr, BUFFER_ADDR_INFO_0, BUFFER_ADDR_31_0,
-			   link_desc_paddr & 0xffffffff);
-	HAL_DESC_SET_FIELD(buf_addr, BUFFER_ADDR_INFO_1, BUFFER_ADDR_39_32,
-			   (uint64_t)link_desc_paddr >> 32);
-	HAL_DESC_SET_FIELD(buf_addr, BUFFER_ADDR_INFO_1, RETURN_BUFFER_MANAGER,
-			   WBM_IDLE_DESC_LIST);
-	HAL_DESC_SET_FIELD(buf_addr, BUFFER_ADDR_INFO_1, SW_BUFFER_COOKIE,
-			   cookie);
+	if ((!hal_soc) || (!hal_soc->ops)) {
+		hal_err("hal handle is NULL");
+		return;
+	}
+
+	if (hal_soc->ops->hal_set_link_desc_addr)
+		hal_soc->ops->hal_set_link_desc_addr(desc, cookie,
+						     link_desc_paddr,
+						     bm_id);
 }
 
 /**
  * hal_get_reo_qdesc_size - Get size of reo queue descriptor
  *
- * @hal_soc: Opaque HAL SOC handle
+ * @hal_soc_hdl: Opaque HAL SOC handle
  * @ba_window_size: BlockAck window size
  * @tid: TID number
  *
@@ -354,29 +382,47 @@ static inline
 uint32_t hal_get_reo_qdesc_size(hal_soc_handle_t hal_soc_hdl,
 				uint32_t ba_window_size, int tid)
 {
-	/* Return descriptor size corresponding to window size of 2 since
-	 * we set ba_window_size to 2 while setting up REO descriptors as
-	 * a WAR to get 2k jump exception aggregates are received without
-	 * a BA session.
-	 */
-	if (ba_window_size <= 1) {
-		if (tid != HAL_NON_QOS_TID)
-			return sizeof(struct rx_reo_queue) +
-				sizeof(struct rx_reo_queue_ext);
-		else
-			return sizeof(struct rx_reo_queue);
-	}
+	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
 
-	if (ba_window_size <= 105)
-		return sizeof(struct rx_reo_queue) +
-			sizeof(struct rx_reo_queue_ext);
+	if (hal_soc->ops->hal_get_reo_qdesc_size)
+		return hal_soc->ops->hal_get_reo_qdesc_size(ba_window_size,
+							    tid);
 
-	if (ba_window_size <= 210)
-		return sizeof(struct rx_reo_queue) +
-			(2 * sizeof(struct rx_reo_queue_ext));
-
-	return sizeof(struct rx_reo_queue) +
-		(3 * sizeof(struct rx_reo_queue_ext));
+	return sizeof(struct rx_reo_queue);
 }
 
+/**
+ * hal_get_rx_max_ba_window - Get RX max BA window size per target
+ * @hal_soc_hdl: Opaque HAL SOC handle
+ * @tid: TID number
+ *
+ * Return: Max RX BA window size
+ */
+static inline
+uint16_t hal_get_rx_max_ba_window(hal_soc_handle_t hal_soc_hdl,
+				  int tid)
+{
+	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
+
+	return hal_soc->ops->hal_get_rx_max_ba_window(tid);
+}
+
+/**
+ * hal_get_idle_link_bm_id() - Get idle link BM id from chid_id
+ * @hal_soc_hdl: Opaque HAL SOC handle
+ * @chip_id: mlo chip_id
+ *
+ * Returns: RBM ID
+ */
+static inline
+uint8_t hal_get_idle_link_bm_id(hal_soc_handle_t hal_soc_hdl,
+				uint8_t chip_id)
+{
+	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
+
+	if (hal_soc->ops->hal_get_idle_link_bm_id)
+		return hal_soc->ops->hal_get_idle_link_bm_id(chip_id);
+
+	return WBM_IDLE_DESC_LIST;
+}
 #endif /* _HAL_HW_INTERNAL_H_ */

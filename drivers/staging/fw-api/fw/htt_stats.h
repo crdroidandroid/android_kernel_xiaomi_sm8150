@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2021-2026 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -186,6 +186,7 @@ enum htt_dbg_ext_stats_type {
      *           7 bit htt_peer_sched_stats_tlv
      *           8 bit htt_peer_ax_ofdma_stats_tlv
      *           9 bit htt_peer_be_ofdma_stats_tlv
+     *          10 bit htt_stats_rx_peer_tid_reo_queue_ba_tlv
      *   - config_param2: [Bit31 : Bit0] mac_addr31to0
      *   - config_param3: [Bit15 : Bit0] mac_addr47to32
      *                    [Bit 16] If this bit is set, reset per peer stats
@@ -693,12 +694,14 @@ enum htt_dbg_ext_stats_type {
         HTT_DBG_ODD_UL_BE_OFDMA_STATS =
             HTT_DBG_EXT_STATS_ODD_UL_BE_BN_OFDMA,
 
-    /** HTT_DBG_EXT_STATS_ODD_BE_TXBF_OFDMA
+    /** HTT_DBG_EXT_STATS_ODD_BE_BN_TXBF_OFDMA_STATS
      */
-    HTT_DBG_EXT_STATS_ODD_BE_TXBF_OFDMA = 61,
-        /* retain the deprecated name as an alias */
+    HTT_DBG_EXT_STATS_ODD_BE_BN_TXBF_OFDMA_STATS = 61,
+        /* retain the deprecated names as aliases */
+        HTT_DBG_EXT_STATS_ODD_BE_TXBF_OFDMA =
+            HTT_DBG_EXT_STATS_ODD_BE_BN_TXBF_OFDMA_STATS,
         HTT_DBG_ODD_BE_TXBF_OFDMA_STATS =
-            HTT_DBG_EXT_STATS_ODD_BE_TXBF_OFDMA,
+            HTT_DBG_EXT_STATS_ODD_BE_BN_TXBF_OFDMA_STATS,
 
     /** HTT_DBG_EXT_STATS_ODD_STATS_PDEV_BE_UL_MUMIMO_TRIG
      * PARAMS:
@@ -847,6 +850,125 @@ enum htt_dbg_ext_stats_type {
      */
     HTT_DBG_EXT_STATS_HDS_PROF = 76,
 
+    /** HTT_DBG_EXT_STATS_OPTIONAL_CONFIGS
+     * PARAMS:
+     *   - No Params
+     * RESP MSG:
+     *   - htt_stats_optional_configs_tlv
+     */
+    HTT_DBG_EXT_STATS_OPTIONAL_CONFIGS = 77,
+
+    /** HTT_DBG_EXT_STATS_PDEV_SAM
+     * PARAMS:
+     *   - No Params
+     * RESP MSG:
+     *   - htt_stats_pdev_sam_tlv
+     */
+    HTT_DBG_EXT_STATS_PDEV_SAM = 78,
+
+    /** HTT_DBG_EXT_STATS_FTM
+     * PARAMS:
+     *   - No Params
+     * RESP MSG:
+     *   - htt_stats_ftm_tlv
+     */
+    HTT_DBG_EXT_STATS_FTM = 79,
+
+    /** HTT_DBG_EXT_STATS_PDEV_FTM_TPCCAL_EXT
+     * PARAMS:
+     *   - No Params
+     * RESP MSG:
+     *    - htt_stats_pdev_ftm_tpccal_ext_tlv
+     */
+    HTT_DBG_EXT_STATS_PDEV_FTM_TPCCAL_EXT = 80,
+
+    /** HTT_DBG_EXT_STATS_ANI_HISTOGRAM
+     * PARAMS:
+     *   - No Params
+     * RESP MSG:
+     *   - htt_stats_phy_ani_hist_tlv
+     *   */
+    HTT_DBG_EXT_STATS_ANI_HISTOGRAM = 81,
+
+    /** HTT_DBG_EXT_STATS_RESET_HISTORY
+     * PARAMS:
+     *   - No Params
+     * RESP MSG:
+     *   - htt_stats_reset_history_tlv
+     */
+    HTT_DBG_EXT_STATS_RESET_HISTORY = 82,
+
+    /** HTT_DBG_EXT_STATS_REGULATORY
+     * PARAMS:
+     *   - config_param0 : Regulatory stats subtype:
+     *                     htt_stats_regulatory_subtype_t
+     *   - config_param1 : (Depends on Subtype)
+     * RESP MSG:
+     *
+     * if (subtype == HTT_STATS_REGULATORY_SUBTYPE_REGDB):
+     *     config_param1 - Bitmap of Regdomains to include
+     *         [bit 0 - 2G,
+     *          bit 1 - 5G,
+     *          bit 2 - unused
+     *          bits 3-5 - 6G AP (LPI/SP/VLP)
+     *          bits 6-8 - 6G CLIENT 1 (LPI/SP/VLP)
+     *          bits 9-11- 6G CLIENT 2 (LPI/SP/VLP)]
+     *     RESP Tags:
+     *       - htt_stats_regdb_ctry_tlv
+     *       - htt_stats_regdb_regdomain_tlv * n (based on config_param1)
+     * else if (subtype == HTT_STATS_REGULATORY_SUBTYPE_6GHZ):
+     *     no params
+     *     RESP Tags:
+     *       - htt_stats_reg_6g_tlv
+     *       - htt_stats_reg_6g_ch_power_info_tlv * n
+     *       - htt_stats_reg_6g_oobe_tlv
+     * else if (subtype == HTT_STATS_REGULATORY_SUBTYPE_CTL):
+     *     no params
+     *     RESP Tags:
+     *       - htt_stats_ctl_tlv
+     *       - htt_stats_enhanced_ctl_tlv
+     * else if (subtype == HTT_STATS_REGULATORY_SUBTYPE_DFS):
+     *     no params
+     *     RESP Tags:
+     *       - htt_stats_dfs_radar_history_tlv
+     *       - htt_stats_dfs_ini_tlv
+     *       - htt_stats_dfs_ipc_ring_tlv
+     */
+    HTT_DBG_EXT_STATS_REGULATORY = 83,
+
+    /** HTT_DBG_EXT_STATS_TX_SELFGEN_RESP_FRAME_STATS
+     * PARAMS:
+     *   - No Params
+     * RESP MSG:
+     *   - htt_stats_tx_selfgen_resp_frame_stats_tlv
+     */
+    HTT_DBG_EXT_STATS_TX_SELFGEN_RESP_FRAME_STATS = 84,
+
+    /** HTT_DBG_EXT_STATS_DPD
+     * PARAMS:
+     *   - No Params
+     * RESP MSG:
+     *   - htt_stats_dpd_halphy_tlv
+     *   - htt_stats_dpd_hw_cal_params_tlv
+     *   - htt_stats_dpd_hw_cal_results_tlv
+     */
+    HTT_DBG_EXT_STATS_DPD = 85,
+
+    HTT_DBG_EXT_STATS_NPCA = 86,
+
+    /** HTT_DBG_EXT_STATS_PHY_DPD_TPC_DEBUG
+     * PARAMS:
+     *   - config_param0: subtype: htt_stats_phy_dpd_tpc_debug_subtype_t
+     *                    0 = DPD debug, 1 = TPC debug
+     *   - config_param1: chain bitmask (0 = default to chain 0 only)
+     * RESP MSG:
+     *   if (subtype == HTT_STATS_PHY_DPD_TPC_DEBUG_SUBTYPE_DPD):
+     *     - htt_stats_phy_dpd_debug_chain_v1_tlv (one per requested chain)
+     *   if (subtype == HTT_STATS_PHY_DPD_TPC_DEBUG_SUBTYPE_TPC):
+     *     - htt_stats_phy_tpc_debug_chain_v1_tlv (one per requested chain)
+     */
+    HTT_DBG_EXT_STATS_PHY_DPD_TPC_DEBUG = 87,
+
 
     /* keep this last */
     HTT_DBG_NUM_EXT_STATS = 256,
@@ -919,6 +1041,25 @@ typedef enum {
      * TLV: htt_tx_pdev_ul_be_mu_ofdma_sch_stats_tlv
      */
     HTT_UPLOAD_BE_UL_MU_OFDMA_STATS,
+
+    /*
+     * Upload BN UL MU-OFDMA + BN DL MU-OFDMA stats,
+     * TLV: htt_stats_tx_pdev_bn_dl_mu_ofdma_tlv and
+     * htt_stats_tx_pdev_bn_ul_mu_ofdma_tlv
+     */
+    HTT_UPLOAD_BN_MU_OFDMA_STATS,
+
+    /*
+     * Upload BN DL MU-OFDMA
+     * TLV: htt_stats_tx_pdev_bn_dl_mu_ofdma_tlv
+     */
+    HTT_UPLOAD_BN_DL_MU_OFDMA_STATS,
+
+    /*
+     * Upload BN UL MU-OFDMA
+     * TLV: htt_stats_tx_pdev_bn_ul_mu_ofdma_tlv
+     */
+    HTT_UPLOAD_BN_UL_MU_OFDMA_STATS,
 } htt_mu_stats_upload_t;
 
 /* htt_tx_rate_stats_upload_t
@@ -983,6 +1124,11 @@ typedef enum {
      * TLV: htt_rx_pdev_ul_mumimo_trig_be_stats_tlv
      */
     HTT_RX_UL_MUMIMO_TRIGGER_STATS_UPLOAD_11BE,
+    /*
+     * Upload 11bn UL MUMIMO RX Trigger stats
+     * TLV: htt_rx_pdev_ul_mumimo_trig_bn_stats_tlv
+     */
+    HTT_RX_UL_MUMIMO_TRIGGER_STATS_UPLOAD_11BN,
 } htt_rx_ul_mumimo_trigger_stats_upload_t;
 
 /* htt_tx_pdev_txbf_ofdma_stats_upload_t
@@ -997,11 +1143,13 @@ typedef enum {
     HTT_UPLOAD_AX_TXBF_OFDMA_STATS,
 
     /*
-     * Upload 11be TXBF OFDMA stats
+     * Upload 11be and 11bn TXBF OFDMA stats
      *
      * TLV: htt_tx_pdev_be_txbf_ofdma_stats_t
      */
-    HTT_UPLOAD_BE_TXBF_OFDMA_STATS,
+    HTT_UPLOAD_BE_BN_TXBF_OFDMA_STATS,
+        /* retain previous name as alias */
+        HTT_UPLOAD_BE_TXBF_OFDMA_STATS = HTT_UPLOAD_BE_BN_TXBF_OFDMA_STATS,
 } htt_tx_pdev_txbf_ofdma_stats_upload_t;
 
 /* htt_tx_pdev_puncture_stats_upload_t
@@ -1032,6 +1180,9 @@ typedef enum {
 #define HTT_PDEV_STATS_MAX_SEQ_CTRL_HIST 4
 /* For BE max active seq_ctrl that can be in HWQ */
 #define HTT_PDEV_STATS_MAX_ACTIVE_SEQ_IN_HWQ_HIST 2
+#define HTT_PDEV_STATS_TXOP_DUR_HIST_BINS 12
+#define HTT_PDEV_STATS_TXOP_DUR_HIST_INTERVAL_US 1000
+#define HTT_PDEV_STATS_MAX_DATA_TID_COUNT 8
 
 typedef enum {
     HTT_STATS_TX_PDEV_NO_DATA_UNDERRUN = 0,
@@ -1067,7 +1218,9 @@ typedef struct {
 #define HTT_TX_PDEV_STATS_CMN_MAC_ID_GET(_var) \
     (((_var) & HTT_TX_PDEV_STATS_CMN_MAC_ID_M) >> \
      HTT_TX_PDEV_STATS_CMN_MAC_ID_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_TX_PDEV_CMN_MAC_ID_GET(_var) \
+    HTT_TX_PDEV_STATS_CMN_MAC_ID_GET(_var)
 #define HTT_TX_PDEV_STATS_CMN_MAC_ID_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_TX_PDEV_STATS_CMN_MAC_ID, _val); \
@@ -1266,6 +1419,16 @@ typedef struct {
         /* upper 32 bits of the tx_bytes value */
         A_UINT32 high_32;
     } bytes_sent;
+    /* increment array based on AC */
+    A_UINT32 num_ppdu_tried_ota_per_ac[HTT_NUM_AC_WMM];
+    /** Number of hardware reaped (Tx completed) packets in LPI mode */
+    A_UINT32 hw_reaped_lpi;
+    /** Number of hardware reaped (Tx completed) packets in SP mode */
+    A_UINT32 hw_reaped_sp;
+    /** Number of hardware reaped (Tx completed) packets in VLP mode */
+    A_UINT32 hw_reaped_vlp;
+    A_UINT32 avg_channel_access_latency_per_ac[HTT_NUM_AC_WMM]; /* usec units */
+    A_UINT32 seq_posted_per_tid[HTT_PDEV_STATS_MAX_DATA_TID_COUNT];
 } htt_stats_tx_pdev_cmn_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_tx_pdev_cmn_tlv htt_tx_pdev_stats_cmn_tlv;
@@ -1481,6 +1644,11 @@ typedef struct {
     A_UINT32 mu_mimo_num_seq_posted[HTT_STATS_NUM_NR_BINS];
 
     A_UINT32 mu_mimo_num_ppdu_posted_per_burst[HTT_STATS_MAX_NUM_MU_PPDU_PER_BURST_WORDS];
+    /**
+     * Wi-Fi version identifier to differentiate stats while printing
+     * (contains enum HTT_RX_TX_PDEV_STATS_WIFI_VERSION value).
+     */
+    A_UINT32 wifi_version;
 } htt_stats_mu_ppdu_dist_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_mu_ppdu_dist_tlv htt_pdev_mu_ppdu_dist_tlv_v;
@@ -1667,6 +1835,9 @@ typedef struct {
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_hw_pdev_errs_tlv htt_hw_stats_pdev_errs_tlv;
 
+#define HTT_STATS_HW_PDEV_ERRS_MAC_ID_GET(word) \
+    ((word >> 0) & 0xff)
+
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
 
@@ -1695,6 +1866,9 @@ typedef struct {
 } htt_stats_whal_tx_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_whal_tx_tlv htt_hw_stats_whal_tx_tlv;
+
+#define HTT_STATS_WHAL_TX_MAC_ID_GET(word) \
+    (((word) >> 0) & 0xff)
 
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
@@ -1770,6 +1944,9 @@ typedef struct _htt_pdev_err_stats {
 #define HTT_MSDU_FLOW_STATS_TX_FLOW_NUM_GET(_var) \
     (((_var) & HTT_MSDU_FLOW_STATS_TX_FLOW_NUM_M) >> \
      HTT_MSDU_FLOW_STATS_TX_FLOW_NUM_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PEER_MSDU_FLOWQ_TX_FLOW_NUMBER_GET(_var) \
+    HTT_MSDU_FLOW_STATS_TX_FLOW_NUM_GET(_var)
 
 #define HTT_MSDU_FLOW_STATS_TX_FLOW_NUM_SET(_var, _val) \
     do { \
@@ -1780,6 +1957,9 @@ typedef struct _htt_pdev_err_stats {
 #define HTT_MSDU_FLOW_STATS_TID_NUM_GET(_var) \
     (((_var) & HTT_MSDU_FLOW_STATS_TID_NUM_M) >> \
      HTT_MSDU_FLOW_STATS_TID_NUM_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PEER_MSDU_FLOWQ_TID_NUM_GET(_var) \
+    HTT_MSDU_FLOW_STATS_TID_NUM_GET(_var)
 
 #define HTT_MSDU_FLOW_STATS_TID_NUM_SET(_var, _val) \
     do { \
@@ -1790,6 +1970,9 @@ typedef struct _htt_pdev_err_stats {
 #define HTT_MSDU_FLOW_STATS_DROP_GET(_var) \
     (((_var) & HTT_MSDU_FLOW_STATS_DROP_M) >> \
      HTT_MSDU_FLOW_STATS_DROP_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PEER_MSDU_FLOWQ_DROP_RULE_GET(_var) \
+    HTT_MSDU_FLOW_STATS_DROP_GET(_var)
 
 #define HTT_MSDU_FLOW_STATS_DROP_SET(_var, _val) \
     do { \
@@ -1845,7 +2028,9 @@ typedef htt_stats_peer_msdu_flowq_tlv htt_msdu_flow_stats_tlv;
 #define HTT_TX_TID_STATS_SW_PEER_ID_GET(_var) \
     (((_var) & HTT_TX_TID_STATS_SW_PEER_ID_M) >> \
      HTT_TX_TID_STATS_SW_PEER_ID_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_TX_TID_DETAILS_SW_PEER_ID_GET(_var) \
+    HTT_TX_TID_STATS_SW_PEER_ID_GET(_var)
 #define HTT_TX_TID_STATS_SW_PEER_ID_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_TX_TID_STATS_SW_PEER_ID, _val); \
@@ -1855,7 +2040,9 @@ typedef htt_stats_peer_msdu_flowq_tlv htt_msdu_flow_stats_tlv;
 #define HTT_TX_TID_STATS_TID_NUM_GET(_var) \
     (((_var) & HTT_TX_TID_STATS_TID_NUM_M) >> \
      HTT_TX_TID_STATS_TID_NUM_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_TX_TID_DETAILS_TID_NUM_GET(_var) \
+    HTT_TX_TID_STATS_TID_NUM_GET(_var)
 #define HTT_TX_TID_STATS_TID_NUM_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_TX_TID_STATS_TID_NUM, _val); \
@@ -1871,7 +2058,9 @@ typedef htt_stats_peer_msdu_flowq_tlv htt_msdu_flow_stats_tlv;
 #define HTT_TX_TID_STATS_NUM_SCHED_PENDING_GET(_var) \
     (((_var) & HTT_TX_TID_STATS_NUM_SCHED_PENDING_M) >> \
      HTT_TX_TID_STATS_NUM_SCHED_PENDING_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_TX_TID_DETAILS_NUM_SCHED_PENDING_GET(_var) \
+    HTT_TX_TID_STATS_NUM_SCHED_PENDING_GET(_var)
 #define HTT_TX_TID_STATS_NUM_SCHED_PENDING_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_TX_TID_STATS_NUM_SCHED_PENDING, _val); \
@@ -1881,7 +2070,9 @@ typedef htt_stats_peer_msdu_flowq_tlv htt_msdu_flow_stats_tlv;
 #define HTT_TX_TID_STATS_NUM_PPDU_IN_HWQ_GET(_var) \
     (((_var) & HTT_TX_TID_STATS_NUM_PPDU_IN_HWQ_M) >> \
      HTT_TX_TID_STATS_NUM_PPDU_IN_HWQ_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_TX_TID_DETAILS_NUM_PPDU_IN_HWQ_GET(_var) \
+    HTT_TX_TID_STATS_NUM_PPDU_IN_HWQ_GET(_var)
 #define HTT_TX_TID_STATS_NUM_PPDU_IN_HWQ_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_TX_TID_STATS_NUM_PPDU_IN_HWQ, _val); \
@@ -2019,6 +2210,15 @@ typedef struct _htt_tx_tid_stats_v1_tlv {
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_tx_tid_details_v1_tlv htt_tx_tid_stats_v1_tlv;
 
+#define HTT_STATS_TX_TID_DETAILS_V1_SW_PEER_ID_GET(word) \
+    (((word) >> 0) & 0xffff)
+#define HTT_STATS_TX_TID_DETAILS_V1_TID_NUM_GET(word) \
+    (((word) >> 16) & 0xffff)
+#define HTT_STATS_TX_TID_DETAILS_V1_NUM_SCHED_PENDING_GET(word) \
+    (((word) >> 0) & 0xff)
+#define HTT_STATS_TX_TID_DETAILS_V1_NUM_PPDU_IN_HWQ_GET(word) \
+    (((word) >> 8) & 0xff)
+
 #define HTT_RX_TID_STATS_SW_PEER_ID_M 0x0000ffff
 #define HTT_RX_TID_STATS_SW_PEER_ID_S 0
 #define HTT_RX_TID_STATS_TID_NUM_M 0xffff0000
@@ -2027,7 +2227,9 @@ typedef htt_stats_tx_tid_details_v1_tlv htt_tx_tid_stats_v1_tlv;
 #define HTT_RX_TID_STATS_SW_PEER_ID_GET(_var) \
     (((_var) & HTT_RX_TID_STATS_SW_PEER_ID_M) >> \
      HTT_RX_TID_STATS_SW_PEER_ID_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_RX_TID_DETAILS_SW_PEER_ID_GET(_var) \
+    HTT_RX_TID_STATS_SW_PEER_ID_GET(_var)
 #define HTT_RX_TID_STATS_SW_PEER_ID_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_RX_TID_STATS_SW_PEER_ID, _val); \
@@ -2037,7 +2239,9 @@ typedef htt_stats_tx_tid_details_v1_tlv htt_tx_tid_stats_v1_tlv;
 #define HTT_RX_TID_STATS_TID_NUM_GET(_var) \
     (((_var) & HTT_RX_TID_STATS_TID_NUM_M) >> \
      HTT_RX_TID_STATS_TID_NUM_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_RX_TID_DETAILS_TID_NUM_GET(_var) \
+    HTT_RX_TID_STATS_TID_NUM_GET(_var)
 #define HTT_RX_TID_STATS_TID_NUM_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_RX_TID_STATS_TID_NUM, _val); \
@@ -2074,6 +2278,251 @@ typedef struct _htt_rx_tid_stats_tlv {
 } htt_stats_rx_tid_details_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_rx_tid_details_tlv htt_rx_tid_stats_tlv;
+
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+
+    /* Lower 4 bytes (bytes 0-3) of the MAC address */
+    A_UINT32 peer_mac_addr_31_0;
+    /* Upper 2 bytes (bytes 4-5) of MAC, and TID (1 byte) */
+    A_UINT32 peer_mac_addr_47_32_and_tid_num;
+
+    /**
+     * BIT [11: 0] : Starting Sequence number of the session,
+     *               this changes whenever window moves
+     * BIT [21:12] : Points to last forwarded packet
+     */
+    union {
+        A_UINT32 ssn_current_index;
+        struct {
+            A_UINT32 ssn           : 12,
+                     current_index : 10,
+                     reserved_0    : 10;
+        };
+    };
+
+    /** Current PN number */
+    A_UINT32 pn_31_0;
+    A_UINT32 pn_63_32;
+    A_UINT32 pn_95_64;
+    A_UINT32 pn_127_96;
+
+    /**
+     * Timestamp of arrival of the last MPDU for this queue (in microseconds)
+     */
+    A_UINT32 last_rx_enqueue_timestamp_us;
+
+    /** Timestamp of forwarding an MPDU (in microseconds) */
+    A_UINT32 last_rx_dequeue_timestamp_us;
+
+    /** The number of MPDUs, MSDUs in the queue */
+    union {
+        A_UINT32 mpdu_msdu_cnt;
+        struct {
+            A_UINT32 current_mpdu_cnt : 16,
+                     current_msdu_cnt : 16;
+        };
+    };
+
+    /** The number of times the window moved more then 2K */
+    A_UINT32 window_jump_2k_cnt;
+
+    /**
+     * The number of times that REO started forwarding frames even though
+     * there is a hole in the bitmap.
+     * Forwarding reason is Timeout.
+     */
+    A_UINT32 timeout_cnt;
+
+    /**
+     * The number of times that REO started forwarding frames even though
+     * there is a hole in the bitmap.
+     * Forwarding reason is reception of BAR frame.
+     */
+    A_UINT32 forward_due_to_bar_cnt;
+
+    /** The number of duplicate frames that have been detected */
+    A_UINT32 duplicate_cnt;
+
+    /**
+     * The number of frames that have been received in order without a hole
+     * that prevented them from being forwarded immediately.
+     */
+    A_UINT32 frames_in_order_cnt;
+
+    /** The number of times a BAR frame is received. */
+    A_UINT32 bar_received_cnt;
+
+    /**
+     * The total number of MPDU frames that have been processed,
+     * this includes the duplicates.
+     */
+    A_UINT32 mpdu_frames_processed_cnt;
+
+    /**
+     * The total number of MSDU frames that have been processed,
+     * this includes the duplicates.
+     */
+    A_UINT32 msdu_frames_processed_cnt;
+
+    /**
+     * An approximation of the number of bytes received for
+     * this queue, in 64 byte units.
+     */
+    A_UINT32 total_processed_byte_cnt;
+
+    /** The number of MPDUs received after the window had already moved on */
+    A_UINT32 late_receive_mpdu_cnt;
+
+    /** The number of times a hole was created in the receive bitmap */
+    A_UINT32 hole_cnt;
+
+    /**
+     * The number of holes in the bitmap that moved due to aging
+     * counter expiry
+     */
+    A_UINT32 aging_drop_mpdu_cnt;
+
+    /**
+     * The number of times holes got removed from the bitmap due to
+     * aging counter expiry
+     */
+    A_UINT32 aging_drop_interval_cnt;
+
+    /** The number of ADDBA Req received */
+    A_UINT32 addba_req_cnt;
+
+    /** The number of ADDBA Resp replied for RX ADDBA Req */
+    A_UINT32 addba_resp_cnt;
+
+    /** The number of ADDBA Resp sent successfully */
+    A_UINT32 addba_rsp_success_cnt;
+
+    /** The number of ADDBA Resp sent failed */
+    A_UINT32 addba_rsp_fail_cnt;
+
+    /** The number of DELBA Req received */
+    A_UINT32 delba_req_cnt;
+
+    /** The number of DELBA Req sent successfully */
+    A_UINT32 delba_tx_success_cnt;
+
+    /** The number of DELBA Req sent failed */
+    A_UINT32 delba_tx_fail_cnt;
+
+    /** BA window size established */
+    A_UINT32 ba_win_size;
+
+    /** PN size established */
+    A_UINT32 pn_size;
+} htt_stats_rx_peer_tid_reo_queue_ba_tlv;
+
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_MAC_ADDR_SET(_tlv_ptr, _mac_addr_ptr) \
+    do { \
+        A_UINT32 __packed_mac_47_32; \
+        /* Pack MAC addr bytes [0-3] into peer_mac_addr_31_0 */ \
+        (_tlv_ptr)->peer_mac_addr_31_0 = (A_UINT32) \
+            (((_mac_addr_ptr)[0] << 0)  | \
+             ((_mac_addr_ptr)[1] << 8)  | \
+             ((_mac_addr_ptr)[2] << 16) | \
+             ((_mac_addr_ptr)[3] << 24)); \
+        /*
+         * Pack MAC addr bytes [4-5] into the LOWER 16 bits of
+         * peer_mac_addr_47_32_and_tid_num
+         */ \
+        __packed_mac_47_32 = (A_UINT32) \
+            (((_mac_addr_ptr)[4] << 0)  | \
+             ((_mac_addr_ptr)[5] << 8)); \
+        /*
+         * Set lower 16 bits of peer_mac_addr_47_32_and_tid_num,
+         * preserving upper 16 bits (which includes the TID) if already set
+          */ \
+        (_tlv_ptr)->peer_mac_addr_47_32_and_tid_num &= ~0x0000FFFF; /* Clear existing MAC addr bits (lower 16) */ \
+        (_tlv_ptr)->peer_mac_addr_47_32_and_tid_num |= __packed_mac_47_32; \
+    } while (0)
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_MAC_ADDR_GET(_tlv_ptr, _dest_mac_addr_ptr) \
+    do { \
+        A_UINT32 __mac_31_0_val = (_tlv_ptr)->peer_mac_addr_31_0; \
+        /* Extract MAC bytes [4-5] from the LOWER 16 bits of peer_mac_addr_47_32_and_tid */ \
+        A_UINT32 __mac_47_32_val = ((_tlv_ptr)->peer_mac_addr_47_32_and_tid_num) & 0xFFFF; \
+        (_dest_mac_addr_ptr)[0] = (A_UINT8)((__mac_31_0_val  >>  0) & 0xFF); \
+        (_dest_mac_addr_ptr)[1] = (A_UINT8)((__mac_31_0_val  >>  8) & 0xFF); \
+        (_dest_mac_addr_ptr)[2] = (A_UINT8)((__mac_31_0_val  >> 16) & 0xFF); \
+        (_dest_mac_addr_ptr)[3] = (A_UINT8)((__mac_31_0_val  >> 24) & 0xFF); \
+        (_dest_mac_addr_ptr)[4] = (A_UINT8)((__mac_47_32_val >>  0) & 0xFF); \
+        (_dest_mac_addr_ptr)[5] = (A_UINT8)((__mac_47_32_val >>  8) & 0xFF); \
+    } while (0)
+
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_TID_NUM_M    0x00FF0000 /* Mask for TID_NUM */
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_TID_NUM_S    16         /* Shift for TID_NUM */
+
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_TID_NUM_GET(_var) \
+    (((_var) & HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_TID_NUM_M) >> \
+     HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_TID_NUM_S)
+
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_TID_NUM_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_TID_NUM, _val); \
+        ((_var) |= ((_val) << HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_TID_NUM_S)); \
+    } while (0)
+
+/* Macros for ssn and current_index */
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_SSN_M           0x00000fff
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_SSN_S           0
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_CURRENT_INDEX_M 0x003ff000
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_CURRENT_INDEX_S 12
+
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_SSN_GET(_var) \
+    (((_var) & HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_SSN_M) >> \
+     HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_SSN_S)
+
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_SSN_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_SSN, _val); \
+        ((_var) |= ((_val) << HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_SSN_S)); \
+    } while (0)
+
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_CURRENT_INDEX_GET(_var) \
+    (((_var) & HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_CURRENT_INDEX_M) >> \
+     HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_CURRENT_INDEX_S)
+
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_CURRENT_INDEX_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_CURRENT_INDEX, _val); \
+        ((_var) |= ((_val) << HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_CURRENT_INDEX_S)); \
+    } while (0)
+
+/* Macros for mpdu/msdu count */
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_MPDU_CNT_M 0x0000ffff
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_MPDU_CNT_S 0
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_MSDU_CNT_M 0xffff0000
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_MSDU_CNT_S 16
+
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_MPDU_CNT_GET(_var) \
+    (((_var) & HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_MPDU_CNT_M) >> \
+     HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_MPDU_CNT_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_CURRENT_MPDU_CNT_GET(_var) \
+    HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_MPDU_CNT_GET(_var)
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_MPDU_CNT_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_MPDU_CNT, _val); \
+        ((_var) |= ((_val) << HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_MPDU_CNT_S)); \
+    } while (0)
+
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_MSDU_CNT_GET(_var) \
+    (((_var) & HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_MSDU_CNT_M) >> \
+     HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_MSDU_CNT_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_CURRENT_MSDU_CNT_GET(_var) \
+    HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_MSDU_CNT_GET(_var)
+#define HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_MSDU_CNT_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_MSDU_CNT, _val); \
+        ((_var) |= ((_val) << HTT_STATS_RX_PEER_TID_REO_QUEUE_BA_MSDU_CNT_S)); \
+    } while (0)
+
 
 #define HTT_MAX_COUNTER_NAME 8
 typedef struct {
@@ -2254,8 +2703,14 @@ typedef htt_stats_peer_details_tlv htt_peer_details_tlv;
     HTT_PEER_DETAILS_GET(word, PEER_PS_EXIT)
 #define HTT_STATS_PEER_DETAILS_PEER_PSPOLL_TRIGGER_GET(word) \
     HTT_PEER_DETAILS_GET(word, PEER_PSPOLL_TRIGGER)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PEER_DETAILS_PEER_PSPOLL_TRIGGER_RECEIVED_GET(word) \
+    HTT_STATS_PEER_DETAILS_PEER_PSPOLL_TRIGGER_GET(word)
 #define HTT_STATS_PEER_DETAILS_PEER_UAPSD_TRIGGER_GET(word) \
     HTT_PEER_DETAILS_GET(word, PEER_UAPSD_TRIGGER)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PEER_DETAILS_PEER_UAPSD_TRIGGER_RECEIVED_GET(word) \
+    HTT_STATS_PEER_DETAILS_PEER_UAPSD_TRIGGER_GET(word)
 #define HTT_STATS_PEER_DETAILS_PEER_PS_HISTOGRAM_0_GET(word) \
     HTT_PEER_DETAILS_GET(word, PEER_PS_HISTOGRAM_0)
 #define HTT_STATS_PEER_DETAILS_PEER_PS_HISTOGRAM_1_GET(word) \
@@ -2269,17 +2724,17 @@ typedef struct {
     A_UINT32     ast_index;
     htt_mac_addr mac_addr;
     A_UINT32
-        pdev_id        : 2,
-        vdev_id        : 8,
-        next_hop       : 1,
-        mcast          : 1,
-        monitor_direct : 1,
-        mesh_sta       : 1,
-        mec            : 1,
-        intra_bss      : 1,
-        chip_id        : 2,
-        ml_peer_id     : 13,
-        on_chip        : 1;
+        pdev_id        : 2,  /* bits 1:0 */
+        vdev_id        : 8,  /* bits 9:2 */
+        next_hop       : 1,  /* bit 10 */
+        mcast          : 1,  /* bit 11 */
+        monitor_direct : 1,  /* bit 12 */
+        mesh_sta       : 1,  /* bit 13 */
+        mec            : 1,  /* bit 14 */
+        intra_bss      : 1,  /* bit 15 */
+        chip_id        : 2,  /* bit 17:16 */
+        ml_peer_id     : 13, /* bit 30:18 */
+        on_chip        : 1;  /* bit 31 */
     A_UINT32
         tx_monitor_override_sta : 1,
         rx_monitor_override_sta : 1,
@@ -2287,6 +2742,34 @@ typedef struct {
 } htt_stats_ast_entry_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_ast_entry_tlv htt_ast_entry_tlv;
+
+#define HTT_STATS_AST_ENTRY_PDEV_ID_GET(word32) \
+    ((word32 >> 0) & 0x3)
+#define HTT_STATS_AST_ENTRY_VDEV_ID_GET(word32) \
+    ((word32 >> 2) & 0xff)
+#define HTT_STATS_AST_ENTRY_NEXT_HOP_GET(word32) \
+    ((word32 >> 10) & 0x1)
+#define HTT_STATS_AST_ENTRY_MCAST_GET(word32) \
+    ((word32 >> 11) & 0x1)
+#define HTT_STATS_AST_ENTRY_MONITOR_DIRECT_GET(word32) \
+    ((word32 >> 12) & 0x1)
+#define HTT_STATS_AST_ENTRY_MESH_STA_GET(word32) \
+    ((word32 >> 13) & 0x1)
+#define HTT_STATS_AST_ENTRY_MEC_GET(word32) \
+    ((word32 >> 14) & 0x1)
+#define HTT_STATS_AST_ENTRY_INTRA_BSS_GET(word32) \
+    ((word32 >> 15) & 0x1)
+#define HTT_STATS_AST_ENTRY_CHIP_ID_GET(word32) \
+    ((word32 >> 16) & 0x3)
+#define HTT_STATS_AST_ENTRY_ML_PEER_ID_GET(word32) \
+    ((word32 >> 18) & 0x1fff)
+#define HTT_STATS_AST_ENTRY_ON_CHIP_GET(word32) \
+    ((word32 >> 31) & 0x1)
+
+#define HTT_STATS_AST_ENTRY_TX_MONITOR_OVERRIDE_STA_GET(word32) \
+    ((word32 >> 0) & 0x1)
+#define HTT_STATS_AST_ENTRY_RX_MONITOR_OVERRIDE_STA_GET(word32) \
+    ((word32 >> 1) & 0x1)
 
 typedef enum {
     HTT_STATS_DIRECTION_TX,
@@ -2308,7 +2791,7 @@ typedef enum {
     HTT_STATS_PREAM_VHT,
     HTT_STATS_PREAM_HE,
     HTT_STATS_PREAM_EHT,
-    HTT_STATS_PREAM_RSVD1,
+    HTT_STATS_PREAM_UHR,
 
     HTT_STATS_PREAM_COUNT,
 } HTT_STATS_PREAM_TYPE;
@@ -2507,8 +2990,10 @@ typedef enum {
     HTT_RX_TID_STATS_TLV        = 5,
     HTT_MSDU_FLOW_STATS_TLV     = 6,
     HTT_PEER_SCHED_STATS_TLV    = 7,
-    HTT_PEER_AX_OFDMA_STATS_TLV = 8,
-    HTT_PEER_BE_OFDMA_STATS_TLV = 9,
+    HTT_PEER_OFDMA_STATS_TLV    = 8,
+        HTT_PEER_AX_OFDMA_STATS_TLV = HTT_PEER_OFDMA_STATS_TLV, /* DEPRECATED */
+    HTT_PEER_BE_OFDMA_STATS_TLV = 9,                            /* DEPRECATED */
+    HTT_PEER_RX_REO_STATS_TLV   = 10,
 
     HTT_PEER_STATS_MAX_TLV      = 31,
 } htt_peer_stats_tlv_enum;
@@ -2531,18 +3016,46 @@ typedef struct {
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_peer_sched_stats_tlv htt_peer_sched_stats_tlv;
 
+/* Retaining the old structure defs for compatibility */
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
     A_UINT32 peer_id;
-    A_UINT32 ax_basic_trig_count;
-    A_UINT32 ax_basic_trig_err;
-    A_UINT32 ax_bsr_trig_count;
-    A_UINT32 ax_bsr_trig_err;
-    A_UINT32 ax_mu_bar_trig_count;
-    A_UINT32 ax_mu_bar_trig_err;
-    A_UINT32 ax_basic_trig_with_per;
-    A_UINT32 ax_bsr_trig_with_per;
-    A_UINT32 ax_mu_bar_trig_with_per;
+    union{
+        A_UINT32 ax_basic_trig_count; /* retaining the older alias */
+        A_UINT32 basic_trig_count;
+    };
+    union{
+        A_UINT32 ax_basic_trig_err; /* retaining the older alias */
+        A_UINT32 basic_trig_err;
+    };
+    union{
+        A_UINT32 ax_bsr_trig_count; /* retaining the older alias */
+        A_UINT32 bsr_trig_count;
+    };
+    union{
+        A_UINT32 ax_bsr_trig_err; /* retaining the older alias */
+        A_UINT32 bsr_trig_err;
+    };
+    union{
+        A_UINT32 ax_mu_bar_trig_count; /* retaining the older alias */
+        A_UINT32 mu_bar_trig_count;
+    };
+    union{
+        A_UINT32 ax_mu_bar_trig_err;  /* retaining the older alias */
+        A_UINT32 mu_bar_trig_err;
+    };
+    union{
+        A_UINT32 ax_basic_trig_with_per; /* retaining the older alias */
+        A_UINT32 basic_trig_with_per;
+    };
+    union{
+        A_UINT32 ax_bsr_trig_with_per;  /* retaining the older alias */
+        A_UINT32 bsr_trig_with_per;
+    };
+    union{
+        A_UINT32 ax_mu_bar_trig_with_per; /* retaining the older alias */
+        A_UINT32 mu_bar_trig_with_per;
+    };
     /* is_airtime_large_for_dl_ofdma, is_airtime_large_for_ul_ofdma
      * These fields contain 2 counters each.  The first element in each
      * array counts how many times the airtime is short enough to use
@@ -2554,13 +3067,22 @@ typedef struct {
     /* Last updated value of DL and UL queue depths for each peer per AC */
     A_UINT32 last_updated_dl_qdepth[HTT_NUM_AC_WMM];
     A_UINT32 last_updated_ul_qdepth[HTT_NUM_AC_WMM];
-    /* Per peer Manual 11ax UL OFDMA trigger and trigger error counts */
-    A_UINT32 ax_manual_ulofdma_trig_count;
-    A_UINT32 ax_manual_ulofdma_trig_err_count;
-} htt_stats_peer_ax_ofdma_stats_tlv;
-/* preserve old name alias for new name consistent with the tag name */
-typedef htt_stats_peer_ax_ofdma_stats_tlv htt_peer_ax_ofdma_stats_tlv;
 
+    /* Per peer Manual UL OFDMA trigger and trigger error counts */
+    union{
+        A_UINT32 ax_manual_ulofdma_trig_count;  /* retaining the older alias */
+        A_UINT32 manual_ulofdma_trig_count;
+    };
+    union{
+        A_UINT32 ax_manual_ulofdma_trig_err_count;  /* retaining the older alias */
+        A_UINT32 manual_ulofdma_trig_err_count;
+    };
+} htt_stats_peer_ofdma_stats_tlv;
+/* preserve old name alias for new name consistent with the tag name */
+typedef htt_stats_peer_ofdma_stats_tlv htt_peer_ax_ofdma_stats_tlv;
+typedef htt_stats_peer_ofdma_stats_tlv htt_stats_peer_ax_ofdma_stats_tlv;
+
+/* DEPRECATED */
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
     A_UINT32 peer_id;
@@ -2642,7 +3164,8 @@ typedef htt_stats_peer_be_ofdma_stats_tlv htt_peer_be_ofdma_stats_tlv;
  *   - HTT_STATS_PEER_MSDU_FLOWQ_TAG (multiple)
  *   - HTT_STATS_TX_TID_DETAILS_V1_TAG (multiple)
  *   - HTT_STATS_PEER_SCHED_STATS_TAG
- *   - HTT_STATS_PEER_AX_OFDMA_STATS_TAG
+ *   - HTT_STATS_PEER_OFDMA_STATS_TAG / HTT_STATS_PEER_AX_OFDMA_STATS_TAG
+ *   - HTT_STATS_PEER_BE_OFDMA_STATS_TAG
  */
 /* NOTE:
  * This structure is for documentation, and cannot be safely used directly.
@@ -2661,8 +3184,12 @@ typedef struct _htt_peer_stats {
     htt_stats_peer_msdu_flowq_tlv     msdu_flowq[1];
     htt_stats_tx_tid_details_v1_tlv   tx_tid_stats_v1[1];
     htt_stats_peer_sched_stats_tlv    peer_sched_stats;
-    htt_stats_peer_ax_ofdma_stats_tlv ax_ofdma_stats;
-    htt_stats_peer_be_ofdma_stats_tlv be_ofdma_stats;
+    union {
+        htt_stats_peer_ofdma_stats_tlv    peer_ofdma_stats;
+        /* ax_ofdma_stats: DEPRECATED, but retained as alias */
+        htt_stats_peer_ax_ofdma_stats_tlv ax_ofdma_stats;
+    };
+    htt_stats_peer_be_ofdma_stats_tlv be_ofdma_stats; /* DEPRECATED */
 } htt_peer_stats_t;
 #endif /* ATH_TARGET */
 
@@ -3134,7 +3661,9 @@ typedef enum {
 #define HTT_TX_PDEV_STATS_NUM_AC_MUMIMO_USER_STATS 4
 #define HTT_TX_PDEV_STATS_NUM_AX_MUMIMO_USER_STATS 8
 #define HTT_TX_PDEV_STATS_NUM_BE_MUMIMO_USER_STATS 8
+#define HTT_TX_PDEV_STATS_NUM_BN_MUMIMO_USER_STATS 8
 #define HTT_TX_PDEV_STATS_NUM_OFDMA_USER_STATS 74
+#define HTT_TX_PDEV_STATS_NUM_BN_OFDMA_USER_STATS 16
 #define HTT_TX_PDEV_STATS_NUM_UL_MUMIMO_USER_STATS 8
 #define HTT_STATS_MAX_MUMIMO_GRP_SZ 8
 /*
@@ -3164,6 +3693,36 @@ typedef enum {
 
     HTT_RU_ALLOC_NUM_MODES
 } HTT_RU_ALLOC_MODE;
+
+typedef enum {
+    HTT_TX_PDEV_STATS_BN_DRU_SIZE_26,
+    HTT_TX_PDEV_STATS_BN_DRU_SIZE_52,
+    HTT_TX_PDEV_STATS_BN_DRU_SIZE_106,
+    HTT_TX_PDEV_STATS_BN_DRU_SIZE_242,
+    HTT_TX_PDEV_STATS_BN_DRU_SIZE_484,
+
+    HTT_TX_PDEV_STATS_NUM_BN_DRU_SIZE_COUNTERS
+} HTT_TX_PDEV_STATS_BN_DRU_SIZE;
+
+typedef enum {
+    HTT_BN_UL_OFDMA_RRU_ONLY_ALLOC_MODE,
+    HTT_BN_UL_OFDMA_DRU_ONLY_ALLOC_MODE,
+    HTT_BN_UL_OFDMA_HYBRID_RU_ALLOC_MODE,
+
+    /* Reserving additional modes for future use */
+    HTT_BN_UL_OFDMA_RU_ALLOC_MODE_RESERVED_1,
+    HTT_BN_UL_OFDMA_RU_ALLOC_MODE_RESERVED_2,
+
+    HTT_BN_UL_OFDMA_NUM_RU_ALLOC_MODES
+} HTT_BN_UL_OFDMA_RU_ALLOC_MODE;
+
+typedef enum {
+    HTT_BN_UL_OFDMA_DRU_SBW_20MHZ,
+    HTT_BN_UL_OFDMA_DRU_SBW_40MHZ,
+    HTT_BN_UL_OFDMA_DRU_SBW_80MHZ,
+
+    HTT_BN_UL_OFDMA_NUM_DRU_SBW_COUNT
+} HTT_BN_UL_OFDMA_DRU_SBW_SIZE;
 
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
@@ -3237,9 +3796,15 @@ typedef struct {
      */
     A_UINT32 smart_basic_trig_sch_histogram[HTT_MAX_NUM_SBT_INTR];
     A_UINT32 ru_alloc_mode_cnt[HTT_RU_ALLOC_NUM_MODES];
+    A_UINT32 mu_bar_pipeline_seq_cnt;
+    A_UINT32 mu_bar_pipeline_resume_cnt;
+    A_UINT32 mu_bar_pipeline_resume_fail_cnt;
 } htt_stats_tx_selfgen_cmn_stats_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_tx_selfgen_cmn_stats_tlv htt_tx_selfgen_cmn_stats_tlv;
+
+#define HTT_STATS_TX_SELFGEN_CMN_STATS_MAC_ID_GET(word) \
+    (((word) >> 0) & 0xff)
 
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
@@ -3445,6 +4010,11 @@ typedef struct {
     A_UINT32 standalone_be_ulmumimo_trigger_tried[HTT_NUM_AC_WMM];
     /** 11BE EHT MU Standalone UL MU-MIMO Basic Trigger completed with error(s) */
     A_UINT32 standalone_be_ulmumimo_trigger_err[HTT_NUM_AC_WMM];
+    /**
+     * Wi-Fi version identifier to differentiate stats while printing
+     * (contains enum HTT_RX_TX_PDEV_STATS_WIFI_VERSION value).
+     */
+    A_UINT32 wifi_version;
 } htt_stats_tx_selfgen_be_stats_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_tx_selfgen_be_stats_tlv htt_tx_selfgen_be_stats_tlv;
@@ -3476,6 +4046,43 @@ typedef struct {
     A_UINT32 manual_bn_mu_ulofdma_basic_trigger[HTT_NUM_AC_WMM];
     /** 11BN UHR Manual Multi-User UL OFDMA Trigger completed with error(s) */
     A_UINT32 manual_bn_mu_ulofdma_basic_trigger_err[HTT_NUM_AC_WMM];
+
+    /** 11BN UHR UL OFDMA RU allocation mode */
+    A_UINT32 bn_basic_trig_ru_alloc_mode[HTT_BN_UL_OFDMA_NUM_RU_ALLOC_MODES];
+
+    /** 11bn UHR MU UL-MUMIMO Trigger frame sent over the air */
+    A_UINT32 bn_ulmumimo_trigger;
+    /**
+     * 11bn UHR UL-MUMIMO Trigger frame for users 0 - 7
+     * successfully sent over the air
+     */
+    A_UINT32 bn_ul_mumimo_trigger[HTT_TX_PDEV_STATS_NUM_BN_MUMIMO_USER_STATS];
+    /** 11BN UHR MU Combined UL MU-MIMO Basic Trigger frame sent over the air */
+    A_UINT32 combined_bn_ulmumimo_trigger_tried[HTT_NUM_AC_WMM];
+    /** 11BN UHR MU Combined UL MU-MIMO Basic Trigger completed with error(s) */
+    A_UINT32 combined_bn_ulmumimo_trigger_err[HTT_NUM_AC_WMM];
+    /**
+     * 11BN UHR MU Standalone UL MU-MIMO Basic Trigger frame
+     * sent over the air
+     */
+    A_UINT32 standalone_bn_ulmumimo_trigger_tried[HTT_NUM_AC_WMM];
+    /**
+     * 11BN UHR MU Standalone UL MU-MIMO Basic Trigger
+     * completed with error(s)
+     */
+    A_UINT32 standalone_bn_ulmumimo_trigger_err[HTT_NUM_AC_WMM];
+
+    /** 11bn UHR BSRP trigger to DPS client sent over the air */
+    A_UINT32 sta_dps_bn_bsr_trigger[HTT_NUM_AC_WMM];
+    /** 11bn UHR MU RTS trigger to DPS client sent over the air */
+    A_UINT32 sta_dps_bn_mu_rts_trigger[HTT_NUM_AC_WMM];
+    /** 11bn UHR BSRP trigger to DPS client completed with error(s) */
+    A_UINT32 sta_dps_bn_bsr_trigger_err[HTT_NUM_AC_WMM];
+    /** 11bn UHR MU RTS trigger to DPS client completed with errors(s) */
+    A_UINT32 sta_dps_bn_mu_rts_trigger_err[HTT_NUM_AC_WMM];
+
+    /** 11BN UHR UL OFDMA RU allocation mode - trigger error count */
+    A_UINT32 bn_basic_trig_ru_alloc_mode_err[HTT_BN_UL_OFDMA_NUM_RU_ALLOC_MODES];
 } htt_stats_tx_selfgen_bn_tlv;
 
 typedef struct { /* DEPRECATED */
@@ -3891,6 +4498,165 @@ typedef struct {
     A_UINT32 be_ofdma_total_cv;
 } htt_stats_txbf_ofdma_be_parbw_tlv;
 
+typedef struct {
+    /** 11BN UHR OFDMA NDPA frame queued to the HW */
+    A_UINT32 bn_ofdma_ndpa_queued;
+    /** 11BN UHR OFDMA NDPA frame sent over the air */
+    A_UINT32 bn_ofdma_ndpa_tried;
+    /** 11BN UHR OFDMA NDPA frame flushed by HW */
+    A_UINT32 bn_ofdma_ndpa_flushed;
+    /** 11BN UHR OFDMA NDPA frame completed with error(s) */
+    A_UINT32 bn_ofdma_ndpa_err;
+} htt_txbf_ofdma_bn_ndpa_stats_elem_t;
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /**
+     * This field is populated with the num of elems in the bn_ndpa[]
+     * variable length array.
+     */
+    A_UINT32 num_elems_bn_ndpa_arr;
+    /**
+     * This field will be filled by target with value of
+     * sizeof(htt_txbf_ofdma_bn_ndpa_stats_elem_t).
+     * This is for allowing host to infer how much data target has provided,
+     * even if it using different version of the struct than what target
+     * had used.
+     */
+    A_UINT32 arr_elem_size_bn_ndpa;
+    HTT_STATS_VAR_LEN_ARRAY1(htt_txbf_ofdma_bn_ndpa_stats_elem_t, bn_ndpa);
+} htt_stats_txbf_ofdma_bn_ndpa_tlv;
+
+typedef struct {
+    /** 11BN UHR OFDMA NDP frame queued to the HW */
+    A_UINT32 bn_ofdma_ndp_queued;
+    /** 11BN UHR OFDMA NDPA frame sent over the air */
+    A_UINT32 bn_ofdma_ndp_tried;
+    /** 11BN UHR OFDMA NDPA frame flushed by HW */
+    A_UINT32 bn_ofdma_ndp_flushed;
+    /** 11BN UHR OFDMA NDPA frame completed with error(s) */
+    A_UINT32 bn_ofdma_ndp_err;
+} htt_txbf_ofdma_bn_ndp_stats_elem_t;
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /**
+     * This field is populated with the num of elems in the bn_ndp[]
+     * variable length array.
+     */
+    A_UINT32 num_elems_bn_ndp_arr;
+    /**
+     * This field will be filled by target with value of
+     * sizeof(htt_txbf_ofdma_bn_ndp_stats_elem_t).
+     * This is for allowing host to infer how much data target has provided,
+     * even if it using different version of the struct than what target
+     * had used.
+     */
+    A_UINT32 arr_elem_size_bn_ndp;
+    HTT_STATS_VAR_LEN_ARRAY1(htt_txbf_ofdma_bn_ndp_stats_elem_t, bn_ndp);
+} htt_stats_txbf_ofdma_bn_ndp_tlv;
+
+typedef struct {
+    /** 11BN UHR OFDMA MU BRPOLL frame queued to the HW */
+    A_UINT32 bn_ofdma_brpoll_queued;
+    /** 11BN UHR OFDMA MU BRPOLL frame sent over the air */
+    A_UINT32 bn_ofdma_brpoll_tried;
+    /** 11BN UHR OFDMA MU BRPOLL frame flushed by HW */
+    A_UINT32 bn_ofdma_brpoll_flushed;
+    /** 11BN UHR OFDMA MU BRPOLL frame completed with error(s) */
+    A_UINT32 bn_ofdma_brp_err;
+    /**
+     * Number of CBF(s) received when 11BN UHR OFDMA MU BRPOLL frame
+     * completed with error(s)
+     */
+    A_UINT32 bn_ofdma_brp_err_num_cbf_rcvd;
+} htt_txbf_ofdma_bn_brp_stats_elem_t;
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /**
+     * This field is populated with the num of elems in the bn_brp[]
+     * variable length array.
+     */
+    A_UINT32 num_elems_bn_brp_arr;
+    /**
+     * This field will be filled by target with value of
+     * sizeof(htt_txbf_ofdma_bn_brp_stats_elem_t).
+     * This is for allowing host to infer how much data target has provided,
+     * even if it using different version of the struct than what target
+     * had used
+     */
+    A_UINT32 arr_elem_size_bn_brp;
+    HTT_STATS_VAR_LEN_ARRAY1(htt_txbf_ofdma_bn_brp_stats_elem_t, bn_brp);
+} htt_stats_txbf_ofdma_bn_brp_tlv;
+
+typedef struct {
+    /**
+     * 11BN UHR OFDMA PPDUs that were sent over the air with steering
+     * (TXBF + OFDMA)
+     */
+    A_UINT32 bn_ofdma_num_ppdu_steer;
+    /** 11BN UHR OFDMA PPDUs that were sent over the air in open loop */
+    A_UINT32 bn_ofdma_num_ppdu_ol;
+    /**
+     * 11BN UHR OFDMA number of users for which CBF prefetch was initiated
+     * to PHY HW during TX
+     */
+    A_UINT32 bn_ofdma_num_usrs_prefetch;
+    /**
+     * 11BN UHR OFDMA number of users for which sounding was initiated
+     * during TX
+     */
+    A_UINT32 bn_ofdma_num_usrs_sound;
+    /**
+     * 11BN UHR OFDMA number of users for which sounding was forced during TX
+     */
+    A_UINT32 bn_ofdma_num_usrs_force_sound;
+} htt_txbf_ofdma_bn_steer_stats_elem_t;
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /**
+     * This field is populated with the num of elems in the bn_steer[]
+     * variable length array.
+     */
+    A_UINT32 num_elems_bn_steer_arr;
+    /**
+     * This field will be filled by target with value of
+     * sizeof(htt_txbf_ofdma_bn_steer_stats_elem_t).
+     * This is for allowing host to infer how much data target has provided,
+     * even if it using different version of the struct than what target
+     * had used.
+     */
+    A_UINT32 arr_elem_size_bn_steer;
+    HTT_STATS_VAR_LEN_ARRAY1(htt_txbf_ofdma_bn_steer_stats_elem_t, bn_steer);
+} htt_stats_txbf_ofdma_bn_steer_tlv;
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /* 11BN UHR OFDMA MPDUs tried in rbo steering */
+    A_UINT32 bn_ofdma_rbo_steer_mpdus_tried;
+    /* 11BN UHR OFDMA MPDUs failed in rbo steering */
+    A_UINT32 bn_ofdma_rbo_steer_mpdus_failed;
+    /* 11BN UHR OFDMA MPDUs tried in sifs steering */
+    A_UINT32 bn_ofdma_sifs_steer_mpdus_tried;
+    /* 11BN UHR OFDMA MPDUs failed in sifs steering */
+    A_UINT32 bn_ofdma_sifs_steer_mpdus_failed;
+} htt_stats_txbf_ofdma_bn_steer_mpdu_tlv;
+
+/* HTT_STATS_TXBF_OFDMA_BN_PARBW_TAG stats TLV:
+ * Sent by target in response to HTT_DBG_EXT_STATS_TXBF_OFDMA stats ID request.
+ */
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /* Num of UHR TxBF Partial Bandwidth soundings */
+    A_UINT32 bn_ofdma_parbw_user_snd;
+    /* Num of UHR Partial Bandwidth Sounded CVs received */
+    A_UINT32 bn_ofdma_parbw_cv;
+    /* Num of 11BN EHT Total CVs received */
+    A_UINT32 bn_ofdma_total_cv;
+} htt_stats_txbf_ofdma_bn_parbw_tlv;
+
 /* STATS_TYPE : HTT_DBG_EXT_STATS_TXBF_OFDMA
  * TLV_TAGS:
  *      - HTT_STATS_TXBF_OFDMA_NDPA_STATS_TAG
@@ -3903,6 +4669,11 @@ typedef struct {
  *      - HTT_STATS_TXBF_OFDMA_BE_BRP_STATS_TAG
  *      - HTT_STATS_TXBF_OFDMA_BE_STEER_STATS_TAG
  *      - HTT_STATS_TXBF_OFDMA_BE_STEER_MPDU_STATS_TAG
+ *      - HTT_STATS_TXBF_OFDMA_BN_NDPA_TAG
+ *      - HTT_STATS_TXBF_OFDMA_BN_NDP_TAG
+ *      - HTT_STATS_TXBF_OFDMA_BN_BRP_TAG
+ *      - HTT_STATS_TXBF_OFDMA_BN_STEER_TAG
+ *      - HTT_STATS_TXBF_OFDMA_BN_STEER_MPDU_TAG
  */
 
 typedef struct {
@@ -4055,6 +4826,11 @@ typedef struct {
     A_UINT32 be_mu_rts_trigger_blocked;
     /** 11BE EHT MU BSR Trigger frame blocked due to partner link TX/RX(eMLSR) */
     A_UINT32 be_bsr_trigger_blocked;
+    /**
+     * Wi-Fi version identifier to differentiate stats while printing
+     * (contains enum HTT_RX_TX_PDEV_STATS_WIFI_VERSION value).
+     */
+    A_UINT32 wifi_version;
 } htt_stats_tx_selfgen_be_err_stats_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_tx_selfgen_be_err_stats_tlv htt_tx_selfgen_be_err_stats_tlv;
@@ -4080,6 +4856,13 @@ typedef struct {
     A_UINT32 bn_mu_rts_trigger_blocked;
     /** 11BN UHR MU BSR Trigger frame blocked due to partner link TX/RX(eMLSR) */
     A_UINT32 bn_bsr_trigger_blocked;
+
+    /** 11BN UHR MU ULMUMIMO Trigger frame completed with error(s) */
+    A_UINT32 bn_ulmumimo_trigger_err;
+    /**
+     * 11BN UHR UL-MUMIMO Trigger frame for users 0 - 7 completed with error(s)
+     */
+    A_UINT32 bn_ul_mumimo_trigger_err[HTT_TX_PDEV_STATS_NUM_BN_MUMIMO_USER_STATS];
 } htt_stats_tx_selfgen_bn_err_tlv;
 
 /*
@@ -4208,6 +4991,11 @@ typedef struct {
     A_UINT32 be_ulmumimo_trig_sch_status[HTT_TX_PDEV_STATS_NUM_TX_ERR_STATUS];
     /** 11BE EHT UL MUMIMO Basic Trigger scheduler error code */
     A_UINT32 be_ulmumimo_trig_sch_flag_err[HTT_TX_SELFGEN_NUM_SCH_TSFLAG_ERROR_STATS];
+    /**
+     * Wi-Fi version identifier to differentiate stats while printing
+     * (contains enum HTT_RX_TX_PDEV_STATS_WIFI_VERSION value).
+     */
+    A_UINT32 wifi_version;
 } htt_stats_tx_selfgen_be_sched_status_stats_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_tx_selfgen_be_sched_status_stats_tlv
@@ -4224,6 +5012,12 @@ typedef struct {
     A_UINT32 bn_basic_trig_sch_status[HTT_TX_PDEV_STATS_NUM_TX_ERR_STATUS];
     /** 11BN UHR UL OFDMA Basic Trigger scheduler error code */
     A_UINT32 bn_basic_trig_sch_flag_err[HTT_TX_SELFGEN_NUM_SCH_TSFLAG_ERROR_STATS];
+    /**
+     * 11BN UHR UL MUMIMO Basic Trigger scheduler completion status reason code
+     */
+    A_UINT32 bn_ulmumimo_trig_sch_status[HTT_TX_PDEV_STATS_NUM_TX_ERR_STATUS];
+    /** 11BN UHR UL MUMIMO Basic Trigger scheduler error code */
+    A_UINT32 bn_ulmumimo_trig_sch_flag_err[HTT_TX_SELFGEN_NUM_SCH_TSFLAG_ERROR_STATS];
 } htt_stats_tx_selfgen_bn_sched_status_tlv;
 
 /* STATS_TYPE : HTT_DBG_EXT_STATS_TX_SELFGEN_INFO
@@ -4316,6 +5110,11 @@ typedef struct {
     A_UINT32 be_mu_mimo_sch_posted_per_grp_sz[HTT_TX_PDEV_STATS_NUM_BE_MUMIMO_USER_STATS];
     /** Number of 11AC DL MU MIMO schedules posted per group size (4-7) */
     A_UINT32 ac_mu_mimo_sch_posted_per_grp_sz_ext[HTT_TX_PDEV_STATS_NUM_AC_MUMIMO_USER_STATS];
+    /**
+     * Wi-Fi version identifier to differentiate stats while printing
+     * (contains enum HTT_RX_TX_PDEV_STATS_WIFI_VERSION value).
+     */
+    A_UINT32 wifi_version;
 } htt_stats_tx_pdev_mu_mimo_stats_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_tx_pdev_mu_mimo_stats_tlv htt_tx_pdev_mu_mimo_sch_stats_tlv;
@@ -4375,6 +5174,11 @@ typedef struct {
     A_UINT32 be_mu_mimo_sch_posted_per_grp_sz[HTT_TX_PDEV_STATS_NUM_BE_MUMIMO_USER_STATS];
     /** Number of 11AC DL MU MIMO schedules posted per group size (4 - 7)*/
     A_UINT32 ac_mu_mimo_sch_posted_per_grp_sz_ext[HTT_TX_PDEV_STATS_NUM_AC_MUMIMO_USER_STATS];
+    /**
+     * Wi-Fi version identifier to differentiate stats while printing
+     * (contains enum HTT_RX_TX_PDEV_STATS_WIFI_VERSION value).
+     */
+    A_UINT32 wifi_version;
 } htt_stats_tx_pdev_dl_mu_mimo_stats_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_tx_pdev_dl_mu_mimo_stats_tlv
@@ -4397,6 +5201,15 @@ typedef struct {
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_tx_pdev_be_dl_mu_ofdma_stats_tlv
     htt_tx_pdev_be_dl_mu_ofdma_sch_stats_tlv;
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /** Represents the count for 11BN DL MU OFDMA sequences */
+    A_UINT32 bn_mu_ofdma_sch_nusers[HTT_TX_PDEV_STATS_NUM_BN_OFDMA_USER_STATS];
+} htt_stats_tx_pdev_bn_dl_mu_ofdma_stats_tlv;
+/* preserve old name alias for new name consistent with the tag name */
+typedef htt_stats_tx_pdev_bn_dl_mu_ofdma_stats_tlv
+    htt_stats_tx_pdev_bn_dl_mu_ofdma_tlv;
 
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
@@ -4447,6 +5260,28 @@ typedef htt_stats_tx_pdev_be_ul_mu_ofdma_stats_tlv
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
     /**
+     * Represents the count for 11BN UL MU OFDMA sequences with Basic Triggers
+     */
+    A_UINT32 bn_ul_mu_ofdma_basic_sch_nusers[HTT_TX_PDEV_STATS_NUM_BN_OFDMA_USER_STATS];
+    /**
+     * Represents the count for 11BN UL MU OFDMA sequences with BSRP Triggers
+     */
+    A_UINT32 bn_ul_mu_ofdma_bsr_sch_nusers[HTT_TX_PDEV_STATS_NUM_BN_OFDMA_USER_STATS];
+    /**
+     * Represents the count for 11BN UL MU OFDMA sequences with BAR Triggers
+     */
+    A_UINT32 bn_ul_mu_ofdma_bar_sch_nusers[HTT_TX_PDEV_STATS_NUM_BN_OFDMA_USER_STATS];
+    /**
+     * TODO_BORON_OFDMA : Add array for BN_BRP number of users
+     */
+} htt_stats_tx_pdev_bn_ul_mu_ofdma_stats_tlv;
+/* preserve old name alias for new name consistent with the tag name */
+typedef htt_stats_tx_pdev_bn_ul_mu_ofdma_stats_tlv
+    htt_stats_tx_pdev_bn_ul_mu_ofdma_tlv;
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /**
      * Represents the count for 11AX UL MU MIMO sequences with Basic Triggers
      */
     A_UINT32 ax_ul_mu_mimo_basic_sch_nusers[HTT_TX_PDEV_STATS_NUM_UL_MUMIMO_USER_STATS];
@@ -4473,6 +5308,18 @@ typedef struct {
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_tx_pdev_be_ul_mu_mimo_stats_tlv
     htt_tx_pdev_be_ul_mu_mimo_sch_stats_tlv;
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /**
+     * Represents the count for 11BN UL MU MIMO sequences with Basic Triggers
+     */
+    A_UINT32 bn_ul_mu_mimo_basic_sch_nusers[HTT_TX_PDEV_STATS_NUM_UL_MUMIMO_USER_STATS];
+    /**
+     * Represents the count for 11BN UL MU MIMO sequences with BRP Triggers
+     */
+    A_UINT32 bn_ul_mu_mimo_brp_sch_nusers[HTT_TX_PDEV_STATS_NUM_UL_MUMIMO_USER_STATS];
+} htt_stats_tx_pdev_bn_ul_mu_mimo_tlv;
 
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
@@ -4530,6 +5377,7 @@ typedef htt_stats_tx_pdev_mumimo_mpdu_stats_tlv
 #define HTT_STATS_TX_SCHED_MODE_MU_OFDMA_AX 3 /* SCHED_TX_MODE_MU_OFDMA_AX */
 #define HTT_STATS_TX_SCHED_MODE_MU_OFDMA_BE 4 /* SCHED_TX_MODE_MU_OFDMA_BE */
 #define HTT_STATS_TX_SCHED_MODE_MU_MIMO_BE  5 /* SCHED_TX_MODE_MU_MIMO_BE */
+#define HTT_STATS_TX_SCHED_MODE_MU_OFDMA_BN 6 /* SCHED_TX_MODE_MU_OFDMA_BN */
 
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
@@ -4544,6 +5392,11 @@ typedef struct {
     A_UINT32 user_index;
     /** HTT_STATS_TX_SCHED_MODE_xxx */
     A_UINT32 tx_sched_mode;
+    /**
+     * Wi-Fi version identifier to differentiate stats while printing
+     * (contains enum HTT_RX_TX_PDEV_STATS_WIFI_VERSION value).
+     */
+    A_UINT32 wifi_version;
 } htt_stats_tx_pdev_mpdu_stats_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_tx_pdev_mpdu_stats_tlv htt_tx_pdev_mpdu_stats_tlv;
@@ -4620,6 +5473,35 @@ typedef struct {
     htt_tlv_hdr_t tlv_hdr;
     A_UINT32 htt_stats_type;
 } htt_stats_error_tlv_v;
+/* Multiple TLV tag values
+ * (HTT_STATS_UNSUPPORTED_ERROR_STATS_TAG,
+ * HTT_STATS_UNAVAILABLE_ERROR_STATS_TAG)
+ * correspond to this htt_stats_error_tlv_v struct.
+ * Provide aliases that have the expected names
+ * that are consistent with the TLV tag enum names.
+ */
+typedef htt_stats_error_tlv_v
+    htt_stats_unsupported_error_stats_tlv;
+typedef htt_stats_error_tlv_v
+    htt_stats_unavailable_error_stats_tlv;
+
+/* NOTE: Variable length TLV, use length spec to infer array size */
+#define HTT_STATS_SCHED_TXQ_TX_MODE_SIMPLIFIED_TLV_SZ(_num_elems) \
+    (sizeof(A_UINT32) * (_num_elems))
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /** Scheduler command posted per tx_mode (length = num tx modes+1) */
+    HTT_STATS_VAR_LEN_ARRAY1(A_UINT32, sched_tx_mode_simplified);
+} htt_stats_sched_txq_tx_mode_simplified_tlv;
+
+/* NOTE: Variable length TLV, use length spec to infer array size */
+#define HTT_STATS_SCHED_TXQ_TX_MODE_WINNER_TLV_SZ(_num_elems) \
+    (sizeof(A_UINT32) * (_num_elems))
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /** Scheduler command posted per tx_mode (length = num tx modes+1) */
+    HTT_STATS_VAR_LEN_ARRAY1(A_UINT32, sched_tx_mode_winner);
+} htt_stats_sched_txq_tx_mode_winner_tlv;
 
 typedef enum {
     HTT_SCHED_TID_SKIP_SCHED_MASK_DISABLED = 0, /* Skip the tid when WAL_TID_DISABLE_TX_SCHED_MASK is true                                       */
@@ -4716,6 +5598,63 @@ typedef struct {
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_sched_txq_supercycle_trigger_tlv
     htt_sched_txq_supercycle_triggers_tlv_v;
+
+/* htt_tx_pdev_txq_stats_upload_t
+ * Enumerations for specifying which stats to upload in response to
+ * HTT_DBG_PDEV_TXQ_STATS.
+ */
+typedef enum {
+    /* upload all data TXQ stats */
+    HTT_UPLOAD_DATA_TXQ_STATS,
+    /* upload MGMT/TWT TXQ stats */
+    HTT_UPLOAD_MGMT_TWT_TXQ_STATS,
+} htt_tx_pdev_txq_stats_upload_t;
+
+typedef enum {
+    /* Sequence combine successful */
+    HTT_SCHED_COMBINED_SEQ_STATUS_SUCCESS = 0,
+
+    /* Seq combine abort due to no prev sequence */
+    HTT_SCHED_COMBINED_SEQ_STATUS_NO_ACTIVE_PREV_SEQ,
+
+    /* Seq combine abort due to back to back allow flag set */
+    HTT_SCHED_COMBINED_SEQ_STATUS_B2B_ALLOW_FLAG,
+
+    /* combining will be disabled if sounding sequence is to be combined */
+    HTT_SCHED_COMBINED_SEQ_STATUS_SOUNDING_SEQ_ABORT,
+
+    /* Seq combine abort due to seq not constructed */
+    HTT_SCHED_COMBINED_SEQ_STATUS_SEQ_NOT_CONSTRUCTED,
+
+    /* Seq combine abort and subring change */
+    HTT_SCHED_COMBINED_SEQ_STATUS_HW_PAUSED_SEQ_CONSRUCTED,
+
+    /* Seq combine abort and indicate TAC */
+    HTT_SCHED_COMBINED_SEQ_STATUS_HW_PAUSED_SEQ_NOT_CONSTRUCTED,
+
+    /* Seq combine abort and seq restart */
+    HTT_SCHED_COMBINED_SEQ_STATUS_HW_PAUSED_SEQ_POSTED,
+
+    HTT_SCHED_COMBINED_SEQ_STATUS_MAX
+} htt_sched_txq_combined_seq_status_tlv_enum;
+
+#define HTT_SCHED_TXQ_COMBINED_SEQ_STATE_TLV_SZ(_num_elems) (sizeof(A_UINT32) * (_num_elems))
+
+/* NOTE: Variable length TLV, use length spec to infer array size */
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /**
+     * combined_seq_state counts the number of occurrences of different
+     * reasons for aborting combining two different sequence in TAC
+     * during posting
+     *
+     * Indexed by htt_sched_txq_combined_seq_status_tlv_enum.
+     */
+    HTT_STATS_VAR_LEN_ARRAY1(A_UINT32, combined_seq_state);
+} htt_stats_txq_combined_seq_state_tlv;
+/* preserve old name alias for new name consistent with the tag name */
+typedef htt_stats_txq_combined_seq_state_tlv
+     htt_stats_sched_txq_combined_seq_state_tlv;
 
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
@@ -4849,6 +5788,30 @@ typedef struct {
     A_UINT32 num_subcycles_with_sort;
     /** Num of subcycles without sort for this Txq */
     A_UINT32 num_subcycles_no_sort;
+    /** num of times DPS client is scheduled */
+    A_UINT32 num_dps_client_scheduled;
+    /**
+     * Number of first sched_cmd allowed for DL+UL/UL+DL sched_cmd combining
+     */
+    A_UINT32 num_allowed_first_sched_command_for_combining;
+    /**
+     * Number of second sched_cmd allowed for DL+UL/UL+DL sched_cmd combining
+     */
+    A_UINT32 num_allowed_second_command_for_combining;
+    /**
+     * Number of first sched_cmd aborted to avoid DL+UL/UL+DL sched_cmd
+     * combining
+     */
+    A_UINT32 num_aborted_first_sched_command;
+    /**
+     * Number of second sched_cmd aborted to avoid DL+UL/UL+DL sched_cmd
+     * combining
+     */
+    A_UINT32 num_aborted_second_sched_command;
+    /** Number combined sched_cmds sucessfully transmitted */
+    A_UINT32 total_combined_sched_cmds_success;
+    /** Number combined sched_cmds failed to transmit */
+    A_UINT32 total_combined_sched_cmds_failed;
 } htt_stats_tx_pdev_scheduler_txq_stats_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_tx_pdev_scheduler_txq_stats_tlv
@@ -4912,6 +5875,7 @@ typedef struct {
         htt_stats_sched_txq_supercycle_trigger_tlv
             htt_sched_txq_sched_ineligibility_tlv_esched_supercycle_trigger_tlv;
         htt_stats_sched_txq_early_compl_tlv         early_compl_tlv;
+        htt_stats_sched_txq_combined_seq_state_tlv  combined_seq_state_tlv;
     } txq[1];
 } htt_stats_tx_sched_t;
 #endif
@@ -5006,6 +5970,15 @@ typedef struct {
     A_UINT32 tqm_enqueue_msdu_count;
     A_UINT32 tqm_dropped_msdu_count;
     A_UINT32 tqm_dequeue_msdu_count;
+
+    A_UINT32 tqm_enqueue_msdu_count_ac[HTT_NUM_AC_WMM];
+    A_UINT32 tqm_dropped_msdu_count_ac[HTT_NUM_AC_WMM];
+    A_UINT32 tqm_dequeue_msdu_count_ac[HTT_NUM_AC_WMM];
+    A_UINT32 remove_msdu_ac[HTT_NUM_AC_WMM];
+    A_UINT32 remove_mpdu_ac[HTT_NUM_AC_WMM];
+    A_UINT32 remove_msdu_ttl_ac[HTT_NUM_AC_WMM];
+    A_UINT32 remove_mpdu_ttl_ac[HTT_NUM_AC_WMM];
+    A_UINT32 remove_mpdu_retries_ac[HTT_NUM_AC_WMM];
 } htt_stats_tx_tqm_pdev_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_tx_tqm_pdev_tlv htt_tx_tqm_pdev_stats_tlv_v;
@@ -5016,7 +5989,9 @@ typedef htt_stats_tx_tqm_pdev_tlv htt_tx_tqm_pdev_stats_tlv_v;
 #define HTT_TX_TQM_CMN_STATS_MAC_ID_GET(_var) \
     (((_var) & HTT_TX_TQM_CMN_STATS_MAC_ID_M) >> \
      HTT_TX_TQM_CMN_STATS_MAC_ID_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_TX_TQM_CMN_MAC_ID_GET(_var) \
+    HTT_TX_TQM_CMN_STATS_MAC_ID_GET(_var)
 #define HTT_TX_TQM_CMN_STATS_MAC_ID_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_TX_TQM_CMN_STATS_MAC_ID, _val); \
@@ -5127,7 +6102,9 @@ typedef struct {
 #define HTT_TX_TQM_CMDQ_STATUS_MAC_ID_GET(_var) \
     (((_var) & HTT_TX_TQM_CMDQ_STATUS_MAC_ID_M) >> \
      HTT_TX_TQM_CMDQ_STATUS_MAC_ID_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_TX_TQM_CMDQ_STATUS_MAC_ID_GET(_var) \
+    HTT_TX_TQM_CMDQ_STATUS_MAC_ID_GET(_var)
 #define HTT_TX_TQM_CMDQ_STATUS_MAC_ID_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_TX_TQM_CMDQ_STATUS_MAC_ID, _val); \
@@ -5137,7 +6114,9 @@ typedef struct {
 #define HTT_TX_TQM_CMDQ_STATUS_CMDQ_ID_GET(_var) \
     (((_var) & HTT_TX_TQM_CMDQ_STATUS_CMDQ_ID_M) >> \
      HTT_TX_TQM_CMDQ_STATUS_CMDQ_ID_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_TX_TQM_CMDQ_STATUS_CMDQ_ID_GET(_var) \
+    HTT_TX_TQM_CMDQ_STATUS_CMDQ_ID_GET(_var)
 #define HTT_TX_TQM_CMDQ_STATUS_CMDQ_ID_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_TX_TQM_CMDQ_STATUS_CMDQ_ID, _val); \
@@ -5418,8 +6397,38 @@ typedef struct {
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_tx_de_cmn_tlv htt_tx_de_cmn_stats_tlv;
 
+#define HTT_STATS_TX_DE_CMN_MAC_ID_GET(word) \
+    (((word) >> 0) & 0xff)
+
 #define HTT_STATS_RX_FW_RING_SIZE_NUM_ENTRIES(dword) ((dword >> 0)  & 0xffff)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_RX_RING_STATS_SW2RXDMA_MAX_NUM_ENTRIES_GET(dword) \
+    HTT_STATS_RX_FW_RING_SIZE_NUM_ENTRIES(dword)
+#define HTT_STATS_RX_RING_STATS_RXDMA2REO_MAX_NUM_ENTRIES_GET(dword) \
+    HTT_STATS_RX_FW_RING_SIZE_NUM_ENTRIES(dword)
+#define HTT_STATS_RX_RING_STATS_REO2SW1_MAX_NUM_ENTRIES_GET(dword) \
+    HTT_STATS_RX_FW_RING_SIZE_NUM_ENTRIES(dword)
+#define HTT_STATS_RX_RING_STATS_REO2SW4_MAX_NUM_ENTRIES_GET(dword) \
+    HTT_STATS_RX_FW_RING_SIZE_NUM_ENTRIES(dword)
+#define HTT_STATS_RX_RING_STATS_REFILLRINGIPA_MAX_NUM_ENTRIES_GET(dword) \
+    HTT_STATS_RX_FW_RING_SIZE_NUM_ENTRIES(dword)
+#define HTT_STATS_RX_RING_STATS_REFILLRINGHOST_MAX_NUM_ENTRIES_GET(dword) \
+    HTT_STATS_RX_FW_RING_SIZE_NUM_ENTRIES(dword)
+
 #define HTT_STATS_RX_FW_RING_CURR_NUM_ENTRIES(dword) ((dword >> 16) & 0xffff)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_RX_RING_STATS_SW2RXDMA_CURR_NUM_ENTRIES_GET(dword) \
+    HTT_STATS_RX_FW_RING_CURR_NUM_ENTRIES(dword)
+#define HTT_STATS_RX_RING_STATS_RXDMA2REO_CURR_NUM_ENTRIES_GET(dword) \
+    HTT_STATS_RX_FW_RING_CURR_NUM_ENTRIES(dword)
+#define HTT_STATS_RX_RING_STATS_REO2SW1_CURR_NUM_ENTRIES_GET(dword) \
+    HTT_STATS_RX_FW_RING_CURR_NUM_ENTRIES(dword)
+#define HTT_STATS_RX_RING_STATS_REO2SW4_CURR_NUM_ENTRIES_GET(dword) \
+    HTT_STATS_RX_FW_RING_CURR_NUM_ENTRIES(dword)
+#define HTT_STATS_RX_RING_STATS_REFILLRINGIPA_CURR_NUM_ENTRIES_GET(dword) \
+    HTT_STATS_RX_FW_RING_CURR_NUM_ENTRIES(dword)
+#define HTT_STATS_RX_RING_STATS_REFILLRINGHOST_CURR_NUM_ENTRIES_GET(dword) \
+    HTT_STATS_RX_FW_RING_CURR_NUM_ENTRIES(dword)
 
 /* Rx debug info for status rings */
 typedef struct {
@@ -5429,12 +6438,54 @@ typedef struct {
      *                  (size of the ring in terms of entries)
      * BIT [16 : 31] :- current number of entries occupied in respective ring
      */
-    A_UINT32 entry_status_sw2rxdma;
-    A_UINT32 entry_status_rxdma2reo;
-    A_UINT32 entry_status_reo2sw1;
-    A_UINT32 entry_status_reo2sw4;
-    A_UINT32 entry_status_refillringipa;
-    A_UINT32 entry_status_refillringhost;
+    union {
+        A_UINT32 entry_status_sw2rxdma;
+        struct {
+            A_UINT32
+                max_num_entries:  16,
+                curr_num_entries: 16;
+        } sw2rxdma;
+    };
+    union {
+        A_UINT32 entry_status_rxdma2reo;
+        struct {
+            A_UINT32
+                max_num_entries:  16,
+                curr_num_entries: 16;
+        } rxdma2reo;
+    };
+    union {
+        A_UINT32 entry_status_reo2sw1;
+        struct {
+            A_UINT32
+                max_num_entries:  16,
+                curr_num_entries: 16;
+        } reo2sw1;
+    };
+    union {
+        A_UINT32 entry_status_reo2sw4;
+        struct {
+            A_UINT32
+                max_num_entries:  16,
+                curr_num_entries: 16;
+        } reo2sw4;
+    };
+    union {
+        A_UINT32 entry_status_refillringipa;
+        struct {
+            A_UINT32
+                max_num_entries:  16,
+                curr_num_entries: 16;
+        } refillringipa;
+    };
+    union {
+        A_UINT32 entry_status_refillringhost;
+        struct {
+            A_UINT32
+                max_num_entries:  16,
+                curr_num_entries: 16;
+        } refillringhost;
+    };
     /** datarate - Moving Average of Number of Entries */
     A_UINT32 datarate_refillringipa;
     A_UINT32 datarate_refillringhost;
@@ -5666,6 +6717,9 @@ typedef htt_stats_ring_if_tlv htt_ring_if_stats_tlv;
 #define HTT_RING_IF_CMN_MAC_ID_GET(_var) \
     (((_var) & HTT_RING_IF_CMN_MAC_ID_M) >> \
      HTT_RING_IF_CMN_MAC_ID_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_RING_IF_CMN_MAC_ID_GET(_var) \
+    HTT_RING_IF_CMN_MAC_ID_GET(_var)
 
 #define HTT_RING_IF_CMN_MAC_ID_SET(_var, _val) \
     do { \
@@ -5752,7 +6806,9 @@ typedef htt_stats_sfm_client_tlv htt_sfm_client_tlv;
 #define HTT_SFM_CMN_MAC_ID_GET(_var) \
     (((_var) & HTT_SFM_CMN_MAC_ID_M) >> \
      HTT_SFM_CMN_MAC_ID_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_SFM_CMN_MAC_ID_GET(_var) \
+    HTT_SFM_CMN_MAC_ID_GET(_var)
 #define HTT_SFM_CMN_MAC_ID_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_SFM_CMN_MAC_ID, _val); \
@@ -5831,7 +6887,9 @@ typedef struct {
 #define HTT_SRING_STATS_MAC_ID_GET(_var) \
     (((_var) & HTT_SRING_STATS_MAC_ID_M) >> \
      HTT_SRING_STATS_MAC_ID_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_SRING_STATS_MAC_ID_GET(_var)  \
+    HTT_SRING_STATS_MAC_ID_GET(_var)
 #define HTT_SRING_STATS_MAC_ID_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_SRING_STATS_MAC_ID, _val); \
@@ -5841,7 +6899,9 @@ typedef struct {
 #define HTT_SRING_STATS_RING_ID_GET(_var) \
     (((_var) & HTT_SRING_STATS_RING_ID_M) >> \
      HTT_SRING_STATS_RING_ID_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_SRING_STATS_RING_ID_GET(_var) \
+    HTT_SRING_STATS_RING_ID_GET(_var)
 #define HTT_SRING_STATS_RING_ID_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_SRING_STATS_RING_ID, _val); \
@@ -5851,7 +6911,9 @@ typedef struct {
 #define HTT_SRING_STATS_ARENA_GET(_var) \
     (((_var) & HTT_SRING_STATS_ARENA_M) >> \
      HTT_SRING_STATS_ARENA_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_SRING_STATS_ARENA_GET(_var) \
+    HTT_SRING_STATS_ARENA_GET(_var)
 #define HTT_SRING_STATS_ARENA_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_SRING_STATS_ARENA, _val); \
@@ -5861,7 +6923,9 @@ typedef struct {
 #define HTT_SRING_STATS_EP_TYPE_GET(_var) \
     (((_var) & HTT_SRING_STATS_EP_TYPE_M) >> \
      HTT_SRING_STATS_EP_TYPE_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_SRING_STATS_EP_GET(_var) \
+    HTT_SRING_STATS_EP_TYPE_GET(_var)
 #define HTT_SRING_STATS_EP_TYPE_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_SRING_STATS_EP_TYPE, _val); \
@@ -5878,7 +6942,9 @@ typedef struct {
 #define HTT_SRING_STATS_NUM_AVAIL_WORDS_GET(_var) \
     (((_var) & HTT_SRING_STATS_NUM_AVAIL_WORDS_M) >> \
      HTT_SRING_STATS_NUM_AVAIL_WORDS_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_SRING_STATS_NUM_AVAIL_WORDS_GET(_var) \
+    HTT_SRING_STATS_NUM_AVAIL_WORDS_GET(_var)
 #define HTT_SRING_STATS_NUM_AVAIL_WORDS_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_SRING_STATS_NUM_AVAIL_WORDS, _val); \
@@ -5888,7 +6954,9 @@ typedef struct {
 #define HTT_SRING_STATS_NUM_VALID_WORDS_GET(_var) \
     (((_var) & HTT_SRING_STATS_NUM_VALID_WORDS_M) >> \
      HTT_SRING_STATS_NUM_VALID_WORDS_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_SRING_STATS_NUM_VALID_WORDS_GET(_var) \
+    HTT_SRING_STATS_NUM_VALID_WORDS_GET(_var)
 #define HTT_SRING_STATS_NUM_VALID_WORDS_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_SRING_STATS_NUM_VALID_WORDS, _val); \
@@ -5905,7 +6973,9 @@ typedef struct {
 #define HTT_SRING_STATS_HEAD_PTR_GET(_var) \
     (((_var) & HTT_SRING_STATS_HEAD_PTR_M) >> \
      HTT_SRING_STATS_HEAD_PTR_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_SRING_STATS_HEAD_PTR_GET(_var) \
+    HTT_SRING_STATS_HEAD_PTR_GET(_var)
 #define HTT_SRING_STATS_HEAD_PTR_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_SRING_STATS_HEAD_PTR, _val); \
@@ -5915,7 +6985,9 @@ typedef struct {
 #define HTT_SRING_STATS_TAIL_PTR_GET(_var) \
     (((_var) & HTT_SRING_STATS_TAIL_PTR_M) >> \
      HTT_SRING_STATS_TAIL_PTR_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_SRING_STATS_TAIL_PTR_GET(_var) \
+    HTT_SRING_STATS_TAIL_PTR_GET(_var)
 #define HTT_SRING_STATS_TAIL_PTR_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_SRING_STATS_TAIL_PTR, _val); \
@@ -5932,7 +7004,9 @@ typedef struct {
 #define HTT_SRING_STATS_CONSUMER_EMPTY_GET(_var) \
     (((_var) & HTT_SRING_STATS_CONSUMER_EMPTY_M) >> \
      HTT_SRING_STATS_CONSUMER_EMPTY_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_SRING_STATS_CONSUMER_EMPTY_GET(_var) \
+    HTT_SRING_STATS_CONSUMER_EMPTY_GET(_var)
 #define HTT_SRING_STATS_CONSUMER_EMPTY_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_SRING_STATS_CONSUMER_EMPTY, _val); \
@@ -5942,7 +7016,9 @@ typedef struct {
 #define HTT_SRING_STATS_PRODUCER_FULL_GET(_var) \
     (((_var) & HTT_SRING_STATS_PRODUCER_FULL_M) >> \
      HTT_SRING_STATS_PRODUCER_FULL_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_SRING_STATS_PRODUCER_FULL_GET(_var) \
+    HTT_SRING_STATS_PRODUCER_FULL_GET(_var)
 #define HTT_SRING_STATS_PRODUCER_FULL_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_SRING_STATS_PRODUCER_FULL, _val); \
@@ -5959,7 +7035,9 @@ typedef struct {
 #define HTT_SRING_STATS_PREFETCH_COUNT_GET(_var) \
     (((_var) & HTT_SRING_STATS_PREFETCH_COUNT_M) >> \
      HTT_SRING_STATS_PREFETCH_COUNT_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_SRING_STATS_PREFETCH_COUNT_GET(_var) \
+    HTT_SRING_STATS_PREFETCH_COUNT_GET(_var)
 #define HTT_SRING_STATS_PREFETCH_COUNT_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_SRING_STATS_PREFETCH_COUNT, _val); \
@@ -5969,7 +7047,9 @@ typedef struct {
 #define HTT_SRING_STATS_INTERNAL_TP_GET(_var) \
     (((_var) & HTT_SRING_STATS_INTERNAL_TP_M) >> \
      HTT_SRING_STATS_INTERNAL_TP_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_SRING_STATS_INTERNAL_TAIL_PTR_GET(_var) \
+    HTT_SRING_STATS_INTERNAL_TP_GET(_var)
 #define HTT_SRING_STATS_INTERNAL_TP_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_SRING_STATS_INTERNAL_TP, _val); \
@@ -6088,7 +7168,9 @@ typedef struct {
 
 #define HTT_TX_PDEV_STATS_NUM_MCS_COUNTERS 12 /* 0-11 */
 #define HTT_TX_PDEV_STATS_NUM_EXTRA_MCS_COUNTERS 2 /* 12, 13 */
+#define HTT_TX_PDEV_STATS_NUM_MCS_COUNTERS_EXT 14 /* 0-13 */
 #define HTT_TX_PDEV_STATS_NUM_EXTRA2_MCS_COUNTERS 2 /* 14, 15 */
+#define HTT_TX_PDEV_STATS_NUM_EXTRA3_MCS_COUNTERS 4 /* 1.1, 3.1, 4.1, 7.1 */
 #define HTT_TX_PDEV_STATS_NUM_GI_COUNTERS 4
 #define HTT_TX_PDEV_STATS_NUM_DCM_COUNTERS 5
 #define HTT_TX_PDEV_STATS_NUM_BW_COUNTERS 4
@@ -6099,6 +7181,7 @@ typedef struct {
 #define HTT_TX_PDEV_STATS_NUM_LTF 4
 #define HTT_TX_PDEV_STATS_NUM_11AX_TRIGGER_TYPES 6
 #define HTT_TX_PDEV_STATS_NUM_11BE_TRIGGER_TYPES 6
+#define HTT_TX_PDEV_STATS_NUM_11BN_TRIGGER_TYPES 6
 #define HTT_TX_VDEV_STATS_NUM_SPATIAL_STREAMS 4
 #define HTT_TX_NUM_OF_SOUNDING_STATS_WORDS \
     (HTT_TX_PDEV_STATS_NUM_BW_COUNTERS * \
@@ -6115,6 +7198,19 @@ typedef struct {
     do { \
         HTT_CHECK_SET_VAL(HTT_TX_PDEV_RATE_STATS_MAC_ID, _val); \
         ((_var) |= ((_val) << HTT_TX_PDEV_RATE_STATS_MAC_ID_S)); \
+    } while (0)
+
+#define HTT_TX_PDEV_RATE_STATS_WIFI_VERSION_M 0x00000f00
+#define HTT_TX_PDEV_RATE_STATS_WIFI_VERSION_S 8
+
+#define HTT_TX_PDEV_RATE_STATS_WIFI_VERSION_GET(_var) \
+    (((_var) & HTT_TX_PDEV_RATE_STATS_WIFI_VERSION_M) >> \
+     HTT_TX_PDEV_RATE_STATS_WIFI_VERSION_S)
+
+#define HTT_TX_PDEV_RATE_STATS_WIFI_VERSION_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_TX_PDEV_RATE_STATS_WIFI_VERSION, _val); \
+        ((_var) |= ((_val) << HTT_TX_PDEV_RATE_STATS_WIFI_VERSION_S)); \
     } while (0)
 
 #define HTT_TX_PDEV_STATS_NUM_MCS_DROP_COUNTERS \
@@ -6184,17 +7280,33 @@ typedef enum {
 #define HTT_TX_PDEV_STATS_NUM_BN_RU_SIZE_COUNTERS \
     HTT_TX_PDEV_STATS_NUM_BE_RU_SIZE_COUNTERS
 
+typedef enum {
+    HTT_WIFI_VER_UNKNOWN = 0,
+    HTT_WIFI_VER_11N  = 4,
+    HTT_WIFI_VER_11AC = 5,
+    HTT_WIFI_VER_11AX = 6,
+    HTT_WIFI_VER_11BE = 7,
+    HTT_WIFI_VER_11BN = 8,
+} HTT_RX_TX_PDEV_STATS_WIFI_VERSION;
+
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
 
     /**
      * BIT [ 7 :  0]   :- mac_id
-     * BIT [31 :  8]   :- reserved
+     * BIT [11 :  8]   :- wifi_version
+     * BIT [31 : 12]   :- reserved
      */
     union {
         struct {
-            A_UINT32 mac_id:    8,
-                     reserved: 24;
+            A_UINT32 mac_id:        8,
+                     /* wifi_version:
+                      * Holds a HTT_RX_TX_PDEV_STATS_WIFI_VERSION value.
+                      * Refer to HTT_TX_PDEV_RATE_STATS_WIFI_VERSION_GET
+                      * / _SET macros for accessing this bitfield.
+                      */
+                     wifi_version:  4,
+                     reserved:     20;
         };
         A_UINT32 mac_id__word;
     };
@@ -6320,7 +7432,7 @@ typedef struct {
     A_UINT32 ax_su_embedded_trigger_data_ppdu;
     /** 11AX HE SU data + embedded trigger PPDU failure stats (stats for HETP ack failure PPDU cnt) */
     A_UINT32 ax_su_embedded_trigger_data_ppdu_err;
-    /** sta side trigger stats */
+    /** STA side trigger stats */
     A_UINT32 trigger_type_11be[HTT_TX_PDEV_STATS_NUM_11BE_TRIGGER_TYPES];
     /** Stats for Extra EHT LTF */
     A_UINT32 extra_eht_ltf;
@@ -6328,9 +7440,50 @@ typedef struct {
     A_UINT32 extra_eht_ltf_ofdma;
     /** 11AX HE UL_BA RU Size stats */
     A_UINT32 ofdma_ba_ru_size[HTT_TX_PDEV_STATS_NUM_AX_RU_SIZE_COUNTERS];
+    /** Number of tx 2xldpc packets */
+    A_UINT32 tx_2xldpc;
+    A_UINT32 rc_state_probe_mismatched;
+    /* npca_tx_bw: NPCA bw info
+     * element 0:  20 MHz
+     * element 1:  40 MHz
+     * element 2:  80 MHz
+     * element 3: 160 MHz
+     * element 4: 320 MHz
+     */
+    A_UINT32 npca_tx_bw[HTT_TX_PDEV_STATS_NUM_BN_BW_COUNTERS];
+    /* npca_tx_su_punctured_mode: NPCA punctured mode info
+     * element 0:      no puncture
+     * element 1:  20 MHz punctured
+     * element 2:  40 MHz punctured
+     * element 3:  80 MHz punctured
+     * element 4: 120 MHz punctured
+     */
+    A_UINT32 npca_tx_su_punctured_mode[HTT_TX_PDEV_STATS_NUM_PUNCTURED_MODE_COUNTERS];
+    /* STA side trigger stats */
+    A_UINT32 trigger_type_11bn[HTT_TX_PDEV_STATS_NUM_11BN_TRIGGER_TYPES];
+#if 0
+    /* NOTE:
+     * The tx_mcs_ext_3 field is being reverted at least temporarily,
+     * to work around message size limits in certain targets.
+     * If/when this revert becomes permanent, this "#if 0" block will
+     * be removed altogether.
+     */
+    /* Stats for iMCS 1.1, 3.1, 4.1, 7.1 */
+    A_UINT32 tx_mcs_ext_3[HTT_TX_PDEV_STATS_NUM_EXTRA3_MCS_COUNTERS];
+#endif
+
+/*
+ * NOTE: THIS STRUCT HAS ONLY 20 BYTES OF SPACE LEFT
+ * WITHIN THE TARGET'S HTT_STATS_TLV_MAX_LEN SIZE LIMIT.
+ */
 } htt_stats_tx_pdev_rate_stats_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_tx_pdev_rate_stats_tlv htt_tx_pdev_rate_stats_tlv;
+
+#define HTT_STATS_TX_PDEV_RATE_STATS_MAC_ID_GET(word) \
+    (((word) >> 0) & 0xff)
+#define HTT_STATS_TX_PDEV_RATE_STATS_WIFI_VERSION_GET(word) \
+    (((word) >> 8) & 0xf)
 
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
@@ -6359,6 +7512,11 @@ typedef struct {
     A_UINT32 be_mu_mimo_tx_gi[HTT_TX_PDEV_STATS_NUM_GI_COUNTERS][HTT_TX_PDEV_STATS_NUM_BE_MCS_COUNTERS];
     /** 11BE DL MU MIMO LDPC count */
     A_UINT32 be_mu_mimo_tx_ldpc;
+    /**
+     * Wi-Fi version identifier to differentiate stats while printing
+     * (contains enum HTT_RX_TX_PDEV_STATS_WIFI_VERSION value).
+     */
+    A_UINT32 wifi_version;
 } htt_stats_tx_pdev_be_rate_stats_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_tx_pdev_be_rate_stats_tlv htt_tx_pdev_rate_stats_be_tlv;
@@ -6464,6 +7622,9 @@ typedef htt_stats_tx_pdev_rate_be_bn_ofdma_tlv
 typedef htt_stats_tx_pdev_rate_be_bn_ofdma_tlv
     htt_tx_pdev_rate_stats_be_ofdma_tlv;
 
+#define HTT_STATS_TX_PDEV_RATE_BE_BN_OFDMA_MAC_ID_GET(word) \
+    (((word) >> 0) & 0xff)
+
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
     /** tx_ppdu_dur_hist:
@@ -6493,6 +7654,74 @@ typedef struct {
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_tx_pdev_ppdu_dur_tlv htt_tx_pdev_ppdu_dur_stats_tlv;
 
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /** tx_txop_dur_hist:
+     * Tx txop duration histogram, which holds the total txop used
+     * under histogram bins of interval 1ms
+     */
+     A_UINT32 tx_su_mdsb_txop_dur_hist[HTT_PDEV_STATS_TXOP_DUR_HIST_BINS];
+     A_UINT32 tx_ofdma_txop_dur_hist[HTT_PDEV_STATS_TXOP_DUR_HIST_BINS];
+     A_UINT32 tx_mimo_txop_dur_hist[HTT_PDEV_STATS_TXOP_DUR_HIST_BINS];
+     A_UINT32 combined_sched_cmd_txop_dur_hist[HTT_PDEV_STATS_TXOP_DUR_HIST_BINS];
+} htt_stats_tx_pdev_txop_dur_tlv;
+
+#define HTT_TX_PDEV_BN_RATE_STATS_MAC_ID_M 0x000000ff
+#define HTT_TX_PDEV_BN_RATE_STATS_MAC_ID_S 0
+#define HTT_TX_PDEV_BN_RATE_STATS_MAC_ID_GET(_var) \
+    (((_var) & HTT_TX_PDEV_BN_RATE_STATS_MAC_ID_M) >> \
+     HTT_TX_PDEV_BN_RATE_STATS_MAC_ID_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_TX_PDEV_BN_RATE_MAC_ID_GET(_var) \
+    HTT_TX_PDEV_BN_RATE_STATS_MAC_ID_GET(_var)
+#define HTT_TX_PDEV_BN_RATE_STATS_MAC_ID_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_TX_PDEV_BN_RATE_STATS_MAC_ID, _val); \
+        ((_var) |= ((_val) << HTT_TX_PDEV_BN_RATE_STATS_MAC_ID_S)); \
+    } while (0)
+
+#define HTT_TX_PDEV_BN_RATE_STATS_WIFI_VERSION_M 0x00000f00
+#define HTT_TX_PDEV_BN_RATE_STATS_WIFI_VERSION_S 8
+#define HTT_TX_PDEV_BN_RATE_STATS_WIFI_VERSION_GET(_var) \
+    (((_var) & HTT_TX_PDEV_BN_RATE_STATS_WIFI_VERSION_M) >> \
+     HTT_TX_PDEV_BN_RATE_STATS_WIFI_VERSION_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_TX_PDEV_BN_RATE_WIFI_VERSION_GET(_var) \
+    HTT_TX_PDEV_BN_RATE_STATS_WIFI_VERSION_GET(_var)
+#define HTT_TX_PDEV_BN_RATE_STATS_WIFI_VERSION_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_TX_PDEV_BN_RATE_STATS_WIFI_VERSION, _val); \
+        ((_var) |= ((_val) << HTT_TX_PDEV_BN_RATE_STATS_WIFI_VERSION_S)); \
+    } while (0)
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /**
+     * BIT [ 7 :  0]   :- mac_id
+     * BIT [11 :  8]   :- wifi_version
+     * BIT [31 : 12]   :- reserved
+     */
+    union {
+        struct {
+            A_UINT32 mac_id:        8,
+                     /* wifi_version:
+                      * Holds a HTT_RX_TX_PDEV_STATS_WIFI_VERSION value.
+                      * Refer to HTT_TX_PDEV_RATE_STATS_WIFI_VERSION_GET
+                      * / _SET macros for accessing this bitfield.
+                      */
+                     wifi_version:  4,
+                     reserved:     20;
+        };
+        A_UINT32 mac_id__word;
+    };
+    /* Stats for iMCS 1.1, 3.1, 4.1, 7.1 */
+    A_UINT32 tx_mcs_ext_3[HTT_TX_PDEV_STATS_NUM_EXTRA3_MCS_COUNTERS];
+    A_UINT32 tx_gi_ext_3[HTT_TX_PDEV_STATS_NUM_GI_COUNTERS][HTT_TX_PDEV_STATS_NUM_EXTRA3_MCS_COUNTERS];
+    A_UINT32 tx_stbc_ext_3[HTT_TX_PDEV_STATS_NUM_EXTRA3_MCS_COUNTERS];
+    /* Stats for UHR ELR */
+    A_UINT32 tx_11bn_su_elr;
+} htt_stats_tx_pdev_bn_rate_tlv;
+
 /* STATS_TYPE : HTT_DBG_EXT_STATS_PDEV_TX_RATE
  * TLV_TAGS:
  *      - HTT_STATS_TX_PDEV_RATE_STATS_TAG
@@ -6503,10 +7732,12 @@ typedef htt_stats_tx_pdev_ppdu_dur_tlv htt_tx_pdev_ppdu_dur_stats_tlv;
  */
 #ifdef ATH_TARGET
 typedef struct {
+    htt_stats_tx_pdev_bn_rate_tlv rate_bn_tlv;
     htt_stats_tx_pdev_rate_stats_tlv rate_tlv;
     htt_stats_tx_pdev_be_rate_stats_tlv rate_be_tlv;
     htt_stats_tx_pdev_sawf_rate_stats_tlv rate_sawf_tlv;
     htt_stats_tx_pdev_ppdu_dur_tlv tx_ppdu_dur_tlv;
+    htt_stats_tx_pdev_txop_dur_tlv tx_txop_dur_tlv;
 } htt_tx_pdev_rate_stats_t;
 #endif /* ATH_TARGET */
 
@@ -6517,6 +7748,7 @@ typedef struct {
 #define HTT_RX_PDEV_STATS_NUM_MCS_COUNTERS 12 /* 0-11 */
 #define HTT_RX_PDEV_STATS_NUM_EXTRA_MCS_COUNTERS 2 /* 12, 13 */
 #define HTT_RX_PDEV_STATS_NUM_EXTRA2_MCS_COUNTERS 2 /* 14, 15 */
+#define HTT_RX_PDEV_STATS_NUM_EXTRA3_MCS_COUNTERS 4 /* 1.1, 3.1, 4.1, 7.1 */
 #define HTT_RX_PDEV_STATS_NUM_MCS_COUNTERS_EXT 14 /* 0-13 */
 #define HTT_RX_PDEV_STATS_NUM_GI_COUNTERS 4
 #define HTT_RX_PDEV_STATS_NUM_DCM_COUNTERS 5
@@ -6759,6 +7991,7 @@ typedef struct {
 
     /* Stats for MCS 12/13 */
     A_UINT32 rx_mcs_ext[HTT_RX_PDEV_STATS_NUM_EXTRA_MCS_COUNTERS];
+    A_UINT32 rx_11bn_su_elr;
 /*
  * NOTE - this TLV is already large enough that it causes the HTT message
  * carrying it to be nearly at the message size limit that applies to
@@ -6769,6 +8002,9 @@ typedef struct {
 } htt_stats_rx_pdev_rate_stats_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_rx_pdev_rate_stats_tlv htt_rx_pdev_rate_stats_tlv;
+
+#define HTT_STATS_RX_PDEV_RATE_STATS_MAC_ID_GET(word) \
+    (((word) >> 0) & 0xff)
 
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
@@ -6813,6 +8049,22 @@ typedef struct {
 } htt_rx_pdev_rate_stats_t;
 #endif /* ATH_TARGET */
 
+#define HTT_RX_EXT_PDEV_RATE_STATS_WIFI_VERSION_M 0x0000000f
+#define HTT_RX_EXT_PDEV_RATE_STATS_WIFI_VERSION_S 0
+
+#define HTT_RX_EXT_PDEV_RATE_STATS_WIFI_VERSION_GET(_var) \
+    (((_var) & HTT_RX_EXT_PDEV_RATE_STATS_WIFI_VERSION_M) >> \
+     HTT_RX_EXT_PDEV_RATE_STATS_WIFI_VERSION_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_RX_PDEV_RATE_EXT_STATS_WIFI_VERSION_GET(_var) \
+    HTT_RX_EXT_PDEV_RATE_STATS_WIFI_VERSION_GET(_var)
+
+#define HTT_RX_EXT_PDEV_RATE_STATS_WIFI_VERSION_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_RX_EXT_PDEV_RATE_STATS_WIFI_VERSION, _val); \
+        ((_var) |= ((_val) << HTT_RX_EXT_PDEV_RATE_STATS_WIFI_VERSION_S)); \
+    } while (0)
+
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
     /** units = dB above noise floor */
@@ -6842,6 +8094,29 @@ typedef struct {
     A_UINT32 reduced_rx_bw[HTT_RX_PDEV_STATS_NUM_REDUCED_CHAN_TYPES][HTT_RX_PDEV_STATS_NUM_BW_COUNTERS];
     A_UINT8  rssi_chain_ext_2[HTT_RX_PDEV_STATS_NUM_SPATIAL_STREAMS][HTT_RX_PDEV_STATS_NUM_BW_EXT_2_COUNTERS]; /* units = dB above noise floor */
     A_INT8   rx_per_chain_rssi_ext_2_in_dbm[HTT_RX_PDEV_STATS_NUM_SPATIAL_STREAMS][HTT_RX_PDEV_STATS_NUM_BW_EXT_2_COUNTERS];
+    /**
+     * BIT [ 3 :  0]   :- wifi_version
+     * BIT [31 :  4]   :- reserved
+     */
+    union {
+        struct {
+            A_UINT32
+                     /* wifi_version:
+                      * Holds a HTT_RX_TX_PDEV_STATS_WIFI_VERSION value.
+                      * Refer to HTT_RX_EXT_PDEV_RATE_STATS_WIFI_VERSION_GET
+                      * / _SET macros for accessing this bitfield.
+                      */
+                     wifi_version:  4,
+                     reserved:     28;
+        };
+        A_UINT32 wifi_version__word;
+    };
+    /** Number of rx 2xldpc packets */
+    A_UINT32 rx_2xldpc;
+    A_UINT32 npca_rx_bw_ext[HTT_RX_PDEV_STATS_NUM_BN_BW_COUNTERS];
+    A_UINT32 npca_rx_su_punctured_mode[HTT_RX_PDEV_STATS_NUM_PUNCTURED_MODE_COUNTERS];
+    /* Stats for iMCS 1.1, 3.1, 4.1, 7.1 */
+    A_UINT32 rx_mcs_ext_3[HTT_RX_PDEV_STATS_NUM_EXTRA3_MCS_COUNTERS];
 } htt_stats_rx_pdev_rate_ext_stats_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_rx_pdev_rate_ext_stats_tlv htt_rx_pdev_rate_ext_stats_tlv;
@@ -6874,6 +8149,8 @@ typedef struct {
     } while (0)
 
 #define HTT_RX_UL_MAX_UPLINK_RSSI_TRACK 5
+
+#define HTT_STATS_MAX_NUM_TCP_IMPLICIT_TRIG_INTR 12
 
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
@@ -6938,9 +8215,26 @@ typedef struct {
      * response to basic trigger. Typically a data response is expected.
      */
     A_UINT32 ul_ofdma_basic_trigger_rx_qos_null_only;
+
+    /* tcp_aware_implicit_trig_hist_ms:
+     * Each histogram bin represents a 3 ms range:
+     * tcp_aware_implicit_trig_hist_ms[0] -> 0-3 ms,
+     * tcp_aware_implicit_trig_hist_ms[1] -> 3-6 ms,
+     * etc.
+     */
+    A_UINT32 tcp_aware_implicit_trig_hist_ms[HTT_STATS_MAX_NUM_TCP_IMPLICIT_TRIG_INTR];
+
+    A_UINT32 ulofdma_implicit_trig_tried;
+    A_UINT32 ulofdma_implicit_trig_qos_null;
+
+    /* Txop duration history from 0 to 12 ms with interval of 1000us */
+    A_UINT32 ul_ofdma_txop_dur_hist[HTT_PDEV_STATS_TXOP_DUR_HIST_BINS];
 } htt_stats_rx_pdev_ul_trig_stats_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_rx_pdev_ul_trig_stats_tlv htt_rx_pdev_ul_trigger_stats_tlv;
+
+#define HTT_STATS_RX_PDEV_UL_TRIG_STATS_MAC_ID_GET(word) \
+    (((word) >> 0) & 0xff)
 
 /* STATS_TYPE : HTT_DBG_EXT_STATS_PDEV_UL_TRIG_STATS
  * TLV_TAGS:
@@ -7068,12 +8362,25 @@ typedef struct {
      * response to basic trigger. Typically a data response is expected.
      */
     A_UINT32 bn_ul_ofdma_basic_trigger_rx_qos_null_only;
+
+    /* UL OFDMA DRU spreading BW size */
+    A_UINT32 bn_ul_ofdma_rx_dru_sbw[HTT_BN_UL_OFDMA_NUM_DRU_SBW_COUNT];
+    /* UL OFDMA DRU size of data PPDU */
+    A_UINT32 bn_rx_ulofdma_data_dru_size_ppdu[HTT_TX_PDEV_STATS_NUM_BN_DRU_SIZE_COUNTERS];
+
+    A_UINT32 be_ulofdma_implicit_trig_tried;
+    A_UINT32 be_ulofdma_implicit_trig_qos_null;
+    A_UINT32 bn_ulofdma_implicit_trig_tried;
+    A_UINT32 bn_ulofdma_implicit_trig_qos_null;
 } htt_stats_rx_pdev_be_bn_ul_trig_tlv;
 /* preserve old names as aliases */
 typedef htt_stats_rx_pdev_be_bn_ul_trig_tlv
     htt_stats_rx_pdev_be_ul_trig_stats_tlv;
 typedef htt_stats_rx_pdev_be_bn_ul_trig_tlv
     htt_rx_pdev_be_ul_trigger_stats_tlv;
+
+#define HTT_STATS_RX_PDEV_BE_BN_UL_TRIG_MAC_ID_GET(word) \
+    (((word) >> 0) & 0xff)
 
 /* STATS_TYPE : HTT_DBG_EXT_STATS_PDEV_UL_TRIG_STATS
  * TLV_TAGS:
@@ -7176,6 +8483,21 @@ typedef struct {
 typedef htt_stats_rx_pdev_be_ul_mimo_user_stats_tlv
     htt_rx_pdev_be_ul_mimo_user_stats_tlv;
 
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+
+    A_UINT32 user_index;
+    /** PPDU level */
+    A_UINT32 bn_rx_ulmumimo_non_data_ppdu;
+    /** PPDU level */
+    A_UINT32 bn_rx_ulmumimo_data_ppdu;
+    /** MPDU level */
+    A_UINT32 bn_rx_ulmumimo_mpdu_ok;
+    /** MPDU level */
+    A_UINT32 bn_rx_ulmumimo_mpdu_fail;
+} htt_stats_rx_pdev_bn_ul_mimo_user_tlv;
+
+
 /* == RX PDEV/SOC STATS == */
 
 typedef struct {
@@ -7238,10 +8560,15 @@ typedef struct {
      * response to basic trigger. Typically a data response is expected.
      */
     A_UINT32 ul_mumimo_basic_trigger_rx_qos_null_only;
+    /* Txop duration history from 0 to 12 ms with interval of 1000us */
+    A_UINT32 ul_mimo_txop_dur_hist[HTT_PDEV_STATS_TXOP_DUR_HIST_BINS];
 } htt_stats_rx_pdev_ul_mumimo_trig_stats_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_rx_pdev_ul_mumimo_trig_stats_tlv
     htt_rx_pdev_ul_mumimo_trig_stats_tlv;
+
+#define HTT_STATS_RX_PDEV_UL_MUMIMO_TRIG_STATS_MAC_ID_GET(word) \
+    (((word) >> 0) & 0xff)
 
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
@@ -7305,15 +8632,83 @@ typedef struct {
 typedef htt_stats_rx_pdev_ul_mumimo_trig_be_stats_tlv
     htt_rx_pdev_ul_mumimo_trig_be_stats_tlv;
 
+#define HTT_STATS_RX_PDEV_UL_MUMIMO_TRIG_BE_STATS_MAC_ID_GET(word) \
+    (((word) >> 0) & 0xff)
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+
+    /**
+     * BIT [ 7 :  0]   :- mac_id
+     * BIT [31 :  8]   :- reserved
+     *
+     * Refer to HTT_STATS_CMN_MAC_ID_GET/SET macros.
+     */
+    union {
+        struct {
+            A_UINT32 mac_id:    8,
+                     reserved: 24;
+        };
+        A_UINT32 mac_id__word;
+    };
+
+    /** Number of times UL MUMIMO RX packets received */
+    A_UINT32 rx_11bn_ul_mumimo;
+
+    /** 11BN UHR UL MU-MIMO RX TB PPDU MCS stats */
+    A_UINT32 bn_ul_mumimo_rx_mcs[HTT_RX_PDEV_STATS_NUM_BN_MCS_COUNTERS];
+    /**
+     * 11BN UHR UL MU-MIMO RX GI & LTF stats.
+     * Index 0 indicates 1xLTF + 1.6 msec GI
+     * Index 1 indicates 2xLTF + 1.6 msec GI
+     * Index 2 indicates 4xLTF + 3.2 msec GI
+     */
+    A_UINT32 bn_ul_mumimo_rx_gi[HTT_RX_PDEV_STATS_NUM_GI_COUNTERS][HTT_RX_PDEV_STATS_NUM_BN_MCS_COUNTERS];
+    /**
+     * 11BN UHR UL MU-MIMO RX TB PPDU NSS stats
+     * (Increments the individual user NSS in the UL MU MIMO PPDU received)
+     */
+    A_UINT32 bn_ul_mumimo_rx_nss[HTT_RX_PDEV_STATS_ULMUMIMO_NUM_SPATIAL_STREAMS];
+    /** 11BN UHR UL MU-MIMO RX TB PPDU BW stats */
+    A_UINT32 bn_ul_mumimo_rx_bw[HTT_RX_PDEV_STATS_NUM_BN_BW_COUNTERS];
+    /** Number of times UL MUMIMO TB PPDUs received with STBC */
+    A_UINT32 bn_ul_mumimo_rx_stbc;
+    /** Number of times UL MUMIMO TB PPDUs received with LDPC */
+    A_UINT32 bn_ul_mumimo_rx_ldpc;
+
+    /** RSSI in dBm for Rx TB PPDUs */
+    A_INT8 bn_rx_ul_mumimo_chain_rssi_in_dbm[HTT_RX_PDEV_STATS_ULMUMIMO_NUM_SPATIAL_STREAMS][HTT_RX_PDEV_STATS_NUM_BE_BW_COUNTERS];
+    /** Target RSSI programmed in UL MUMIMO triggers (units dBm) */
+    A_INT8 bn_rx_ul_mumimo_target_rssi[HTT_RX_PDEV_MAX_ULMUMIMO_NUM_USER][HTT_RX_PDEV_STATS_NUM_BE_BW_COUNTERS];
+    /** FD RSSI measured for Rx UL TB PPDUs (units dBm) */
+    A_INT8 bn_rx_ul_mumimo_fd_rssi[HTT_RX_PDEV_MAX_ULMUMIMO_NUM_USER][HTT_RX_PDEV_STATS_ULMUMIMO_NUM_SPATIAL_STREAMS];
+    /** Average pilot EVM measued for RX UL TB PPDU */
+    A_INT8 bn_rx_ulmumimo_pilot_evm_dB_mean[HTT_RX_PDEV_MAX_ULMUMIMO_NUM_USER][HTT_RX_PDEV_STATS_ULMUMIMO_NUM_SPATIAL_STREAMS];
+    /** Number of times UL MUMIMO TB PPDUs received in a punctured mode */
+    A_UINT32 bn_rx_ul_mumimo_punctured_mode[HTT_RX_PDEV_STATS_NUM_PUNCTURED_MODE_COUNTERS];
+    /*
+     * Number of UHR UL MU-MIMO per-user responses containing only a QoS null
+     * in response to basic trigger. Typically a data response is expected.
+     */
+    A_UINT32 bn_ul_mumimo_basic_trigger_rx_qos_null_only;
+    /** Number of times UL MUMIMO TB PPDUs received with 2xLDPC */
+    A_UINT32 bn_ul_mumimo_rx_2x_ldpc;
+} htt_stats_rx_pdev_ul_mumimo_trig_bn_tlv;
+
+#define HTT_STATS_RX_PDEV_UL_MUMIMO_TRIG_BN_MAC_ID_GET(word) \
+    (((word) >> 0) & 0xff)
+
 /* STATS_TYPE : HTT_DBG_EXT_STATS_PDEV_UL_MUMIMO_TRIG_STATS
  * TLV_TAGS:
  *    - HTT_STATS_RX_PDEV_UL_MUMIMO_TRIG_STATS_TAG
  *    - HTT_STATS_RX_PDEV_UL_MUMIMO_TRIG_BE_STATS_TAG
+ *    - HTT_STATS_RX_PDEV_UL_MUMIMO_TRIG_BN_TAG
  */
 #ifdef ATH_TARGET
 typedef struct {
     htt_stats_rx_pdev_ul_mumimo_trig_stats_tlv    ul_mumimo_trig_tlv;
     htt_stats_rx_pdev_ul_mumimo_trig_be_stats_tlv ul_mumimo_trig_be_tlv;
+    htt_stats_rx_pdev_ul_mumimo_trig_bn_tlv       ul_mumimo_trig_bn_tlv;
 } htt_rx_pdev_ul_mumimo_trig_stats_t;
 #endif /* ATH_TARGET */
 
@@ -7497,7 +8892,9 @@ typedef struct {
 #define HTT_RX_PDEV_FW_STATS_MAC_ID_GET(_var) \
     (((_var) & HTT_RX_PDEV_FW_STATS_MAC_ID_M) >> \
      HTT_RX_PDEV_FW_STATS_MAC_ID_S)
-
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_RX_PDEV_FW_STATS_MAC_ID_GET(_var) \
+    HTT_RX_PDEV_FW_STATS_MAC_ID_GET(_var)
 #define HTT_RX_PDEV_FW_STATS_MAC_ID_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_RX_PDEV_FW_STATS_MAC_ID, _val); \
@@ -7622,6 +9019,7 @@ typedef struct {
         /* upper 32 bits of the rx_bytes value */
         A_UINT32 high_32;
     } bytes_received;
+    A_UINT32  rx_msdu_cnt_ac[HTT_NUM_AC_WMM];
 } htt_stats_rx_pdev_fw_stats_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_rx_pdev_fw_stats_tlv htt_rx_pdev_fw_stats_tlv;
@@ -7709,6 +9107,9 @@ typedef struct {
 } htt_stats_rx_pdev_fw_stats_phy_err_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_rx_pdev_fw_stats_phy_err_tlv htt_rx_pdev_fw_stats_phy_err_tlv;
+
+#define HTT_STATS_RX_PDEV_FW_STATS_PHY_ERR_MAC_ID_GET(word) \
+    (((word) >> 0) & 0xff)
 
 #define HTT_RX_PDEV_FW_RING_MPDU_ERR_TLV_SZ(_num_elems) (sizeof(A_UINT32) * (_num_elems))
 
@@ -8782,6 +10183,36 @@ typedef enum {
     HTT_STATS_RU_TYPE_SINGLE_AND_MULTI_RU = 2,
 } htt_stats_ru_type;
 
+typedef enum {
+    HTT_TX_PER_RATE_STATS_LOW_QUEUE_DEPTH = 0,
+    HTT_TX_PER_RATE_STATS_HIGH_QUEUE_DEPTH = 1,
+
+    HTT_TX_PER_RATE_STATS_NUM_QUEUE_DEPTH_COUNTERS = 2
+} HTT_TX_PER_RATE_STATS_NUM_QUEUE_DEPTH_TYPE;
+
+typedef enum {
+    HTT_TX_PER_RATE_STATS_MLO_RA_DD_NO_MCS_DROP = 0,
+    HTT_TX_PER_RATE_STATS_MLO_RA_DD_ONE_OR_MORE_MCS_DROP = 1,
+
+    HTT_TX_PER_RATE_STATS_NUM_MLO_RA_DD_MCS_DROP_COUNTERS = 2
+} HTT_TX_PER_RATE_STATS_NUM_MLO_RA_DD_MCS_DROP_TYPE;
+
+#define HTT_PER_RATE_STATS_WIFI_VERSION_M 0x0000000f
+#define HTT_PER_RATE_STATS_WIFI_VERSION_S 0
+
+#define HTT_PER_RATE_STATS_WIFI_VERSION_GET(_var) \
+    (((_var) & HTT_PER_RATE_STATS_WIFI_VERSION_M) >> \
+     HTT_PER_RATE_STATS_WIFI_VERSION_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PER_RATE_STATS_WIFI_VERSION_GET(_var) \
+    HTT_PER_RATE_STATS_WIFI_VERSION_GET(_var)
+
+#define HTT_PER_RATE_STATS_WIFI_VERSION_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_PER_RATE_STATS_WIFI_VERSION, _val); \
+        ((_var) |= ((_val) << HTT_PER_RATE_STATS_WIFI_VERSION_S)); \
+    } while (0)
+
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
 
@@ -8809,6 +10240,47 @@ typedef struct {
     htt_tx_rate_stats_t per_ru[HTT_TX_PDEV_STATS_NUM_BE_RU_SIZE_COUNTERS];
 
     htt_tx_rate_stats_t per_tx_su_punctured_mode[HTT_TX_PDEV_STATS_NUM_PUNCTURED_MODE_COUNTERS];
+
+    /* mlo_ra_queue_depth_status:
+     * MLO SU Tx low/high queue depth PPDU counter,
+     *     mlo_ra_queue_depth_status[0]: lowq depth
+     *     mlo_ra_queue_depth_status[1]: high queue depth
+     */
+    A_UINT32 mlo_ra_queue_depth_status[HTT_TX_PER_RATE_STATS_NUM_QUEUE_DEPTH_COUNTERS];
+    /* mlo_rate_drop_down:
+     * MLO RA MCS drop counter,
+     *     mlo_rate_drop_down[0]: No MCS drop
+     *     mlo_rate_drop_down[1]: MCS drop counter
+     */
+    A_UINT32 mlo_rate_drop_down[HTT_TX_PER_RATE_STATS_NUM_MLO_RA_DD_MCS_DROP_COUNTERS];
+
+    /**
+     * BIT [ 3 :  0]   :- wifi_version
+     * BIT [31 :  4]   :- reserved
+     */
+    union {
+        struct {
+            A_UINT32
+                /* wifi_version:
+                 * Holds a HTT_RX_TX_PDEV_STATS_WIFI_VERSION value.
+                 * Refer to HTT_PER_RATE_STATS_WIFI_VERSION_GET
+                 * / _SET macros for accessing this bitfield.
+                 */
+                wifi_version:  4,
+                reserved:     28;
+        };
+        A_UINT32 wifi_version__word;
+    };
+
+    htt_tx_rate_stats_t npca_per_bw[HTT_TX_PDEV_STATS_NUM_BN_BW_COUNTERS];
+
+    htt_tx_rate_stats_t npca_per_tx_su_punctured_mode[HTT_TX_PDEV_STATS_NUM_PUNCTURED_MODE_COUNTERS];
+
+    /* PER stats for iMCS 1.1, 3.1, 4.1, 7.1 */
+    htt_tx_rate_stats_t per_mcs_ext_3[HTT_TX_PDEV_STATS_NUM_EXTRA3_MCS_COUNTERS];
+
+    /* PER stats per DRU size */
+    htt_tx_rate_stats_t per_dru[HTT_TX_PDEV_STATS_NUM_BN_DRU_SIZE_COUNTERS];
 } htt_stats_per_rate_stats_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_per_rate_stats_tlv htt_tx_rate_stats_per_tlv;
@@ -9824,7 +11296,10 @@ typedef struct {
     A_UINT32 mu_grp_candidate_skip_1ss
         [HTT_TX_PDEV_STATS_NUM_UL_MUMIMO_USER_STATS]
         [HTT_STATS_CANDIDATE_SKIP_REASON_MAX];
-} htt_stats_pdev_ulmumimo_grp_stats_tlv;
+} htt_stats_pdev_ul_mumimo_grp_stats_tlv;
+/* preserve old name alias for new name consistent with the tag name */
+typedef htt_stats_pdev_ul_mumimo_grp_stats_tlv
+    htt_stats_pdev_ulmumimo_grp_stats_tlv;
 
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
@@ -9835,7 +11310,10 @@ typedef struct {
     A_UINT32 trig_bitmap_fail_cnt;
     /* Num of times peer denylisted due to trigger consecutive failure */
     A_UINT32 trig_consecutive_fail_cnt;
-} htt_stats_pdev_ulmumimo_denylist_stats_tlv;
+} htt_stats_pdev_ul_mumimo_denylist_stats_tlv;
+/* preserve old name alias for new name consistent with the tag name */
+typedef htt_stats_pdev_ul_mumimo_denylist_stats_tlv
+    htt_stats_pdev_ulmumimo_denylist_stats_tlv;
 
 #define HTT_STATS_SEQ_EFFICIENCY_HISTOGRAM 10
 typedef struct {
@@ -9849,7 +11327,33 @@ typedef struct {
     A_UINT32 num_terminate_seq_inefficient;
     /* Histogram of sequence inefficiency */
     A_UINT32 hist_seq_efficiency[HTT_STATS_SEQ_EFFICIENCY_HISTOGRAM];
-} htt_stats_pdev_ulmumimo_seq_term_stats_tlv;
+    /* CTS2SELF sequences posted */
+    A_UINT32 num_cts2self_ulmumimo_seq_posted;
+    /* Number of times ULMUMIMO classification is set to high */
+    A_UINT32 num_ulmumimo_high_traffic;
+    /* Number of times ULMUMIMO classification is set to medium */
+    A_UINT32 num_ulmumimo_medium_traffic;
+    /* Number of times ULMUMIMO classification is set to low */
+    A_UINT32 num_ulmumimo_low_traffic;
+    /*
+     * Number of times ULMUMIMO sequence is terminated
+     * for high traffic classification
+     */
+    A_UINT32 num_terminate_seq_high_traffic;
+    /*
+     * Number of times ULMUMIMO sequence is terminated
+     * for medium traffic classification
+     */
+    A_UINT32 num_terminate_seq_medium_traffic;
+    /*
+     * Number of times ULMUMIMO sequence is terminated
+     * for low traffic classification
+     */
+    A_UINT32 num_terminate_seq_low_traffic;
+} htt_stats_pdev_ul_mumimo_seq_term_stats_tlv;
+/* preserve old name alias for new name consistent with the tag name */
+typedef htt_stats_pdev_ul_mumimo_seq_term_stats_tlv
+    htt_stats_pdev_ulmumimo_seq_term_stats_tlv;
 
 #define HTT_STATS_MAX_ULMUMIMO_TRIGGERS 6
 #define HTT_STATS_TXOP_HISTOGRAM_BINS 24
@@ -9877,7 +11381,10 @@ typedef struct {
      * Checks for 8 eligible instances of ULMUMIMO in the past 32 instances.
      */
     A_UINT32 history_ineligibility;
-} htt_stats_pdev_ulmumimo_hist_ineligibility_tlv;
+} htt_stats_pdev_ul_mumimo_hist_ineligibility_tlv;
+/* preserve old name alias for new name consistent with the tag name */
+typedef htt_stats_pdev_ul_mumimo_hist_ineligibility_tlv
+    htt_stats_pdev_ulmumimo_hist_ineligibility_tlv;
 
 
 /* RTT VREG MASK */
@@ -9960,6 +11467,9 @@ typedef struct {
 #define HTT_STATS_TPCCAL_POSTPROC_CHANNEL_GET(_var) \
     (((_var) & HTT_STATS_TPCCAL_POSTPROC_CHANNEL_M) >> \
      HTT_STATS_TPCCAL_POSTPROC_CHANNEL_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PDEV_FTM_TPCCAL_TPCCAL_STATS_POSTPROC_CHANNEL_GET(_var) \
+    HTT_STATS_TPCCAL_POSTPROC_CHANNEL_GET(_var)
 
 #define HTT_STATS_TPCCAL_POSTPROC_CHAIN_M 0x00ff0000
 #define HTT_STATS_TPCCAL_POSTPROC_CHAIN_S 16
@@ -9967,6 +11477,9 @@ typedef struct {
 #define HTT_STATS_TPCCAL_POSTPROC_CHAIN_GET(_var) \
     (((_var) & HTT_STATS_TPCCAL_POSTPROC_CHAIN_M) >> \
      HTT_STATS_TPCCAL_POSTPROC_CHAIN_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PDEV_FTM_TPCCAL_TPCCAL_STATS_POSTPROC_CHAIN_GET(_var) \
+    HTT_STATS_TPCCAL_POSTPROC_CHAIN_GET(_var)
 
 #define HTT_STATS_TPCCAL_POSTPROC_BAND_M 0xff000000
 #define HTT_STATS_TPCCAL_POSTPROC_BAND_S 24
@@ -9974,6 +11487,9 @@ typedef struct {
 #define HTT_STATS_TPCCAL_POSTPROC_BAND_GET(_var) \
     (((_var) & HTT_STATS_TPCCAL_POSTPROC_BAND_M) >> \
      HTT_STATS_TPCCAL_POSTPROC_BAND_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PDEV_FTM_TPCCAL_TPCCAL_STATS_POSTPROC_BAND_GET(_var) \
+    HTT_STATS_TPCCAL_POSTPROC_BAND_GET(_var)
 
 #define HTT_STATS_TPCCAL_POSTPROC_NUMGAIN_M 0x000000ff
 #define HTT_STATS_TPCCAL_POSTPROC_NUMGAIN_S 0
@@ -9981,6 +11497,9 @@ typedef struct {
 #define HTT_STATS_TPCCAL_POSTPROC_NUMGAIN_GET(_var) \
     (((_var) & HTT_STATS_TPCCAL_POSTPROC_NUMGAIN_M) >> \
      HTT_STATS_TPCCAL_POSTPROC_NUMGAIN_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PDEV_FTM_TPCCAL_TPCCAL_STATS_POSTPROC_NUMGAIN_GET(_var) \
+    HTT_STATS_TPCCAL_POSTPROC_NUMGAIN_GET(_var)
 
 #define HTT_STATS_TPCCAL_POSTPROC_CALDBSTATUS_M 0x0000ff00
 #define HTT_STATS_TPCCAL_POSTPROC_CALDBSTATUS_S 8
@@ -9988,6 +11507,9 @@ typedef struct {
 #define HTT_STATS_TPCCAL_POSTPROC_CALDBSTATUS_GET(_var) \
     (((_var) & HTT_STATS_TPCCAL_POSTPROC_CALDBSTATUS_M) >> \
      HTT_STATS_TPCCAL_POSTPROC_CALDBSTATUS_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PDEV_FTM_TPCCAL_TPCCAL_STATS_POSTPROC_CALDBSTATUS_GET(_var) \
+    HTT_STATS_TPCCAL_POSTPROC_CALDBSTATUS_GET(_var)
 
 /* STATS_TYPE : HTT_DBG_EXT_PDEV_STATS_FTM_TPCCAL
  * TLV_TAGS:
@@ -9995,6 +11517,8 @@ typedef struct {
  */
 #define HTT_MAX_TPCCAL_STATS 25
 #define HTT_STATS_TPC_CAL_MAX_NUM_POINTS 64
+#define HTT_STATS_NUM_CAL_GAINS_SELECTED_4_GLUT 16
+#define HTT_STATS_NUM_CAL_GAINS_SELECTED_4_PLUT 10
 
 typedef struct {
     htt_tlv_hdr_t   tlv_hdr;
@@ -10127,7 +11651,224 @@ typedef struct {
             };
         };
     } tpccal_stats_postproc;
+
+    /* cal DB timeout in ms */
+    A_UINT32 calDbTimeoutMs;
+
+    struct{
+        /* tgtMeasPwr uses dBm units */
+        A_INT32  tgtMeasPwr[HTT_STATS_NUM_CAL_GAINS_SELECTED_4_GLUT];
+        A_UINT32 tgtPdadc[HTT_STATS_NUM_CAL_GAINS_SELECTED_4_PLUT];
+    } tpcTargets;
 } htt_stats_pdev_ftm_tpccal_tlv;
+
+#define HTT_STATS_PDEV_FTM_TPCCAL_EXT_TPCCAL_STATS_PDADC_TPCCAL_PDADC_NUMGAIN_GET(word) \
+    (((word) >> 0) & 0xff)
+
+#define HTT_STATS_PDEV_FTM_TPCCAL_EXT_TPCCAL_STATS_PDADC_BAND_GET(word) \
+    (((word) >> 0) & 0xff)
+#define HTT_STATS_PDEV_FTM_TPCCAL_EXT_TPCCAL_STATS_PDADC_CHANNEL_GET(word) \
+    (((word) >> 8) & 0xffff)
+#define HTT_STATS_PDEV_FTM_TPCCAL_EXT_TPCCAL_STATS_PDADC_CHAIN_GET(word) \
+    (((word) >> 24) & 0xff)
+
+#define HTT_STATS_PDEV_FTM_TPCCAL_EXT_TPCCAL_STATS_TPCCALRESULT_GAINIDX_GET(word) \
+    (((word) >> 0) & 0xff)
+#define HTT_STATS_PDEV_FTM_TPCCAL_EXT_TPCCAL_STATS_TPCCALRESULT_PDADC_GET(word) \
+    (((word) >> 8) & 0xff)
+
+#define HTT_STATS_PDEV_FTM_TPCCAL_EXT_TPCCAL_STATS_TPCCALRESULT_MEASPWR_GET(word) \
+    (((word) >> 0) & 0xffff)
+
+#define HTT_STATS_TPCCAL_PDADC_LAST_IDX_M 0x000000ff
+#define HTT_STATS_TPCCAL_PDADC_LAST_IDX_S 0
+
+#define HTT_STATS_TPCCAL_PDADC_LAST_IDX_GET(_var) \
+    (((_var) & HTT_STATS_TPCCAL_PDADC_LAST_IDX_M) >> \
+     HTT_STATS_TPCCAL_PDADC_LAST_IDX_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PDEV_FTM_TPCCAL_TPCCAL_LAST_IDX_GET(_var) \
+    HTT_STATS_TPCCAL_PDADC_LAST_IDX_GET(_var)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PDEV_FTM_TPCCAL_EXT_TPCCAL_PDADC_LAST_IDX_GET(_var) \
+    HTT_STATS_TPCCAL_PDADC_LAST_IDX_GET(_var)
+
+#define HTT_STATS_TPCCAL_PDADC_NUMGAIN_M 0x000000ff
+#define HTT_STATS_TPCCAL_PDADC_NUMGAIN_S 0
+
+#define HTT_STATS_TPCCAL_PDADC_NUMGAIN_GET(_var) \
+    (((_var) & HTT_STATS_TPCCAL_PDADC_NUMGAIN_M) >> \
+     HTT_STATS_TPCCAL_PDADC_NUMGAIN_S)
+
+#define HTT_STATS_TPCCAL_PDADC_BAND_M 0x000000ff
+#define HTT_STATS_TPCCAL_PDADC_BAND_S 0
+
+#define HTT_STATS_TPCCAL_PDADC_BAND_GET(_var) \
+    (((_var) & HTT_STATS_TPCCAL_PDADC_BAND_M) >> \
+     HTT_STATS_TPCCAL_PDADC_BAND_S)
+
+#define HTT_STATS_TPCCAL_PDADC_CHANNEL_M 0x00ffff00
+#define HTT_STATS_TPCCAL_PDADC_CHANNEL_S 8
+
+#define HTT_STATS_TPCCAL_PDADC_CHANNEL_GET(_var) \
+    (((_var) & HTT_STATS_TPCCAL_PDADC_CHANNEL_M) >> \
+     HTT_STATS_TPCCAL_PDADC_CHANNEL_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PDEV_FTM_TPCCAL_TPCCAL_STATS_CHANNEL_GET(_var) \
+    HTT_STATS_TPCCAL_PDADC_CHANNEL_GET(_var)
+
+#define HTT_STATS_TPCCAL_PDADC_CHAIN_M 0xff000000
+#define HTT_STATS_TPCCAL_PDADC_CHAIN_S 24
+
+#define HTT_STATS_TPCCAL_PDADC_CHAIN_GET(_var) \
+    (((_var) & HTT_STATS_TPCCAL_PDADC_CHAIN_M) >> \
+     HTT_STATS_TPCCAL_PDADC_CHAIN_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PDEV_FTM_TPCCAL_TPCCAL_STATS_CHAIN_GET(_var) \
+    HTT_STATS_TPCCAL_PDADC_CHAIN_GET(_var)
+
+#define HTT_STATS_TPCCAL_RES_PDADC_GAINIDX_M 0x000000ff
+#define HTT_STATS_TPCCAL_RES_PDADC_GAINIDX_S 0
+
+#define HTT_STATS_TPCCAL_RES_PDADC_GAINIDX_GET(_var) \
+    (((_var) & HTT_STATS_TPCCAL_RES_PDADC_GAINIDX_M) >> \
+     HTT_STATS_TPCCAL_RES_PDADC_GAINIDX_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PDEV_FTM_TPCCAL_TPCCAL_STATS_GAININDEX_GET(_var) \
+    HTT_STATS_TPCCAL_RES_PDADC_GAINIDX_GET(_var)
+
+#define HTT_STATS_TPCCAL_RES_PDADC_VAL_M 0x0000ff00
+#define HTT_STATS_TPCCAL_RES_PDADC_VAL_S 8
+
+#define HTT_STATS_TPCCAL_RES_PDADC_VAL_GET(_var) \
+    (((_var) & HTT_STATS_TPCCAL_RES_PDADC_VAL_M) >> \
+     HTT_STATS_TPCCAL_RES_PDADC_VAL_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PDEV_FTM_TPCCAL_TPCCAL_STATS_PDADC_GET(_var) \
+    HTT_STATS_TPCCAL_RES_PDADC_VAL_GET(_var)
+
+#define HTT_STATS_TPCCAL_RES_PDADC_MEASPWR_M 0x0000ffff
+#define HTT_STATS_TPCCAL_RES_PDADC_MEASPWR_S 0
+
+#define HTT_STATS_TPCCAL_RES_PDADC_MEASPWR_GET(_var) \
+    (((_var) & HTT_STATS_TPCCAL_RES_PDADC_MEASPWR_M) >> \
+     HTT_STATS_TPCCAL_RES_PDADC_MEASPWR_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PDEV_FTM_TPCCAL_TPCCAL_STATS_MEASPWR_GET(_var) \
+    HTT_STATS_TPCCAL_RES_PDADC_MEASPWR_GET(_var)
+
+
+#define HTT_STATS_TPC_CAL_PDADC_BUF_LEN 3
+
+#define  HTT_STATS_FTM_TPCCAL_CALDATA   (1 << 0)
+#define  HTT_STATS_FTM_TPCCAL_CALINFO   (1 << 1)
+#define  HTT_STATS_FTM_TPCCAL_CALERROR  (1 << 2)
+
+#define  HTT_STATS_FTM_TPCCAL_DONE_MASK (1 << 7)
+
+#define  HTT_STATS_FTM_TPCCALRSP_MISCFLAGS_CALERROR_GLUTS_NOT_FILLED  (1 << 16)
+#define  HTT_STATS_FTM_TPCCALRSP_MISCFLAGS_CALERROR_PLUT_NON_LINEAR   (1 << 17)
+#define  HTT_STATS_FTM_TPCCALRSP_MISCFLAGS_CALERROR_ATTEMPTS_EXCEEDED (1 << 18)
+#define  HTT_STATS_FTM_TPCCALRSP_MISCFLAGS_CALERROR_PLUT_NOT_FILLED   (1 << 19)
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+
+    /*
+     * calStatus can be intrepreted with the below values:
+     *   TPCCAL_CALDATA                                 (1 << 0)
+     *   TPCCAL_CALINFO                                 (1 << 1)
+     *   TPCCAL_CALERROR                                (1 << 2)
+     *   bits 6:4 - reserved
+     *   TPCCAL_DONE_MASK                               (1 << 7)
+     *   bits 15:8 - reserved
+     *   TPCCALRSP_MISCFLAGS_CALERROR_GLUTS_NOT_FILLED  (1 << 16)
+     *   TPCCALRSP_MISCFLAGS_CALERROR_PLUT_NON_LINEAR   (1 << 17)
+     *   TPCCALRSP_MISCFLAGS_CALERROR_ATTEMPTS_EXCEEDED (1 << 18)
+     *   TPCCALRSP_MISCFLAGS_CALERROR_PLUT_NOT_FILLED   (1 << 19)
+     *   bits 31:20 - reserved
+     */
+    A_UINT32 calStatus;
+
+    /* dword__tpccal_pdadc_last_idx:
+     * Hold the last updated index for pdadc buffer which holds
+     * band,chain,chanIdx,gainIdx for pdadc non-linearity
+     * BIT [7 : 0]   :- tpcccal_pdadc_last_idx
+     * BIT [31 : 8]  :- rsvd
+     */
+    union {
+        A_UINT32 dword__tpccal_pdadc_last_idx;
+        struct {
+            A_UINT32 tpccal_pdadc_last_idx:8,
+                     rsvd:24;
+        };
+    };
+
+    struct {
+        /* dword__tpccal_pdadc_numgain:
+         * Hold the number of gainIdx for band for which PDADC
+         * non-linearity is observed
+         * BIT [7 : 0]   :- tpccal_pdadc_numgain
+         * BIT [31 : 8]  :- rsvd1
+         */
+        union {
+            A_UINT32 dword__tpccal_pdadc_numgain;
+            struct {
+                A_UINT32 tpccal_pdadc_numgain:8,
+                         rsvd1:24;
+            };
+        };
+
+        /*
+         * dword__band_channel_chain:
+         * band, channel, chain for which pdadc is non-linear
+         * BIT [7 : 0]   :- band
+         * BIT [23 : 8]  :- channel
+         * BIT [31 : 24] :- chain
+         */
+        union {
+            A_UINT32 dword__band_channel_chain;
+            struct {
+                A_UINT32 band:8,
+                         channel:16,
+                         chain:8;
+            };
+        };
+    } tpccal_stats_pdadc[HTT_STATS_TPC_CAL_PDADC_BUF_LEN];
+
+    struct {
+        /* dword__calres_gainIdx_pdadc:
+         * holds pdadc, gainindex from tpcCalResult for
+         * band, channel, chain, gainIdx for which pdadc is non-linear
+         * dword__calres_gainIdx_pdadc
+         * BIT [7 : 0]  :- gainIdx
+         * BIT [15 : 8] :- pdadc
+         * BIT [31 : 16] :- rsvd2
+         */
+        union {
+            A_UINT32 dword__calres_gainIdx_pdadc;
+            struct {
+                A_UINT32 gainIdx:8,
+                         pdadc:8,
+                         rsvd2:16;
+            };
+        };
+
+        /*
+         * dword__measPwr:
+         * BIT [15 : 0]  :- measPwr
+         * BIT [31 : 16] :- rsvd3
+         */
+        union {
+            A_INT32 dword__measPwr;
+            struct {
+                A_INT32 measPwr:16, /* dBm units */
+                        rsvd3:16;
+            };
+        };
+    } tpccal_stats_tpcCalResult[HTT_STATS_TPC_CAL_PDADC_BUF_LEN][HTT_STATS_TPC_CAL_MAX_NUM_POINTS];
+} htt_stats_pdev_ftm_tpccal_ext_tlv;
+
 
 #define HTT_DLPAGER_STATS_MAX_HIST            10
 #define HTT_DLPAGER_ASYNC_LOCKED_PAGE_COUNT_M 0x000000FF
@@ -10436,8 +12177,10 @@ typedef struct {
      * Error count per error source;
      * [0] = unknown; [1] = LSIG; [2] = HTSIG; [3] = VHTSIG; [4] = HESIG;
      * [5] = RXTD_OTA; [6] = RXTD_FATAL; [7] = DEMF; [8] = ROBE;
-     * [9] = PMI; [10] = TXFD; [11] = TXTD; [12] = PHYRF
-     * [13-19]=RSVD
+     * [9] = PMI; [10] = TXFD; [11] = TXTD; [12] = PHYRF;
+     * [13-15] = RX_CCK;
+     * [16] = EHTSIG; [17] = USIG;
+     * [18-19]=RSVD
      */
     A_UINT32 per_blk_err_cnt[HTT_MAX_PER_BLK_ERR_CNT];
     /** rx_ota_err_cnt -
@@ -10491,12 +12234,25 @@ typedef htt_stats_phy_counters_tlv htt_phy_counters_tlv;
 #define HTT_STATS_ANI_MODE_GET(_var) \
     (((_var) & HTT_STATS_ANI_MODE_M) >> \
      HTT_STATS_ANI_MODE_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_STATS_ANI_MODE_GET(_var) \
+    HTT_STATS_ANI_MODE_GET(_var)
 
 #define HTT_STATS_ANI_MODE_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_ANI_MODE, _val); \
         ((_var) |= ((_val) << HTT_STATS_ANI_MODE_S)); \
     } while (0)
+
+#define HTT_STATS_CURR_EANI_MODE_M 0x000000ff
+#define HTT_STATS_CURR_EANI_MODE_S 0
+
+#define HTT_STATS_CURR_EANI_MODE_GET(_var) \
+    (((_var) & HTT_STATS_CURR_EANI_MODE_M) >> \
+     HTT_STATS_CURR_EANI_MODE_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_STATS_CUREANIMODE_GET(_var) \
+    HTT_STATS_CURR_EANI_MODE_GET(_var)
 
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
@@ -10568,9 +12324,73 @@ typedef struct {
                 reserved: 24;
         };
     };
+
+    /* dl_max_ANI:
+     * Maximum ANI level that would be allowable for algorithm
+     * to choose the desense levels and its in dB units,
+     * higher values indicating more noise interference/more desense.
+     */
+    A_INT32 dl_max_ANI;
+
+    /* Minimum RSSI of connected clients - dBm units */
+    A_INT32 ani_dl_max_for_rssi;
+
+    /*
+     * BIT [ 7 :  0]   :- curEANIMode
+     * BIT [31 :  8]   :- rsvd
+     *
+     * curEANIMode:
+     * EANI_MODE_MIN_DESENSE = 0,
+     * EANI_MODE_MAX_DESENSE = 1,
+     * EANI_MODE_DEFAULT_DESENSE = 2,
+     * EANI_MODE_MAX,
+     * EANI_MODE_TYPE_INVALID = 0xFF
+     */
+    union {
+        A_UINT32 dword_curEANIMode;
+        struct {
+            A_UINT32
+                curEANIMode: 8,
+                rsvd: 24;
+        };
+    };
 } htt_stats_phy_stats_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_phy_stats_tlv htt_phy_stats_tlv;
+
+/*
+ * STATS TYPE: HTT_DBG_EXT_STATS_PHY (stat 37), subtype 1 - per-20MHz subband NF
+ * TLV_TAGS:
+ *    - HTT_STATS_PHY_NF_SUBBAND_TAG
+ *
+ * Requested via
+ *     req->cfg_param[0] == HTT_STATS_PHY_STATS_SUBTYPE_NF_SUBBAND (1);
+ * default (subtype 0 / cfg_param[0] not set) continues to return only
+ * htt_stats_phy_stats_tlv above, unchanged.
+ */
+#define HTT_STATS_MAX_20MHZ_SUBBANDS  16
+#define HTT_PHY_NF_SUBBAND_INVALID    1
+
+typedef enum {
+    HTT_STATS_PHY_STATS_SUBTYPE_DEFAULT    = 0,
+    HTT_STATS_PHY_STATS_SUBTYPE_NF_SUBBAND = 1,
+} HTT_STATS_PHY_STATS_SUBTYPE;
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /* num_subbands:
+     * number of active 20 MHz sub-bands for the current channel BW.
+     *   20 MHz -> 1, 40 MHz -> 2, 80 MHz -> 4, 160 MHz -> 8, 320 MHz -> 16.
+     * Entries [chain][0..num_subbands-1] hold valid dBm values.
+     * Entries [chain][num_subbands..HTT_STATS_MAX_20MHZ_SUBBANDS-1] are
+     * set to HTT_PHY_NF_SUBBAND_INVALID.
+     */
+    A_UINT32 num_subbands;
+    /* per chain, per 20MHz subband runtime (live measured) NF in dBm */
+    A_INT32  nf_runtime_subband[HTT_STATS_MAX_CHAINS][HTT_STATS_MAX_20MHZ_SUBBANDS];
+    /* per chain, per 20MHz subband BDF (calibration-loaded) NF in dBm */
+    A_INT32  nf_bdf_subband[HTT_STATS_MAX_CHAINS][HTT_STATS_MAX_20MHZ_SUBBANDS];
+} htt_stats_phy_nf_subband_tlv;
 
 
 #define HTT_STATS_PHY_RESET_CAL_DATA_COMPRESSED_M 0x00000001
@@ -10578,160 +12398,223 @@ typedef htt_stats_phy_stats_tlv htt_phy_stats_tlv;
 #define HTT_STATS_PHY_RESET_CAL_DATA_COMPRESSED_GET(_var) \
     (((_var) & HTT_STATS_PHY_RESET_CAL_DATA_COMPRESSED_M) >> \
      HTT_STATS_PHY_RESET_CAL_DATA_COMPRESSED_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_RESET_STATS_CALDATA_COMPRESSED_GET(_var) \
+    HTT_STATS_PHY_RESET_CAL_DATA_COMPRESSED_GET(_var)
 #define HTT_STATS_PHY_RESET_CAL_DATA_COMPRESSED_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_PHY_RESET_CAL_DATA_COMPRESSED, _val); \
-        ((_var) |= ((_val) << STATS_PHY_RESET_CAL_DATA_COMPRESSED_S)); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_RESET_CAL_DATA_COMPRESSED_S)); \
     } while (0)
+
 #define HTT_STATS_PHY_RESET_CAL_DATA_SOURCE_M 0x00000006
 #define HTT_STATS_PHY_RESET_CAL_DATA_SOURCE_S 1
 #define HTT_STATS_PHY_RESET_CAL_DATA_SOURCE_GET(_var) \
     (((_var) & HTT_STATS_PHY_RESET_CAL_DATA_SOURCE_M) >> \
      HTT_STATS_PHY_RESET_CAL_DATA_SOURCE_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_RESET_STATS_CALDATASOURCE_GET(_var) \
+    HTT_STATS_PHY_RESET_CAL_DATA_SOURCE_GET(_var)
 #define HTT_STATS_PHY_RESET_CAL_DATA_SOURCE_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_PHY_RESET_CAL_DATA_SOURCE, _val); \
-        ((_var) |= ((_val) << STATS_PHY_RESET_CAL_DATA_SOURCE_S)); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_RESET_CAL_DATA_SOURCE_S)); \
     } while (0)
+
 #define HTT_STATS_PHY_RESET_XTALCAL_M 0x00000008
 #define HTT_STATS_PHY_RESET_XTALCAL_S 3
 #define HTT_STATS_PHY_RESET_XTALCAL_GET(_var) \
     (((_var) & HTT_STATS_PHY_RESET_XTALCAL_M) >> \
      HTT_STATS_PHY_RESET_XTALCAL_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_RESET_STATS_XTALCAL_GET(_var) \
+    HTT_STATS_PHY_RESET_XTALCAL_GET(_var)
 #define HTT_STATS_PHY_RESET_XTALCAL_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_PHY_RESET_XTALCAL, _val); \
-        ((_var) |= ((_val) << STATS_PHY_RESET_XTALCAL_S)); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_RESET_XTALCAL_S)); \
     } while (0)
-#define HTT_STATS_PHY_RESET_TPCCAL2GOPC_M 0x00000010
-#define HTT_STATS_PHY_RESET_TPCCAL2GOPC_S 4
-#define HTT_STATS_PHY_RESET_TPCCAL2GOPC_GET(_var) \
-    (((_var) & HTT_STATS_PHY_RESET_TPCCAL2GOPC_M) >> \
-     HTT_STATS_PHY_RESET_TPCCAL2GOPC_S)
-#define HTT_STATS_PHY_RESET_TPCCAL2GOPC_SET(_var, _val) \
-    do { \
-        HTT_CHECK_SET_VAL(HTT_STATS_PHY_RESET_TPCCAL2GOPC, _val); \
-        ((_var) |= ((_val) << STATS_PHY_RESET_TPCCAL2GOPC_S)); \
-    } while (0)
-#define HTT_STATS_PHY_RESET_TPCCAL2GFPC_M 0x00000020
-#define HTT_STATS_PHY_RESET_TPCCAL2GFPC_S 5
+
+#define HTT_STATS_PHY_RESET_TPCCAL2GFPC_M 0x00000010
+#define HTT_STATS_PHY_RESET_TPCCAL2GFPC_S 4
 #define HTT_STATS_PHY_RESET_TPCCAL2GFPC_GET(_var) \
     (((_var) & HTT_STATS_PHY_RESET_TPCCAL2GFPC_M) >> \
      HTT_STATS_PHY_RESET_TPCCAL2GFPC_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_RESET_STATS_TPCCAL2GFPC_GET(_var) \
+    HTT_STATS_PHY_RESET_TPCCAL2GFPC_GET(_var)
 #define HTT_STATS_PHY_RESET_TPCCAL2GFPC_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_PHY_RESET_TPCCAL2GFPC, _val); \
-        ((_var) |= ((_val) << STATS_PHY_RESET_TPCCAL2GFPC_S)); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_RESET_TPCCAL2GFPC_S)); \
     } while (0)
-#define HTT_STATS_PHY_RESET_TPCCAL5GOPC_M 0x00000040
-#define HTT_STATS_PHY_RESET_TPCCAL5GOPC_S 6
-#define HTT_STATS_PHY_RESET_TPCCAL5GOPC_GET(_var) \
-    (((_var) & HTT_STATS_PHY_RESET_TPCCAL5GOPC_M) >> \
-     HTT_STATS_PHY_RESET_TPCCAL5GOPC_S)
-#define HTT_STATS_PHY_RESET_TPCCAL5GOPC_SET(_var, _val) \
+
+#define HTT_STATS_PHY_RESET_TPCCAL2GOPC_M 0x00000020
+#define HTT_STATS_PHY_RESET_TPCCAL2GOPC_S 5
+#define HTT_STATS_PHY_RESET_TPCCAL2GOPC_GET(_var) \
+    (((_var) & HTT_STATS_PHY_RESET_TPCCAL2GOPC_M) >> \
+     HTT_STATS_PHY_RESET_TPCCAL2GOPC_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_RESET_STATS_TPCCAL2GOPC_GET(_var) \
+    HTT_STATS_PHY_RESET_TPCCAL2GOPC_GET(_var)
+#define HTT_STATS_PHY_RESET_TPCCAL2GOPC_SET(_var, _val) \
     do { \
-        HTT_CHECK_SET_VAL(HTT_STATS_PHY_RESET_TPCCAL5GOPC, _val); \
-        ((_var) |= ((_val) << STATS_PHY_RESET_TPCCAL5GOPC_S)); \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_RESET_TPCCAL2GOPC, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_RESET_TPCCAL2GOPC_S)); \
     } while (0)
-#define HTT_STATS_PHY_RESET_TPCCAL5GFPC_M 0x00000080
-#define HTT_STATS_PHY_RESET_TPCCAL5GFPC_S 7
+
+#define HTT_STATS_PHY_RESET_TPCCAL5GFPC_M 0x00000040
+#define HTT_STATS_PHY_RESET_TPCCAL5GFPC_S 6
 #define HTT_STATS_PHY_RESET_TPCCAL5GFPC_GET(_var) \
     (((_var) & HTT_STATS_PHY_RESET_TPCCAL5GFPC_M) >> \
      HTT_STATS_PHY_RESET_TPCCAL5GFPC_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_RESET_STATS_TPCCAL5GFPC_GET(_var) \
+    HTT_STATS_PHY_RESET_TPCCAL5GFPC_GET(_var)
 #define HTT_STATS_PHY_RESET_TPCCAL5GFPC_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_PHY_RESET_TPCCAL5GFPC, _val); \
-        ((_var) |= ((_val) << STATS_PHY_RESET_TPCCAL5GFPC_S)); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_RESET_TPCCAL5GFPC_S)); \
     } while (0)
-#define HTT_STATS_PHY_RESET_TPCCAL6GOPC_M 0x00000100
-#define HTT_STATS_PHY_RESET_TPCCAL6GOPC_S 8
-#define HTT_STATS_PHY_RESET_TPCCAL6GOPC_GET(_var) \
-    (((_var) & HTT_STATS_PHY_RESET_TPCCAL6GOPC_M) >> \
-     HTT_STATS_PHY_RESET_TPCCAL6GOPC_S)
-#define HTT_STATS_PHY_RESET_TPCCAL6GOPC_SET(_var, _val) \
+
+#define HTT_STATS_PHY_RESET_TPCCAL5GOPC_M 0x00000080
+#define HTT_STATS_PHY_RESET_TPCCAL5GOPC_S 7
+#define HTT_STATS_PHY_RESET_TPCCAL5GOPC_GET(_var) \
+    (((_var) & HTT_STATS_PHY_RESET_TPCCAL5GOPC_M) >> \
+     HTT_STATS_PHY_RESET_TPCCAL5GOPC_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_RESET_STATS_TPCCAL5GOPC_GET(_var) \
+    HTT_STATS_PHY_RESET_TPCCAL5GOPC_GET(_var)
+#define HTT_STATS_PHY_RESET_TPCCAL5GOPC_SET(_var, _val) \
     do { \
-        HTT_CHECK_SET_VAL(HTT_STATS_PHY_RESET_TPCCAL6GOPC, _val); \
-        ((_var) |= ((_val) << STATS_PHY_RESET_TPCCAL6GOPC_S)); \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_RESET_TPCCAL5GOPC, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_RESET_TPCCAL5GOPC_S)); \
     } while (0)
-#define HTT_STATS_PHY_RESET_TPCCAL6GFPC_M 0x00000200
-#define HTT_STATS_PHY_RESET_TPCCAL6GFPC_S 9
+
+#define HTT_STATS_PHY_RESET_TPCCAL6GFPC_M 0x00000100
+#define HTT_STATS_PHY_RESET_TPCCAL6GFPC_S 8
 #define HTT_STATS_PHY_RESET_TPCCAL6GFPC_GET(_var) \
     (((_var) & HTT_STATS_PHY_RESET_TPCCAL6GFPC_M) >> \
      HTT_STATS_PHY_RESET_TPCCAL6GFPC_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_RESET_STATS_TPCCAL6GFPC_GET(_var) \
+    HTT_STATS_PHY_RESET_TPCCAL6GFPC_GET(_var)
 #define HTT_STATS_PHY_RESET_TPCCAL6GFPC_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_PHY_RESET_TPCCAL6GFPC, _val); \
-        ((_var) |= ((_val) << STATS_PHY_RESET_TPCCAL6GFPC_S)); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_RESET_TPCCAL6GFPC_S)); \
     } while (0)
+
+#define HTT_STATS_PHY_RESET_TPCCAL6GOPC_M 0x00000200
+#define HTT_STATS_PHY_RESET_TPCCAL6GOPC_S 9
+#define HTT_STATS_PHY_RESET_TPCCAL6GOPC_GET(_var) \
+    (((_var) & HTT_STATS_PHY_RESET_TPCCAL6GOPC_M) >> \
+     HTT_STATS_PHY_RESET_TPCCAL6GOPC_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_RESET_STATS_TPCCAL6GOPC_GET(_var) \
+    HTT_STATS_PHY_RESET_TPCCAL6GOPC_GET(_var)
+#define HTT_STATS_PHY_RESET_TPCCAL6GOPC_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_RESET_TPCCAL6GOPC, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_RESET_TPCCAL6GOPC_S)); \
+    } while (0)
+
 #define HTT_STATS_PHY_RESET_RXGAINCAL2G_M 0x00000400
 #define HTT_STATS_PHY_RESET_RXGAINCAL2G_S 10
 #define HTT_STATS_PHY_RESET_RXGAINCAL2G_GET(_var) \
     (((_var) & HTT_STATS_PHY_RESET_RXGAINCAL2G_M) >> \
      HTT_STATS_PHY_RESET_RXGAINCAL2G_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_RESET_STATS_RXGAINCAL2G_GET(_var) \
+    HTT_STATS_PHY_RESET_RXGAINCAL2G_GET(_var)
 #define HTT_STATS_PHY_RESET_RXGAINCAL2G_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_PHY_RESET_RXGAINCAL2G, _val); \
-        ((_var) |= ((_val) << STATS_PHY_RESET_RXGAINCAL2G_S)); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_RESET_RXGAINCAL2G_S)); \
     } while (0)
+
 #define HTT_STATS_PHY_RESET_RXGAINCAL5G_M 0x00000800
 #define HTT_STATS_PHY_RESET_RXGAINCAL5G_S 11
 #define HTT_STATS_PHY_RESET_RXGAINCAL5G_GET(_var) \
     (((_var) & HTT_STATS_PHY_RESET_RXGAINCAL5G_M) >> \
      HTT_STATS_PHY_RESET_RXGAINCAL5G_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_RESET_STATS_RXGAINCAL5G_GET(_var) \
+    HTT_STATS_PHY_RESET_RXGAINCAL5G_GET(_var)
 #define HTT_STATS_PHY_RESET_RXGAINCAL5G_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_PHY_RESET_RXGAINCAL5G, _val); \
-        ((_var) |= ((_val) << STATS_PHY_RESET_RXGAINCAL5G_S)); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_RESET_RXGAINCAL5G_S)); \
     } while (0)
+
 #define HTT_STATS_PHY_RESET_RXGAINCAL6G_M 0x00001000
 #define HTT_STATS_PHY_RESET_RXGAINCAL6G_S 12
 #define HTT_STATS_PHY_RESET_RXGAINCAL6G_GET(_var) \
     (((_var) & HTT_STATS_PHY_RESET_RXGAINCAL6G_M) >> \
      HTT_STATS_PHY_RESET_RXGAINCAL6G_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_RESET_STATS_RXGAINCAL6G_GET(_var) \
+    HTT_STATS_PHY_RESET_RXGAINCAL6G_GET(_var)
 #define HTT_STATS_PHY_RESET_RXGAINCAL6G_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_PHY_RESET_RXGAINCAL6G, _val); \
-        ((_var) |= ((_val) << STATS_PHY_RESET_RXGAINCAL6G_S)); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_RESET_RXGAINCAL6G_S)); \
     } while (0)
+
 #define HTT_STATS_PHY_RESET_AOACAL2G_M 0x00002000
 #define HTT_STATS_PHY_RESET_AOACAL2G_S 13
 #define HTT_STATS_PHY_RESET_AOACAL2G_GET(_var) \
     (((_var) & HTT_STATS_PHY_RESET_AOACAL2G_M) >> \
      HTT_STATS_PHY_RESET_AOACAL2G_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_RESET_STATS_AOACAL2G_GET(_var) \
+    HTT_STATS_PHY_RESET_AOACAL2G_GET(_var)
 #define HTT_STATS_PHY_RESET_AOACAL2G_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_PHY_RESET_AOACAL2G, _val); \
-        ((_var) |= ((_val) << STATS_PHY_RESET_AOACAL2G_S)); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_RESET_AOACAL2G_S)); \
     } while (0)
+
 #define HTT_STATS_PHY_RESET_AOACAL5G_M 0x00004000
 #define HTT_STATS_PHY_RESET_AOACAL5G_S 14
 #define HTT_STATS_PHY_RESET_AOACAL5G_GET(_var) \
     (((_var) & HTT_STATS_PHY_RESET_AOACAL5G_M) >> \
      HTT_STATS_PHY_RESET_AOACAL5G_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_RESET_STATS_AOACAL5G_GET(_var) \
+    HTT_STATS_PHY_RESET_AOACAL5G_GET(_var)
 #define HTT_STATS_PHY_RESET_AOACAL5G_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_PHY_RESET_AOACAL5G, _val); \
-        ((_var) |= ((_val) << STATS_PHY_RESET_AOACAL5G_S)); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_RESET_AOACAL5G_S)); \
     } while (0)
+
 #define HTT_STATS_PHY_RESET_AOACAL6G_M 0x00008000
 #define HTT_STATS_PHY_RESET_AOACAL6G_S 15
 #define HTT_STATS_PHY_RESET_AOACAL6G_GET(_var) \
     (((_var) & HTT_STATS_PHY_RESET_AOACAL6G_M) >> \
      HTT_STATS_PHY_RESET_AOACAL6G_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_RESET_STATS_AOACAL6G_GET(_var) \
+    HTT_STATS_PHY_RESET_AOACAL6G_GET(_var)
 #define HTT_STATS_PHY_RESET_AOACAL6G_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_PHY_RESET_AOACAL6G, _val); \
-        ((_var) |= ((_val) << STATS_PHY_RESET_AOACAL6G_S)); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_RESET_AOACAL6G_S)); \
     } while (0)
+
 #define HTT_STATS_PHY_RESET_XTAL_FROM_OTP_M 0x00010000
 #define HTT_STATS_PHY_RESET_XTAL_FROM_OTP_S 16
 #define HTT_STATS_PHY_RESET_XTAL_FROM_OTP_GET(_var) \
     (((_var) & HTT_STATS_PHY_RESET_XTAL_FROM_OTP_M) >> \
      HTT_STATS_PHY_RESET_XTAL_FROM_OTP_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_RESET_STATS_XTAL_FROM_OTP_GET(_var) \
+    HTT_STATS_PHY_RESET_XTAL_FROM_OTP_GET(_var)
 #define HTT_STATS_PHY_RESET_XTAL_FROM_OTP_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_PHY_RESET_XTAL_FROM_OTP, _val); \
-        ((_var) |= ((_val) << STATS_PHY_RESET_XTAL_FROM_OTP_S)); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_RESET_XTAL_FROM_OTP_S)); \
     } while (0)
 
 #define HTT_STATS_PHY_RESET_GLUT_LINEARITY_M 0x000000FF
@@ -10739,30 +12622,41 @@ typedef htt_stats_phy_stats_tlv htt_phy_stats_tlv;
 #define HTT_STATS_PHY_RESET_GLUT_LINEARITY_GET(_var) \
     (((_var) & HTT_STATS_PHY_RESET_GLUT_LINEARITY_M) >> \
      HTT_STATS_PHY_RESET_GLUT_LINEARITY_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_RESET_STATS_GLUT_LINEARITY_GET(_var) \
+    HTT_STATS_PHY_RESET_GLUT_LINEARITY_GET(_var)
 #define HTT_STATS_PHY_RESET_GLUT_LINEARITY_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_PHY_RESET_GLUT_LINEARITY, _val); \
-        ((_var) |= ((_val) << STATS_PHY_RESET_GLUT_LINEARITY_S)); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_RESET_GLUT_LINEARITY_S)); \
     } while (0)
+
 #define HTT_STATS_PHY_RESET_PLUT_LINEARITY_M 0x0000FF00
 #define HTT_STATS_PHY_RESET_PLUT_LINEARITY_S 8
 #define HTT_STATS_PHY_RESET_PLUT_LINEARITY_GET(_var) \
     (((_var) & HTT_STATS_PHY_RESET_PLUT_LINEARITY_M) >> \
      HTT_STATS_PHY_RESET_PLUT_LINEARITY_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_RESET_STATS_PLUT_LINEARITY_GET(_var) \
+    HTT_STATS_PHY_RESET_PLUT_LINEARITY_GET(_var)
 #define HTT_STATS_PHY_RESET_PLUT_LINEARITY_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_PHY_RESET_PLUT_LINEARITY, _val); \
-        ((_var) |= ((_val) << STATS_PHY_RESET_PLUT_LINEARITY_S)); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_RESET_PLUT_LINEARITY_S)); \
     } while (0)
+
 #define HTT_STATS_PHY_RESET_WLANDRIVERMODE_M 0x00FF0000
 #define HTT_STATS_PHY_RESET_WLANDRIVERMODE_S 16
 #define HTT_STATS_PHY_RESET_WLANDRIVERMODE_GET(_var) \
     (((_var) & HTT_STATS_PHY_RESET_WLANDRIVERMODE_M) >> \
      HTT_STATS_PHY_RESET_WLANDRIVERMODE_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_RESET_STATS_WLANDRIVERMODE_GET(_var) \
+    HTT_STATS_PHY_RESET_WLANDRIVERMODE_GET(_var)
 #define HTT_STATS_PHY_RESET_WLANDRIVERMODE_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_PHY_RESET_WLANDRIVERMODE, _val); \
-        ((_var) |= ((_val) << STATS_PHY_RESET_WLANDRIVERMODE_S)); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_RESET_WLANDRIVERMODE_S)); \
     } while (0)
 
 
@@ -11109,6 +13003,11 @@ typedef struct {
      * tx_power_neg[9]: cnt of PPDUs with tx pwr < -9 dBm
      */
     A_UINT32 tx_power_neg[HTT_MAX_NEGATIVE_POWER_LEVEL];
+    /*
+     * Tx Power computed for TPC IE for Beacon and related frames,
+     * in 0.25 dBm units
+     */
+    A_UINT32 tpc_ie_power;
 } htt_stats_phy_tpc_stats_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_phy_tpc_stats_tlv htt_phy_tpc_stats_tlv;
@@ -11137,6 +13036,91 @@ typedef struct {
     htt_stats_vdev_txrx_stats_hw_stats_tlv vdev_hw_stats[1/*or more*/];
 } htt_vdevs_txrx_stats_t;
 #endif /* ATH_TARGET */
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /** The channel number on which these stats were collected */
+    A_UINT32 chan_num;
+    /** num of records provided */
+    A_UINT32 num_records;
+    /** Indicates the stats collection interval
+     *  Valid Values:
+     *      100  - For the 100 ms interval stats histogram
+     *      1000 - For 1 sec interval histogram
+     */
+    A_UINT32 collection_interval;
+    /** ani_hist_type:
+     * single flag to differentiate histogram type
+     * Valid Values:
+     *      0 - (default) For 1 sec interval histogram
+     *      1 - For granular (100 ms) interval histogram
+     *      2 - 1 sec histogram not enabled
+     *      3 - Granular histogram not enabled
+     */
+    A_UINT32 ani_hist_type;
+} htt_stats_pdev_ani_hist_tlv;
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    A_UINT32 rx_ofdma_timing_err_cnt;
+    A_UINT32 rx_cck_fail_cnt;
+    A_UINT32 rx_cck1_fail_cnt;
+    A_UINT32 rx_cck2_fail_cnt;
+    A_UINT32 rx_cck7_fail_cnt;
+    A_UINT32 mactx_abort_cnt;
+    A_UINT32 macrx_abort_cnt;
+    A_UINT32 phytx_abort_cnt;
+    A_UINT32 phyrx_abort_cnt;
+    A_UINT32 phyrx_defer_abort_cnt;
+    A_UINT32 rx_sizing1_event_cnt; /* a.k.a sizing1 */
+    A_UINT32 rx_sizing2_event_cnt; /* a.k.a sizing2 */
+} htt_stats_ani_scalar_tlv;
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /* rx_pkt_cnt -
+     * Received EOP (end-of-packet) count per packet type;
+     * [0] = 11a; [1] = 11b; [2] = 11n; [3] = 11ac; [4] = 11ax;
+     * [5] = GF; [6] = EHT; [7] = WUR; [8] = AZ
+     */
+    A_UINT32 rx_pkt_cnt[9];
+} htt_stats_ani_pkt_cnt_tlv;
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /* rx_pkt_crc_pass_cnt -
+     * CRC pass count per packet type;
+     * [0] = 11a; [1] = 11b; [2] = 11n; [3] = 11ac; [4] = 11ax;
+     * [5] = GF; [6] = EHT; [7] = WUR; [8] = AZ
+     */
+    A_UINT32 rx_pkt_crc_pass_cnt[9];
+} htt_stats_ani_crc_pass_tlv;
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /* per_blk_err_cnt -
+     * Error count per error source;
+     * [0] = unknown; [1] = LSIG; [2] = HTSIG; [3] = VHTSIG; [4] = HESIG;
+     * [5] = RXTD_OTA; [6] = RXTD_FATAL; [7] = DEMF; [8] = ROBE;
+     * [9] = PMI; [10] = TXFD; [11] = TXTD; [12] = PHYRF
+     * [13-15]=RSVD
+     */
+    A_UINT32 per_blk_err_cnt[16];
+} htt_stats_ani_per_blk_err_tlv;
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /* rx_ota_err_cnt -
+     * RXTD OTA (over-the-air) error count per error reason;
+     * [0] = voting fail; [1] = weak det fail; [2] = strong sig fail;
+     * [3] = cck fail; [4] = power surge;
+     * [5] = btcf timing timeout error; [6] = btcf packet detect error;
+     * [7] = coarse timing timeout error
+     * [8-9]=RSVD
+     */
+    A_UINT32 rx_ota_err_cnt[10];
+} htt_stats_ani_ota_err_tlv;
+
 
 /* PAPRD and power boost stats and counters */
 typedef struct {
@@ -11188,6 +13172,11 @@ typedef struct {
     A_UINT32 power_boost_gain[HTT_TX_PDEV_STATS_NUM_BE_BW_COUNTERS][HTT_TX_PDEV_STATS_NUM_BE_MCS_COUNTERS];
 } htt_stats_phy_paprd_pb_tlv;
 
+#define HTT_STATS_PHY_PAPRD_PB_IS_DPD_VALID_GET(word) \
+    (((word) >> 0) & 0x1)
+
+#define HTT_STATS_PHY_PAPRD_PB_IS_PB_VALID_GET(word) \
+    (((word) >> 1) & 0x1)
 
 #define HTT_STATS_HDS_PROF_STATS_CIRCULAR_BUF_LEN 10
 
@@ -11226,34 +13215,677 @@ typedef struct {
 
 #define HTT_STATS_HDS_PROF_BANDWIDTH_MHZ_GET(word) \
     ((word) & 0x0000ffff)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_HDS_PROF_STATS_CHANNELCHANGE_STATS_BANDWIDTH_MHZ_GET(word) \
+    HTT_STATS_HDS_PROF_BANDWIDTH_MHZ_GET(word)
 #define HTT_STATS_HDS_PROF_BANDWIDTH_MHZ_SET(word, value) \
     ((word) |= ((value) & 0x0000ffff))
 
 #define HTT_STATS_HDS_PROF_BAND_CENTER_FREQ1_GET(word) \
     (((word) & 0xffff0000) >> 16)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_HDS_PROF_STATS_CHANNELCHANGE_STATS_BAND_CENTER_FREQ1_GET(word) \
+    HTT_STATS_HDS_PROF_BAND_CENTER_FREQ1_GET(word)
 #define HTT_STATS_HDS_PROF_BAND_CENTER_FREQ1_SET(word, value) \
     ((word) |= (((value) << 16) & 0xffff0000))
 
 #define HTT_STATS_HDS_PROF_PHY_MODE_GET(word) \
     (((word) & 0x000000ff) >> 0)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_HDS_PROF_STATS_CHANNELCHANGE_STATS_PHYMODE_GET(word) \
+    HTT_STATS_HDS_PROF_PHY_MODE_GET(word)
 #define HTT_STATS_HDS_PROF_PHY_MODE_SET(word, value) \
     ((word) |= (((value) << 0) & 0x000000ff))
 
 #define HTT_STATS_HDS_PROF_TX_CHAINMASK_GET(word) \
     (((word) & 0x0000ff00) >> 8)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_HDS_PROF_STATS_CHANNELCHANGE_STATS_TXCHAINMASK_GET(word) \
+    HTT_STATS_HDS_PROF_TX_CHAINMASK_GET(word)
 #define HTT_STATS_HDS_PROF_TX_CHAINMASK_SET(word, value) \
     ((word) |= (((value) << 8) & 0x0000ff00))
 
 #define HTT_STATS_HDS_PROF_RX_CHAINMASK_GET(word) \
     (((word) & 0x00ff0000) >> 16)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_HDS_PROF_STATS_CHANNELCHANGE_STATS_RXCHAINMASK_GET(word) \
+    HTT_STATS_HDS_PROF_RX_CHAINMASK_GET(word)
 #define HTT_STATS_HDS_PROF_RX_CHAINMASK_SET(word, value) \
     ((word) |= (((value) << 16) & 0x00ff0000))
 
 #define HTT_STATS_HDS_PROF_SW_PROFILE_GET(word) \
     (((word) & 0xff000000) >> 24)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_HDS_PROF_STATS_CHANNELCHANGE_STATS_SWPROFILE_GET(word) \
+    HTT_STATS_HDS_PROF_SW_PROFILE_GET(word)
 #define HTT_STATS_HDS_PROF_SW_PROFILE_SET(word, value) \
     ((word) |= (((value) << 24) & 0xff000000))
 
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    union {
+        A_UINT32 flags;
+        struct {
+             /*
+              * bit 0: Dynamic ED CCA status flag
+              * bit 1: LPI status flag
+              * bit 2: Green Tx status flag
+              * bit 3: ANI status flag
+              * bit 4: Static ANI status flag
+              * bit 5: ANN Powerboost status flag
+              * bit 6: EANI status flag
+              * bit 7: Spur Mitigation status flag
+              * bit 8: Multigain RSSI status flag
+              */
+             A_UINT32
+                 is_dyn_cca_enabled:        1, /* bit 0 */
+                 is_lpi_enabled:            1, /* bit 1 */
+                 is_gtx_enabled:            1, /* bit 2 */
+                 is_ani_enabled:            1, /* bit 3 */
+                 is_static_ani_enabled:     1, /* bit 4 */
+                 is_ann_pbt_enabled:        1, /* bit 5 */
+                 is_e_ani_enabled:          1, /* bit 6 */
+                 is_spur_mit_enabled:       1, /* bit 7 */
+                 is_multigain_rssi_enabled: 1, /* bit 8 */
+                 is_olpc_clpc:              1, /* bit 9 */
+                 is_abi_en_dis:             1, /* bit 10 */
+                 is_str_sig_rec:            1, /* bit 11 */
+                 is_verbose_enabled:        1, /* bit 12 */
+                 is_dyn_ant_sel_supported:  1, /* bit 13 */
+                 is_dfs_punc_enabled:       1, /* bit 14 */
+                 dpd_pow_bo_status:         1, /* bit 15 */
+                 is_eeprom_compressed:      1, /* bit 16 */
+                 reserved: 15; /* bits 31:17 */
+        };
+    };
+
+    union {
+        A_UINT32 rxsop_config;
+        struct {
+            A_UINT32
+                is_rxsop_enabled:    1, /* bit 0 */
+                rxsop_config_value:  8, /* bit 8:1 */
+                rxsop_reserved: 23; /* bits 31:9 */
+        };
+    };
+
+    A_UINT32 abi_max_rg_gain; /* dB units */
+    A_UINT32 abi_max_lg_gain; /* dB units */
+    A_UINT32 abi_max_vlg_gain; /* dB units */
+    /* abi_hold_mode:
+     * Controls how long gain table decisions are held:
+     *     0: Cleared each packet
+     *     1: Held for timer value
+     *     2: Gain table choices are under CSR control
+     */
+    A_UINT32 abi_hold_mode;
+    A_UINT32 abi_hold_count;
+    A_INT32 rssi_temp_offset; /* dB units */
+    A_INT32 rssi_xlna_bypass_offset; /* dB units */
+    A_INT32 rssi_cbw_offset; /* dB units */
+    A_INT32 rssi_chan_freq_offset; /* dB units */
+    A_UINT32 otp_version;
+    A_UINT32 cfr_clip_factor[4];
+    union {
+        A_UINT32 hc__premcs__pkt_type__word32;
+        struct {
+            A_UINT32
+                hc_premcs:   16, /* bits 15:0 */
+                hc_pkt_type: 16; /* bits 31:16 */
+        };
+    };
+    union {
+        A_UINT32 hc_nss_thr__is_rx_gain_forced__rx_gain_forced_val__word32;
+        struct {
+            A_UINT32
+                hc_nss_thr: 8,         /* bits 7:0 */
+                is_rx_gain_forced: 8,  /* bits 15:8 */
+                rx_gain_forced_val: 8, /* bits 23:16 */
+                reserved2: 8; /* bits 31:24 */
+        };
+    };
+} htt_stats_optional_configs_tlv;
+
+#define HTT_STATS_OPT_CONF_GET_DYN_CCA(word) \
+    (((word) & 0x1) >> 0)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_IS_DYN_CCA_ENABLED_GET(word) \
+    HTT_STATS_OPT_CONF_GET_DYN_CCA(word)
+#define HTT_STATS_OPT_CONF_SET_DYN_CCA(word, value) \
+    ((word) = ((word) & ~0x1) | (((value) & 0x1) << 0))
+
+#define HTT_STATS_OPT_CONF_GET_LPI(word) \
+    (((word) & 0x2) >> 1)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_IS_LPI_ENABLED_GET(word) \
+    HTT_STATS_OPT_CONF_GET_LPI(word)
+#define HTT_STATS_OPT_CONF_SET_LPI(word, value) \
+    ((word) = ((word) & ~0x2) | (((value) & 0x1) << 1))
+
+#define HTT_STATS_OPT_CONF_GET_GTX(word) \
+    (((word) & 0x4) >> 2)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_IS_GTX_ENABLED_GET(word) \
+    HTT_STATS_OPT_CONF_GET_GTX(word)
+#define HTT_STATS_OPT_CONF_SET_GTX(word, value) \
+    ((word) = ((word) & ~0x4) | (((value) & 0x1) << 2))
+
+#define HTT_STATS_OPT_CONF_GET_ANI(word) \
+    (((word) & 0x8) >> 3)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_IS_ANI_ENABLED_GET(word) \
+    HTT_STATS_OPT_CONF_GET_ANI(word)
+#define HTT_STATS_OPT_CONF_SET_ANI(word, value) \
+    ((word) = ((word) & ~0x8) | (((value) & 0x1) << 3))
+
+#define HTT_STATS_OPT_CONF_GET_STATIC_ANI(word) \
+    (((word) & 0x10) >> 4)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_IS_STATIC_ANI_ENABLED_GET(word) \
+    HTT_STATS_OPT_CONF_GET_STATIC_ANI(word)
+#define HTT_STATS_OPT_CONF_SET_STATIC_ANI(word, value) \
+    ((word) = ((word) & ~0x10) | (((value) & 0x1) << 4))
+
+#define HTT_STATS_OPT_CONF_GET_ANN_PBT(word) \
+    (((word) & 0x20) >> 5)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_IS_ANN_PBT_ENABLED_GET(word) \
+    HTT_STATS_OPT_CONF_GET_ANN_PBT(word)
+#define HTT_STATS_OPT_CONF_SET_ANN_PBT(word, value) \
+    ((word) = ((word) & ~0x20) | (((value) & 0x1) << 5))
+
+#define HTT_STATS_OPT_CONF_GET_EANI(word) \
+    (((word) & 0x40) >> 6)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_IS_E_ANI_ENABLED_GET(word) \
+    HTT_STATS_OPT_CONF_GET_EANI(word)
+#define HTT_STATS_OPT_CONF_SET_EANI(word, value) \
+    ((word) = ((word) & ~0x40) | (((value) & 0x1) << 6))
+
+#define HTT_STATS_OPT_CONF_GET_SPUR_MIT(word) \
+    (((word) & 0x80) >> 7)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_IS_SPUR_MIT_ENABLED_GET(word) \
+    HTT_STATS_OPT_CONF_GET_SPUR_MIT(word)
+#define HTT_STATS_OPT_CONF_SET_SPUR_MIT(word, value) \
+    ((word) = ((word) & ~0x80) | (((value) & 0x1) << 7))
+
+#define HTT_STATS_OPT_CONF_GET_MULTIGAIN_RSSI(word) \
+    (((word) & 0x100) >> 8)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_IS_MULTIGAIN_RSSI_ENABLED_GET(word) \
+    HTT_STATS_OPT_CONF_GET_MULTIGAIN_RSSI(word)
+#define HTT_STATS_OPT_CONF_SET_MULTIGAIN_RSSI(word, value) \
+    ((word) = ((word) & ~0x100) | (((value) & 0x1) << 8))
+
+#define HTT_STATS_OPT_CONF_GET_OLPC_CLPC(word) \
+    (((word) & 0x200) >> 9)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_IS_OLPC_CLPC_GET(word) \
+    HTT_STATS_OPT_CONF_GET_OLPC_CLPC(word)
+#define HTT_STATS_OPT_CONF_SET_OLPC_CLPC(word, value) \
+    ((word) = ((word) & ~0x200) | (((value) & 0x1) << 9))
+
+#define HTT_STATS_OPT_CONF_GET_ABI_EN_DIS(word) \
+    (((word) & 0x400) >> 10)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_IS_ABI_EN_DIS_GET(word) \
+    HTT_STATS_OPT_CONF_GET_ABI_EN_DIS(word)
+#define HTT_STATS_OPT_CONF_SET_ABI_EN_DIS(word, value) \
+    ((word) = ((word) & ~0x400) | (((value) & 0x1) << 10))
+
+#define HTT_STATS_OPT_CONF_GET_STR_SIG_REC(word) \
+    (((word) & 0x800) >> 11)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_IS_STR_SIG_REC_GET(word) \
+    HTT_STATS_OPT_CONF_GET_STR_SIG_REC(word)
+#define HTT_STATS_OPT_CONF_SET_STR_SIG_REC(word, value) \
+    ((word) = ((word) & ~0x800) | (((value) & 0x1) << 11))
+
+#define HTT_STATS_OPT_CONF_GET_VERBOSE(word) \
+    (((word) & 0x1000) >> 12)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_IS_VERBOSE_ENABLED_GET(word) \
+    HTT_STATS_OPT_CONF_GET_VERBOSE(word)
+#define HTT_STATS_OPT_CONF_SET_VERBOSE(word, value) \
+    ((word) = ((word) & ~0x1000) | (((value) & 0x1) << 12))
+
+#define HTT_STATS_OPT_CONF_GET_DYN_ANT_SEL(word) \
+    (((word) & 0x2000) >> 13)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_IS_DYN_ANT_SEL_SUPPORTED_GET(word) \
+    HTT_STATS_OPT_CONF_GET_DYN_ANT_SEL(word)
+#define HTT_STATS_OPT_CONF_SET_DYN_ANT_SEL(word, value) \
+    ((word) = ((word) & ~0x2000) | (((value) & 0x1) << 13))
+
+#define HTT_STATS_OPT_CONF_GET_DFS_PUNC(word) \
+    (((word) & 0x4000) >> 14)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_IS_DFS_PUNC_ENABLED_GET(word) \
+    HTT_STATS_OPT_CONF_GET_DFS_PUNC(word)
+#define HTT_STATS_OPT_CONF_SET_DFS_PUNC(word, value) \
+    ((word) = ((word) & ~0x4000) | (((value) & 0x1) << 14))
+
+#define HTT_STATS_OPT_CONF_GET_DPD_POW_BO(word) \
+    (((word) & 0x8000) >> 15)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_DPD_POW_BO_STATUS_GET(word) \
+    HTT_STATS_OPT_CONF_GET_DPD_POW_BO(word)
+#define HTT_STATS_OPT_CONF_SET_DPD_POW_BO(word, value) \
+    ((word) = ((word) & ~0x8000) | (((value) & 0x1) << 15))
+
+#define HTT_STATS_OPT_CONF_GET_EEPROM_COMPRESSED(word) \
+    (((word) & 0x10000) >> 16)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_IS_EEPROM_COMPRESSED_GET(word) \
+    HTT_STATS_OPT_CONF_GET_EEPROM_COMPRESSED(word)
+#define HTT_STATS_OPT_CONF_SET_EEPROM_COMPRESSED(word, value) \
+    ((word) = ((word) & ~0x10000) | (((value) & 0x1) << 16))
+
+
+#define HTT_STATS_OPT_CONF_GET_RXSOP_ENABLED(word) \
+    (((word) & 0x1) >> 0)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_IS_RXSOP_ENABLED_GET(word) \
+    HTT_STATS_OPT_CONF_GET_RXSOP_ENABLED(word)
+#define HTT_STATS_OPT_CONF_SET_RXSOP_ENABLED(word, value) \
+    ((word) = ((word) & ~0x1) | (((value) & 0x1) << 0))
+
+#define HTT_STATS_OPT_CONF_GET_RXSOP_CONFIG_VALUE(word) \
+    (((word) & 0x1FE) >> 1)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_RXSOP_CONFIG_VALUE_GET(word) \
+    HTT_STATS_OPT_CONF_GET_RXSOP_CONFIG_VALUE(word)
+#define HTT_STATS_OPT_CONF_SET_RXSOP_CONFIG_VALUE(word, value) \
+    ((word) = ((word) & ~0x1FE) | (((value) & 0xFF) << 1))
+
+#define HTT_STATS_OPT_CONF_GET_HC_PREMCS(word) \
+    ((word) & 0xFFFF)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_HC_PREMCS_GET(word) \
+    HTT_STATS_OPT_CONF_GET_HC_PREMCS(word)
+#define HTT_STATS_OPT_CONF_SET_HC_PREMCS(word, value) \
+    ((word) = ((value) & 0xFFFF))
+
+#define HTT_STATS_OPT_CONF_GET_HC_PKT_TYPE(word) \
+    (((word) & 0xFFFF0000) >> 16)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_HC_PKT_TYPE_GET(word) \
+    HTT_STATS_OPT_CONF_GET_HC_PKT_TYPE(word)
+#define HTT_STATS_OPT_CONF_SET_HC_PKT_TYPE(word, value) \
+    ((word) = ((word) & ~0xFFFF0000) | (((value) & 0xFFFF) << 16))
+
+#define HTT_STATS_OPT_CONF_GET_HC_NSS_THR(word) \
+    (((word) & 0x000000FF) >> 0)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_HC_NSS_THR_GET(word) \
+    HTT_STATS_OPT_CONF_GET_HC_NSS_THR(word)
+#define HTT_STATS_OPT_CONF_SET_HC_NSS_THR(word, value) \
+    ((word) = ((word) & ~0x000000FF) | (((value) & 0xFF) << 0))
+
+#define HTT_STATS_OPT_CONF_GET_IS_RX_GAIN_FORCED(word) \
+    (((word) & 0x0000FF00) >> 8)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_IS_RX_GAIN_FORCED_GET(word) \
+    HTT_STATS_OPT_CONF_GET_IS_RX_GAIN_FORCED(word)
+#define HTT_STATS_OPT_CONF_SET_IS_RX_GAIN_FORCED(word, value) \
+    ((word) = ((word) & ~0x0000FF00) | (((value) & 0xFF) << 8))
+
+#define HTT_STATS_OPT_CONF_GET_RX_GAIN_FORCED_VAL(word) \
+    (((word) & 0x00FF0000) >> 16)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_OPTIONAL_CONFIGS_RX_GAIN_FORCED_VAL_GET(word) \
+    HTT_STATS_OPT_CONF_GET_RX_GAIN_FORCED_VAL(word)
+#define HTT_STATS_OPT_CONF_SET_RX_GAIN_FORCED_VAL(word, value) \
+    ((word) = ((word) & ~0x00FF0000) | (((value) & 0xFF) << 16))
+
+
+/* FTM STATS */
+/* ================= dword_txparams ================= */
+#define HTT_STATS_XTAL_GAIN_IDX_M        0x000000FF
+#define HTT_STATS_XTAL_GAIN_IDX_S        0
+#define HTT_STATS_GET_XTAL_GAIN_IDX(word) \
+    (((word) & HTT_STATS_XTAL_GAIN_IDX_M) >> HTT_STATS_XTAL_GAIN_IDX_S)
+
+#define HTT_STATS_INFINITE_BURST_MODE_M  0x0000FF00
+#define HTT_STATS_INFINITE_BURST_MODE_S  8
+#define HTT_STATS_GET_INFINITE_BURST_MODE(word) \
+    (((word) & HTT_STATS_INFINITE_BURST_MODE_M) >> HTT_STATS_INFINITE_BURST_MODE_S)
+
+#define HTT_STATS_FTM_MODE_M             0x00FF0000
+#define HTT_STATS_FTM_MODE_S             16
+#define HTT_STATS_GET_FTM_MODE(word) \
+    (((word) & HTT_STATS_FTM_MODE_M) >> HTT_STATS_FTM_MODE_S)
+
+#define HTT_STATS_SIFS_US_M              0xFF000000
+#define HTT_STATS_SIFS_US_S              24
+#define HTT_STATS_GET_SIFS_US(word) \
+    (((word) & HTT_STATS_SIFS_US_M) >> HTT_STATS_SIFS_US_S)
+
+/* ================= dword_txparams_ext_1 ================= */
+#define HTT_STATS_AGG_STATUS_M           0x00000001
+#define HTT_STATS_AGG_STATUS_S           0
+#define HTT_STATS_GET_AGG_STATUS(word) \
+    (((word) & HTT_STATS_AGG_STATUS_M) >> HTT_STATS_AGG_STATUS_S)
+
+#define HTT_STATS_DPD_FLAG_M             0x00000002
+#define HTT_STATS_DPD_FLAG_S             1
+#define HTT_STATS_GET_DPD_FLAG(word) \
+    (((word) & HTT_STATS_DPD_FLAG_M) >> HTT_STATS_DPD_FLAG_S)
+
+/* Bits [9:2] -> 8-bit field */
+#define HTT_STATS_PPDU_DUR_LAST_IDX_M    0x000003FC
+#define HTT_STATS_PPDU_DUR_LAST_IDX_S    2
+#define HTT_STATS_GET_PPDU_DUR_LAST_IDX(word) \
+    (((word) & HTT_STATS_PPDU_DUR_LAST_IDX_M) >> HTT_STATS_PPDU_DUR_LAST_IDX_S)
+
+/* ================= dword_txparams_ext_2 ================= */
+#define HTT_STATS_TARGET_TX_DUTY_M       0x000000FF
+#define HTT_STATS_TARGET_TX_DUTY_S       0
+#define HTT_STATS_GET_TARGET_TX_DUTY(word) \
+    (((word) & HTT_STATS_TARGET_TX_DUTY_M) >> HTT_STATS_TARGET_TX_DUTY_S)
+
+#define HTT_STATS_PPDU_TYPE_M            0x0000FF00
+#define HTT_STATS_PPDU_TYPE_S            8
+#define HTT_STATS_GET_PPDU_TYPE(word) \
+    (((word) & HTT_STATS_PPDU_TYPE_M) >> HTT_STATS_PPDU_TYPE_S)
+
+#define HTT_STATS_NUM_USERS_OFDMA_M      0x00FF0000
+#define HTT_STATS_NUM_USERS_OFDMA_S      16
+#define HTT_STATS_GET_NUM_USERS_OFDMA(word) \
+    (((word) & HTT_STATS_NUM_USERS_OFDMA_M) >> HTT_STATS_NUM_USERS_OFDMA_S)
+
+#define HTT_STATS_NUM_USERS_OFDMA_EHT_M  0xFF000000
+#define HTT_STATS_NUM_USERS_OFDMA_EHT_S  24
+#define HTT_STATS_GET_NUM_USERS_OFDMA_EHT(word) \
+    (((word) & HTT_STATS_NUM_USERS_OFDMA_EHT_M) >> HTT_STATS_NUM_USERS_OFDMA_EHT_S)
+
+/* ================= dword_TimingStats ================= */
+#define HTT_STATS_TLV_TIMESTAMP_CNT_M    0x000000FF
+#define HTT_STATS_TLV_TIMESTAMP_CNT_S    0
+#define HTT_STATS_GET_TLV_TIMESTAMP_CNT(word) \
+    (((word) & HTT_STATS_TLV_TIMESTAMP_CNT_M) >> HTT_STATS_TLV_TIMESTAMP_CNT_S)
+
+/* ================= dword_TlvcmdInfo ================= */
+#define HTT_STATS_TLV_CMD_ENTRY_M        0x0000FFFF
+#define HTT_STATS_TLV_CMD_ENTRY_S        0
+#define HTT_STATS_GET_TLV_CMD_ENTRY(word) \
+    (((word) & HTT_STATS_TLV_CMD_ENTRY_M) >> HTT_STATS_TLV_CMD_ENTRY_S)
+
+#define HTT_STATS_TLV_CAL_TYPE_M         0x00FF0000
+#define HTT_STATS_TLV_CAL_TYPE_S         16
+#define HTT_STATS_GET_TLV_CAL_TYPE(word) \
+    (((word) & HTT_STATS_TLV_CAL_TYPE_M) >> HTT_STATS_TLV_CAL_TYPE_S)
+
+/* ================= dword_TlvCmdParsing ================= */
+#define HTT_STATS_FLAG_TLV_CMD_PARSING_M 0x00000001
+#define HTT_STATS_FLAG_TLV_CMD_PARSING_S 0
+#define HTT_STATS_GET_FLAG_TLV_CMD_PARSING(word) \
+    (((word) & HTT_STATS_FLAG_TLV_CMD_PARSING_M) >> HTT_STATS_FLAG_TLV_CMD_PARSING_S)
+
+#define HTT_STATS_NUM_TLV_CMD_DROPPED_M  0x000001FE
+#define HTT_STATS_NUM_TLV_CMD_DROPPED_S  1
+#define HTT_STATS_GET_NUM_TLV_CMD_DROPPED(word) \
+    (((word) & HTT_STATS_NUM_TLV_CMD_DROPPED_M) >> HTT_STATS_NUM_TLV_CMD_DROPPED_S)
+
+/* ================= dword_rxGaincalMaxNumchan ================= */
+#define HTT_STATS_RXGAINCAL_MAX_NUMCHAN_M     0x000000FF
+#define HTT_STATS_RXGAINCAL_MAX_NUMCHAN_S     0
+#define HTT_STATS_GET_RXGAINCAL_MAX_NUMCHAN(word) \
+    (((word) & HTT_STATS_RXGAINCAL_MAX_NUMCHAN_M) >> HTT_STATS_RXGAINCAL_MAX_NUMCHAN_S)
+
+/* ================= dword_rxgainCalRefISS ================= */
+#define HTT_STATS_RXGAINCAL_REF_ISS_M         0x000000FF
+#define HTT_STATS_RXGAINCAL_REF_ISS_S         0
+#define HTT_STATS_GET_RXGAINCAL_REF_ISS(word) \
+    (((word) & HTT_STATS_RXGAINCAL_REF_ISS_M) >> HTT_STATS_RXGAINCAL_REF_ISS_S)
+
+
+#define HTT_STATS_FTM_TIMESTAMP_TOTAL_CNT 50
+#define HTT_STATS_FTM_PPDU_DUR_CIRCULAR_BUF_CNT 10
+#define HTT_STATS_FTM_RXGAINCAL_MAX_NUM_CHAN_TLV2 16
+#define HTT_STATS_FTM_FPC_TIMING_SHIFT    32ULL
+
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+
+    struct {
+        /* TX PARAMS
+         *
+         * BIT [7 : 0]   :- gain idx used for xtal cal CW tone
+         * BIT [15 : 8]  :- infinite_bursting_mode
+         * BIT [23 : 16] :- ftm_mode
+         * BIT [31 : 24] :- sifs_us
+         */
+        union {
+            A_UINT32 dword_txparams;
+            struct {
+                A_UINT32
+                     xtalCal_gain_idx:       8,
+                     infinite_bursting_mode: 8,
+                     ftm_mode:               8,
+                     sifs_us:                8;
+            };
+        };
+
+        /* dword_txparams_ext_1
+         * BIT [0]       :- agg_status
+         * BIT [1]       :- dpdFlag
+         * BIT [9 : 2]   :- ppdu_dur_buf_last_idx (last idx of ppdu duration
+         *                  circular buffer - 'actual_ppdu_dur_us')
+         * BIT [31 : 10] :- rsvd
+         */
+        union {
+            A_UINT32 dword_txparams_ext_1;
+            struct {
+                A_UINT32
+                    agg_status:             1,
+                    dpdFlag:                1,
+                    ppdu_dur_buf_last_idx:  8,
+                    rsvd:                  22;
+            };
+        };
+
+        /* Circular buffer containing actual ppdu duration_us */
+        A_UINT32 actual_ppdu_dur_us[HTT_STATS_FTM_PPDU_DUR_CIRCULAR_BUF_CNT];
+
+        A_UINT32 target_fes_duration_us;  /* TX time */
+        A_UINT32 target_txoff_duration_us; /* TX OFF duration */
+        A_UINT32 phy_mode; /* PHY mode selected */
+        A_UINT32 pkt_len_post_truncation; /* Packet length post truncation */
+
+        /* dword_txparams_ext_2
+         * BIT [7 : 0]   :- target_tx_duty (TX ON ratio)
+         * BIT [15 : 8]  :- PpduType
+         * BIT [23 : 16] :- numUsers_ofdmaTonePlan
+         * BIT [31 : 24] :- numUsers_ofdmaTonePlanEHT
+         */
+        union {
+            A_UINT32 dword_txparams_ext_2;
+            struct {
+                A_UINT32
+                    target_tx_duty:            8,
+                    PpduType:                  8,
+                    numUsers_ofdmaTonePlan:    8,
+                    numUsers_ofdmaTonePlanEHT: 8;
+            };
+        };
+    } tx_params;
+
+    /* CALIBRATION VERIFICATION FW ONLY TIMING STATS (uS) */
+    struct {
+        /*
+         * ts_FPC - 64 bits,
+         * ts_FPC_low  - bits[31:0] of 64 bits
+         * ts_FPC_high - bits[63:32] of 64 bits
+         */
+        A_UINT32 ts_FPC_low;
+        A_UINT32 ts_FPC_high;
+
+        A_UINT32 ts_calDbRegenTime; /* calDb regeneration time for FPC */
+        A_UINT32 ts_OPC;
+        A_UINT32 ts_xtalcal;
+        A_UINT32 ts_rxgaincal;
+        A_UINT32 ts_nfcal;
+        A_UINT32 ts_tx_ver;
+        A_UINT32 ts_rx_ver;
+
+        /* Overall channel change time for tx/rx verification */
+        A_UINT32 tx_ver_OverallChanChangeTiming_ts;
+        A_UINT32 rx_ver_OverallChanChangeTiming_ts;
+
+        /* dword_TimingStats:
+         * Number of TLVs for which TlvCmdInfo to be dumped
+         * BIT [7:0]      :- TlvTimeStampCntFilled
+         * BIT [31 :8]   :- rsvd1
+         */
+        union {
+            A_UINT32 dword_TimingStats;
+            struct {
+                A_UINT32
+                    TlvTimeStampCntFilled:  8,
+                    rsvd1:                 24;
+            };
+        };
+
+        /* TLV cmd and timing info */
+        struct {
+            A_UINT32 TlvTimeStamp_delta; /* Time of TLV CMD entry in ts */
+
+            /* dword_TlvcmdInfo
+             * TLV CMD ID and calType corresponding to TLV
+             * BIT [15:0]       :- TlvCmd_entry - TLV cmd ID
+             * BIT [23 : 16]    :- TlvCalType - calType
+             * BIT [31 : 24]    :- rsvd2
+             */
+            union {
+                A_UINT32 dword_TlvcmdInfo;
+                struct {
+                    A_UINT32
+                        TlvCmd_entry: 16,
+                        TlvCalType:    8,
+                        rsvd2:         8;
+                };
+            };
+        } TlvCmdTimingInfo[HTT_STATS_FTM_TIMESTAMP_TOTAL_CNT];
+    } timingStats;
+
+    /* TLV params */
+    struct {
+        /* Total number of TLV parameters for last TLV */
+        A_UINT32 LastTlv_numParams;
+
+        /* Number of TLV params parsed for last TLV */
+        A_UINT32 LastTlv_numParamsParsed;
+
+        A_UINT32 LastTlvCmd; /* Last TLV CMD being executed */
+        A_UINT32 LastTlvRspCmd; /* Last TLV CMD for which RSP is sent */
+
+        /* dword_TlvCmdParsing
+         * BIT [0]      :- flagTlvCmdParsing - Flag indicating entire TLV CMD
+         *                 being parsed/dropped
+         * BIT [8 : 1]  :- numTlvCmdDropped  - count of entire TLV CMDs dropped
+         * BIT [31 : 9] :- rsvd3
+         */
+        union {
+            A_UINT32 dword_TlvCmdParsing;
+            struct {
+                A_UINT32
+                    flagTlvCmdParsing:  1,
+                    numTlvCmdDropped:   8,
+                    rsvd3:             23;
+            };
+        };
+
+        A_UINT32 LastTlvCmdDropped; /* Last TLV CMD dropped */
+    } tlvParams;
+
+    /* RX gain cal params */
+    struct{
+        /* dword_rxGaincalMaxNumchan
+         * Num channels for which goodPktCnt for RX gain cal to be dumped
+         * BIT [7 : 0]     :- rxGaincalMaxNumchan
+         * BIT [31 : 8]    :- rsvd4
+         */
+        union {
+            A_UINT32 dword_rxGaincalMaxNumchan;
+            struct {
+                A_UINT32
+                    rxGaincalMaxNumchan:  8,
+                    rsvd4:               24;
+            };
+        };
+
+        A_UINT32 goodPktCnt[HTT_STATS_FTM_RXGAINCAL_MAX_NUM_CHAN_TLV2];
+
+        /* dword_rxgainCalRefISS
+         * Reference Input Signal Strength for Rx gain cal in dBm
+         * BIT [7 : 0]     :- RxGainCal_refISS
+         * BIT [31 : 8]    :- rsvd
+         */
+        union {
+            A_INT32 dword_rxgainCalRefISS;
+            struct {
+                A_INT32
+                    RxGainCal_refISS:  8,
+                    rsvd5:            24;
+            };
+        };
+    } rxGainCalParams;
+
+    /* Miscellaneous params */
+
+    A_UINT32 bdReadRsp;
+} htt_stats_ftm_tlv;
+
+#define HTT_STATS_FTM_TX_PARAMS_XTALCAL_GAIN_IDX_GET(word) \
+    (((word) >> 0) & 0xff)
+#define HTT_STATS_FTM_TX_PARAMS_INFINITE_BURSTING_MODE_GET(word) \
+    (((word) >> 8) & 0xff)
+#define HTT_STATS_FTM_TX_PARAMS_FTM_MODE_GET(word) \
+    (((word) >> 16) & 0xff)
+#define HTT_STATS_FTM_TX_PARAMS_SIFS_US_GET(word) \
+    (((word) >> 24) & 0xff)
+
+#define HTT_STATS_FTM_TX_PARAMS_AGG_STATUS_GET(word) \
+    (((word) >> 0) & 0x1)
+#define HTT_STATS_FTM_TX_PARAMS_DPDFLAG_GET(word) \
+    (((word) >> 1) & 0x1)
+#define HTT_STATS_FTM_TX_PARAMS_PPDU_DUR_BUF_LAST_IDX_GET(word) \
+    (((word) >> 2) & 0xff)
+
+#define HTT_STATS_FTM_TX_PARAMS_TARGET_TX_DUTY_GET(word) \
+    (((word) >> 0) & 0xff)
+#define HTT_STATS_FTM_TX_PARAMS_PPDUTYPE_GET(word) \
+    (((word) >> 8) & 0xff)
+#define HTT_STATS_FTM_TX_PARAMS_NUMUSERS_OFDMATONEPLAN_GET(word) \
+    (((word) >> 16) & 0xff)
+#define HTT_STATS_FTM_TX_PARAMS_NUMUSERS_OFDMATONEPLANEHT_GET(word) \
+    (((word) >> 24) & 0xff)
+
+#define HTT_STATS_FTM_TIMINGSTATS_TLVTIMESTAMPCNTFILLED_GET(word) \
+    (((word) >> 0) & 0xff)
+#define HTT_STATS_FTM_TIMINGSTATS_TLVCMDTIMINGINFO_TLVCMD_ENTRY_GET(word) \
+    (((word) >> 0) & 0xffff)
+#define HTT_STATS_FTM_TIMINGSTATS_TLVCMDTIMINGINFO_TLVCALTYPE_GET(word) \
+    (((word) >> 16) & 0xff)
+
+#define HTT_STATS_FTM_TIMINGSTATS_TLVCMD_ENTRY_GET(word) \
+    (((word) >> 0) & 0xffff)
+#define HTT_STATS_FTM_TIMINGSTATS_TLVCALTYPE_GET(word) \
+    (((word) >> 16) & 0xff)
+
+#define HTT_STATS_FTM_TLVPARAMS_FLAGTLVCMDPARSING_GET(word) \
+    (((word) >> 0) & 0x1)
+#define HTT_STATS_FTM_TLVPARAMS_NUMTLVCMDDROPPED_GET(word) \
+    (((word) >> 1) & 0xff)
+
+#define HTT_STATS_FTM_RXGAINCALPARAMS_RXGAINCALMAXNUMCHAN_GET(word) \
+    (((word) >> 0) & 0xff)
+#define HTT_STATS_FTM_RXGAINCALPARAMS_RXGAINCAL_REFISS_GET(word) \
+    (((word) >> 0) & 0xff)
 
 typedef struct {
     union {
@@ -11725,6 +14357,13 @@ typedef struct {
 #define HTT_STATS_ML_PEER_EXT_DETAILS_TID0_TQM_LINK_ID_GET(_var) \
     (((_var) & HTT_STATS_ML_PEER_EXT_DETAILS_TID0_TQM_LINK_ID_M) >> \
      HTT_STATS_ML_PEER_EXT_DETAILS_TID0_TQM_LINK_ID_S)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID0_TQM_LINK0_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID0_TQM_LINK_ID_GET(_var)
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID0_TQM_LINK1_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID0_TQM_LINK_ID_GET(_var)
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID0_TQM_LINK2_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID0_TQM_LINK_ID_GET(_var)
 #define HTT_STATS_ML_PEER_EXT_DETAILS_TID0_TQM_LINK_ID_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_ML_PEER_EXT_DETAILS_TID0_TQM_LINK_ID, _val); \
@@ -11735,6 +14374,13 @@ typedef struct {
 #define HTT_STATS_ML_PEER_EXT_DETAILS_TID1_TQM_LINK_ID_GET(_var) \
     (((_var) & HTT_STATS_ML_PEER_EXT_DETAILS_TID1_TQM_LINK_ID_M) >> \
      HTT_STATS_ML_PEER_EXT_DETAILS_TID1_TQM_LINK_ID_S)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID1_TQM_LINK0_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID1_TQM_LINK_ID_GET(_var)
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID1_TQM_LINK1_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID1_TQM_LINK_ID_GET(_var)
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID1_TQM_LINK2_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID1_TQM_LINK_ID_GET(_var)
 #define HTT_STATS_ML_PEER_EXT_DETAILS_TID1_TQM_LINK_ID_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_ML_PEER_EXT_DETAILS_TID1_TQM_LINK_ID, _val); \
@@ -11745,6 +14391,13 @@ typedef struct {
 #define HTT_STATS_ML_PEER_EXT_DETAILS_TID2_TQM_LINK_ID_GET(_var) \
     (((_var) & HTT_STATS_ML_PEER_EXT_DETAILS_TID2_TQM_LINK_ID_M) >> \
      HTT_STATS_ML_PEER_EXT_DETAILS_TID2_TQM_LINK_ID_S)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID2_TQM_LINK0_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID2_TQM_LINK_ID_GET(_var)
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID2_TQM_LINK1_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID2_TQM_LINK_ID_GET(_var)
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID2_TQM_LINK2_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID2_TQM_LINK_ID_GET(_var)
 #define HTT_STATS_ML_PEER_EXT_DETAILS_TID2_TQM_LINK_ID_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_ML_PEER_EXT_DETAILS_TID2_TQM_LINK_ID, _val); \
@@ -11755,6 +14408,13 @@ typedef struct {
 #define HTT_STATS_ML_PEER_EXT_DETAILS_TID3_TQM_LINK_ID_GET(_var) \
     (((_var) & HTT_STATS_ML_PEER_EXT_DETAILS_TID3_TQM_LINK_ID_M) >> \
      HTT_STATS_ML_PEER_EXT_DETAILS_TID3_TQM_LINK_ID_S)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID3_TQM_LINK0_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID3_TQM_LINK_ID_GET(_var)
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID3_TQM_LINK1_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID3_TQM_LINK_ID_GET(_var)
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID3_TQM_LINK2_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID3_TQM_LINK_ID_GET(_var)
 #define HTT_STATS_ML_PEER_EXT_DETAILS_TID3_TQM_LINK_ID_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_ML_PEER_EXT_DETAILS_TID3_TQM_LINK_ID, _val); \
@@ -11765,6 +14425,13 @@ typedef struct {
 #define HTT_STATS_ML_PEER_EXT_DETAILS_TID4_TQM_LINK_ID_GET(_var) \
     (((_var) & HTT_STATS_ML_PEER_EXT_DETAILS_TID4_TQM_LINK_ID_M) >> \
      HTT_STATS_ML_PEER_EXT_DETAILS_TID4_TQM_LINK_ID_S)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID4_TQM_LINK0_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID4_TQM_LINK_ID_GET(_var)
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID4_TQM_LINK1_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID4_TQM_LINK_ID_GET(_var)
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID4_TQM_LINK2_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID4_TQM_LINK_ID_GET(_var)
 #define HTT_STATS_ML_PEER_EXT_DETAILS_TID4_TQM_LINK_ID_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_ML_PEER_EXT_DETAILS_TID4_TQM_LINK_ID, _val); \
@@ -11775,6 +14442,13 @@ typedef struct {
 #define HTT_STATS_ML_PEER_EXT_DETAILS_TID5_TQM_LINK_ID_GET(_var) \
     (((_var) & HTT_STATS_ML_PEER_EXT_DETAILS_TID5_TQM_LINK_ID_M) >> \
      HTT_STATS_ML_PEER_EXT_DETAILS_TID5_TQM_LINK_ID_S)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID5_TQM_LINK0_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID5_TQM_LINK_ID_GET(_var)
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID5_TQM_LINK1_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID5_TQM_LINK_ID_GET(_var)
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID5_TQM_LINK2_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID5_TQM_LINK_ID_GET(_var)
 #define HTT_STATS_ML_PEER_EXT_DETAILS_TID5_TQM_LINK_ID_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_ML_PEER_EXT_DETAILS_TID5_TQM_LINK_ID, _val); \
@@ -11785,6 +14459,13 @@ typedef struct {
 #define HTT_STATS_ML_PEER_EXT_DETAILS_TID6_TQM_LINK_ID_GET(_var) \
     (((_var) & HTT_STATS_ML_PEER_EXT_DETAILS_TID6_TQM_LINK_ID_M) >> \
      HTT_STATS_ML_PEER_EXT_DETAILS_TID6_TQM_LINK_ID_S)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID6_TQM_LINK0_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID6_TQM_LINK_ID_GET(_var)
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID6_TQM_LINK1_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID6_TQM_LINK_ID_GET(_var)
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID6_TQM_LINK2_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID6_TQM_LINK_ID_GET(_var)
 #define HTT_STATS_ML_PEER_EXT_DETAILS_TID6_TQM_LINK_ID_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_ML_PEER_EXT_DETAILS_TID6_TQM_LINK_ID, _val); \
@@ -11795,6 +14476,13 @@ typedef struct {
 #define HTT_STATS_ML_PEER_EXT_DETAILS_TID7_TQM_LINK_ID_GET(_var) \
     (((_var) & HTT_STATS_ML_PEER_EXT_DETAILS_TID7_TQM_LINK_ID_M) >> \
      HTT_STATS_ML_PEER_EXT_DETAILS_TID7_TQM_LINK_ID_S)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID7_TQM_LINK0_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID7_TQM_LINK_ID_GET(_var)
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID7_TQM_LINK1_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID7_TQM_LINK_ID_GET(_var)
+#define HTT_STATS_ML_PEER_EXT_DETAILS_TID7_TQM_LINK2_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_TID7_TQM_LINK_ID_GET(_var)
 #define HTT_STATS_ML_PEER_EXT_DETAILS_TID7_TQM_LINK_ID_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_ML_PEER_EXT_DETAILS_TID7_TQM_LINK_ID, _val); \
@@ -11805,6 +14493,13 @@ typedef struct {
 #define HTT_STATS_ML_PEER_EXT_DETAILS_MLO_MGMT_TID_TQM_LINK_ID_GET(_var) \
     (((_var) & HTT_STATS_ML_PEER_EXT_DETAILS_MLO_MGMT_TID_TQM_LINK_ID_M) >> \
      HTT_STATS_ML_PEER_EXT_DETAILS_MLO_MGMT_TID_TQM_LINK_ID_S)
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_ML_PEER_EXT_DETAILS_MLO_MGMT_TID_TQM_LINK0_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_MLO_MGMT_TID_TQM_LINK_ID_GET(_var)
+#define HTT_STATS_ML_PEER_EXT_DETAILS_MLO_MGMT_TID_TQM_LINK1_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_MLO_MGMT_TID_TQM_LINK_ID_GET(_var)
+#define HTT_STATS_ML_PEER_EXT_DETAILS_MLO_MGMT_TID_TQM_LINK2_ID_GET(_var) \
+    HTT_STATS_ML_PEER_EXT_DETAILS_MLO_MGMT_TID_TQM_LINK_ID_GET(_var)
 #define HTT_STATS_ML_PEER_EXT_DETAILS_MLO_MGMT_TID_TQM_LINK_ID_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_ML_PEER_EXT_DETAILS_MLO_MGMT_TID_TQM_LINK_ID, _val); \
@@ -12063,6 +14758,9 @@ typedef htt_stats_ml_peer_ext_details_tlv htt_ml_peer_ext_details_tlv;
 #define HTT_STATS_ML_LINK_INFO_BRIDGE_PEER_GET(_var) \
     (((_var) & HTT_STATS_ML_LINK_INFO_BRIDGE_PEER_M) >> \
      HTT_STATS_ML_LINK_INFO_BRIDGE_PEER_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_ML_LINK_INFO_DETAILS_BRIDGE_PEER_GET(_var) \
+    HTT_STATS_ML_LINK_INFO_BRIDGE_PEER_GET(_var)
 #define HTT_STATS_ML_LINK_INFO_BRIDGE_PEER_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_ML_LINK_INFO_BRIDGE_PEER, _val); \
@@ -12102,6 +14800,9 @@ typedef htt_stats_ml_peer_ext_details_tlv htt_ml_peer_ext_details_tlv;
 #define HTT_STATS_ML_LINK_INFO_PS_STATE_GET(_var) \
     (((_var) & HTT_STATS_ML_LINK_INFO_PS_STATE_M) >> \
      HTT_STATS_ML_LINK_INFO_PS_STATE_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_ML_LINK_INFO_DETAILS_PS_GET(_var) \
+    HTT_STATS_ML_LINK_INFO_PS_STATE_GET(_var)
 #define HTT_STATS_ML_LINK_INFO_PS_STATE_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_STATS_ML_LINK_INFO_PS_STATE, _val); \
@@ -12620,6 +15321,62 @@ typedef enum {
     HTT_STATS_SCHED_OFDMA_TXBF_INELIGIBILITY_MAX,
 } htt_stats_sched_ofdma_txbf_ineligibility_t;
 
+typedef enum {
+    HTT_STATS_FIRST_CMD_ABORT_PRIMARY_NOT_TCP,
+    HTT_STATS_FIRST_CMD_ABORT_SOUNDING_SEQ,
+    HTT_STATS_FIRST_CMD_ABORT_STANDALONE_BSRP,
+    HTT_STATS_FIRST_CMD_ABORT_SPECIAL_SEQUENCE,
+    HTT_STATS_FIRST_CMD_ABORT_NOT_BURST_SEQUENCE,
+    HTT_STATS_FIRST_CMD_ABORT_TXTIME_NOT_SUFFICIENT,
+
+    /*
+     * ABORT MAX_DEFINED - how many abort reasons have been defined.
+     * (Up to ABORT MAX will be allocated, but some of those are
+     * reserved rather than defined and valid.)
+     */
+    HTT_STATS_COMB_ABORT_FIRST_CMD_MAX_DEFINED,
+    /*
+     * The following reserved values are available to use for other
+     * abort reasons that become defined in the future.
+     */
+    HTT_STATS_FIRST_CMD_ABORT_RESERVED1 =
+        HTT_STATS_COMB_ABORT_FIRST_CMD_MAX_DEFINED,
+    HTT_STATS_FIRST_CMD_ABORT_RESERVED2,
+    HTT_STATS_FIRST_CMD_ABORT_RESERVED3,
+
+    HTT_STATS_COMB_ABORT_FIRST_CMD_MAX
+} htt_stats_sched_algo_comb_first_cmd_abort;
+
+typedef enum {
+    HTT_STATS_SECOND_CMD_ABORT_PRIMARY_NOT_TCP,
+    HTT_STATS_SECOND_CMD_ABORT_SOUNDING_SEQ,
+    HTT_STATS_SECOND_CMD_ABORT_STANDALONE_BSRP,
+    HTT_STATS_SECOND_CMD_ABORT_SPECIAL_SEQUENCE,
+    HTT_STATS_DUAL_RING_SENSITIVE_BIT_SET,
+    HTT_STATS_SECOND_CMD_NOT_AVAILABLE,
+    HTT_STATS_SECOND_CMD_ABORT_BW_MISMATCH,
+    HTT_STATS_SECOND_CMD_ABORT_AC_MISMATCH,
+    HTT_STATS_SECOND_CMD_ABORT_SAME_TXTYPE,
+    HTT_STATS_TOTAL_TXOP_EXCEEDED,
+
+    /*
+     * ABORT MAX_DEFINED - how many abort reasons have been defined.
+     * (Up to ABORT MAX will be allocated, but some of those are
+     * reserved rather than defined and valid.)
+     */
+    HTT_STATS_COMB_ABORT_SECOND_CMD_MAX_DEFINED,
+    /*
+     * The following reserved values are available to use for other
+     * abort reasons that become defined in the future.
+     */
+    HTT_STATS_SECOND_CMD_ABORT_RESERVED1 =
+        HTT_STATS_COMB_ABORT_SECOND_CMD_MAX_DEFINED,
+    HTT_STATS_SECOND_CMD_ABORT_RESERVED2,
+    HTT_STATS_SECOND_CMD_ABORT_RESERVED3,
+
+    HTT_STATS_COMB_ABORT_SECOND_CMD_MAX
+} htt_stats_sched_algo_comb_second_cmd_abort;
+
 #define HTT_MAX_NUM_CHAN_ACC_LAT_INTR 9
 
 typedef struct {
@@ -12717,6 +15474,18 @@ typedef struct {
      * only for UL, due to skipping DL voluntarily.
      */
     A_UINT32 running_ul_scheduler_due_to_skip_dl[HTT_NUM_AC_WMM];
+    /**
+     * Counts the number of occurrences of different abort reasons for
+     * the first command of the combined sequences
+     */
+    A_UINT32 abort_reason_comb_first_cmd[HTT_STATS_COMB_ABORT_FIRST_CMD_MAX];
+    /**
+     * Counts the number of occurrences of different abort reasons for
+     * the second command of the combined sequences
+     */
+    A_UINT32 abort_reason_comb_second_cmd[HTT_STATS_COMB_ABORT_SECOND_CMD_MAX];
+    /** Percentage of window used by OBSS Rx */
+    A_UINT32 obss_rx_airtime;
 } htt_stats_pdev_sched_algo_ofdma_stats_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_pdev_sched_algo_ofdma_stats_tlv
@@ -12751,6 +15520,8 @@ typedef struct {
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_pdev_mbssid_ctrl_frame_stats_tlv
     htt_pdev_mbssid_ctrl_frame_stats_tlv;
+#define HTT_STATS_PDEV_MBSSID_CTRL_FRAME_STATS_MAC_ID_GET(word) \
+    (((word) >> 0) & 0xff)
 
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
@@ -12817,9 +15588,15 @@ typedef htt_stats_pdev_tdma_tlv htt_pdev_tdma_stats_tlv;
 #define HTT_BW_MGR_STATS_STATIC_PATTERN_M       0x00ffff00
 #define HTT_BW_MGR_STATS_STATIC_PATTERN_S       8
 
+#define HTT_BW_MGR_STATS_WIFI_VERSION_M         0x0000000f
+#define HTT_BW_MGR_STATS_WIFI_VERSION_S         0
+
 #define HTT_BW_MGR_STATS_MAC_ID_GET(_var) \
     (((_var) & HTT_BW_MGR_STATS_MAC_ID_M) >> \
      HTT_BW_MGR_STATS_MAC_ID_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PDEV_BW_MGR_STATS_MAC_ID_GET(_var) \
+    HTT_BW_MGR_STATS_MAC_ID_GET(_var)
 
 #define HTT_BW_MGR_STATS_MAC_ID_SET(_var, _val) \
     do { \
@@ -12831,68 +15608,141 @@ typedef htt_stats_pdev_tdma_tlv htt_pdev_tdma_stats_tlv;
 #define HTT_BW_MGR_STATS_PRI20_IDX_GET(_var) \
     (((_var) & HTT_BW_MGR_STATS_PRI20_IDX_M) >> \
      HTT_BW_MGR_STATS_PRI20_IDX_S)
+#define HTT_BW_MGR_STATS_NPCA_PRI20_IDX_GET(_var) \
+     HTT_BW_MGR_STATS_PRI20_IDX_GET(_var)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PDEV_BW_MGR_STATS_PRI20_IDX_GET(_var) \
+    HTT_BW_MGR_STATS_PRI20_IDX_GET(_var)
 
 #define HTT_BW_MGR_STATS_PRI20_IDX_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_BW_MGR_STATS_PRI20_IDX, _val); \
         ((_var) |= ((_val) << HTT_BW_MGR_STATS_PRI20_IDX_S)); \
     } while (0)
+#define HTT_BW_MGR_STATS_NPCA_PRI20_IDX_SET(_var, _val) \
+    HTT_BW_MGR_STATS_PRI20_IDX_SET(_var, _val)
 
 
 #define HTT_BW_MGR_STATS_PRI20_FREQ_GET(_var) \
     (((_var) & HTT_BW_MGR_STATS_PRI20_FREQ_M) >> \
      HTT_BW_MGR_STATS_PRI20_FREQ_S)
+#define HTT_BW_MGR_STATS_NPCA_PRI20_FREQ_GET(_var) \
+    HTT_BW_MGR_STATS_PRI20_FREQ_GET(_var)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PDEV_BW_MGR_STATS_PRI20_FREQ_MHZ_GET(_var) \
+    HTT_BW_MGR_STATS_PRI20_FREQ_GET(_var)
 
 #define HTT_BW_MGR_STATS_PRI20_FREQ_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_BW_MGR_STATS_PRI20_FREQ, _val); \
         ((_var) |= ((_val) << HTT_BW_MGR_STATS_PRI20_FREQ_S)); \
     } while (0)
+#define HTT_BW_MGR_STATS_NPCA_PRI20_FREQ_SET(_var, _val) \
+    HTT_BW_MGR_STATS_PRI20_FREQ_SET(_var, _val)
 
 
 #define HTT_BW_MGR_STATS_CENTER_FREQ1_GET(_var) \
     (((_var) & HTT_BW_MGR_STATS_CENTER_FREQ1_M) >> \
      HTT_BW_MGR_STATS_CENTER_FREQ1_S)
+#define HTT_BW_MGR_STATS_NPCA_CENTER_FREQ1_GET(_var) \
+    HTT_BW_MGR_STATS_CENTER_FREQ1_GET(_var)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PDEV_BW_MGR_STATS_CENTRE_FREQ1_GET(_var) \
+    HTT_BW_MGR_STATS_CENTER_FREQ1_GET(_var)
 
 #define HTT_BW_MGR_STATS_CENTER_FREQ1_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_BW_MGR_STATS_CENTER_FREQ1, _val); \
         ((_var) |= ((_val) << HTT_BW_MGR_STATS_CENTER_FREQ1_S)); \
     } while (0)
+#define HTT_BW_MGR_STATS_NPCA_CENTER_FREQ1_SET(_var, _val) \
+    HTT_BW_MGR_STATS_CENTER_FREQ1_SET(_var, _val)
 
 
 #define HTT_BW_MGR_STATS_CENTER_FREQ2_GET(_var) \
     (((_var) & HTT_BW_MGR_STATS_CENTER_FREQ2_M) >> \
      HTT_BW_MGR_STATS_CENTER_FREQ2_S)
+#define HTT_BW_MGR_STATS_NPCA_CENTER_FREQ2_GET(_var) \
+    HTT_BW_MGR_STATS_CENTER_FREQ2_GET(_var)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PDEV_BW_MGR_STATS_CENTRE_FREQ2_GET(_var) \
+    HTT_BW_MGR_STATS_CENTER_FREQ2_GET(_var)
 
 #define HTT_BW_MGR_STATS_CENTER_FREQ2_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_BW_MGR_STATS_CENTER_FREQ2, _val); \
         ((_var) |= ((_val) << HTT_BW_MGR_STATS_CENTER_FREQ2_S)); \
     } while (0)
+#define HTT_BW_MGR_STATS_NPCA_CENTER_FREQ2_SET(_var, _val) \
+    HTT_BW_MGR_STATS_CENTER_FREQ2_SET(_var, _val)
 
 
 #define HTT_BW_MGR_STATS_CHAN_PHY_MODE_GET(_var) \
     (((_var) & HTT_BW_MGR_STATS_CHAN_PHY_MODE_M) >> \
      HTT_BW_MGR_STATS_CHAN_PHY_MODE_S)
+#define HTT_BW_MGR_STATS_CHAN_NPCA_PHY_MODE_GET(_var) \
+    HTT_BW_MGR_STATS_CHAN_PHY_MODE_GET(_var)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PDEV_BW_MGR_STATS_PHY_MODE_GET(_var) \
+    HTT_BW_MGR_STATS_CHAN_PHY_MODE_GET(_var)
 
 #define HTT_BW_MGR_STATS_CHAN_PHY_MODE_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_BW_MGR_STATS_CHAN_PHY_MODE, _val); \
         ((_var) |= ((_val) << HTT_BW_MGR_STATS_CHAN_PHY_MODE_S)); \
     } while (0)
+#define HTT_BW_MGR_STATS_CHAN_NPCA_PHY_MODE_SET(_var, _val) \
+    HTT_BW_MGR_STATS_CHAN_PHY_MODE_SET(_var, _val)
 
 
 #define HTT_BW_MGR_STATS_STATIC_PATTERN_GET(_var) \
     (((_var) & HTT_BW_MGR_STATS_STATIC_PATTERN_M) >> \
      HTT_BW_MGR_STATS_STATIC_PATTERN_S)
+#define HTT_BW_MGR_STATS_NPCA_STATIC_PATTERN_GET(_var) \
+     HTT_BW_MGR_STATS_STATIC_PATTERN_GET(_var)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PDEV_BW_MGR_STATS_STATIC_PATTERN_GET(_var) \
+    HTT_BW_MGR_STATS_STATIC_PATTERN_GET(_var)
 
 #define HTT_BW_MGR_STATS_STATIC_PATTERN_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_BW_MGR_STATS_STATIC_PATTERN, _val); \
         ((_var) |= ((_val) << HTT_BW_MGR_STATS_STATIC_PATTERN_S)); \
     } while (0)
+#define HTT_BW_MGR_STATS_NPCA_STATIC_PATTERN_SET(_var, _val) \
+     HTT_BW_MGR_STATS_STATIC_PATTERN_SET(_var, _val)
 
+
+#define HTT_BW_MGR_STATS_WIFI_VERSION_GET(_var) \
+    (((_var) & HTT_BW_MGR_STATS_WIFI_VERSION_M) >> \
+     HTT_BW_MGR_STATS_WIFI_VERSION_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PDEV_BW_MGR_STATS_WIFI_VERSION_GET(_var) \
+    HTT_BW_MGR_STATS_WIFI_VERSION_GET(_var)
+
+#define HTT_BW_MGR_STATS_WIFI_VERSION_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_BW_MGR_STATS_WIFI_VERSION, _val); \
+        ((_var) |= ((_val) << HTT_BW_MGR_STATS_WIFI_VERSION_S)); \
+    } while (0)
+
+#define HTT_STATS_PDEV_BW_MGR_STATS_NPCA_PRI20_IDX_GET(_var)  \
+    (((_var) >> 8) & 0xff)
+
+#define HTT_STATS_PDEV_BW_MGR_STATS_NPCA_PRI20_FREQ_MHZ_GET(_var)  \
+    (((_var) >> 16) & 0xffff)
+
+#define HTT_STATS_PDEV_BW_MGR_STATS_NPCA_CENTRE_FREQ1_GET(_var) \
+    (((_var) >> 0) & 0xffff)
+
+#define HTT_STATS_PDEV_BW_MGR_STATS_NPCA_CENTRE_FREQ2_GET(_var) \
+    (((_var) >> 16) & 0xffff)
+
+#define HTT_STATS_PDEV_BW_MGR_STATS_NPCA_PHY_MODE_GET(_var) \
+    (((_var) >> 0) & 0xff)
+
+#define HTT_STATS_PDEV_BW_MGR_STATS_NPCA_STATIC_PATTERN_GET(_var) \
+    (((_var) >> 8) & 0xffff)
 
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
@@ -12931,6 +15781,45 @@ typedef struct {
             A_UINT32 reserved : 8;
         };
         A_UINT32 phy_mode__static_pattern;
+    };
+
+    /*
+     * BIT [ 3 :  0]   :- wifi_version
+     * BIT [ 7  :  4]  :- Reserved
+     * BIT [ 15 :  8]  :- NPCA_pri20_index
+     * BIT [ 31 : 16]  :- NPCA_pri20_freq in Mhz
+     */
+    union {
+        struct {
+            A_UINT32 wifi_version        :  4;
+            A_UINT32 reserved2           :  4;
+            A_UINT32 npca_pri20_idx      :  8;
+            A_UINT32 npca_pri20_freq_mhz : 16;
+        };
+        A_UINT32 npca__wifi_version__pri20_idx__freq;
+    };
+
+    /* BIT [ 15 :  0]  :- NPCA_centre_freq1
+     * BIT [ 31 : 16]  :- NPCA_centre_freq2
+     */
+    union {
+        struct {
+            A_UINT32 npca_centre_freq1 : 16;
+            A_UINT32 npca_centre_freq2 : 16;
+        };
+        A_UINT32 npca__centre_freq1__freq2;
+    };
+
+    /* BIT [ 7 :  0]  :- NPCA_channel_phy_mode
+     * BIT [ 23 : 8]  :- NPCA_pattern
+     */
+    union {
+        struct {
+            A_UINT32 npca_phy_mode       :  8;
+            A_UINT32 npca_static_pattern : 16;
+            A_UINT32 reserved3           :  8;
+        };
+        A_UINT32 npca__phy_mode__static_pattern;
     };
 } htt_stats_pdev_bw_mgr_stats_tlv;
 /* preserve old name alias for new name consistent with the tag name */
@@ -13079,6 +15968,61 @@ typedef struct {
 } htt_stats_mlo_umac_ssr_mlo_tlv;
 /* preserve old name alias for new name consistent with the tag name */
 typedef htt_stats_mlo_umac_ssr_mlo_tlv htt_mlo_umac_ssr_mlo_stats_tlv;
+
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_PRE_RESET_DISABLE_RXDMA_PREFETCH_GET(word) \
+    (((word) >> 0) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_PRE_RESET_PMACS_HWMLOS_GET(word) \
+    (((word) >> 1) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_PRE_RESET_GLOBAL_WSI_GET(word) \
+    (((word) >> 2) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_PRE_RESET_PMACS_DMAC_GET(word) \
+    (((word) >> 3) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_PRE_RESET_TCL_GET(word) \
+    (((word) >> 4) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_PRE_RESET_TQM_GET(word) \
+    (((word) >> 5) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_PRE_RESET_WBM_GET(word) \
+    (((word) >> 6) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_PRE_RESET_REO_GET(word) \
+    (((word) >> 7) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_PRE_RESET_HOST_GET(word) \
+    (((word) >> 8) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_RESET_PREREQUISITES_GET(word) \
+    (((word) >> 9) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_RESET_PRE_RING_RESET_GET(word) \
+    (((word) >> 10) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_RESET_APPLY_SOFT_RESET_GET(word) \
+    (((word) >> 11) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_RESET_POST_RING_RESET_GET(word) \
+    (((word) >> 12) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_RESET_FW_TQM_CMDQS_GET(word) \
+    (((word) >> 13) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_POST_RESET_HOST_GET(word) \
+    (((word) >> 14) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_POST_RESET_UMAC_INTERRUPTS_GET(word) \
+    (((word) >> 15) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_POST_RESET_WBM_GET(word) \
+    (((word) >> 16) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_POST_RESET_REO_GET(word) \
+    (((word) >> 17) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_POST_RESET_TQM_GET(word) \
+    (((word) >> 18) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_POST_RESET_PMACS_DMAC_GET(word) \
+    (((word) >> 19) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_POST_RESET_TQM_SYNC_CMD_GET(word) \
+    (((word) >> 20) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_POST_RESET_GLOBAL_WSI_GET(word) \
+    (((word) >> 21) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_POST_RESET_PMACS_HWMLOS_GET(word) \
+    (((word) >> 22) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_POST_RESET_ENABLE_RXDMA_PREFETCH_GET(word) \
+    (((word) >> 23) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_POST_RESET_TCL_GET(word) \
+    (((word) >> 24) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_POST_RESET_HOST_ENQ_GET(word) \
+    (((word) >> 25) & 0x1)
+#define HTT_STATS_MLO_UMAC_SSR_MLO_MLO_DONE_MASK_POST_RESET_VERIFY_UMAC_RECOVERED_GET(word) \
+    (((word) >> 26) & 0x1)
 
 /* dword0 - b'0 - PRE_RESET_DISABLE_RXDMA_PREFETCH */
 #define HTT_UMAC_RECOVERY_DONE_PRE_RESET_DISABLE_RXDMA_PREFETCH_M 0x1
@@ -13696,6 +16640,9 @@ typedef htt_stats_codel_svc_class_tlv htt_codel_svc_class_stats_tlv;
 #define HTT_CODEL_MSDUQ_STATS_TX_FLOW_NUM_GET(_var) \
     (((_var) & HTT_CODEL_MSDUQ_STATS_TX_FLOW_NUM_M) >> \
      HTT_CODEL_MSDUQ_STATS_TX_FLOW_NUM_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_CODEL_MSDUQ_TX_FLOW_NUM_GET(_var) \
+    HTT_CODEL_MSDUQ_STATS_TX_FLOW_NUM_GET(_var)
 #define HTT_CODEL_MSDUQ_STATS_TX_FLOW_NUM_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_CODEL_MSDUQ_STATS_TX_FLOW_NUM, _val); \
@@ -13708,6 +16655,9 @@ typedef htt_stats_codel_svc_class_tlv htt_codel_svc_class_stats_tlv;
 #define HTT_CODEL_MSDUQ_STATS_SVC_CLASS_ID_GET(_var) \
     (((_var) & HTT_CODEL_MSDUQ_STATS_SVC_CLASS_ID_M) >> \
      HTT_CODEL_MSDUQ_STATS_SVC_CLASS_ID_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_CODEL_MSDUQ_SVC_CLASS_ID_GET(_var) \
+    HTT_CODEL_MSDUQ_STATS_SVC_CLASS_ID_GET(_var)
 #define HTT_CODEL_MSDUQ_STATS_SVC_CLASS_ID_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_CODEL_MSDUQ_STATS_SVC_CLASS_ID, _val); \
@@ -13720,6 +16670,9 @@ typedef htt_stats_codel_svc_class_tlv htt_codel_svc_class_stats_tlv;
 #define HTT_CODEL_MSDUQ_STATS_DROPS_GET(_var) \
     (((_var) & HTT_CODEL_MSDUQ_STATS_DROPS_M) >> \
      HTT_CODEL_MSDUQ_STATS_DROPS_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_CODEL_MSDUQ_CODEL_DROPS_GET(_var) \
+    HTT_CODEL_MSDUQ_STATS_DROPS_GET(_var)
 #define HTT_CODEL_MSDUQ_STATS_DROPS_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_CODEL_MSDUQ_STATS_DROPS, _val); \
@@ -13732,6 +16685,9 @@ typedef htt_stats_codel_svc_class_tlv htt_codel_svc_class_stats_tlv;
 #define HTT_CODEL_MSDUQ_STATS_NO_DROPS_GET(_var) \
     (((_var) & HTT_CODEL_MSDUQ_STATS_NO_DROPS_M) >> \
      HTT_CODEL_MSDUQ_STATS_NO_DROPS_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_CODEL_MSDUQ_CODEL_NO_DROPS_GET(_var) \
+    HTT_CODEL_MSDUQ_STATS_NO_DROPS_GET(_var)
 #define HTT_CODEL_MSDUQ_STATS_NO_DROPS_SET(_var, _val) \
     do { \
         HTT_CHECK_SET_VAL(HTT_CODEL_MSDUQ_STATS_NO_DROPS, _val); \
@@ -13896,13 +16852,2406 @@ static INLINE A_UINT8 *htt_ctrl_path_cal_type_id_to_name(A_UINT32 cal_type_id)
 
 /*===================== Start GTX stats ====================*/
 #define HTT_NUM_MCS_PER_NSS 16
+
+#define HTT_NUM_EXTRA_MCS_PER_NSS 4 /* Stores iMCS index 1.1, 3.1, 4.1, 7.1 */
+
+#define HTT_STATS_GTX_WIFI_VERSION_M 0x0000000f
+#define HTT_STATS_GTX_WIFI_VERSION_S 0
+
+#define HTT_STATS_GTX_WIFI_VERSION_GET(_var) \
+    (((_var) & HTT_STATS_GTX_WIFI_VERSION_M) >> \
+     HTT_STATS_GTX_WIFI_VERSION_S)
+#define HTT_STATS_GTX_WIFI_VERSION_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_GTX_WIFI_VERSION, _val); \
+        ((_var) |= ((_val) << HTT_STATS_GTX_WIFI_VERSION_S)); \
+    } while (0)
+
 typedef struct {
     htt_tlv_hdr_t tlv_hdr;
     A_UINT32 gtx_enabled; /* shows whether Green Tx feature is enabled */
-    A_INT32 mcs_tpc_min[HTT_NUM_MCS_PER_NSS]; /* shows current MCS's minimum TPC in 0.25dBm units */
-    A_INT32 mcs_tpc_max[HTT_NUM_MCS_PER_NSS]; /* shows current MCS's maximum TPC in 0.25dBm units */
-    A_UINT32 mcs_tpc_diff[HTT_NUM_MCS_PER_NSS]; /* shows current MCS's difference between maximum and minimum TPC in 0.25dB unit*/
+
+    /* shows current MCS's minimum TPC in 0.25dBm units */
+    A_INT32 mcs_tpc_min[HTT_NUM_MCS_PER_NSS];
+
+    /* shows current MCS's maximum TPC in 0.25dBm units */
+    A_INT32 mcs_tpc_max[HTT_NUM_MCS_PER_NSS];
+
+    /*
+     * shows current MCS's difference between maximum and minimum TPC
+     * in 0.25dB units
+     */
+    A_UINT32 mcs_tpc_diff[HTT_NUM_MCS_PER_NSS];
+    /**
+     * BIT [ 3 :  0]   :- wifi_version
+     * BIT [31 :  4]   :- reserved
+     */
+    union {
+        struct {
+            A_UINT32
+                     /* wifi_version:
+                      * Holds a HTT_RX_TX_PDEV_STATS_WIFI_VERSION value.
+                      * Refer to HTT_RX_EXT_PDEV_RATE_STATS_WIFI_VERSION_GET
+                      * / _SET macros for accessing this bitfield.
+                      */
+                     wifi_version:  4,
+                     reserved:     28;
+        };
+        A_UINT32 wifi_version__word;
+    };
+
+    /* shows current MCS's minimum TPC in 0.25dBm units for iMCS cases */
+    A_INT32 mcs_tpc_min_ext[HTT_NUM_EXTRA_MCS_PER_NSS];
+
+    /* shows current MCS's maximum TPC in 0.25dBm units for iMCS cases */
+    A_INT32 mcs_tpc_max_ext[HTT_NUM_EXTRA_MCS_PER_NSS];
+
+    /*
+     * shows current MCS's difference between maximum and minimum TPC
+     * in 0.25dB units for iMCS cases
+     */
+    A_UINT32 mcs_tpc_diff_ext[HTT_NUM_EXTRA_MCS_PER_NSS];
 } htt_stats_gtx_tlv;
 /*===================== End GTX stats ====================*/
+
+
+#define HTT_TX_PDEV_SAM_STATS_MAX_CMD_STATUS_TYPE 16
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    A_UINT32 pdev_id;
+    /*
+     * Number of commands posted on the FW -> SAM Command Ring. The index has
+     * an internal firmware meaning (this stat is primarily provided for
+     * internal debug), but is related to the type of command that has been
+     * posted.
+     */
+    A_UINT32 cmd_posted[HTT_TX_PDEV_SAM_STATS_MAX_CMD_STATUS_TYPE];
+    /*
+     * Number of statuses reaped on the SAM -> FW Status Ring. The index has an
+     * internal firmware meaning (this stat is primarily provided for internal
+     * debug), but is related to the type of status that is being processed.
+     */
+    A_UINT32 status_reaped[HTT_TX_PDEV_SAM_STATS_MAX_CMD_STATUS_TYPE];
+    /*
+     * Incremented each time a first_summary_bitmap_change_seen TLV is
+     * processed on the SAM -> FW Status ring.
+     */
+    A_UINT32 first_seen_tlv_reaped;
+    /*
+     * Number of MSDUQ Empty -> Not Empty transitions observed through SAM
+     * Queue Bitmaps.
+     */
+    A_UINT32 msduq_to_not_empty_cnt;
+    /*
+     * Number of MSDUQ Not Empty -> Empty transitions observed through SAM
+     * Queue Bitmaps.
+     */
+    A_UINT32 msduq_to_empty_cnt;
+    /*
+     * Number of MPDUQ Empty -> Not Empty transitions observed through SAM
+     * Queue Bitmaps.
+     */
+    A_UINT32 mpduq_to_not_empty_cnt;
+    /*
+     * Number of MPDUQ Not Empty -> Empty transitions observed through SAM
+     * Queue Bitmaps.
+     */
+    A_UINT32 mpduq_to_empty_cnt;
+} htt_stats_pdev_sam_tlv;
+
+
+#define HTT_STATS_RESET_HISTORY_MAX_ENTRIES 10
+
+/**
+ * @brief TLV structure for wifistats 82 (reset history)
+ *
+ * This structure holds the last 10 reset history entries.
+ * The entries are copied from the firmware's internal circular buffer.
+ */
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /**
+     * @brief An array of structures, each holding the details of a single
+     *        reset event. The entries are ordered chronologically from
+     *        oldest to newest.
+     */
+    struct {
+        A_UINT32 timestamp_ms;
+        /* reset_flags is only for debugging, not for host interpretation */
+        A_UINT32 reset_flags;
+        /* reset_cause is only for debugging, not for host interpretation */
+        A_UINT32 reset_cause;
+        /* reset_reason is only for debugging, not for host interpretation */
+        A_UINT32 reset_reason;
+        A_UINT32 phy_mode;
+        union {
+            A_UINT32 channel_freq;
+            struct {
+                A_UINT32
+                    mhz:              16,
+                    band_center_freq1:16;
+            };
+        };
+        union {
+            A_UINT32 channel_info;
+            struct {
+                A_UINT32
+                    flags:    16, /* only for debug, not for host interpret */
+                    phy_id:    8,
+                    swprofile: 8; /* only for debug, not for host interpret */
+            };
+        };
+        union {
+            A_UINT32 home_channel_info;
+            struct {
+                A_UINT32
+                    is_home_chan: 1,
+                    reserved:    31;
+            };
+        };
+        A_UINT32 reserved_dwords[2]; /* reserved for future use */
+    } reset_history[HTT_STATS_RESET_HISTORY_MAX_ENTRIES];
+    A_UINT32 idx;   /** Current write index of the circular buffer */
+    A_UINT32 count; /** Total number of resets captured (up to 10) */
+} htt_stats_reset_history_tlv;
+
+#define HTT_STATS_RESET_HISTORY_MHZ_GET(word) \
+    ((word) & 0x0000ffff)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_RESET_HISTORY_RESET_HISTORY_MHZ_GET(word) \
+    HTT_STATS_RESET_HISTORY_MHZ_GET(word)
+#define HTT_STATS_RESET_HISTORY_MHZ_SET(word, value) \
+    ((word) |= ((value) & 0x0000ffff))
+
+#define HTT_STATS_RESET_HISTORY_BAND_CENTER_FREQ1_GET(word) \
+    (((word) & 0xffff0000) >> 16)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_RESET_HISTORY_RESET_HISTORY_BAND_CENTER_FREQ1_GET(word) \
+    HTT_STATS_RESET_HISTORY_BAND_CENTER_FREQ1_GET(word)
+#define HTT_STATS_RESET_HISTORY_BAND_CENTER_FREQ1_SET(word, value) \
+    ((word) |= (((value) << 16) & 0xffff0000))
+
+#define HTT_STATS_RESET_HISTORY_FLAGS_GET(word) \
+    ((word) & 0x0000ffff)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_RESET_HISTORY_RESET_HISTORY_FLAGS_GET(word) \
+    HTT_STATS_RESET_HISTORY_FLAGS_GET(word)
+#define HTT_STATS_RESET_HISTORY_FLAGS_SET(word, value) \
+    ((word) |= ((value) & 0x0000ffff))
+
+#define HTT_STATS_RESET_HISTORY_PHY_ID_GET(word) \
+    (((word) & 0x00ff0000) >> 16)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_RESET_HISTORY_RESET_HISTORY_PHY_ID_GET(word) \
+    HTT_STATS_RESET_HISTORY_PHY_ID_GET(word)
+#define HTT_STATS_RESET_HISTORY_PHY_ID_SET(word, value) \
+    ((word) |= (((value) << 16) & 0x00ff0000))
+
+#define HTT_STATS_RESET_HISTORY_SWPROFILE_GET(word) \
+    (((word) & 0xff000000) >> 24)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_RESET_HISTORY_RESET_HISTORY_SWPROFILE_GET(word) \
+    HTT_STATS_RESET_HISTORY_SWPROFILE_GET(word)
+#define HTT_STATS_RESET_HISTORY_SWPROFILE_SET(word, value) \
+    ((word) |= (((value) << 24) & 0xff000000))
+
+#define HTT_STATS_RESET_HISTORY_IS_HOME_CHAN_GET(word) \
+    (((word) & 0x00000001) >> 0)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_RESET_HISTORY_RESET_HISTORY_IS_HOME_CHAN_GET(word) \
+    HTT_STATS_RESET_HISTORY_IS_HOME_CHAN_GET(word)
+#define HTT_STATS_RESET_HISTORY_IS_HOME_CHAN_SET(word, value) \
+    ((word) |= (((value) << 0) & 0x00000001))
+
+
+/*===================== Start Regulatory stats ==================== { */
+
+typedef enum {
+    HTT_STATS_REGULATORY_SUBTYPE_REGDB = 0,
+    HTT_STATS_REGULATORY_SUBTYPE_6GHZ  = 1,
+    HTT_STATS_REGULATORY_SUBTYPE_CTL   = 2,
+    HTT_STATS_REGULATORY_SUBTYPE_DFS   = 3,
+    HTT_STATS_REGULATORY_SUBTYPE_MAX
+} htt_stats_regulatory_subtype_t;
+
+typedef struct {
+    htt_tlv_hdr_t   tlv_hdr;
+    union {
+        struct {
+            A_UINT32    major_version : 8,
+                        minor_version : 8,
+                        custom_version: 8,
+                        rsvd          : 8;
+        };
+        A_UINT32 regdb_version;
+    };
+    A_UINT32    country_code;
+    A_UINT32    alpha_code; /* [7:0]->alpha[0], [15:8]->alpha[1] and so on */
+    /* RegDomain and SuperDomain IDs are from Regdb */
+    A_UINT32    reg_domain_pair_id;
+    A_UINT32    super_domain_id;
+    A_UINT32    phymode_bitmap;     /* WMI_REGULATORY_PHYBITMAP */
+    A_UINT32    chan_priority_freq; /* in MHz */
+    A_UINT32    tpc_region;
+    A_UINT32    max_bw_2g;          /* in MHz */
+    A_UINT32    max_bw_5g;          /* in MHz */
+    A_UINT32    max_bw_6g;          /* in MHz */
+} htt_stats_regdb_ctry_tlv;
+
+#define HTT_STATS_GET_FIELD(mask,shift,word) (((word) & (mask)) >> (shift))
+#define HTT_STATS_SET_FIELD(mask,shift,word,value) \
+        (word) = (((word) & ~((mask))) | (((value) << (shift)) & (mask)))
+
+#define HTT_STATS_REGDB_CTRY_GET_MAJOR_VERSION(word) \
+    HTT_STATS_GET_FIELD(0xFF, 0, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REGDB_CTRY_MAJOR_VERSION_GET(word) \
+    HTT_STATS_REGDB_CTRY_GET_MAJOR_VERSION(word)
+#define HTT_STATS_REGDB_CTRY_SET_MAJOR_VERSION(word,value) \
+    HTT_STATS_SET_FIELD(0xFF, 0, (word), (value))
+
+#define HTT_STATS_REGDB_CTRY_GET_MINOR_VERSION(word) \
+    HTT_STATS_GET_FIELD(0xFF00, 8, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REGDB_CTRY_MINOR_VERSION_GET(word) \
+    HTT_STATS_REGDB_CTRY_GET_MINOR_VERSION(word)
+#define HTT_STATS_REGDB_CTRY_SET_MINOR_VERSION(word,value) \
+    HTT_STATS_SET_FIELD(0xFF00, 8, (word), (value))
+
+#define HTT_STATS_REGDB_CTRY_GET_CUSTOM_VERSION(word) \
+    HTT_STATS_GET_FIELD(0xFF0000, 16, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REGDB_CTRY_CUSTOM_VERSION_GET(word) \
+    HTT_STATS_REGDB_CTRY_GET_CUSTOM_VERSION(word)
+#define HTT_STATS_REGDB_CTRY_SET_CUSTOM_VERSION(word,value) \
+    HTT_STATS_SET_FIELD(0xFF0000, 16, (word), (value))
+
+#define HTT_STATS_REGDB_CTRY_GET_ALPHA_CODE_CHAR(word, idx) \
+    HTT_STATS_GET_FIELD((0xFF << (8*(idx))), (8*(idx)), (word))
+#define HTT_STATS_REGDB_CTRY_SET_ALPHA_CODE_CHAR(word, idx, value) \
+    HTT_STATS_SET_FIELD((0xFF << (8*(idx))), (8*(idx)), (word), (value))
+
+typedef struct {
+    union {
+        struct {
+            A_UINT32 start_freq : 16, /* in MHz */
+                     end_freq   : 16; /* in MHz */
+        };
+        A_UINT32 freq_info;
+    };
+    union {
+        struct {
+            A_UINT32 max_bw     : 16, /* in MHz */
+                     reg_power  : 8,  /* in dBm */
+                     ant_gain   : 8;  /* in dB */
+        };
+        A_UINT32 bw_pwr_info;
+    };
+    union {
+        struct {
+            A_UINT32 flags      : 16, /* enum WMI_REGULATORY_FLAGS */
+                     ctl_region : 8,  /* enum RegdbCtl */
+                     rsvd       : 8;
+        };
+        A_UINT32 flag_info;
+    };
+    union {
+        struct {
+            A_UINT32 is_psd     : 1,
+                     rsvd1      : 15,
+                     psd_power  : 16; /* dBm / MHz */
+        };
+        A_UINT32 psd_power_info;
+    };
+} htt_stats_regdb_reg_rule_t;
+
+#define HTT_STATS_REGDB_REG_RULE_GET_START_FREQ(word) \
+    HTT_STATS_GET_FIELD(0xFFFF, 0, (word))
+#define HTT_STATS_REGDB_REG_RULE_SET_START_FREQ(word, value) \
+    HTT_STATS_SET_FIELD(0xFFFF, 0, (word), (value))
+
+#define HTT_STATS_REGDB_REG_RULE_GET_END_FREQ(word) \
+    HTT_STATS_GET_FIELD(0xFFFF0000, 16, (word))
+#define HTT_STATS_REGDB_REG_RULE_SET_END_FREQ(word, value) \
+    HTT_STATS_SET_FIELD(0xFFFF0000, 16, (word), (value))
+
+#define HTT_STATS_REGDB_REG_RULE_GET_MAX_BW(word) \
+    HTT_STATS_GET_FIELD(0xFFFF, 0, (word))
+#define HTT_STATS_REGDB_REG_RULE_SET_MAX_BW(word, value) \
+    HTT_STATS_SET_FIELD(0xFFFF, 0, (word), (value))
+
+#define HTT_STATS_REGDB_REG_RULE_GET_REG_POWER(word) \
+    HTT_STATS_GET_FIELD(0xFF0000, 16, (word))
+#define HTT_STATS_REGDB_REG_RULE_SET_REG_POWER(word, value) \
+    HTT_STATS_SET_FIELD(0xFF0000, 16, (word), (value))
+
+#define HTT_STATS_REGDB_REG_RULE_GET_ANT_GAIN(word) \
+    HTT_STATS_GET_FIELD(0xFF000000, 24, (word))
+#define HTT_STATS_REGDB_REG_RULE_SET_ANT_GAIN(word, value) \
+    HTT_STATS_SET_FIELD(0xFF000000, 24, (word), (value))
+
+#define HTT_STATS_REGDB_REG_RULE_GET_FLAGS(word) \
+    HTT_STATS_GET_FIELD(0xFFFF, 0, (word))
+#define HTT_STATS_REGDB_REG_RULE_SET_FLAGS(word, value) \
+    HTT_STATS_SET_FIELD(0xFFFF, 0, (word), (value))
+
+#define HTT_STATS_REGDB_REG_RULE_GET_CTL_REGION(word) \
+    HTT_STATS_GET_FIELD(0xFF0000, 16, (word))
+#define HTT_STATS_REGDB_REG_RULE_SET_CTL_REGION(word, value) \
+    HTT_STATS_SET_FIELD(0xFF0000, 16, (word), (value))
+
+#define HTT_STATS_REGDB_REG_RULE_GET_IS_PSD(word) \
+    HTT_STATS_GET_FIELD(0x1, 0, (word))
+#define HTT_STATS_REGDB_REG_RULE_SET_IS_PSD(word, value) \
+    HTT_STATS_SET_FIELD(0x1, 0, (word), (value))
+
+#define HTT_STATS_REGDB_REG_RULE_GET_PSD_POWER(word) \
+    HTT_STATS_GET_FIELD(0xFFFF0000, 16, (word))
+#define HTT_STATS_REGDB_REG_RULE_SET_PSD_POWER(word, value) \
+    HTT_STATS_SET_FIELD(0xFFFF0000, 16, (word), (value))
+
+typedef enum {
+    HTT_STATS_REGULATORY_REG_DMN_2G             = 0,
+    HTT_STATS_REGULATORY_REG_DMN_5G             = 1,
+    /* 2 is unused to allow octal grouping for 6G */
+    HTT_STATS_REGULATORY_REG_DMN_6G_AP_LPI      = 3,
+    HTT_STATS_REGULATORY_REG_DMN_6G_AP_SP       = 4,
+    HTT_STATS_REGULATORY_REG_DMN_6G_AP_VLP      = 5,
+    HTT_STATS_REGULATORY_REG_DMN_6G_CL1_LPI     = 6,
+    HTT_STATS_REGULATORY_REG_DMN_6G_CL1_SP      = 7,
+    HTT_STATS_REGULATORY_REG_DMN_6G_CL1_VLP     = 8,
+    HTT_STATS_REGULATORY_REG_DMN_6G_CL2_LPI     = 9,
+    HTT_STATS_REGULATORY_REG_DMN_6G_CL2_SP      = 10,
+    HTT_STATS_REGULATORY_REG_DMN_6G_CL2_VLP     = 11,
+} htt_stats_regulatory_rd_type;
+
+#define HTT_STATS_REGULATORY_REG_DMN_6G_AP(power_mode) \
+    (HTT_STATS_REGULATORY_REG_DMN_6G_AP_LPI + (power_mode))
+#define HTT_STATS_REGULATORY_REG_DMN_6G_CL(cl,power_mode) \
+    (HTT_STATS_REGULATORY_REG_DMN_6G_CL1_LPI +(cl)*3 + (power_mode))
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    A_UINT32      rd_type; /* enum htt_stats_regulatory_rd_type */
+    union {
+        struct {
+            A_UINT32 ctl_region       : 8, /* enum RegdbCtl */
+                     cca_region       : 8, /* enum CCA_REGION_MAP */
+                     dfs_region       : 8, /* enum WMI_REG_DFS_REGION */
+                     domain_ctl_index : 8;
+        };
+        A_UINT32 ctl_cca_dfs;
+    };
+    A_UINT32 rd_code; /* from regdb.bin */
+    /*
+     * Due to variable length array at end, this struture cannot be extended
+     * further. Hence use this reserved for any future parameters.
+     */
+    A_UINT32 reserved;
+    union {
+        struct {
+            A_UINT32 num_rules : 16, /* number of elements in 'rules' array */
+                     rule_size : 16; /* size of single 'rule' in bytes */
+        };
+        A_UINT32 rule_num_and_size;
+    };
+    htt_stats_regdb_reg_rule_t rules[1];
+} htt_stats_regdb_regdomain_tlv;
+
+#define HTT_STATS_REGDB_REGDOMAIN_GET_CTL_REGION(word) \
+    HTT_STATS_GET_FIELD(0xFF, 0, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REGDB_REGDOMAIN_CTL_REGION_GET(word) \
+    HTT_STATS_REGDB_REGDOMAIN_GET_CTL_REGION(word)
+#define HTT_STATS_REGDB_REGDOMAIN_SET_CTL_REGION(word,value) \
+    HTT_STATS_SET_FIELD(0xFF, 0, (word), (value))
+
+#define HTT_STATS_REGDB_REGDOMAIN_GET_CCA_REGION(word) \
+    HTT_STATS_GET_FIELD(0xFF00, 8, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REGDB_REGDOMAIN_CCA_REGION_GET(word) \
+    HTT_STATS_REGDB_REGDOMAIN_GET_CCA_REGION(word)
+#define HTT_STATS_REGDB_REGDOMAIN_SET_CCA_REGION(word,value) \
+    HTT_STATS_SET_FIELD(0xFF00, 8, (word), (value))
+
+#define HTT_STATS_REGDB_REGDOMAIN_GET_DFS_REGION(word) \
+    HTT_STATS_GET_FIELD(0xFF0000, 16, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REGDB_REGDOMAIN_DFS_REGION_GET(word) \
+    HTT_STATS_REGDB_REGDOMAIN_GET_DFS_REGION(word)
+#define HTT_STATS_REGDB_REGDOMAIN_SET_DFS_REGION(word,value) \
+    HTT_STATS_SET_FIELD(0xFF0000, 16, (word), (value))
+
+#define HTT_STATS_REGDB_REGDOMAIN_GET_DOMAIN_CTL_INDEX(word) \
+    HTT_STATS_GET_FIELD(0xFF000000, 24, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REGDB_REGDOMAIN_DOMAIN_CTL_INDEX_GET(word) \
+    HTT_STATS_REGDB_REGDOMAIN_GET_DOMAIN_CTL_INDEX(word)
+#define HTT_STATS_REGDB_REGDOMAIN_SET_DOMAIN_CTL_INDEX(word,value) \
+    HTT_STATS_SET_FIELD(0xFF000000, 24, (word), (value))
+
+
+#define HTT_STATS_REGDB_REGDOMAIN_GET_NUM_RULES(word) \
+    HTT_STATS_GET_FIELD(0xFFFF, 0, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REGDB_REGDOMAIN_NUM_RULES_GET(word) \
+    HTT_STATS_REGDB_REGDOMAIN_GET_NUM_RULES(word)
+#define HTT_STATS_REGDB_REGDOMAIN_SET_NUM_RULES(word,value) \
+    HTT_STATS_SET_FIELD(0xFFFF, 0, (word), (value))
+
+#define HTT_STATS_REGDB_REGDOMAIN_GET_RULE_SIZE(word) \
+    HTT_STATS_GET_FIELD(0xFFFF0000, 16, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REGDB_REGDOMAIN_RULE_SIZE_GET(word) \
+    HTT_STATS_REGDB_REGDOMAIN_GET_RULE_SIZE(word)
+#define HTT_STATS_REGDB_REGDOMAIN_SET_RULE_SIZE(word,value) \
+    HTT_STATS_SET_FIELD(0xFFFF0000, 16, (word), (value))
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    union {
+        struct {
+            A_UINT32 afc_local_rsvd : 8, /* bits 7:0 */
+                     /* enum WMI_AFC_FEATURE_6G_DEPLOYMENT_TYPE */
+                     deployment_type: 8, /* bits 15:8 */
+                     /* Bit 0 : LPI, Bit 1 : SP, Bit 2 : VLP, others: rsvd */
+                     power_mode_mask: 8, /* bits 23:16 */
+                     reserved: 8;
+        };
+        A_UINT32 afc_ini_params; /* AFC_INI_CONFIG */
+    };
+    A_UINT32 tx_allowed_reason_code;
+    union {
+        struct {
+            A_UINT32 set_tpc_count      : 16,
+                     set_tpc_pass_count : 16;
+        };
+        A_UINT32 set_tpc_counters;
+    };
+    union {
+        struct {
+            A_UINT32
+                /* enum WMI_6GHZ_REG_PWRMODE_TYPE */
+                current_power_mode              : 4,
+                /* enum WMI_6GHZ_REG_PWRMODE_TYPE */
+                last_best_power_mode            : 4,
+                is_current_mode_best_power_mode : 1,
+                rsvd1                           : 7,
+                best_power_mode_count           : 16;
+        };
+        A_UINT32 power_mode_stats;
+    };
+} htt_stats_reg_6g_tlv;
+
+#define HTT_STATS_REG_6G_GET_AFC_LOCAL_RSVD(word) \
+    HTT_STATS_GET_FIELD(0x000000FF, 0, (word))
+#define HTT_STATS_REG_6G_SET_AFC_LOCAL_RSVD(word,value) \
+    HTT_STATS_SET_FIELD(0x000000FF, 0, (word), (value))
+
+#define HTT_STATS_REG_6G_GET_DEPLOYMENT_TYPE(word) \
+    HTT_STATS_GET_FIELD(0x0000FF00, 8, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REG_6G_DEPLOYMENT_TYPE_GET(word) \
+    HTT_STATS_REG_6G_GET_DEPLOYMENT_TYPE(word)
+#define HTT_STATS_REG_6G_SET_DEPLOYMENT_TYPE(word,value) \
+    HTT_STATS_SET_FIELD(0x0000FF00, 8, (word), (value))
+
+#define HTT_STATS_REG_6G_GET_POWER_MODE_MASK(word) \
+    HTT_STATS_GET_FIELD(0x00FF0000, 16, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REG_6G_POWER_MODE_MASK_GET(word) \
+    HTT_STATS_REG_6G_GET_POWER_MODE_MASK(word)
+#define HTT_STATS_REG_6G_SET_POWER_MODE_MASK(word,value) \
+    HTT_STATS_SET_FIELD(0x00FF0000, 16, (word), (value))
+
+#define HTT_STATS_REG_6G_GET_SET_TPC_COUNT(word) \
+    HTT_STATS_GET_FIELD(0xFFFF, 0, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REG_6G_SET_TPC_COUNT_GET(word) \
+    HTT_STATS_REG_6G_GET_SET_TPC_COUNT(word)
+#define HTT_STATS_REG_6G_SET_SET_TPC_COUNT(word,value) \
+    HTT_STATS_SET_FIELD(0xFFFF, 0, (word), (value))
+
+#define HTT_STATS_REG_6G_GET_SET_TPC_PASS_COUNT(word) \
+    HTT_STATS_GET_FIELD(0xFFFF0000, 16, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REG_6G_SET_TPC_PASS_COUNT_GET(word) \
+    HTT_STATS_REG_6G_GET_SET_TPC_PASS_COUNT(word)
+#define HTT_STATS_REG_6G_SET_SET_TPC_PASS_COUNT(word,value) \
+    HTT_STATS_SET_FIELD(0xFFFF0000, 16, (word), (value))
+
+#define HTT_STATS_REG_6G_GET_CURRENT_POWER_MODE(word) \
+    HTT_STATS_GET_FIELD(0xF, 0, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REG_6G_CURRENT_POWER_MODE_GET(word) \
+    HTT_STATS_REG_6G_GET_CURRENT_POWER_MODE(word)
+#define HTT_STATS_REG_6G_SET_CURRENT_POWER_MODE(word,value) \
+    HTT_STATS_SET_FIELD(0xF, 0, (word), (value))
+
+#define HTT_STATS_REG_6G_GET_LAST_BEST_POWER_MODE(word) \
+    HTT_STATS_GET_FIELD(0xF0, 4, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REG_6G_LAST_BEST_POWER_MODE_GET(word) \
+    HTT_STATS_REG_6G_GET_LAST_BEST_POWER_MODE(word)
+#define HTT_STATS_REG_6G_SET_LAST_BEST_POWER_MODE(word,value) \
+    HTT_STATS_SET_FIELD(0xF0, 4, (word), (value))
+
+#define HTT_STATS_REG_6G_GET_IS_CURRENT_POWER_MODE_BEST(word) \
+    HTT_STATS_GET_FIELD(0x100, 8, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REG_6G_IS_CURRENT_MODE_BEST_POWER_MODE_GET(word) \
+    HTT_STATS_REG_6G_GET_IS_CURRENT_POWER_MODE_BEST(word)
+#define HTT_STATS_REG_6G_SET_IS_CURRENT_POWER_MODE_BEST(word,value) \
+    HTT_STATS_SET_FIELD(0x100, 8, (word), (value))
+
+#define HTT_STATS_REG_6G_GET_BEST_POWER_MODE_COUNT(word) \
+    HTT_STATS_GET_FIELD(0xFFFF0000, 16, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REG_6G_BEST_POWER_MODE_COUNT_GET(word) \
+    HTT_STATS_REG_6G_GET_BEST_POWER_MODE_COUNT(word)
+#define HTT_STATS_REG_6G_SET_BEST_POWER_MODE_COUNT(word,value) \
+    HTT_STATS_SET_FIELD(0xFFFF0000, 16, (word), (value))
+
+#define HTT_STATS_REG_POWER_INFO_6G_MAX_SUBBANDS 16
+
+
+typedef struct {
+    union {
+        struct {
+            A_UINT32 freq  : 16, /* in MHz */
+                     power : 16; /* in 0.25 dBm signed */
+        };
+        A_UINT32 freq_power_pair;
+    };
+    /*
+     * NOTE: no new fields can be added to this struct
+     * due to backwards-compatibility constraints.
+     */
+} htt_stats_reg_freq_power_pair_t;
+
+#define HTT_STATS_REG_FREQ_POWER_PAIR_GET_FREQ_VALUE(word) \
+    HTT_STATS_GET_FIELD(0xFFFF, 0, (word))
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_REG_6G_CH_PWR_INFO_TX_POWER_FREQ_PAIR_FREQ_GET(word) \
+    HTT_STATS_REG_FREQ_POWER_PAIR_GET_FREQ_VALUE(word)
+#define HTT_STATS_REG_6G_CH_PWR_INFO_PSD_POWER_FREQ_PAIR_FREQ_GET(word) \
+    HTT_STATS_REG_FREQ_POWER_PAIR_GET_FREQ_VALUE(word)
+#define HTT_STATS_REG_6G_CH_PWR_INFO_EIRP_POWER_FREQ_PAIR_FREQ_GET(word) \
+    HTT_STATS_REG_FREQ_POWER_PAIR_GET_FREQ_VALUE(word)
+#define HTT_STATS_REG_FREQ_POWER_PAIR_SET_FREQ_VALUE(word,value) \
+    HTT_STATS_SET_FIELD(0xFFFF, 0, (word), (value))
+
+#define HTT_STATS_REG_FREQ_POWER_PAIR_GET_POWER_VALUE(word) \
+    HTT_STATS_GET_FIELD(0xFFFF0000, 16, (word))
+/* provide alias macros that use preferred naming convention */
+#define HTT_STATS_REG_6G_CH_PWR_INFO_TX_POWER_FREQ_PAIR_POWER_GET(word) \
+    HTT_STATS_REG_FREQ_POWER_PAIR_GET_POWER_VALUE(word)
+#define HTT_STATS_REG_6G_CH_PWR_INFO_PSD_POWER_FREQ_PAIR_POWER_GET(word) \
+    HTT_STATS_REG_FREQ_POWER_PAIR_GET_POWER_VALUE(word)
+#define HTT_STATS_REG_6G_CH_PWR_INFO_EIRP_POWER_FREQ_PAIR_POWER_GET(word) \
+    HTT_STATS_REG_FREQ_POWER_PAIR_GET_POWER_VALUE(word)
+#define HTT_STATS_REG_FREQ_POWER_PAIR_SET_POWER_VALUE(word,value) \
+    HTT_STATS_SET_FIELD(0xFFFF0000, 16, (word), (value))
+
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    A_UINT32 index;
+    union {
+        A_UINT32 power_info_word;
+        struct {
+            A_UINT32 power_type_6ghz : 8, /* enum WMI_6GHZ_REG_PWRMODE_TYPE */
+                     eirp_power : 8,      /* in dBm */
+                     is_psd_power : 1,
+                     both_psd_eirp_support : 1,
+                     rsvd :14;
+        };
+    };
+    union {
+        A_UINT32 num_levels_word;
+        struct {
+            A_UINT32 num_power_levels : 8,
+                     num_psd_levels : 8,
+                     num_eirp_levels : 8,
+                     unused : 8;
+        };
+    };
+    A_UINT32 puncture_bitmap;
+    htt_stats_reg_freq_power_pair_t
+        tx_power_freq_pair[HTT_STATS_REG_POWER_INFO_6G_MAX_SUBBANDS];
+    htt_stats_reg_freq_power_pair_t
+        psd_power_freq_pair[HTT_STATS_REG_POWER_INFO_6G_MAX_SUBBANDS];
+    htt_stats_reg_freq_power_pair_t
+        eirp_power_freq_pair[HTT_STATS_REG_POWER_INFO_6G_MAX_SUBBANDS];
+} htt_stats_reg_6g_ch_pwr_info_tlv;
+/* preserve old name alias for new name consistent with the tag name */
+typedef htt_stats_reg_6g_ch_pwr_info_tlv
+    htt_stats_reg_6g_ch_power_info_tlv;
+
+#define HTT_STATS_REG_6G_GET_POWER_TYPE(word) \
+    HTT_STATS_GET_FIELD(0xFF, 0, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REG_6G_CH_PWR_INFO_POWER_TYPE_6GHZ_GET(word) \
+    HTT_STATS_REG_6G_GET_POWER_TYPE(word)
+#define HTT_STATS_REG_6G_SET_POWER_TYPE(word,value) \
+    HTT_STATS_SET_FIELD(0xFF, 0, (word), (value))
+
+#define HTT_STATS_REG_6G_GET_EIRP_POWER(word) \
+    HTT_STATS_GET_FIELD(0xFF00, 8, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REG_6G_CH_PWR_INFO_EIRP_POWER_GET(word) \
+    HTT_STATS_REG_6G_GET_EIRP_POWER(word)
+#define HTT_STATS_REG_6G_SET_EIRP_POWER(word,value) \
+    HTT_STATS_SET_FIELD(0xFF00, 8, (word), (value))
+
+#define HTT_STATS_REG_6G_GET_IS_PSD(word) \
+    HTT_STATS_GET_FIELD(0x10000, 16, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REG_6G_CH_PWR_INFO_IS_PSD_POWER_GET(word) \
+    HTT_STATS_REG_6G_GET_IS_PSD(word)
+#define HTT_STATS_REG_6G_SET_IS_PSD(word,value) \
+    HTT_STATS_SET_FIELD(0x10000, 16, (word), (value))
+
+#define HTT_STATS_REG_6G_GET_BOTH_PSD_EIRP_SUPPORT(word) \
+    HTT_STATS_GET_FIELD(0x20000, 17, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REG_6G_CH_PWR_INFO_BOTH_PSD_EIRP_SUPPORT_GET(word) \
+    HTT_STATS_REG_6G_GET_BOTH_PSD_EIRP_SUPPORT(word)
+#define HTT_STATS_REG_6G_SET_BOTH_PSD_EIRP_SUPPORT(word,value) \
+    HTT_STATS_SET_FIELD(0x20000, 17, (word), (value))
+
+#define HTT_STATS_REG_6G_GET_NUM_POWER_LEVELS(word) \
+    HTT_STATS_GET_FIELD(0xFF, 0, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REG_6G_CH_PWR_INFO_NUM_POWER_LEVELS_GET(word) \
+    HTT_STATS_REG_6G_GET_NUM_POWER_LEVELS(word)
+#define HTT_STATS_REG_6G_SET_NUM_POWER_LEVELS(word,value) \
+    HTT_STATS_SET_FIELD(0xFF, 0, (word), (value))
+
+#define HTT_STATS_REG_6G_GET_NUM_PSD_LEVELS(word) \
+    HTT_STATS_GET_FIELD(0xFF00, 8, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REG_6G_CH_PWR_INFO_NUM_PSD_LEVELS_GET(word) \
+    HTT_STATS_REG_6G_GET_NUM_PSD_LEVELS(word)
+#define HTT_STATS_REG_6G_SET_NUM_PSD_LEVELS(word,value) \
+    HTT_STATS_SET_FIELD(0xFF00, 8, (word), (value))
+
+#define HTT_STATS_REG_6G_GET_NUM_EIRP_LEVELS(word) \
+    HTT_STATS_GET_FIELD(0xFF0000, 16, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REG_6G_CH_PWR_INFO_NUM_EIRP_LEVELS_GET(word) \
+    HTT_STATS_REG_6G_GET_NUM_EIRP_LEVELS(word)
+#define HTT_STATS_REG_6G_SET_NUM_EIRP_LEVELS(word,value) \
+    HTT_STATS_SET_FIELD(0xFF0000, 16, (word), (value))
+
+#define HTT_STATS_REG_OOBE_MAX_BW 5
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    A_INT32 oobe_psd[HTT_STATS_REG_OOBE_MAX_BW]; /* dBm / MHz */
+    union {
+        struct {
+            A_INT32 oobe_limit_offset : 16,  /* in MHz */
+                    oobe_limit_psd    : 16;  /* in dBr */
+        };
+        A_UINT32 offset_mask_pair;
+    } oobe_limit[HTT_STATS_REG_OOBE_MAX_BW];
+} htt_stats_reg_6g_oobe_tlv;
+
+#define HTT_STATS_REG_6G_GET_OOBE_LIMIT_OFFSET(word) \
+    HTT_STATS_GET_FIELD(0xFFFF, 0, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REG_6G_OOBE_OOBE_LIMIT_OOBE_LIMIT_OFFSET_GET(word) \
+    HTT_STATS_REG_6G_GET_OOBE_LIMIT_OFFSET(word)
+#define HTT_STATS_REG_6G_SET_OOBE_LIMIT_OFFSET(word,value) \
+    HTT_STATS_SET_FIELD(0xFFFF, 0, (word), (value))
+
+#define HTT_STATS_REG_6G_GET_OOBE_LIMIT_PSD(word) \
+    HTT_STATS_GET_FIELD(0xFFFF0000, 16, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_REG_6G_OOBE_OOBE_LIMIT_OOBE_LIMIT_PSD_GET(word) \
+    HTT_STATS_REG_6G_GET_OOBE_LIMIT_PSD(word)
+#define HTT_STATS_REG_6G_SET_OOBE_LIMIT_PSD(word,value) \
+    HTT_STATS_SET_FIELD(0xFFFF0000, 16, (word), (value))
+
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    A_INT32 array_gain_cap[HTT_STATS_MAX_CHAINS * ((HTT_STATS_MAX_CHAINS/2)+1)];
+    union {
+        struct {
+            A_UINT32
+                /** To indicate Reg rule Index picked from Reg rules */
+                regRuleIndex:16,
+                /** To indicate Power rule Index picked from Reg rules */
+                powerRuleIndex:8,
+                reserved:8;
+        };
+        A_UINT32 ctl_args;
+    };
+} htt_stats_ctl_tlv;
+
+#define HTT_STATS_CTL_GET_REG_RULE_INDEX(word) \
+    HTT_STATS_GET_FIELD(0x0000FFFF, 0, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_CTL_REGRULEINDEX_GET(word) \
+    HTT_STATS_CTL_GET_REG_RULE_INDEX(word)
+#define HTT_STATS_CTL_SET_REG_RULE_INDEX(word,value) \
+    HTT_STATS_SET_FIELD(0x0000FFFF, 0, (word), (value))
+
+#define HTT_STATS_CTL_GET_POWER_RULE_INDEX(word) \
+    HTT_STATS_GET_FIELD(0x00FF0000, 16, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_CTL_POWERRULEINDEX_GET(word) \
+    HTT_STATS_CTL_GET_POWER_RULE_INDEX(word)
+#define HTT_STATS_CTL_SET_POWER_RULE_INDEX(word,value) \
+    HTT_STATS_SET_FIELD(0x00FF0000, 16, (word), (value))
+
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    union {
+        struct {
+            A_UINT32
+                /** To indicate enablement of enhanced CTL */
+                enhancedCtlEnable:1,
+                rsvd:7,
+                domainCtlIndex:8, /** Domain CTL Index */
+                array_gain_cap_ctlRegion:8, /** Array gain CapCTLregion */
+                exceptionCtlRegion:8; /** Exception CTL region */
+        };
+        A_UINT32 enhanced_ctl_args;
+    };
+} htt_stats_enhanced_ctl_tlv;
+
+#define HTT_STATS_ENHANCED_CTL_GET_ENHANCED_CTL_ENABLE(word) \
+    HTT_STATS_GET_FIELD(0x00000001, 0, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_ENHANCED_CTL_ENHANCEDCTLENABLE_GET(word) \
+    HTT_STATS_ENHANCED_CTL_GET_ENHANCED_CTL_ENABLE(word)
+#define HTT_STATS_ENHANCED_CTL_SET_ENHANCED_CTL_ENABLE(word,value) \
+    HTT_STATS_SET_FIELD(0x00000001, 0, (word), (value))
+
+#define HTT_STATS_ENHANCED_CTL_GET_DOMAIN_CTL_INDEX(word) \
+    HTT_STATS_GET_FIELD(0x0000FF00, 8, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_ENHANCED_CTL_DOMAINCTLINDEX_GET(word) \
+    HTT_STATS_ENHANCED_CTL_GET_DOMAIN_CTL_INDEX(word)
+#define HTT_STATS_ENHANCED_CTL_SET_DOMAIN_CTL_INDEX(word,value) \
+    HTT_STATS_SET_FIELD(0x0000FF00, 8, (word), (value))
+
+#define HTT_STATS_ENHANCED_CTL_GET_ARRAY_GAIN_CAP_CTL_REGION(word) \
+    HTT_STATS_GET_FIELD(0x00FF0000, 16, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_ENHANCED_CTL_ARRAY_GAIN_CAP_CTLREGION_GET(word) \
+    HTT_STATS_ENHANCED_CTL_GET_ARRAY_GAIN_CAP_CTL_REGION(word)
+#define HTT_STATS_ENHANCED_CTL_SET_ARRAY_GAIN_CAP_CTL_REGION(word,value) \
+    HTT_STATS_SET_FIELD(0x00FF0000, 16, (word), (value))
+
+#define HTT_STATS_ENHANCED_CTL_GET_EXCEPTION_CTL_REGION(word) \
+    HTT_STATS_GET_FIELD(0xFF000000, 24, (word))
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_ENHANCED_CTL_EXCEPTIONCTLREGION_GET(word) \
+    HTT_STATS_ENHANCED_CTL_GET_EXCEPTION_CTL_REGION(word)
+#define HTT_STATS_ENHANCED_CTL_SET_EXCEPTION_CTL_REGION(word,value) \
+    HTT_STATS_SET_FIELD(0xFF000000, 24, (word), (value))
+
+
+#define HTT_STATS_DFS_RADAR_HISTORY_MAX_ENTRIES  5
+
+/**
+ * @brief TLV structure for wifistats 83 (radar history)
+ * This structure holds the last 5 radar history detected.
+ */
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    struct {
+        union {
+            A_UINT32 freq_det_info;
+            struct {
+                A_UINT32 chan_freq:16, /* MHz units */
+                detector_id:8,
+                is_chirp:1,    /* Chirp radar pulse detected */
+                rsvd1:7;
+            };
+        };
+        union {
+            A_UINT32 rssi_pulse_info;
+            struct {
+                A_UINT32 rf_pulseid:16,
+                radar_rssi_dbm:8,
+                rsvd2:8;
+            };
+        };
+        union {
+            A_UINT32 domain_type_info;
+            struct {
+                A_UINT32 domain:8,
+                type:8,
+                rf_radar_type:8,
+                rsvd3:8;
+            };
+        };
+        union {
+            A_UINT32 sidx_freq_info;
+            struct {
+                A_UINT32 sidx:16,
+                freq_offset:16;
+            };
+        };
+        union {
+            A_UINT32 dur_info;
+            struct {
+                A_UINT32 rf_mindur:16,   /* us */
+                rf_maxdur:16;   /* us */
+            };
+        };
+        union {
+            A_UINT32 threshold_info;
+            struct {
+                A_UINT32 rf_threshold:16, /* units = dBm */
+                rsvd4:16;
+            };
+        };
+        union {
+            A_UINT32 pri_info;
+            struct {
+                A_UINT32 rf_minpri:16,   /* us */
+                rf_maxpri:16;   /* us */
+            };
+        };
+    } radar_entry_stats[HTT_STATS_DFS_RADAR_HISTORY_MAX_ENTRIES];
+    A_UINT32 idx;      /* next write position */
+    A_UINT32 count;    /* valid entries in buffer */
+} htt_stats_dfs_radar_history_tlv;
+
+/*
+ * Accessor macros for htt_stats_dfs_radar_history_tlv.radar_entry_stats
+ * freq_det_info (word 0)
+ */
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_CHAN_FREQ_GET(word) \
+    HTT_STATS_GET_FIELD(0x0000FFFF, 0, (word))
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_CHAN_FREQ_SET(word, value) \
+    HTT_STATS_SET_FIELD(0x0000FFFF, 0, (word), (value))
+
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_DETECTOR_ID_GET(word) \
+    HTT_STATS_GET_FIELD(0x00FF0000, 16, (word))
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_DETECTOR_ID_SET(word, value) \
+    HTT_STATS_SET_FIELD(0x00FF0000, 16, (word), (value))
+
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_IS_CHIRP_GET(word) \
+    HTT_STATS_GET_FIELD(0x01000000, 24, (word))
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_IS_CHIRP_SET(word, value) \
+    HTT_STATS_SET_FIELD(0x01000000, 24, (word), (value))
+
+/*
+ * Accessor macros for htt_stats_dfs_radar_history_tlv.radar_entry_stats
+ * rssi_pulse_info (word 1)
+ */
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_RF_PULSEID_GET(word) \
+    HTT_STATS_GET_FIELD(0x0000FFFF, 0, (word))
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_RF_PULSEID_SET(word, value) \
+    HTT_STATS_SET_FIELD(0x0000FFFF, 0, (word), (value))
+
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_RADAR_RSSI_DBM_GET(word) \
+    ((A_INT8)HTT_STATS_GET_FIELD(0x00FF0000, 16, (word)))
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_RADAR_RSSI_DBM_SET(word, value) \
+    HTT_STATS_SET_FIELD(0x00FF0000, 16, (word), (A_UINT8)(value))
+
+/*
+ * Accessor macros for htt_stats_dfs_radar_history_tlv.radar_entry_stats
+ * domain_type_info (word 2)
+ */
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_DOMAIN_GET(word) \
+    HTT_STATS_GET_FIELD(0x000000FF, 0, (word))
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_DOMAIN_SET(word, value) \
+    HTT_STATS_SET_FIELD(0x000000FF, 0, (word), (value))
+
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_TYPE_GET(word) \
+    HTT_STATS_GET_FIELD(0x0000FF00, 8, (word))
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_TYPE_SET(word, value) \
+    HTT_STATS_SET_FIELD(0x0000FF00, 8, (word), (value))
+
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_RF_RADAR_TYPE_GET(word) \
+    HTT_STATS_GET_FIELD(0x00FF0000, 16, (word))
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_RF_RADAR_TYPE_SET(word, value) \
+    HTT_STATS_SET_FIELD(0x00FF0000, 16, (word), (value))
+
+/*
+ * Accessor macros for htt_stats_dfs_radar_history_tlv.radar_entry_stats
+ * sidx_freq_info (word 3)
+ */
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_SIDX_GET(word) \
+    ((A_INT16)HTT_STATS_GET_FIELD(0x0000FFFF, 0, (word)))
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_SIDX_SET(word, value) \
+    HTT_STATS_SET_FIELD(0x0000FFFF, 0, (word), (A_UINT16)(value))
+
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_FREQ_OFFSET_GET(word) \
+    ((A_INT16)HTT_STATS_GET_FIELD(0xFFFF0000, 16, (word)))
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_FREQ_OFFSET_SET(word, value) \
+    HTT_STATS_SET_FIELD(0xFFFF0000, 16, (word), (A_UINT16)(value))
+
+/*
+ * Accessor macros for htt_stats_dfs_radar_history_tlv.radar_entry_stats
+ * dur_info (word 4)
+ */
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_RF_MINDUR_GET(word) \
+    HTT_STATS_GET_FIELD(0x0000FFFF, 0, (word))
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_RF_MINDUR_SET(word, value) \
+    HTT_STATS_SET_FIELD(0x0000FFFF, 0, (word), (value))
+
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_RF_MAXDUR_GET(word) \
+    HTT_STATS_GET_FIELD(0xFFFF0000, 16, (word))
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_RF_MAXDUR_SET(word, value) \
+    HTT_STATS_SET_FIELD(0xFFFF0000, 16, (word), (value))
+
+/*
+ * Accessor macros for htt_stats_dfs_radar_history_tlv.radar_entry_stats
+ * threshold_info (word 5)
+ */
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_RF_THRESHOLD_GET(word) \
+    HTT_STATS_GET_FIELD(0x0000FFFF, 0, (word))
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_RF_THRESHOLD_SET(word, value) \
+    HTT_STATS_SET_FIELD(0x0000FFFF, 0, (word), (value))
+
+/*
+ * Accessor macros for htt_stats_dfs_radar_history_tlv.radar_entry_stats
+ * pri_info (word 6)
+ */
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_RF_MINPRI_GET(word) \
+    HTT_STATS_GET_FIELD(0x0000FFFF, 0, (word))
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_RF_MINPRI_SET(word, value) \
+    HTT_STATS_SET_FIELD(0x0000FFFF, 0, (word), (value))
+
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_RF_MAXPRI_GET(word) \
+    HTT_STATS_GET_FIELD(0xFFFF0000, 16, (word))
+#define HTT_STATS_DFS_RADAR_HISTORY_RADAR_ENTRY_STATS_RF_MAXPRI_SET(word, value) \
+    HTT_STATS_SET_FIELD(0xFFFF0000, 16, (word), (value))
+
+/*
+ * Sign-extend helper for signed bitfields in DFS radar entries.
+ * Used for radar_rssi_dbm (8-bit), sidx (16-bit), freq_offset (16-bit).
+ */
+#define HTT_STATS_SIGN_EXT(val, nbits) \
+    (((val) & (1u << ((nbits)-1))) ? \
+     ((val) | (~0u << (nbits))) : (val))
+
+/*
+ * Indices into htt_stats_dfs_ini_tlv.reg_val[]
+ * (same order as wfax_dfs_common[])
+ */
+enum htt_stats_dfs_ini_reg_idx {
+    HTT_STATS_DFS_INI_WFAX_RXTD_DET0_RADAR_POW_DET_L    = 0, /* offset 0xBC0 */
+    HTT_STATS_DFS_INI_WFAX_RXTD_DET0_RADAR_DETECTION_U  = 1, /* offset 0xBB4 */
+    HTT_STATS_DFS_INI_WFAX_RXTD_DET0_RADAR_PULSE_THR_L  = 2, /* offset 0xBF8 */
+    HTT_STATS_DFS_INI_WFAX_RXTD_DET0_RADAR_POW_DET_U    = 3, /* offset 0xBC4 */
+    HTT_STATS_DFS_INI_WFAX_RXTD_DET0_RADAR_PULSE_THR_U  = 4, /* offset 0xBFC */
+    HTT_STATS_DFS_INI_WFAX_RXTD_DET0_SRCH_FFT_CTRL2_0_L = 5, /* offset 0xBD8 */
+    HTT_STATS_DFS_INI_WFAX_RXTD_DET0_SRCH_FFT_CTRL1_U   = 6, /* offset 0xBD4 */
+    HTT_STATS_DFS_INI_WFAX_RXTD_DET0_SRCH_FFT_CTRL2_1_L = 7, /* offset 0xBE0 */
+    HTT_STATS_DFS_INI_WFAX_RXTD_DET0_RADAR_DETECTION_L  = 8, /* offset 0xBB0 */
+    HTT_STATS_DFS_INI_WFAX_RXTD_DET0_SRCH_FFT_CTRL2_1_U = 9, /* offset 0xBE4 */
+
+    HTT_STATS_DFS_INI_NUM_REGS = 10
+};
+
+
+/*
+ * htt_stats_dfs_ini_tlv - DFS common register
+ *
+ * Captures current live values of the 10 wfax_dfs_common HW registers.
+ * reg_val[i]:  current value read from hardware
+ *
+ * Use enum htt_stats_dfs_ini_reg_idx for reg_val[] index interpretation.
+ */
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    A_UINT32 reg_val[HTT_STATS_DFS_INI_NUM_REGS];
+} htt_stats_dfs_ini_tlv;
+
+
+/* ======================= End DFS Channel Register Snapshot TLV ========== } */
+
+/* ======================= DFS IPC Ring Stats TLV ========================= {
+ * Head/tail index state for the 3 DFS IPC rings read at stats query time.
+ * Use enum htt_stats_dfs_ipc_ring_idx for ipc_ring_stats[] index
+ * interpretation.
+ */
+
+/* Indices into htt_stats_dfs_ipc_ring_tlv.ipc_ring_stats[] */
+enum htt_stats_dfs_ipc_ring_idx {
+    HTT_STATS_DFS_IPC_RING_DFS0 = 0, /* IPC_DFS0_RINGID (2) */
+    HTT_STATS_DFS_IPC_RING_DFS1 = 1, /* IPC_DFS1_RINGID (3) */
+    HTT_STATS_DFS_IPC_RING_DFS2 = 2, /* IPC_DFS2_RINGID (4) */
+
+    HTT_STATS_DFS_IPC_RING_COUNT = 3 /* DFS0, DFS1, DFS2 */
+};
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    struct {
+        A_UINT32 head_idx;
+        A_UINT32 shadow_head_idx;
+        A_UINT32 tail_idx;
+        A_UINT32 shadow_tail_idx;
+    } ipc_ring_stats[HTT_STATS_DFS_IPC_RING_COUNT];
+} htt_stats_dfs_ipc_ring_tlv;
+
+
+/*======================= End Regulatory stats ==================== } */
+
+/*
+ * Self response frame types. Aligning with
+ * WHAL_RESP_FRAMES (WHAL_MAX_RESP_FRAMES).
+ */
+typedef enum {
+    HTT_RESP_FRAME_TYPE_ACK_CTS_CCK_11L_MBPS = 0,
+    HTT_RESP_FRAME_TYPE_ACK_CTS_CCK_5_5L_MBPS,
+    HTT_RESP_FRAME_TYPE_ACK_CTS_CCK_2L_MBPS,
+    HTT_RESP_FRAME_TYPE_ACK_CTS_CCK_1L_MBPS,
+    HTT_RESP_FRAME_TYPE_ACK_CTS_CCK_11S_MBPS,
+    HTT_RESP_FRAME_TYPE_ACK_CTS_CCK_5_5S_MBPS,
+    HTT_RESP_FRAME_TYPE_ACK_CTS_CCK_2S_MBPS,
+    HTT_RESP_FRAME_TYPE_ACK_CTS_OFDM_6_MBPS,
+    HTT_RESP_FRAME_TYPE_ACK_CTS_OFDM_9_MBPS,
+    HTT_RESP_FRAME_TYPE_ACK_CTS_OFDM_12_MBPS,
+    HTT_RESP_FRAME_TYPE_ACK_CTS_OFDM_18_MBPS,
+    HTT_RESP_FRAME_TYPE_ACK_CTS_OFDM_24_MBPS,
+    HTT_RESP_FRAME_TYPE_ACK_CTS_OFDM_36_MBPS,
+    HTT_RESP_FRAME_TYPE_ACK_CTS_OFDM_48_MBPS,
+    HTT_RESP_FRAME_TYPE_ACK_CTS_OFDM_54_MBPS,
+    HTT_RESP_FRAME_TYPE_CBF_11AC,
+    HTT_RESP_FRAME_TYPE_CBF_11AX,
+    HTT_RESP_FRAME_TYPE_CBF_11BE,
+    HTT_RESP_FRAME_TYPE_CBF_11AX_EXT,
+    HTT_RESP_FRAME_TYPE_ACK_CTS_11AX_EXT_DCM,
+    HTT_RESP_FRAME_TYPE_RTT_11N_MCS0,
+    HTT_RESP_FRAME_TYPE_RTT_11N_MCS1,
+    HTT_RESP_FRAME_TYPE_RTT_11N_MCS3,
+    HTT_RESP_FRAME_TYPE_RTT_11AC_MCS0,
+    HTT_RESP_FRAME_TYPE_RTT_11AC_MCS1,
+    HTT_RESP_FRAME_TYPE_RTT_11AC_MCS3,
+    HTT_RESP_FRAME_TYPE_RTT_11A_6_MBPS,
+    HTT_RESP_FRAME_TYPE_RTT_11A_12_MBPS,
+    HTT_RESP_FRAME_TYPE_RTT_11A_24_MBPS,
+    HTT_RESP_FRAME_TYPE_RTT_11AX_MCS0,
+    HTT_RESP_FRAME_TYPE_RTT_11AX_MCS1,
+    HTT_RESP_FRAME_TYPE_RTT_11AX_MCS3,
+    HTT_RESP_FRAME_TYPE_AX_BE_EXT_DEF,
+    HTT_RESP_FRAME_TYPE_11BE_MCS14_MCS15,
+    HTT_RESP_FRAME_TYPE_MAX
+} HTT_RESP_FRAME_TYPES;
+
+/*
+ * This structure stores the essential fields from WHAL_RESP_FRAME_PARAMS
+ * that are accessed in the WHAL SELFGEN RESP FRAME STATS.
+ */
+typedef struct {
+    union {
+        A_UINT32 type_rate_chainmask;
+        struct {
+            A_UINT32
+                /* pkt_type:
+                 * 0 = CCK, 1 = OFDM, 2 = HT,
+                 * 3 = VHT, 4 = HE,   5 = EHT,
+                 */
+                pkt_type       : 4,  /* 0-3 */
+                nss            : 3,  /* 4-6:   Number of spatial streams */
+                rate_mcs       : 4,  /* 7-10:  Rate/MCS value */
+                /* bandwith:
+                 * 0 = 20 MHz, 1 = 40 MHz, 2 = 80 MHz, 3 = 160 MHz, 4 = 320 MHz
+                 */
+                bandwidth      : 3,  /* 11-13 */
+                chain_mask     : 8,  /* 14-21: Primary chain mask */
+                alt_chain_mask : 8,  /* 22-29: Alternate chain mask */
+                reserved       : 2;  /* 30-31: Reserved for future use */
+        };
+    };
+
+    union {
+        A_UINT32 tx_pwr_alt;
+        struct {
+            A_UINT32
+                tx_pwr       : 8,  /* 0-7:   Primary TX power (dBm) */
+                tx_pwr_1     : 8,  /* 8-15:  Secondary TX power (dBm) */
+                alt_tx_pwr   : 8,  /* 16-23: Alternate TX power (dBm) */
+                alt_tx_pwr_1 : 8;  /* 24-31: Alternate secondary TX pwr (dBm) */
+        };
+    };
+/*
+ * NOTE: due to backwards-compatibility constraints,
+ * this struct cannot be expanded.
+ */
+} HTT_STATS_WHAL_SELFGEN_RESP_FRAME_ENTRY;
+
+/* Mask and shift definitions for type_rate_chainmask fields */
+#define HTT_STATS_WHAL_SELFGEN_PKT_TYPE_M           0x0000000F
+#define HTT_STATS_WHAL_SELFGEN_PKT_TYPE_S           0
+#define HTT_STATS_WHAL_SELFGEN_NSS_M                0x00000070
+#define HTT_STATS_WHAL_SELFGEN_NSS_S                4
+#define HTT_STATS_WHAL_SELFGEN_RATE_MCS_M           0x00000780
+#define HTT_STATS_WHAL_SELFGEN_RATE_MCS_S           7
+#define HTT_STATS_WHAL_SELFGEN_BANDWIDTH_M          0x00003800
+#define HTT_STATS_WHAL_SELFGEN_BANDWIDTH_S          11
+#define HTT_STATS_WHAL_SELFGEN_CHAIN_MASK_M         0x003FC000
+#define HTT_STATS_WHAL_SELFGEN_CHAIN_MASK_S         14
+#define HTT_STATS_WHAL_SELFGEN_ALT_CHAIN_MASK_M     0x3FC00000
+#define HTT_STATS_WHAL_SELFGEN_ALT_CHAIN_MASK_S     22
+
+#define HTT_STATS_WHAL_SELFGEN_PKT_TYPE_GET(_var) \
+    (((_var) & HTT_STATS_WHAL_SELFGEN_PKT_TYPE_M) >> \
+     HTT_STATS_WHAL_SELFGEN_PKT_TYPE_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_TX_SELFGEN_RESP_FRAME_STATS_FRAME_DATA_PKT_TYPE_GET(_var) \
+    HTT_STATS_WHAL_SELFGEN_PKT_TYPE_GET(_var)
+#define HTT_STATS_WHAL_SELFGEN_PKT_TYPE_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_WHAL_SELFGEN_PKT_TYPE, _val); \
+        ((_var) |= ((_val) << HTT_STATS_WHAL_SELFGEN_PKT_TYPE_S)); \
+    } while (0)
+
+#define HTT_STATS_WHAL_SELFGEN_NSS_GET(_var) \
+    (((_var) & HTT_STATS_WHAL_SELFGEN_NSS_M) >> \
+     HTT_STATS_WHAL_SELFGEN_NSS_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_TX_SELFGEN_RESP_FRAME_STATS_FRAME_DATA_NSS_GET(_var) \
+    HTT_STATS_WHAL_SELFGEN_NSS_GET(_var)
+#define HTT_STATS_WHAL_SELFGEN_NSS_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_WHAL_SELFGEN_NSS, _val); \
+        ((_var) |= ((_val) << HTT_STATS_WHAL_SELFGEN_NSS_S)); \
+    } while (0)
+
+#define HTT_STATS_WHAL_SELFGEN_RATE_MCS_GET(_var) \
+    (((_var) & HTT_STATS_WHAL_SELFGEN_RATE_MCS_M) >> \
+     HTT_STATS_WHAL_SELFGEN_RATE_MCS_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_TX_SELFGEN_RESP_FRAME_STATS_FRAME_DATA_RATE_MCS_GET(_var) \
+    HTT_STATS_WHAL_SELFGEN_RATE_MCS_GET(_var)
+#define HTT_STATS_WHAL_SELFGEN_RATE_MCS_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_WHAL_SELFGEN_RATE_MCS, _val); \
+        ((_var) |= ((_val) << HTT_STATS_WHAL_SELFGEN_RATE_MCS_S)); \
+    } while (0)
+
+#define HTT_STATS_WHAL_SELFGEN_BANDWIDTH_GET(_var) \
+    (((_var) & HTT_STATS_WHAL_SELFGEN_BANDWIDTH_M) >> \
+     HTT_STATS_WHAL_SELFGEN_BANDWIDTH_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_TX_SELFGEN_RESP_FRAME_STATS_FRAME_DATA_BANDWIDTH_GET(_var) \
+    HTT_STATS_WHAL_SELFGEN_BANDWIDTH_GET(_var)
+#define HTT_STATS_WHAL_SELFGEN_BANDWIDTH_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_WHAL_SELFGEN_BANDWIDTH, _val); \
+        ((_var) |= ((_val) << HTT_STATS_WHAL_SELFGEN_BANDWIDTH_S)); \
+    } while (0)
+
+#define HTT_STATS_WHAL_SELFGEN_CHAIN_MASK_GET(_var) \
+    (((_var) & HTT_STATS_WHAL_SELFGEN_CHAIN_MASK_M) >> \
+     HTT_STATS_WHAL_SELFGEN_CHAIN_MASK_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_TX_SELFGEN_RESP_FRAME_STATS_FRAME_DATA_CHAIN_MASK_GET(_var) \
+    HTT_STATS_WHAL_SELFGEN_CHAIN_MASK_GET(_var)
+#define HTT_STATS_WHAL_SELFGEN_CHAIN_MASK_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_WHAL_SELFGEN_CHAIN_MASK, _val); \
+        ((_var) |= ((_val) << HTT_STATS_WHAL_SELFGEN_CHAIN_MASK_S)); \
+    } while (0)
+
+#define HTT_STATS_WHAL_SELFGEN_ALT_CHAIN_MASK_GET(_var) \
+    (((_var) & HTT_STATS_WHAL_SELFGEN_ALT_CHAIN_MASK_M) >> \
+     HTT_STATS_WHAL_SELFGEN_ALT_CHAIN_MASK_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_TX_SELFGEN_RESP_FRAME_STATS_FRAME_DATA_ALT_CHAIN_MASK_GET(_var) \
+    HTT_STATS_WHAL_SELFGEN_ALT_CHAIN_MASK_GET(_var)
+#define HTT_STATS_WHAL_SELFGEN_ALT_CHAIN_MASK_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_WHAL_SELFGEN_ALT_CHAIN_MASK, _val); \
+        ((_var) |= ((_val) << HTT_STATS_WHAL_SELFGEN_ALT_CHAIN_MASK_S)); \
+    } while (0)
+
+/* Mask and shift definitions for tx_pwr_alt fields */
+#define HTT_STATS_WHAL_SELFGEN_TX_PWR_M             0x000000FF
+#define HTT_STATS_WHAL_SELFGEN_TX_PWR_S             0
+#define HTT_STATS_WHAL_SELFGEN_TX_PWR_1_M           0x0000FF00
+#define HTT_STATS_WHAL_SELFGEN_TX_PWR_1_S           8
+#define HTT_STATS_WHAL_SELFGEN_ALT_TX_PWR_M         0x00FF0000
+#define HTT_STATS_WHAL_SELFGEN_ALT_TX_PWR_S         16
+#define HTT_STATS_WHAL_SELFGEN_ALT_TX_PWR_1_M       0xFF000000
+#define HTT_STATS_WHAL_SELFGEN_ALT_TX_PWR_1_S       24
+
+#define HTT_STATS_WHAL_SELFGEN_TX_PWR_GET(_var) \
+    (((_var) & HTT_STATS_WHAL_SELFGEN_TX_PWR_M) >> \
+     HTT_STATS_WHAL_SELFGEN_TX_PWR_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_TX_SELFGEN_RESP_FRAME_STATS_FRAME_DATA_TX_PWR_GET(_var) \
+    HTT_STATS_WHAL_SELFGEN_TX_PWR_GET(_var)
+#define HTT_STATS_WHAL_SELFGEN_TX_PWR_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_WHAL_SELFGEN_TX_PWR, _val); \
+        ((_var) |= ((_val) << HTT_STATS_WHAL_SELFGEN_TX_PWR_S)); \
+    } while (0)
+
+#define HTT_STATS_WHAL_SELFGEN_TX_PWR_1_GET(_var) \
+    (((_var) & HTT_STATS_WHAL_SELFGEN_TX_PWR_1_M) >> \
+     HTT_STATS_WHAL_SELFGEN_TX_PWR_1_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_TX_SELFGEN_RESP_FRAME_STATS_FRAME_DATA_TX_PWR_1_GET(_var) \
+    HTT_STATS_WHAL_SELFGEN_TX_PWR_1_GET(_var)
+#define HTT_STATS_WHAL_SELFGEN_TX_PWR_1_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_WHAL_SELFGEN_TX_PWR_1, _val); \
+        ((_var) |= ((_val) << HTT_STATS_WHAL_SELFGEN_TX_PWR_1_S)); \
+    } while (0)
+
+#define HTT_STATS_WHAL_SELFGEN_ALT_TX_PWR_GET(_var) \
+    (((_var) & HTT_STATS_WHAL_SELFGEN_ALT_TX_PWR_M) >> \
+     HTT_STATS_WHAL_SELFGEN_ALT_TX_PWR_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_TX_SELFGEN_RESP_FRAME_STATS_FRAME_DATA_ALT_TX_PWR_GET(_var) \
+    HTT_STATS_WHAL_SELFGEN_ALT_TX_PWR_GET(_var)
+#define HTT_STATS_WHAL_SELFGEN_ALT_TX_PWR_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_WHAL_SELFGEN_ALT_TX_PWR, _val); \
+        ((_var) |= ((_val) << HTT_STATS_WHAL_SELFGEN_ALT_TX_PWR_S)); \
+    } while (0)
+
+#define HTT_STATS_WHAL_SELFGEN_ALT_TX_PWR_1_GET(_var) \
+    (((_var) & HTT_STATS_WHAL_SELFGEN_ALT_TX_PWR_1_M) >> \
+     HTT_STATS_WHAL_SELFGEN_ALT_TX_PWR_1_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_TX_SELFGEN_RESP_FRAME_STATS_FRAME_DATA_ALT_TX_PWR_1_GET(_var) \
+    HTT_STATS_WHAL_SELFGEN_ALT_TX_PWR_1_GET(_var)
+#define HTT_STATS_WHAL_SELFGEN_ALT_TX_PWR_1_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_WHAL_SELFGEN_ALT_TX_PWR_1, _val); \
+        ((_var) |= ((_val) << HTT_STATS_WHAL_SELFGEN_ALT_TX_PWR_1_S)); \
+    } while (0)
+
+/**
+ * HTT_STATS_WHAL_SELFGEN_CHANNEL_CONTEXT - Channel context information
+ *
+ * This structure stores common channel context information that is
+ * NOT per frame.
+ * It contains channel frequency, flags, and PHY mode information that applies
+ * to all self-generated response frames.
+ */
+typedef struct {
+    union {
+        A_UINT32 channel_info;
+        struct {
+            A_UINT32
+                mhz   : 16, /* 0-15:  Channel frequency in MHz */
+                /* flags:
+                 * Channel flags, with a FW-internal definition of flag values.
+                 * This fields is intended only for debugging, since the
+                 * definitions of the flag values are not provided.
+                 */
+                flags : 16; /* 16-31 */
+        };
+    };
+    A_UINT32 phy_mode; /* PHY mode (WLAN_PHY_MODE: 11a/11g/11ax/11be etc.) */
+/*
+ * NOTE: due to backwards-compatibility constraints,
+ * this struct cannot be expanded.
+ */
+} HTT_STATS_WHAL_SELFGEN_CHANNEL_CONTEXT;
+
+#define HTT_STATS_WHAL_SELFGEN_CHANNEL_MHZ_M        0x0000FFFF
+#define HTT_STATS_WHAL_SELFGEN_CHANNEL_MHZ_S        0
+#define HTT_STATS_WHAL_SELFGEN_CHANNEL_FLAGS_M      0xFFFF0000
+#define HTT_STATS_WHAL_SELFGEN_CHANNEL_FLAGS_S      16
+
+#define HTT_STATS_WHAL_SELFGEN_CHANNEL_MHZ_GET(_var) \
+    (((_var).channel_context.channel_info & \
+      HTT_STATS_WHAL_SELFGEN_CHANNEL_MHZ_M) >> \
+     HTT_STATS_WHAL_SELFGEN_CHANNEL_MHZ_S)
+#define HTT_STATS_TX_SELFGEN_RESP_FRAME_STATS_CHANNEL_CONTEXT_MHZ_GET(word) \
+    (((word) >> 0) & 0xffff)
+#define HTT_STATS_WHAL_SELFGEN_CHANNEL_MHZ_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_WHAL_SELFGEN_CHANNEL_MHZ, _val); \
+        ((_var).channel_context.channel_info |= \
+         ((_val) << HTT_STATS_WHAL_SELFGEN_CHANNEL_MHZ_S)); \
+    } while (0)
+
+#define HTT_STATS_WHAL_SELFGEN_CHANNEL_FLAGS_GET(_var) \
+    (((_var).channel_context.channel_info & \
+      HTT_STATS_WHAL_SELFGEN_CHANNEL_FLAGS_M) >> \
+     HTT_STATS_WHAL_SELFGEN_CHANNEL_FLAGS_S)
+#define HTT_STATS_TX_SELFGEN_RESP_FRAME_STATS_CHANNEL_CONTEXT_FLAGS_GET(word) \
+    (((word) >> 16) & 0xffff)
+#define HTT_STATS_WHAL_SELFGEN_CHANNEL_FLAGS_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_WHAL_SELFGEN_CHANNEL_FLAGS, _val); \
+        ((_var).channel_context.channel_info |= \
+         ((_val) << HTT_STATS_WHAL_SELFGEN_CHANNEL_FLAGS_S)); \
+    } while (0)
+
+/*
+ * Statistics for self-generated response frames Rate, Pkt type, Chainmask.
+ * Has context that was captured when it was programmed.
+ */
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /* Common channel context - NOT per frame */
+    HTT_STATS_WHAL_SELFGEN_CHANNEL_CONTEXT channel_context;
+    /* Array indexed by WHAL_RESP_FRAMES enum values */
+    HTT_STATS_WHAL_SELFGEN_RESP_FRAME_ENTRY frame_data[HTT_RESP_FRAME_TYPE_MAX];
+} htt_stats_tx_selfgen_resp_frame_stats_tlv;
+
+
+#define HTT_STATS_NUM_DPD_CAL_TABLE 12
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    A_UINT32 pdev_id;
+    A_UINT32 dpd_cal_start_time; /* ms units */
+    A_UINT32 dpd_cal_end_time; /* ms units */
+    A_UINT32 total_tx_pass_cnt;
+    A_UINT32 total_tx_fail_cnt;
+    /* dpd_trigger_reason:
+     * The definition of trigger reasons is internal to the
+     * target FW, hence, this field is opaque to the host and cannot be
+     * interpreted; this field is intended only for manual debugging.
+     */
+    A_UINT32 dpd_trigger_reason;
+    /* dpd_training_temp: units = Celsius degrees */
+    A_INT32  dpd_training_temp[HTT_STATS_MAX_CHAINS][HTT_STATS_NUM_DPD_CAL_TABLE];
+    A_INT32  cal_start_temp; /* Celsius degrees */
+    A_INT32  cal_end_temp; /* Celsius degrees */
+    A_UINT32 cal_channel; /* MHz */
+    A_UINT32 cal_phy_mode; /* WLAN_PHY_MODE */
+    A_UINT32 cal_chan_flags; /* HTT_STATS_CHANNEL_FLAGS */
+    A_UINT32 mem_dpd_post_proc_trigger_cnt;
+    A_UINT32 mem_dpd_post_proc_complete_cnt;
+    /* sch_cmd_result_per_chain:
+     * The definition of scheduler command results is internal to the
+     * target FW, hence, this field is opaque to the host and cannot be
+     * interpreted; this field is intended only for manual debugging.
+     */
+    A_UINT32 sch_cmd_result_per_chain[HTT_STATS_MAX_CHAINS][HTT_STATS_NUM_DPD_CAL_TABLE];
+    /* tx_status_per_chain: 0 = success, 1 = abort, 2 = error */
+    A_UINT32 tx_status_per_chain[HTT_STATS_MAX_CHAINS][HTT_STATS_NUM_DPD_CAL_TABLE];
+    /* dpd_cal_state:
+     * The definition of cal states is internal to the
+     * target FW, hence, this field is opaque to the host and cannot be
+     * interpreted; this field is intended only for manual debugging.
+     */
+    A_UINT32 dpd_cal_state;
+    A_UINT32 dpd_cal_status; /* 1 = success, 0 = failure */
+    /* dpd_fail_reason:
+     * The definition of DPD cal failure reasons is internal to the
+     * target FW, hence, this field is opaque to the host and cannot be
+     * interpreted; this field is intended only for manual debugging.
+     */
+    A_UINT32 dpd_fail_reason;
+} htt_stats_dpd_halphy_tlv;
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    A_UINT32 dpd_rx_gain[HTT_STATS_MAX_CHAINS][HTT_STATS_NUM_DPD_CAL_TABLE];
+    A_UINT32 tpc_gain_idx[HTT_STATS_MAX_CHAINS][HTT_STATS_NUM_DPD_CAL_TABLE];
+    A_UINT32 tpc_glut[HTT_STATS_MAX_CHAINS][HTT_STATS_NUM_DPD_CAL_TABLE];
+} htt_stats_dpd_hw_cal_params_tlv;
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /* Signal Quality */
+    A_UINT32 sq_value[HTT_STATS_MAX_CHAINS][HTT_STATS_NUM_DPD_CAL_TABLE];
+    A_UINT32 sq_idx[HTT_STATS_MAX_CHAINS][HTT_STATS_NUM_DPD_CAL_TABLE];
+    A_INT32  nmse_chain[HTT_STATS_MAX_CHAINS][HTT_STATS_NUM_DPD_CAL_TABLE];
+} htt_stats_dpd_hw_cal_results_tlv;
+
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    A_UINT32 mu_rts_tx_success;
+    A_UINT32 mu_rts_tx_fail;
+    A_UINT32 mu_rts_rx_success;
+    A_UINT32 bsrp_ntb_tx_success;
+    A_UINT32 bsrp_ntb_tx_fail;
+    A_UINT32 bsrp_ntb_rx_success;
+    A_UINT32 bsrp_tx_success;
+    A_UINT32 bsrp_tx_fail;
+    A_UINT32 bsrp_rx_success;
+    A_UINT32 npca_tx_bw[HTT_TX_PDEV_STATS_NUM_BN_BW_COUNTERS];
+    A_UINT32 npca_su_tx_punctured_mode[HTT_TX_PDEV_STATS_NUM_PUNCTURED_MODE_COUNTERS];
+    A_UINT32 npca_rx_bw[HTT_TX_PDEV_STATS_NUM_BN_BW_COUNTERS];
+    A_UINT32 npca_su_rx_punctured_mode[HTT_TX_PDEV_STATS_NUM_BN_BW_COUNTERS];
+    A_UINT32 schd_cmd_result_npca[HTT_STATS_MAX_SCH_CMD_RESULT];
+    htt_tx_rate_stats_t npca_per_bw[HTT_TX_PDEV_STATS_NUM_BN_BW_COUNTERS];
+    htt_tx_rate_stats_t npca_per_tx_su_punctured_mode[HTT_TX_PDEV_STATS_NUM_PUNCTURED_MODE_COUNTERS];
+} htt_stats_npca_tlv;
+
+
+/*===================== Start PHY DPD/TPC Debug stats ==================== { */
+
+typedef enum {
+    HTT_STATS_PHY_DPD_TPC_DEBUG_SUBTYPE_DPD = 0,
+    HTT_STATS_PHY_DPD_TPC_DEBUG_SUBTYPE_TPC = 1,
+    HTT_STATS_PHY_DPD_TPC_DEBUG_SUBTYPE_MAX
+} htt_stats_phy_dpd_tpc_debug_subtype_t;
+
+/*
+ * htt_stats_phy_dpd_debug_params_v1
+ * Per-table DPD debug parameters. All fields packed into A_UINT32 words.
+ *
+ * Word 0: dpd_out_nmse_x10        (signed 32-bit, 1/10 dB units)
+ * Word 1: pa_max_avg_tx           (unsigned 32-bit, dBm units)
+ * Word 2: dpd_training_cnt        (unsigned 32-bit)
+ * Word 3: dpd_scaling             (unsigned 32-bit)
+ * Word 4: BIT[15:0]  dpd_training_power_db8 (signed 16-bit, 1/8 dB units)
+ *         BIT[31:16] dpd_out_sq             (unsigned 16-bit)
+ * Word 5: BIT[ 7:0]  dpd_state
+ *         BIT[15:8]  dpd_in_glut
+ *         BIT[23:16] dpd_in_tx_gain
+ *         BIT[31:24] dpd_out_train_dac_gain (signed 8-bit)
+ * Word 6: BIT[ 7:0]  dpd_in_gc (signed 8-bit)
+ *         BIT[15:8]  dpd_out_sq_idx
+ *         BIT[23:16] dpd_out_train_rx_gain_idx
+ *         BIT[31:24] dpd_in_kernel_sel
+ */
+typedef struct {
+    A_INT32  dpd_out_nmse_x10;
+    A_UINT32 pa_max_avg_tx;
+    A_UINT32 dpd_training_cnt;
+    A_UINT32 dpd_scaling;
+    union {
+        A_UINT32 dpd_training_power_db8__dpd_out_sq;
+        struct {
+            A_UINT32
+                dpd_training_power_db8: 16,
+                dpd_out_sq:             16;
+        };
+    };
+    union {
+        A_UINT32 dpd_state__dpd_in_glut__dpd_in_tx_gain__dpd_out_train_dac_gain;
+        struct {
+            A_UINT32
+                dpd_state:              8,
+                dpd_in_glut:            8,
+                dpd_in_tx_gain:         8,
+                dpd_out_train_dac_gain: 8;
+        };
+    };
+    union {
+        A_UINT32 dpd_in_gc__dpd_out_sq_idx__dpd_out_train_rx_gain_idx__dpd_in_kernel_sel;
+        struct {
+            A_UINT32
+                dpd_in_gc:                 8,
+                dpd_out_sq_idx:            8,
+                dpd_out_train_rx_gain_idx: 8,
+                dpd_in_kernel_sel:         8;
+        };
+    };
+} htt_stats_phy_dpd_debug_params_v1;
+
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_TRAINING_POWER_DB8_M  0x0000ffff
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_TRAINING_POWER_DB8_S  0
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_SQ_M              0xffff0000
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_SQ_S              16
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_STATE_M               0x000000ff
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_STATE_S               0
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_GLUT_M             0x0000ff00
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_GLUT_S             8
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_TX_GAIN_M          0x00ff0000
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_TX_GAIN_S          16
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_TRAIN_DAC_GAIN_M  0xff000000
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_TRAIN_DAC_GAIN_S  24
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_GC_M               0x000000ff
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_GC_S               0
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_SQ_IDX_M          0x0000ff00
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_SQ_IDX_S          8
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_TRAIN_RX_GAIN_IDX_M  0x00ff0000
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_TRAIN_RX_GAIN_IDX_S  16
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_KERNEL_SEL_M       0xff000000
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_KERNEL_SEL_S       24
+
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_TRAINING_POWER_DB8_GET(_var) \
+    (((_var) & HTT_STATS_PHY_DPD_DEBUG_PARAMS_TRAINING_POWER_DB8_M) >> \
+     HTT_STATS_PHY_DPD_DEBUG_PARAMS_TRAINING_POWER_DB8_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_DPD_DEBUG_PARAMS_DPD_TRAINING_POWER_DB8_GET(_var) \
+    HTT_STATS_PHY_DPD_DEBUG_PARAMS_TRAINING_POWER_DB8_GET(_var)
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_TRAINING_POWER_DB8_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_DPD_DEBUG_PARAMS_TRAINING_POWER_DB8, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_DPD_DEBUG_PARAMS_TRAINING_POWER_DB8_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_SQ_GET(_var) \
+    (((_var) & HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_SQ_M) >> \
+     HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_SQ_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_DPD_DEBUG_PARAMS_DPD_OUT_SQ_GET(_var) \
+    HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_SQ_GET(_var)
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_SQ_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_SQ, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_SQ_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_STATE_GET(_var) \
+    (((_var) & HTT_STATS_PHY_DPD_DEBUG_PARAMS_STATE_M) >> \
+     HTT_STATS_PHY_DPD_DEBUG_PARAMS_STATE_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_DPD_DEBUG_PARAMS_DPD_STATE_GET(_var) \
+    HTT_STATS_PHY_DPD_DEBUG_PARAMS_STATE_GET(_var)
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_STATE_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_DPD_DEBUG_PARAMS_STATE, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_DPD_DEBUG_PARAMS_STATE_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_GLUT_GET(_var) \
+    (((_var) & HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_GLUT_M) >> \
+     HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_GLUT_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_DPD_DEBUG_PARAMS_DPD_IN_GLUT_GET(_var) \
+    HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_GLUT_GET(_var)
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_GLUT_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_GLUT, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_GLUT_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_TX_GAIN_GET(_var) \
+    (((_var) & HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_TX_GAIN_M) >> \
+     HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_TX_GAIN_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_DPD_DEBUG_PARAMS_DPD_IN_TX_GAIN_GET(_var) \
+    HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_TX_GAIN_GET(_var)
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_TX_GAIN_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_TX_GAIN, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_TX_GAIN_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_TRAIN_DAC_GAIN_GET(_var) \
+    (((_var) & HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_TRAIN_DAC_GAIN_M) >> \
+     HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_TRAIN_DAC_GAIN_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_DPD_DEBUG_PARAMS_DPD_OUT_TRAIN_DAC_GAIN_GET(_var) \
+    HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_TRAIN_DAC_GAIN_GET(_var)
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_TRAIN_DAC_GAIN_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_TRAIN_DAC_GAIN, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_TRAIN_DAC_GAIN_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_GC_GET(_var) \
+    (((_var) & HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_GC_M) >> \
+     HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_GC_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_DPD_DEBUG_PARAMS_DPD_IN_GC_GET(_var) \
+    HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_GC_GET(_var)
+
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_GC_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_GC, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_GC_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_SQ_IDX_GET(_var) \
+    (((_var) & HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_SQ_IDX_M) >> \
+     HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_SQ_IDX_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_DPD_DEBUG_PARAMS_DPD_OUT_SQ_IDX_GET(_var) \
+    HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_SQ_IDX_GET(_var)
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_SQ_IDX_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_SQ_IDX, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_SQ_IDX_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_TRAIN_RX_GAIN_IDX_GET(_var) \
+    (((_var) & HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_TRAIN_RX_GAIN_IDX_M) >> \
+     HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_TRAIN_RX_GAIN_IDX_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_DPD_DEBUG_PARAMS_DPD_OUT_TRAIN_RX_GAIN_IDX_GET(_var) \
+    HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_TRAIN_RX_GAIN_IDX_GET(_var)
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_TRAIN_RX_GAIN_IDX_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_TRAIN_RX_GAIN_IDX, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_DPD_DEBUG_PARAMS_OUT_TRAIN_RX_GAIN_IDX_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_KERNEL_SEL_GET(_var) \
+    (((_var) & HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_KERNEL_SEL_M) >> \
+     HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_KERNEL_SEL_S)
+/* provide alias macro that uses preferred naming convention */
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_DPD_DEBUG_PARAMS_DPD_IN_KERNEL_SEL_GET(_var) \
+    HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_KERNEL_SEL_GET(_var)
+#define HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_KERNEL_SEL_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_KERNEL_SEL, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_DPD_DEBUG_PARAMS_IN_KERNEL_SEL_S)); \
+    } while (0)
+
+/*
+ * htt_stats_phy_dpd_debug_chain_v1_tlv
+ * One TLV per chain. chain_idx identifies which chain this TLV carries.
+ *
+ * Word 0 (after tlv_hdr):
+ * BIT[ 7: 0] - chain_idx
+ * BIT[15: 8] - version
+ * BIT[31:16] - chainmask
+ * Word 1:
+ * BIT[ 7: 0] - num_gain_idx
+ * BIT[31: 8] - reserved
+ */
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    union {
+        A_UINT32 chain_idx__version__chainmask;
+        struct {
+            A_UINT32
+                chain_idx:  8,
+                version:    8,
+                chainmask: 16;
+        };
+    };
+    union {
+        A_UINT32 num_gain_idx__reserved;
+        struct {
+            A_UINT32
+                num_gain_idx:  8,
+                reserved:     24;
+        };
+    };
+    htt_stats_phy_dpd_debug_params_v1 dpd_debug_params[HTT_STATS_NUM_DPD_CAL_TABLE];
+} htt_stats_phy_dpd_debug_chain_v1_tlv;
+
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_CHAIN_IDX_M 0x000000ff
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_CHAIN_IDX_S 0
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_VERSION_M   0x0000ff00
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_VERSION_S   8
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_CHAINMASK_M 0xffff0000
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_CHAINMASK_S 16
+
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_NUM_GAIN_IDX_M 0x000000ff
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_NUM_GAIN_IDX_S 0
+
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_CHAIN_IDX_GET(_var) \
+    (((_var) & HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_CHAIN_IDX_M) >> \
+     HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_CHAIN_IDX_S)
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_CHAIN_IDX_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_CHAIN_IDX, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_CHAIN_IDX_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_VERSION_GET(_var) \
+    (((_var) & HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_VERSION_M) >> \
+     HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_VERSION_S)
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_VERSION_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_VERSION, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_VERSION_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_CHAINMASK_GET(_var) \
+    (((_var) & HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_CHAINMASK_M) >> \
+     HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_CHAINMASK_S)
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_CHAINMASK_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_CHAINMASK, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_CHAINMASK_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_NUM_GAIN_IDX_GET(_var) \
+    (((_var) & HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_NUM_GAIN_IDX_M) >> \
+     HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_NUM_GAIN_IDX_S)
+#define HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_NUM_GAIN_IDX_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_NUM_GAIN_IDX, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_DPD_DEBUG_CHAIN_V1_NUM_GAIN_IDX_S)); \
+    } while (0)
+
+/*
+ * htt_stats_phy_tpc_debug_chain_v1_tlv
+ * One TLV per chain. All sub-byte/sub-word fields packed into A_UINT32 words.
+ *
+ * Word 0 (after tlv_hdr):
+ * BIT[ 7: 0] - chain_idx
+ * BIT[15: 8] - version
+ * BIT[31:16] - chainmask
+ *
+ * Words 1-11: TPC per-chain debug params (all A_UINT32)
+ */
+typedef struct {
+    htt_tlv_hdr_t tlv_hdr;
+    /*
+     * Word 0: BIT[ 7: 0]=chain_idx
+     *         BIT[15: 8]=version
+     *         BIT[31:16]=chainmask
+     */
+    union {
+        A_UINT32 chain_idx__version__chainmask;
+        struct {
+            A_UINT32
+                chain_idx:  8,
+                version:    8,
+                chainmask: 16;
+        };
+    };
+    /*
+     * Word 1: BIT[7:0]=lat_glut_idx,
+     *         BIT[15:8]=lat_tx_gain_idx,
+     *         BIT[23:16]=lat_dac_gain(s8),
+     *         BIT[31:24]=lat_target_power(s8)
+     */
+    union {
+        A_UINT32 lat_glut_idx__lat_tx_gain_idx__lat_dac_gain__lat_target_power;
+        struct {
+            A_UINT32
+                lat_glut_idx:     8,
+                lat_tx_gain_idx:  8,
+                lat_dac_gain:     8,
+                lat_target_power: 8;
+        };
+    };
+    /*
+     * Word 2: BIT[15:0]=lat_acc_clpc_error(s16),
+     *         BIT[31:16]=lat_clpc_err(s16)
+     */
+    union {
+        A_UINT32 lat_acc_clpc_error__lat_clpc_err;
+        struct {
+            A_UINT32
+                lat_acc_clpc_error: 16,
+                lat_clpc_err:       16;
+        };
+    };
+    /*
+     * Word 3: BIT[15:0]=lat_meas_pwr(s16),
+     *         BIT[23:16]=lat_wsi_temp_valid,
+     *         BIT[31:24]=lat_wsi_full_pkt_pwr_valid
+     */
+    union {
+        A_UINT32 lat_meas_pwr__lat_wsi_temp_valid__lat_wsi_full_pkt_pwr_valid;
+        struct {
+            A_UINT32
+                lat_meas_pwr:               16,
+                lat_wsi_temp_valid:          8,
+                lat_wsi_full_pkt_pwr_valid:  8;
+        };
+    };
+    /*
+     * Word 4: BIT[7:0]=lat_wsi_pream_pwr_valid,
+     *         BIT[23:8]=lat_wsi_temp(s16),
+     *         BIT[31:24]=lat_wsi_full_pkt_pwr
+     */
+    union {
+        A_UINT32 lat_wsi_pream_pwr_valid__lat_wsi_temp__lat_wsi_full_pkt_pwr;
+        struct {
+            A_UINT32
+                lat_wsi_pream_pwr_valid:  8,
+                lat_wsi_temp:            16,
+                lat_wsi_full_pkt_pwr:     8;
+        };
+    };
+    /*
+     * Word 5: BIT[7:0]=lat_wsi_pream_pwr,
+     *         BIT[15:8]=lat_wsi_tx_gain_idx,
+     *         BIT[23:16]=lat_wsi_tpc_pdet_gain_idx,
+     *         BIT[31:24]=lat_wsi_tpc_attn
+     */
+    union {
+        A_UINT32 lat_wsi_pream_pwr__lat_wsi_tx_gain_idx__lat_wsi_tpc_pdet_gain_idx__lat_wsi_tpc_attn;
+        struct {
+            A_UINT32
+                lat_wsi_pream_pwr:         8,
+                lat_wsi_tx_gain_idx:       8,
+                lat_wsi_tpc_pdet_gain_idx: 8,
+                lat_wsi_tpc_attn:          8;
+        };
+    };
+    /*
+     * Word 6: BIT[7:0]=glut_dac_gain_cal(s8),
+     *         BIT[15:8]=glut_max_dac_gain_cal(s8),
+     *         BIT[23:16]=dpd_dac_gain_cal(s8),
+     *         BIT[31:24]=dpd_tx_gain_idx_cal
+     */
+    union {
+        A_UINT32 glut_dac_gain_cal__glut_max_dac_gain_cal__dpd_dac_gain_cal__dpd_tx_gain_idx_cal;
+        struct {
+            A_UINT32
+                glut_dac_gain_cal:     8,
+                glut_max_dac_gain_cal: 8,
+                dpd_dac_gain_cal:      8,
+                dpd_tx_gain_idx_cal:   8;
+        };
+    };
+    /*
+     * Word 7: BIT[7:0]=target_pwr_clpc_thr_corr(s8),
+     *         BIT[15:8]=olpc_mode,
+     *         BIT[23:16]=wsi_timeout,
+     *         BIT[31:24]=target_pwr_clpc_thr_update(s8)
+     */
+    union {
+        A_UINT32 target_pwr_clpc_thr_corr__olpc_mode__wsi_timeout__target_pwr_clpc_thr_update;
+        struct {
+            A_UINT32
+                target_pwr_clpc_thr_corr:   8,
+                olpc_mode:                  8,
+                wsi_timeout:                8,
+                target_pwr_clpc_thr_update: 8;
+        };
+    };
+    /*
+     * Word 8: BIT[7:0]=ro_temp_valid,
+     *         BIT[15:8]=ro_full_pkt_pwr_valid,
+     *         BIT[23:16]=ro_pream_pwr_valid,
+     *         BIT[31:24]=reserved
+     */
+    union {
+        A_UINT32 ro_temp_valid__ro_full_pkt_pwr_valid__ro_pream_pwr_valid;
+        struct {
+            A_UINT32
+                ro_temp_valid:         8,
+                ro_full_pkt_pwr_valid: 8,
+                ro_pream_pwr_valid:    8,
+                reserved:              8;
+        };
+    };
+    /*
+     * Word 9: BIT[15:0]=ro_temp(s16),
+     *         BIT[23:16]=ro_full_pkt_pwr,
+     *         BIT[31:24]=ro_pream_pwr
+     */
+    union {
+        A_UINT32 ro_temp__ro_full_pkt_pwr__ro_pream_pwr;
+        struct {
+            A_UINT32
+                ro_temp:         16,
+                ro_full_pkt_pwr:  8,
+                ro_pream_pwr:     8;
+        };
+    };
+    /*
+     * Word 10: BIT[7:0]=ro_tpc_fe_sel,
+     *          BIT[15:8]=ro_full_pkt_avg_out,
+     *          BIT[23:16]=ro_lat_dc,
+     *          BIT[31:24]=ro_pdacc_avg_out
+     */
+    union {
+        A_UINT32 ro_tpc_fe_sel__ro_full_pkt_avg_out__ro_lat_dc__ro_pdacc_avg_out;
+        struct {
+            A_UINT32
+                ro_tpc_fe_sel:       8,
+                ro_full_pkt_avg_out: 8,
+                ro_lat_dc:           8,
+                ro_pdacc_avg_out:    8;
+        };
+    };
+    /*
+     * Word 11: BIT[15:0]=temp_per_chain,
+     *          BIT[23:16]=cal_cmd,
+     *          BIT[31:24]=cal_time
+     */
+    union {
+        A_UINT32 temp_per_chain__cal_cmd__cal_time;
+        struct {
+            A_UINT32
+                temp_per_chain: 16,
+                cal_cmd:         8,
+                cal_time:        8;
+        };
+    };
+    /*
+     * Word 12: BIT[7:0]=cal_result,
+     *          BIT[31:8]=reserved
+     */
+    union {
+        A_UINT32 cal_result__reserved;
+        struct {
+            A_UINT32
+                cal_result: 8,
+                reserved2: 24;
+        };
+    };
+} htt_stats_phy_tpc_debug_chain_v1_tlv;
+
+/* TPC chain header GET/SET macros */
+/* word 0 */
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CHAIN_IDX_M 0x000000ff
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CHAIN_IDX_S 0
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_VERSION_M   0x0000ff00
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_VERSION_S   8
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CHAINMASK_M 0xffff0000
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CHAINMASK_S 16
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CHAIN_IDX_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CHAIN_IDX_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CHAIN_IDX_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CHAIN_IDX_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CHAIN_IDX, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CHAIN_IDX_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_VERSION_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_VERSION_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_VERSION_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_VERSION_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_VERSION, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_VERSION_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CHAINMASK_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CHAINMASK_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CHAINMASK_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CHAINMASK_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CHAINMASK, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CHAINMASK_S)); \
+    } while (0)
+
+/* word 1 */
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_GLUT_IDX_M     0x000000ff
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_GLUT_IDX_S     0
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_TX_GAIN_IDX_M  0x0000ff00
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_TX_GAIN_IDX_S  8
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_DAC_GAIN_M     0x00ff0000
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_DAC_GAIN_S     16
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_TARGET_POWER_M 0xff000000
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_TARGET_POWER_S 24
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_GLUT_IDX_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_GLUT_IDX_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_GLUT_IDX_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_GLUT_IDX_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_GLUT_IDX, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_GLUT_IDX_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_TX_GAIN_IDX_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_TX_GAIN_IDX_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_TX_GAIN_IDX_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_TX_GAIN_IDX_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_TX_GAIN_IDX, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_TX_GAIN_IDX_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_DAC_GAIN_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_DAC_GAIN_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_DAC_GAIN_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_DAC_GAIN_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_DAC_GAIN, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_DAC_GAIN_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_TARGET_POWER_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_TARGET_POWER_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_TARGET_POWER_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_TARGET_POWER_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_TARGET_POWER, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_TARGET_POWER_S)); \
+    } while (0)
+
+/* word 2 */
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_ACC_CLPC_ERROR_M 0x0000ffff
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_ACC_CLPC_ERROR_S 0
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_CLPC_ERR_M       0xffff0000
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_CLPC_ERR_S       16
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_ACC_CLPC_ERROR_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_ACC_CLPC_ERROR_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_ACC_CLPC_ERROR_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_ACC_CLPC_ERROR_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_ACC_CLPC_ERROR, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_ACC_CLPC_ERROR_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_CLPC_ERR_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_CLPC_ERR_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_CLPC_ERR_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_CLPC_ERR_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_CLPC_ERR, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_CLPC_ERR_S)); \
+    } while (0)
+
+/* word 3 */
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_MEAS_PWR_M               0x0000ffff
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_MEAS_PWR_S               0
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TEMP_VALID_M         0x00ff0000
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TEMP_VALID_S         16
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_FULL_PKT_PWR_VALID_M 0xff000000
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_FULL_PKT_PWR_VALID_S 24
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_MEAS_PWR_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_MEAS_PWR_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_MEAS_PWR_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_MEAS_PWR_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_MEAS_PWR, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_MEAS_PWR_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TEMP_VALID_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TEMP_VALID_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TEMP_VALID_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TEMP_VALID_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TEMP_VALID, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TEMP_VALID_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_FULL_PKT_PWR_VALID_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_FULL_PKT_PWR_VALID_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_FULL_PKT_PWR_VALID_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_FULL_PKT_PWR_VALID_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_FULL_PKT_PWR_VALID, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_FULL_PKT_PWR_VALID_S)); \
+    } while (0)
+
+/* word 4 */
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_PREAM_PWR_VALID_M 0x000000ff
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_PREAM_PWR_VALID_S 0
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TEMP_M            0x00ffff00
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TEMP_S            8
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_FULL_PKT_PWR_M    0xff000000
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_FULL_PKT_PWR_S    24
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_PREAM_PWR_VALID_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_PREAM_PWR_VALID_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_PREAM_PWR_VALID_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_PREAM_PWR_VALID_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_PREAM_PWR_VALID, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_PREAM_PWR_VALID_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TEMP_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TEMP_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TEMP_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TEMP_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TEMP, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TEMP_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_FULL_PKT_PWR_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_FULL_PKT_PWR_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_FULL_PKT_PWR_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_FULL_PKT_PWR_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_FULL_PKT_PWR, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_FULL_PKT_PWR_S)); \
+    } while (0)
+
+/* word 5 */
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_PREAM_PWR_M         0x000000ff
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_PREAM_PWR_S         0
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TX_GAIN_IDX_M       0x0000ff00
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TX_GAIN_IDX_S       8
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TPC_PDET_GAIN_IDX_M 0x00ff0000
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TPC_PDET_GAIN_IDX_S 16
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TPC_ATTN_M          0xff000000
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TPC_ATTN_S          24
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_PREAM_PWR_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_PREAM_PWR_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_PREAM_PWR_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_PREAM_PWR_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_PREAM_PWR, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_PREAM_PWR_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TX_GAIN_IDX_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TX_GAIN_IDX_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TX_GAIN_IDX_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TX_GAIN_IDX_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TX_GAIN_IDX, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TX_GAIN_IDX_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TPC_PDET_GAIN_IDX_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TPC_PDET_GAIN_IDX_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TPC_PDET_GAIN_IDX_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TPC_PDET_GAIN_IDX_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TPC_PDET_GAIN_IDX, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TPC_PDET_GAIN_IDX_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TPC_ATTN_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TPC_ATTN_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TPC_ATTN_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TPC_ATTN_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TPC_ATTN, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_LAT_WSI_TPC_ATTN_S)); \
+    } while (0)
+
+/* word 6 */
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_GLUT_DAC_GAIN_CAL_M     0x000000ff
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_GLUT_DAC_GAIN_CAL_S     0
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_GLUT_MAX_DAC_GAIN_CAL_M 0x0000ff00
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_GLUT_MAX_DAC_GAIN_CAL_S 8
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_DPD_DAC_GAIN_CAL_M      0x00ff0000
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_DPD_DAC_GAIN_CAL_S      16
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_DPD_TX_GAIN_IDX_CAL_M   0xff000000
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_DPD_TX_GAIN_IDX_CAL_S   24
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_GLUT_DAC_GAIN_CAL_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_GLUT_DAC_GAIN_CAL_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_GLUT_DAC_GAIN_CAL_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_GLUT_DAC_GAIN_CAL_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_GLUT_DAC_GAIN_CAL, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_GLUT_DAC_GAIN_CAL_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_GLUT_MAX_DAC_GAIN_CAL_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_GLUT_MAX_DAC_GAIN_CAL_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_GLUT_MAX_DAC_GAIN_CAL_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_GLUT_MAX_DAC_GAIN_CAL_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_GLUT_MAX_DAC_GAIN_CAL, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_GLUT_MAX_DAC_GAIN_CAL_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_DPD_DAC_GAIN_CAL_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_DPD_DAC_GAIN_CAL_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_DPD_DAC_GAIN_CAL_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_DPD_DAC_GAIN_CAL_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_DPD_DAC_GAIN_CAL, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_DPD_DAC_GAIN_CAL_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_DPD_TX_GAIN_IDX_CAL_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_DPD_TX_GAIN_IDX_CAL_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_DPD_TX_GAIN_IDX_CAL_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_DPD_TX_GAIN_IDX_CAL_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_DPD_TX_GAIN_IDX_CAL, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_DPD_TX_GAIN_IDX_CAL_S)); \
+    } while (0)
+
+/* word 7 */
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TARGET_PWR_CLPC_THR_CORR_M   0x000000ff
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TARGET_PWR_CLPC_THR_CORR_S   0
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_OLPC_MODE_M                  0x0000ff00
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_OLPC_MODE_S                  8
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_WSI_TIMEOUT_M                0x00ff0000
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_WSI_TIMEOUT_S                16
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TARGET_PWR_CLPC_THR_UPDATE_M 0xff000000
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TARGET_PWR_CLPC_THR_UPDATE_S 24
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TARGET_PWR_CLPC_THR_CORR_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TARGET_PWR_CLPC_THR_CORR_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TARGET_PWR_CLPC_THR_CORR_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TARGET_PWR_CLPC_THR_CORR_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TARGET_PWR_CLPC_THR_CORR, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TARGET_PWR_CLPC_THR_CORR_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_OLPC_MODE_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_OLPC_MODE_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_OLPC_MODE_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_OLPC_MODE_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_OLPC_MODE, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_OLPC_MODE_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_WSI_TIMEOUT_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_WSI_TIMEOUT_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_WSI_TIMEOUT_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_WSI_TIMEOUT_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_WSI_TIMEOUT, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_WSI_TIMEOUT_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TARGET_PWR_CLPC_THR_UPDATE_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TARGET_PWR_CLPC_THR_UPDATE_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TARGET_PWR_CLPC_THR_UPDATE_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TARGET_PWR_CLPC_THR_UPDATE_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TARGET_PWR_CLPC_THR_UPDATE, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TARGET_PWR_CLPC_THR_UPDATE_S)); \
+    } while (0)
+
+/* word 8 */
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TEMP_VALID_M         0x000000ff
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TEMP_VALID_S         0
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_PWR_VALID_M 0x0000ff00
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_PWR_VALID_S 8
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PREAM_PWR_VALID_M    0x00ff0000
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PREAM_PWR_VALID_S    16
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TEMP_VALID_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TEMP_VALID_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TEMP_VALID_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TEMP_VALID_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TEMP_VALID, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TEMP_VALID_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_PWR_VALID_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_PWR_VALID_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_PWR_VALID_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_PWR_VALID_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_PWR_VALID, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_PWR_VALID_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PREAM_PWR_VALID_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PREAM_PWR_VALID_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PREAM_PWR_VALID_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PREAM_PWR_VALID_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PREAM_PWR_VALID, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PREAM_PWR_VALID_S)); \
+    } while (0)
+
+/* word 9 */
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TEMP_M         0x0000ffff
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TEMP_S         0
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_PWR_M 0x00ff0000
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_PWR_S 16
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PREAM_PWR_M    0xff000000
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PREAM_PWR_S    24
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TEMP_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TEMP_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TEMP_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TEMP_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TEMP, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TEMP_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_PWR_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_PWR_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_PWR_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_PWR_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_PWR, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_PWR_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PREAM_PWR_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PREAM_PWR_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PREAM_PWR_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PREAM_PWR_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PREAM_PWR, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PREAM_PWR_S)); \
+    } while (0)
+
+/* word 10 */
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TPC_FE_SEL_M       0x000000ff
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TPC_FE_SEL_S       0
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_AVG_OUT_M 0x0000ff00
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_AVG_OUT_S 8
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_LAT_DC_M           0x00ff0000
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_LAT_DC_S           16
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PDACC_AVG_OUT_M    0xff000000
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PDACC_AVG_OUT_S    24
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TPC_FE_SEL_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TPC_FE_SEL_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TPC_FE_SEL_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TPC_FE_SEL_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TPC_FE_SEL, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_TPC_FE_SEL_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_AVG_OUT_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_AVG_OUT_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_AVG_OUT_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_AVG_OUT_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_AVG_OUT, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_FULL_PKT_AVG_OUT_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_LAT_DC_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_LAT_DC_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_LAT_DC_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_LAT_DC_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_LAT_DC, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_LAT_DC_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PDACC_AVG_OUT_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PDACC_AVG_OUT_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PDACC_AVG_OUT_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PDACC_AVG_OUT_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PDACC_AVG_OUT, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_RO_PDACC_AVG_OUT_S)); \
+    } while (0)
+
+/* word 11 */
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TEMP_PER_CHAIN_M 0x0000ffff
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TEMP_PER_CHAIN_S 0
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_CMD_M        0x00ff0000
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_CMD_S        16
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_TIME_M       0xff000000
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_TIME_S       24
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TEMP_PER_CHAIN_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TEMP_PER_CHAIN_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TEMP_PER_CHAIN_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TEMP_PER_CHAIN_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TEMP_PER_CHAIN, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_TEMP_PER_CHAIN_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_CMD_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_CMD_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_CMD_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_CMD_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_CMD, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_CMD_S)); \
+    } while (0)
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_TIME_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_TIME_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_TIME_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_TIME_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_TIME, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_TIME_S)); \
+    } while (0)
+
+/* word 12 */
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_RESULT_M 0x000000ff
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_RESULT_S 0
+
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_RESULT_GET(_var) \
+    (((_var) & HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_RESULT_M) >> \
+     HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_RESULT_S)
+#define HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_RESULT_SET(_var, _val) \
+    do { \
+        HTT_CHECK_SET_VAL(HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_RESULT, _val); \
+        ((_var) |= ((_val) << HTT_STATS_PHY_TPC_DEBUG_CHAIN_V1_CAL_RESULT_S)); \
+    } while (0)
+
+/*===================== End PHY DPD/TPC Debug stats ==================== } */
+
 
 #endif /* __HTT_STATS_H__ */

@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2012-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -187,7 +188,7 @@
  * gEnableTxBFin20MHz - Enables TXBF in 20mhz
  * @Min: 0
  * @Max: 1
- * @Default: 0
+ * @Default: 1
  *
  * Related: NA
  *
@@ -199,7 +200,7 @@
  */
 #define CFG_VHT_ENABLE_TXBF_IN_20MHZ CFG_INI_BOOL( \
 		"gEnableTxBFin20MHz", \
-		0, \
+		1, \
 		"VHT ENABLE TXBF 20MHZ")
 
 #define CFG_VHT_MU_BEAMFORMER_CAP CFG_BOOL( \
@@ -247,7 +248,7 @@
  * gVhtRxMCS - VHT Rx MCS capability for 1x1 mode
  * @Min: 0
  * @Max: 2
- * @Default: 0
+ * @Default: 2
  *
  * This ini is  used to set VHT Rx MCS capability for 1x1 mode.
  * 0, MCS0-7
@@ -266,7 +267,7 @@
 		"gVhtRxMCS", \
 		0, \
 		2, \
-		0, \
+		2, \
 		CFG_VALUE_OR_DEFAULT, \
 		"VHT Rx MCS")
 
@@ -275,7 +276,7 @@
  * gVhtTxMCS - VHT Tx MCS capability for 1x1 mode
  * @Min: 0
  * @Max: 2
- * @Default: 0
+ * @Default: 2
  *
  * This ini is  used to set VHT Tx MCS capability for 1x1 mode.
  * 0, MCS0-7
@@ -294,7 +295,7 @@
 		"gVhtTxMCS", \
 		0, \
 		2, \
-		0, \
+		2, \
 		CFG_VALUE_OR_DEFAULT, \
 		"VHT Tx MCS")
 
@@ -303,7 +304,7 @@
  * gVhtRxMCS2x2 - VHT Rx MCS capability for 2x2 mode
  * @Min: 0
  * @Max: 2
- * @Default: 0
+ * @Default: 2
  *
  * This ini is  used to set VHT Rx MCS capability for 2x2 mode.
  * 0, MCS0-7
@@ -322,7 +323,7 @@
 		"gVhtRxMCS2x2", \
 		0, \
 		2, \
-		0, \
+		2, \
 		CFG_VALUE_OR_DEFAULT, \
 		"VHT Rx MCS 2x2")
 
@@ -331,7 +332,7 @@
  * gVhtTxMCS2x2 - VHT Tx MCS capability for 2x2 mode
  * @Min: 0
  * @Max: 2
- * @Default: 0
+ * @Default: 2
  *
  * This ini is  used to set VHT Tx MCS capability for 2x2 mode.
  * 0, MCS0-7
@@ -350,7 +351,7 @@
 		"gVhtTxMCS2x2", \
 		0, \
 		2, \
-		0, \
+		2, \
 		CFG_VALUE_OR_DEFAULT, \
 		"VHT Tx MCS 2x2")
 
@@ -374,17 +375,26 @@
 		1, \
 		"Enables VHT MCS9 in 20M BW")
 
+#define WLAN_MIMO_CAP_DISABLE 0
+#define WLAN_MIMO_CAP_MAX (WLAN_MAX_VDEV_NSS - 1)
+#define WLAN_MIMO_CAP_DEF WLAN_MIMO_CAP_MAX
+
 /*
  * <ini>
- * gEnable2x2 - Enables/disables VHT Tx/Rx MCS values for 2x2
+ * gEnable2x2 - Enables/disables VHT Tx/Rx MCS values for MIMO/SISO
  * @Min: 0
- * @Max: 1
- * @Default: 0
+ * @Max: WLAN_MAX_VDEV_NSS
+ * @Default: WLAN_MAX_VDEV_NSS
  *
- * This ini disables/enables 2x2 mode. If this is zero then DUT operates as 1x1
+ * This ini disables/enables MIMO mode. If this is zero then DUT operates in
+ * SISO (1x1). NSS value would be INI value plus 1.
  *
- * 0, Disable
- * 1, Enable
+ * Eg:
+ * INI value     NSS value
+ *    0             1x1
+ *    1             2x2
+ *    2             3x3
+ *   ...            ...
  *
  * Related: NA
  *
@@ -394,17 +404,20 @@
  *
  * </ini>
  */
-#define CFG_VHT_ENABLE_2x2_CAP_FEATURE CFG_INI_BOOL( \
+#define CFG_VHT_MIMO_CAP_FEATURE CFG_INI_UINT( \
 		"gEnable2x2", \
-		0, \
-		"VHT Enable 2x2")
+		WLAN_MIMO_CAP_DISABLE, \
+		WLAN_MIMO_CAP_MAX, \
+		WLAN_MIMO_CAP_DEF, \
+		CFG_VALUE_OR_DEFAULT, \
+		"VHT Enable MIMO")
 
 /*
  * <ini>
  * gEnableMuBformee - Enables/disables multi-user (MU) beam formee capability
  * @Min: 0
  * @Max: 1
- * @Default: 0
+ * @Default: 1
  *
  * This ini enables/disables multi-user (MU) beam formee
  * capability
@@ -422,7 +435,7 @@
  */
 #define CFG_VHT_ENABLE_MU_BFORMEE_CAP_FEATURE CFG_INI_BOOL( \
 		"gEnableMuBformee", \
-		0, \
+		1, \
 		"VHT Enable MU Beamformee")
 
 /*
@@ -472,7 +485,7 @@
  * gEnableVhtFor24GHzBand - Enable VHT for 2.4GHZ in SAP mode
  * @Min: 0
  * @Max: 1
- * @Default: 0
+ * @Default: 1
  *
  * Related: NA
  *
@@ -484,7 +497,7 @@
  */
 #define CFG_ENABLE_VHT_FOR_24GHZ CFG_INI_BOOL( \
 		"gEnableVhtFor24GHzBand", \
-		0, \
+		1, \
 		"VHT Enable for 24GHz")
 
 /*
@@ -513,7 +526,7 @@
  * gVhtAmpduLenExponent - maximum receive AMPDU size configuration
  * @Min: 0
  * @Max: 7
- * @Default: 3
+ * @Default: 7
  *
  * Related: NA
  *
@@ -527,7 +540,7 @@
 		"gVhtAmpduLenExponent", \
 		0, \
 		7, \
-		3, \
+		7, \
 		CFG_VALUE_OR_DEFAULT, \
 		"VHT AMPDU Len in Exponent")
 
@@ -536,7 +549,7 @@
  * gVhtMpduLen - VHT MPDU length
  * @Min: 0
  * @Max: 2
- * @Default: 0
+ * @Default: 2
  *
  * Related: NA
  *
@@ -550,7 +563,7 @@
 		"gVhtMpduLen", \
 		0, \
 		2, \
-		0, \
+		2, \
 		CFG_VALUE_OR_DEFAULT, \
 		"VHT MPDU Length")
 
@@ -559,7 +572,7 @@
  * gEnableTxBFeeSAP - Enable / Disable Tx beamformee in SAP mode
  * @Min: 0
  * @Max: 1
- * @Default: 0
+ * @Default: 1
  *
  * Related: NA
  *
@@ -571,7 +584,7 @@
  */
 #define CFG_VHT_ENABLE_TXBF_SAP_MODE CFG_INI_BOOL( \
 			"gEnableTxBFeeSAP", \
-			0, \
+			1, \
 			"Enable tx bf sap mode")
 
 /*
@@ -597,6 +610,26 @@
 			1, \
 			"Enable subfee in vendor vht ie")
 
+/*
+ * <ini>
+ * enable_vhtmcs_10_11_support - Enable/Disable vht mcs 10, 11 support
+ * @Min: 0
+ * @Max: 1
+ * @Default: 1
+ *
+ * This ini is  used to enable/disable mcs 10, 11 support.
+ *
+ * Related: NA
+ *
+ * Usage: Internal
+ *
+ * </ini>
+ */
+#define CFG_ENABLE_VHT_MCS_10_11 CFG_INI_BOOL( \
+		"enable_vhtmcs_10_11_support", \
+		1, \
+		"Enable/Disable vht mcs 10, 11 support")
+
 #define CFG_VHT_CAPS_ALL \
 	CFG(CFG_VHT_SUPP_CHAN_WIDTH) \
 	CFG(CFG_VHT_SU_BEAMFORMEE_CAP) \
@@ -618,7 +651,7 @@
 	CFG(CFG_VHT_ENABLE_RX_MCS2x2_8_9) \
 	CFG(CFG_VHT_ENABLE_TX_MCS2x2_8_9) \
 	CFG(CFG_ENABLE_VHT20_MCS9) \
-	CFG(CFG_VHT_ENABLE_2x2_CAP_FEATURE) \
+	CFG(CFG_VHT_MIMO_CAP_FEATURE) \
 	CFG(CFG_VHT_ENABLE_MU_BFORMEE_CAP_FEATURE) \
 	CFG(CFG_VHT_ENABLE_PAID_FEATURE) \
 	CFG(CFG_VHT_ENABLE_GID_FEATURE) \
@@ -630,6 +663,7 @@
 	CFG(CFG_ENABLE_SUBFEE_IN_VENDOR_VHTIE) \
 	CFG(CFG_TX_BF_CAP) \
 	CFG(CFG_AS_CAP) \
-	CFG(CFG_DISABLE_LDPC_WITH_TXBF_AP)
+	CFG(CFG_DISABLE_LDPC_WITH_TXBF_AP) \
+	CFG(CFG_ENABLE_VHT_MCS_10_11)
 
 #endif /* __CFG_MLME_VHT_CAPS_H */

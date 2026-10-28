@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2016-2019 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2019, 2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -24,7 +25,7 @@
 /**
  * wlan_objmgr_global_obj_init() - global object initialization
  *
- * Creates global object, intializes with default values
+ * Creates global object, initializes with default values
  *
  * Return: SUCCESS  on successful creation,
  *         FAILURE  on Mem alloc failure or allocated already
@@ -514,6 +515,43 @@ QDF_STATUS wlan_objmgr_unregister_peer_status_handler(
 		void *args);
 
 /**
+ * wlan_objmgr_register_peer_phymode_change_notify_handler() - register peer
+ *							       phymode notify handler
+ * @id: component id
+ * @handler: function pointer of the component
+ * @args: args, if component wants certain args to be passed to handler
+ *
+ * API, allows other UMAC components to register handler
+ * The registered handler would be invoked on PEER phymode change
+ *
+ * Return: SUCCESS,
+ *         Failure (if registration fails, each failure has different error
+ *         code)
+ */
+QDF_STATUS wlan_objmgr_register_peer_phymode_change_notify_handler(
+		enum wlan_umac_comp_id id,
+		wlan_objmgr_peer_phymode_change_notify_handler handler,
+		void *args);
+
+/**
+ * wlan_objmgr_unregister_peer_phymode_change_notify_handler() - uregister peer
+ *								 phymode notify handler
+ * @id: component id
+ * @handler: function pointer of the component
+ * @args: args, if component wants certain args to be passed to handler
+ *
+ * API, allows other UMAC components to unregister handler
+ *
+ * Return: SUCCESS,
+ *         Failure (if handler is not present, each failure has different error
+ *         code)
+ */
+QDF_STATUS wlan_objmgr_unregister_peer_phymode_change_notify_handler(
+		enum wlan_umac_comp_id id,
+		wlan_objmgr_peer_phymode_change_notify_handler handler,
+		void *args);
+
+/*
  * APIs to operations on psoc
  */
 typedef void (*wlan_objmgr_psoc_handler)(struct wlan_objmgr_psoc *psoc,
@@ -525,7 +563,7 @@ typedef void (*wlan_objmgr_psoc_handler)(struct wlan_objmgr_psoc *psoc,
  *
  * @handler: the handler will be called for each psoc
  *           the handler should be implemented to perform required operation
- * @arg:     agruments passed by caller
+ * @arg:     arguments passed by caller
  * @dbg_id: id of the caller
  *
  * API to be used for performing the operations on all psoc
@@ -537,5 +575,99 @@ typedef void (*wlan_objmgr_psoc_handler)(struct wlan_objmgr_psoc *psoc,
 QDF_STATUS wlan_objmgr_iterate_psoc_list(
 		wlan_objmgr_psoc_handler handler,
 		void *arg, wlan_objmgr_ref_dbgid dbg_id);
+
+/**
+ * wlan_objmgr_get_psoc_by_id() - find psoc by psoc id
+ *
+ * @psoc_id: Id of PSOC to be retrieved
+ * @dbg_id: id of the caller
+ *
+ * API to find psoc object pointer by psoc id
+ *
+ * This API increments the ref count of the psoc object internally, the
+ * caller has to invoke the wlan_objmgr_psoc_release_ref() to decrement
+ * ref count
+ *
+ * Return: psoc pointer
+ *         NULL on FAILURE
+ */
+struct wlan_objmgr_psoc
+*wlan_objmgr_get_psoc_by_id(uint8_t psoc_id, wlan_objmgr_ref_dbgid dbg_id);
+
+#ifdef QCA_SUPPORT_DP_GLOBAL_CTX
+/**
+ * wlan_objmgr_get_global_ctx() - Get global context from global umac object
+ *
+ * This API is used to get global context object from the global umac object
+ *
+ * Return: Pointer to global context
+ */
+struct dp_global_context *wlan_objmgr_get_global_ctx(void);
+
+/**
+ * wlan_objmgr_set_global_ctx() - Set global context in global umac object
+ * @ctx: global context to be set
+ *
+ * This API is used to set global context object in the global umac object
+ *
+ * Return:
+ */
+void wlan_objmgr_set_global_ctx(struct dp_global_context *ctx);
+#endif
+
+#ifdef WLAN_FEATURE_11BE_MLO
+/**
+ * wlan_objmgr_get_mlo_ctx() - Get MLO context from global umac object
+ *
+ * This API is used to get MLO context object from the global umac object
+ *
+ * Return: Pointer to the mlo context
+ */
+struct mlo_mgr_context *wlan_objmgr_get_mlo_ctx(void);
+
+/**
+ * wlan_objmgr_set_mlo_ctx() - Set MLO context at global umac object
+ * @ctx: MLO context
+ *
+ * This API is used to set MLO context object at the global umac object
+ *
+ * Return: None
+ */
+void wlan_objmgr_set_mlo_ctx(struct mlo_mgr_context *ctx);
+
+/**
+ * wlan_objmgr_set_dp_mlo_ctx() - set dp handle in mlo context
+ * @dp_handle: Data path module handle
+ * @grp_id: MLO group id which it belongs too
+ *
+ * Return: void
+ */
+void wlan_objmgr_set_dp_mlo_ctx(void *dp_handle, uint8_t grp_id);
+
+/**
+ * wlan_objmgr_get_dp_mlo_ctx() - get dp handle from mlo_context
+ * @grp_id: MLO Group id which it belongs to
+ *
+ * Return: dp handle
+ */
+void *wlan_objmgr_get_dp_mlo_ctx(uint8_t grp_id);
+#else
+static inline struct mlo_mgr_context *wlan_objmgr_get_mlo_ctx(void)
+{
+	return NULL;
+}
+
+static inline void wlan_objmgr_set_mlo_ctx(struct mlo_mgr_context *ctx)
+{}
+
+static inline void *wlan_objmgr_get_dp_mlo_ctx(uint8_t grp_id)
+{
+	return NULL;
+}
+
+static inline void wlan_objmgr_set_dp_mlo_ctx(void *dp_handle, uint8_t grp_id)
+{
+}
+#endif /* WLAN_FEATURE_11BE_MLO */
 
 #endif /* _WLAN_OBJMGR_GLOBAL_OBJ_H_*/

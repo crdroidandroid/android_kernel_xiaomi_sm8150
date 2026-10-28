@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2016-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -31,8 +32,9 @@
 #include <lim_session.h>
 #include <lim_session_utils.h>
 #include <lim_admit_control.h>
-#include <wlan_scan_ucfg_api.h>
+#include <wlan_scan_api.h>
 #include "wma.h"
+#include "wlan_crypto_global_api.h"
 
 /**
  * lim_ft_cleanup_pre_auth_info() - Cleanup preauth related information
@@ -100,10 +102,8 @@ void lim_ft_cleanup_pre_auth_info(struct mac_context *mac,
 		if (pReAssocSessionEntry->valid &&
 		    pReAssocSessionEntry->limSmeState ==
 		    eLIM_SME_WT_REASSOC_STATE) {
-			QDF_TRACE(QDF_MODULE_ID_PE,
-				  QDF_TRACE_LEVEL_DEBUG,
-				  FL("Deleting Preauth session(%d)"),
-				  pReAssocSessionEntry->peSessionId);
+			pe_debug("Deleting Preauth session(%d)",
+				 pReAssocSessionEntry->peSessionId);
 			pe_delete_session(mac, pReAssocSessionEntry);
 		}
 	}
@@ -113,7 +113,7 @@ void lim_ft_cleanup_pre_auth_info(struct mac_context *mac,
  * lim_process_ft_pre_auth_req() - process ft pre auth req
  *
  * @mac_ctx:    global mac ctx
- * @msg:        pointer to message
+ * @ft_pre_auth_req:  ft preauth request
  *
  * In this function, we process the FT Pre Auth Req:
  *   We receive Pre-Auth, suspend link, register a call back. In the call back,
@@ -123,13 +123,12 @@ void lim_ft_cleanup_pre_auth_info(struct mac_context *mac,
  *
  * Return: value to indicate if buffer was consumed
  */
-int lim_process_ft_pre_auth_req(struct mac_context *mac_ctx,
-				struct scheduler_msg *msg)
+bool lim_process_ft_pre_auth_req(struct mac_context *mac_ctx,
+				 tpSirFTPreAuthReq ft_pre_auth_req)
 {
-	int buf_consumed = false;
+	bool buf_consumed = false;
 	struct pe_session *session;
 	uint8_t session_id;
-	tpSirFTPreAuthReq ft_pre_auth_req = (tSirFTPreAuthReq *) msg->bodyptr;
 
 	if (!ft_pre_auth_req) {
 		pe_err("tSirFTPreAuthReq is NULL");
@@ -225,22 +224,21 @@ void lim_perform_ft_pre_auth(struct mac_context *mac, QDF_STATUS status,
 			     uint32_t *data, struct pe_session *pe_session)
 {
 	tSirMacAuthFrameBody authFrame;
-	unsigned int session_id;
-	enum csr_akm_type auth_type;
+	bool is_open = false;
 
 	if (!pe_session) {
 		pe_err("pe_session is NULL");
 		return;
 	}
-	session_id = pe_session->smeSessionId;
-	auth_type =
-		mac->roam.roamSession[session_id].connectedProfile.AuthType;
+
+	if (cm_is_open_mode(pe_session->vdev))
+		is_open = true;
 
 	if (pe_session->is11Rconnection &&
 	    pe_session->ftPEContext.pFTPreAuthReq) {
 		/* Only 11r assoc has FT IEs */
-		if ((auth_type != eCSR_AUTH_TYPE_OPEN_SYSTEM) &&
-			(pe_session->ftPEContext.pFTPreAuthReq->ft_ies_length
+		if ((!is_open) &&
+		     (pe_session->ftPEContext.pFTPreAuthReq->ft_ies_length
 									== 0)) {
 			pe_err("FTIEs for Auth Req Seq 1 is absent");
 			goto preauth_fail;
@@ -257,6 +255,16 @@ void lim_perform_ft_pre_auth(struct mac_context *mac, QDF_STATUS status,
 		pe_err("pe_session is not in STA mode");
 		return;
 	}
+
+	if (cm_is_auth_type_sae(pe_session->vdev) &&
+	    !pe_session->is11Rconnection) {
+		struct qdf_mac_addr *pre_auth_bssid = (struct qdf_mac_addr *)
+			pe_session->ftPEContext.pFTPreAuthReq->preAuthbssId;
+
+		lim_trigger_auth_req_sae(mac, pe_session, pre_auth_bssid);
+		return;
+	}
+
 	pe_debug("Entered wait auth2 state for FT (old session %pK)",
 			pe_session);
 	if (pe_session->is11Rconnection) {
@@ -319,13 +327,14 @@ QDF_STATUS lim_ft_setup_auth_session(struct mac_context *mac,
 	struct pe_session *ft_session = NULL;
 	uint8_t sessionId = 0;
 	struct sSirFTPreAuthReq *req;
+	QDF_STATUS status;
 
 	ft_session =
 		pe_find_session_by_bssid(mac, pe_session->limReAssocbssId,
 					 &sessionId);
 	if (!ft_session) {
-		pe_err("No session found for bssid");
-		lim_print_mac_addr(mac, pe_session->limReAssocbssId, LOGE);
+		pe_err("No session found for bssid: "QDF_MAC_ADDR_FMT,
+			QDF_MAC_ADDR_REF(pe_session->limReAssocbssId));
 		return QDF_STATUS_E_FAILURE;
 	}
 
@@ -337,9 +346,13 @@ QDF_STATUS lim_ft_setup_auth_session(struct mac_context *mac,
 
 	req = pe_session->ftPEContext.pFTPreAuthReq;
 	if (req && req->pbssDescription) {
-		lim_fill_ft_session(mac,
-				    req->pbssDescription, ft_session,
-				    pe_session, WLAN_PHYMODE_AUTO);
+		status = lim_fill_ft_session(mac,
+					     req->pbssDescription, ft_session,
+					     pe_session, WLAN_PHYMODE_AUTO);
+		if (QDF_IS_STATUS_ERROR(status))
+			pe_err("Failed to fill ft session for vdev id %d",
+			       ft_session->vdev_id);
+
 		lim_ft_prepare_add_bss_req(mac, ft_session,
 					   req->pbssDescription);
 	}
@@ -442,8 +455,7 @@ void lim_handle_ft_pre_auth_rsp(struct mac_context *mac, QDF_STATUS status,
 					  &sessionId,
 					  mac->lim.max_sta_of_pe_session,
 					  pe_session->bssType,
-					  pe_session->vdev_id,
-					  pe_session->opmode);
+					  pe_session->vdev_id);
 		if (!ft_session) {
 			pe_err("Session not created for pre-auth 11R AP");
 			status = QDF_STATUS_E_FAILURE;
@@ -474,28 +486,30 @@ void lim_handle_ft_pre_auth_rsp(struct mac_context *mac, QDF_STATUS status,
 		else
 			ft_session->vdev_nss = mac->vdev_type_nss_5g.sta;
 
-		pe_debug("created session (%pK) with id = %d",
-			ft_session, ft_session->peSessionId);
-
 		/* Update the ReAssoc BSSID of the current session */
 		sir_copy_mac_addr(pe_session->limReAssocbssId,
 				  pbssDescription->bssId);
-		lim_print_mac_addr(mac, pe_session->limReAssocbssId, LOGD);
+		pe_debug("created session (%pK) with id = %d BSSID = "QDF_MAC_ADDR_FMT,
+			 ft_session, ft_session->peSessionId,
+			 QDF_MAC_ADDR_REF(pe_session->limReAssocbssId));
 	}
 send_rsp:
 	if ((pe_session->curr_op_freq !=
 	     pe_session->ftPEContext.pFTPreAuthReq->pre_auth_channel_freq) ||
 	    lim_is_in_mcc(mac)) {
+		pe_debug("Pre auth on diff freq as connected AP freq %d or mcc pe sessions exist, so abort scan",
+			 pe_session->ftPEContext.pFTPreAuthReq->pre_auth_channel_freq);
+
 		/* Need to move to the original AP channel */
 		lim_process_abort_scan_ind(mac, pe_session->smeSessionId,
 			pe_session->ftPEContext.pFTPreAuthReq->scan_id,
 			mac->lim.req_id | PREAUTH_REQUESTOR_ID);
-	} else {
-		pe_debug("Pre auth on same freq as connected AP freq %d and no mcc pe sessions exist",
-			 pe_session->ftPEContext.pFTPreAuthReq->
-			 pre_auth_channel_freq);
-		lim_ft_process_pre_auth_result(mac, pe_session);
 	}
+	/*
+	 * Send resp to connection manager, even in case scan needs abort,
+	 * scan complete will be no-op.
+	 */
+	lim_ft_process_pre_auth_result(mac, pe_session);
 }
 
 /*
@@ -571,6 +585,72 @@ void lim_process_ft_preauth_rsp_timeout(struct mac_context *mac_ctx)
 }
 
 /*
+ * lim_cm_post_preauth_rsp() - post preauth response to osif.
+ *
+ * @mac_ctx:		global mac ctx
+ * @status:		status code to post in auth rsp
+ * @auth_rsp:		pointer to auth rsp FT ie
+ * @auth_rsp_length:	len of the IE field
+ * @session:	        pe session
+ *
+ * post preauth response to osif.
+ *
+ * Return: void
+ */
+static void
+lim_cm_post_preauth_rsp(struct mac_context *mac_ctx, QDF_STATUS status,
+			uint8_t *auth_rsp, uint16_t auth_rsp_length,
+			struct pe_session *session)
+{
+	QDF_STATUS qdf_status;
+	struct scheduler_msg rsp_msg = {0};
+	struct wlan_preauth_rsp *rsp;
+
+	rsp = qdf_mem_malloc(sizeof(*rsp));
+	if (!rsp)
+		return;
+
+	rsp->psoc = mac_ctx->psoc;
+	if (session) {
+		/* Nothing to be done if the session is not in STA mode */
+		if (!LIM_IS_STA_ROLE(session)) {
+			pe_err("session is not in STA mode");
+			qdf_mem_free(rsp);
+			return;
+		}
+		rsp->vdev_id = session->vdev_id;
+		/* The bssid of the AP we are sending Auth1 to. */
+		if (session->ftPEContext.pFTPreAuthReq)
+			qdf_mem_copy(rsp->pre_auth_bssid.bytes,
+				     session->ftPEContext.
+						pFTPreAuthReq->preAuthbssId,
+				     QDF_MAC_ADDR_SIZE);
+	}
+	rsp->status = status;
+
+	/* Attach the auth response now back to osif */
+	rsp->ft_ie_length = 0;
+	if (auth_rsp && (auth_rsp_length < MAX_FTIE_SIZE)) {
+		/* Only 11r assoc has FT IEs */
+		qdf_mem_copy(rsp->ft_ie, auth_rsp, auth_rsp_length);
+		rsp->ft_ie_length = auth_rsp_length;
+	}
+
+	rsp_msg.bodyptr = rsp;
+	rsp_msg.callback = cm_handle_preauth_rsp;
+
+	qdf_status = scheduler_post_message(
+				QDF_MODULE_ID_PE, QDF_MODULE_ID_OS_IF,
+				QDF_MODULE_ID_OS_IF, &rsp_msg);
+
+	if (QDF_IS_STATUS_ERROR(qdf_status)) {
+		pe_err("Failed to post preauth rsp to sme vdev_id %d",
+		       rsp->vdev_id);
+		qdf_mem_free(rsp);
+	}
+}
+
+/*
  * lim_post_ft_pre_auth_rsp() - post ft pre auth response to SME.
  *
  * @mac_ctx:		global mac ctx
@@ -589,64 +669,13 @@ void lim_post_ft_pre_auth_rsp(struct mac_context *mac_ctx,
 			      uint16_t auth_rsp_length,
 			      struct pe_session *session)
 {
-	tpSirFTPreAuthRsp ft_pre_auth_rsp;
-	struct scheduler_msg mmh_msg = {0};
-	uint16_t rsp_len = sizeof(tSirFTPreAuthRsp);
-
-	ft_pre_auth_rsp = qdf_mem_malloc(rsp_len);
-	if (!ft_pre_auth_rsp) {
-		QDF_ASSERT(ft_pre_auth_rsp);
-		return;
-	}
-
-	pe_debug("Auth Rsp = %pK", ft_pre_auth_rsp);
-	if (session) {
-		/* Nothing to be done if the session is not in STA mode */
-		if (!LIM_IS_STA_ROLE(session)) {
-			pe_err("session is not in STA mode");
-			qdf_mem_free(ft_pre_auth_rsp);
-			return;
-		}
-		ft_pre_auth_rsp->vdev_id = session->vdev_id;
-		/* The bssid of the AP we are sending Auth1 to. */
-		if (session->ftPEContext.pFTPreAuthReq)
-			sir_copy_mac_addr(ft_pre_auth_rsp->preAuthbssId,
-			    session->ftPEContext.pFTPreAuthReq->preAuthbssId);
-	}
-
-	ft_pre_auth_rsp->messageType = eWNI_SME_FT_PRE_AUTH_RSP;
-	ft_pre_auth_rsp->length = (uint16_t) rsp_len;
-	ft_pre_auth_rsp->status = status;
-
-	/* Attach the auth response now back to SME */
-	ft_pre_auth_rsp->ft_ies_length = 0;
-	if ((auth_rsp) && (auth_rsp_length < MAX_FTIE_SIZE)) {
-		/* Only 11r assoc has FT IEs */
-		qdf_mem_copy(ft_pre_auth_rsp->ft_ies,
-			     auth_rsp, auth_rsp_length);
-		ft_pre_auth_rsp->ft_ies_length = auth_rsp_length;
-	}
-
-	if (status != QDF_STATUS_SUCCESS) {
-		/*
-		 * Ensure that on Pre-Auth failure the cached Pre-Auth Req and
-		 * other allocated memory is freed up before returning.
-		 */
-		pe_debug("Pre-Auth Failed, Cleanup!");
-		lim_ft_cleanup(mac_ctx, session);
-	}
-
-	mmh_msg.type = ft_pre_auth_rsp->messageType;
-	mmh_msg.bodyptr = ft_pre_auth_rsp;
-	mmh_msg.bodyval = 0;
-
-	pe_debug("Posted Auth Rsp to SME with status of 0x%x", status);
 #ifdef FEATURE_WLAN_DIAG_SUPPORT_LIM    /* FEATURE_WLAN_DIAG_SUPPORT */
 	if (status == QDF_STATUS_SUCCESS)
 		lim_diag_event_report(mac_ctx, WLAN_PE_DIAG_PREAUTH_DONE,
 				      session, status, 0);
 #endif
-	lim_sys_process_mmh_msg_api(mac_ctx, &mmh_msg);
+	lim_cm_post_preauth_rsp(mac_ctx, status, auth_rsp, auth_rsp_length,
+				session);
 }
 
 /**
@@ -668,16 +697,15 @@ QDF_STATUS lim_send_preauth_scan_offload(struct mac_context *mac_ctx,
 {
 	struct scan_start_request *req;
 	struct wlan_objmgr_vdev *vdev;
-	uint8_t session_id;
+	uint8_t vdev_id;
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 
 	if (!session_entry) {
-		QDF_TRACE(QDF_MODULE_ID_PE, QDF_TRACE_LEVEL_ERROR,
-			  FL("Session entry is NULL"));
+		pe_err("Session entry is NULL");
 		return QDF_STATUS_E_FAILURE;
 	}
 
-	session_id = session_entry->smeSessionId;
+	vdev_id = session_entry->smeSessionId;
 
 	req = qdf_mem_malloc(sizeof(*req));
 	if (!req)
@@ -686,31 +714,29 @@ QDF_STATUS lim_send_preauth_scan_offload(struct mac_context *mac_ctx,
 	qdf_mem_zero(req, sizeof(*req));
 
 	vdev = wlan_objmgr_get_vdev_by_id_from_pdev(mac_ctx->pdev,
-						    session_id,
+						    vdev_id,
 						    WLAN_LEGACY_MAC_ID);
 	if (!vdev) {
-		QDF_TRACE(QDF_MODULE_ID_PE, QDF_TRACE_LEVEL_ERROR,
-			  FL("vdev object is NULL"));
+		pe_err("vdev_id %d: vdev is NULL", vdev_id);
 		qdf_mem_free(req);
 		return QDF_STATUS_E_FAILURE;
 	}
 
-	ucfg_scan_init_default_params(vdev, req);
+	wlan_scan_init_default_params(vdev, req);
 
 	qdf_mem_copy(req->scan_req.bssid_list,
 		     (uint8_t *)ft_preauth_req->currbssId,
 		     QDF_MAC_ADDR_SIZE);
 
-	req->scan_req.scan_id = ucfg_scan_get_scan_id(mac_ctx->psoc);
+	req->scan_req.scan_id = wlan_scan_get_scan_id(mac_ctx->psoc);
 	if (!req->scan_req.scan_id) {
 		wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_MAC_ID);
 		qdf_mem_free(req);
-		QDF_TRACE(QDF_MODULE_ID_PE, QDF_TRACE_LEVEL_ERROR,
-			  FL("Invalid scan ID"));
+		pe_err("Invalid scan ID");
 		return QDF_STATUS_E_FAILURE;
 	}
 	ft_preauth_req->scan_id = req->scan_req.scan_id;
-	req->scan_req.vdev_id = session_id;
+	req->scan_req.vdev_id = vdev_id;
 	req->scan_req.scan_req_id = mac_ctx->lim.req_id | PREAUTH_REQUESTOR_ID;
 	req->scan_req.scan_priority = SCAN_PRIORITY_VERY_HIGH;
 	req->scan_req.scan_f_passive = true;
@@ -719,14 +745,13 @@ QDF_STATUS lim_send_preauth_scan_offload(struct mac_context *mac_ctx,
 	req->scan_req.chan_list.chan[0].freq =
 			ft_preauth_req->pre_auth_channel_freq;
 
-	req->scan_req.dwell_time_active = LIM_FT_PREAUTH_SCAN_TIME;
-	req->scan_req.dwell_time_passive = LIM_FT_PREAUTH_SCAN_TIME;
+	req->scan_req.dwell_time_active = LIM_FT_PREAUTH_ACTIVE_SCAN_TIME;
+	req->scan_req.dwell_time_passive = LIM_FT_PREAUTH_PASSIVE_SCAN_TIME;
 
-	status = ucfg_scan_start(req);
-	if (status != QDF_STATUS_SUCCESS)
+	status = wlan_scan_start(req);
+	if (QDF_IS_STATUS_ERROR(status))
 		/* Don't free req here, ucfg_scan_start will do free */
-		QDF_TRACE(QDF_MODULE_ID_PE, QDF_TRACE_LEVEL_INFO_HIGH,
-			  FL("Issue scan req failed"));
+		pe_info("Issue scan req failed");
 	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_MAC_ID);
 	return status;
 }
@@ -772,8 +797,9 @@ void lim_preauth_scan_event_handler(struct mac_context *mac_ctx,
 		 * Scan either completed successfully or or got terminated
 		 * after successful auth, or timed out. Either way, STA
 		 * is back to home channel. Data traffic can continue.
+		 * Don't do anything as preauth timer/auth resp will take care
+		 * of the sending resp to the connection manager.
 		 */
-		lim_ft_process_pre_auth_result(mac_ctx, session_entry);
 		break;
 
 	case SIR_SCAN_EVENT_FOREIGN_CHANNEL:

@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -33,7 +33,43 @@
 #include "wlan_vdev_mgr_utils_api.h"
 #include "wni_api.h"
 #include "wlan_mlme_vdev_mgr_interface.h"
+#include "wlan_cm_api.h"
 #include "wlan_scan_api.h"
+#include "wlan_mlo_mgr_roam.h"
+#include "wlan_mlo_mgr_sta.h"
+#include "wlan_mlo_mgr_link_switch.h"
+#include <wlan_action_oui_main.h>
+#include <wlan_p2p_api.h>
+#include <wlan_t2lm_api.h>
+
+#ifdef WLAN_FEATURE_11BE_MLO
+bool if_mgr_is_assoc_link_of_vdev(struct wlan_objmgr_pdev *pdev,
+				  struct wlan_objmgr_vdev *vdev,
+				  uint8_t cur_vdev_id)
+{
+	struct wlan_objmgr_vdev *cur_vdev, *assoc_vdev;
+
+	cur_vdev = wlan_objmgr_get_vdev_by_id_from_pdev(pdev, cur_vdev_id,
+							WLAN_IF_MGR_ID);
+	if (!cur_vdev)
+		return false;
+
+	assoc_vdev = wlan_mlo_get_assoc_link_vdev(cur_vdev);
+
+	wlan_objmgr_vdev_release_ref(cur_vdev, WLAN_IF_MGR_ID);
+	if (vdev == assoc_vdev)
+		return true;
+
+	return false;
+}
+#else
+bool if_mgr_is_assoc_link_of_vdev(struct wlan_objmgr_pdev *pdev,
+				  struct wlan_objmgr_vdev *vdev,
+				  uint8_t cur_vdev_id)
+{
+	return false;
+}
+#endif
 
 static void if_mgr_enable_roaming_on_vdev(struct wlan_objmgr_pdev *pdev,
 					  void *object, void *arg)
@@ -41,14 +77,29 @@ static void if_mgr_enable_roaming_on_vdev(struct wlan_objmgr_pdev *pdev,
 	struct wlan_objmgr_vdev *vdev = (struct wlan_objmgr_vdev *)object;
 	struct change_roam_state_arg *roam_arg = arg;
 	uint8_t vdev_id, curr_vdev_id;
+	struct wlan_objmgr_psoc *psoc;
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc)
+		return;
 
 	vdev_id = wlan_vdev_get_id(vdev);
 	curr_vdev_id = roam_arg->curr_vdev_id;
 
+	if (wlan_vdev_mlme_get_opmode(vdev) != QDF_STA_MODE)
+		return;
+
+	if (wlan_vdev_mlme_is_mlo_link_vdev(vdev) ||
+	    if_mgr_is_assoc_link_of_vdev(pdev, vdev, curr_vdev_id))
+		return;
+
 	if (curr_vdev_id != vdev_id &&
-	    vdev->vdev_mlme.vdev_opmode == QDF_STA_MODE &&
 	    vdev->vdev_mlme.mlme_state == WLAN_VDEV_S_UP) {
-		ifmgr_debug("Roaming enabled on vdev_id %d", vdev_id);
+		ifmgr_debug("Enable roaming for vdev_id %d, requestor %d",
+			    vdev_id, roam_arg->requestor);
+		mlme_set_rso_pending_disable_req_bitmap(psoc, vdev_id,
+							roam_arg->requestor,
+							true);
 		wlan_cm_enable_rso(pdev, vdev_id,
 				   roam_arg->requestor,
 				   REASON_DRIVER_ENABLED);
@@ -82,22 +133,45 @@ static void if_mgr_disable_roaming_on_vdev(struct wlan_objmgr_pdev *pdev,
 	struct wlan_objmgr_vdev *vdev = (struct wlan_objmgr_vdev *)object;
 	struct change_roam_state_arg *roam_arg = arg;
 	uint8_t vdev_id, curr_vdev_id;
+	struct wlan_objmgr_psoc *psoc;
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc)
+		return;
 
 	vdev_id = wlan_vdev_get_id(vdev);
 	curr_vdev_id = roam_arg->curr_vdev_id;
 
-	if (curr_vdev_id != vdev_id &&
-	    wlan_vdev_mlme_get_opmode(vdev) == QDF_STA_MODE &&
-	    vdev->vdev_mlme.mlme_state == WLAN_VDEV_S_UP) {
-		/* IFMGR Verification: Temporary call to sme_stop_roaming api,
-		 * will be replaced by converged roaming api
-		 * once roaming testing is complete.
-		 */
-		ifmgr_debug("Roaming disabled on vdev_id %d", vdev_id);
-		wlan_cm_disable_rso(pdev, vdev_id,
-				    roam_arg->requestor,
-				    REASON_DRIVER_DISABLED);
+	if (curr_vdev_id == vdev_id ||
+	    wlan_vdev_mlme_get_opmode(vdev) != QDF_STA_MODE ||
+	    vdev->vdev_mlme.mlme_state != WLAN_VDEV_S_UP)
+		return;
+
+	/*
+	 * Host can't send RSO_STOP when roaming(ROAM_START/ROAM_SYNC) is in
+	 * progress or link recfg is in progress as it might cause HO_FAIL.
+	 * The requestor operation(e.g. SAP start) waits till ROAM cmd is
+	 * dequeued from SER queue. The requestor operation starts once the
+	 * current roaming is done and ROAM cmd is dequeued.
+	 * The requestor(e.g. SAP start) operation and next roaming can't run
+	 * in parallel in firmware, which means the request to disable roaming
+	 * can't be dropped. So, cache the request and send RSO_STOP to fw when
+	 * current roaming or link reconfg is done.
+	 */
+	if (wlan_cm_is_vdev_roaming(vdev) ||
+	    mlo_is_link_recfg_in_progress(vdev)) {
+		mlme_set_rso_pending_disable_req_bitmap(psoc, vdev_id,
+							roam_arg->requestor,
+							false);
+		return;
 	}
+	/*
+	 * Disable roaming only for the STA vdev which is not is roam sync state
+	 * and VDEV is in UP state.
+	 */
+	ifmgr_debug("Roaming disabled on vdev_id %d", vdev_id);
+	wlan_cm_disable_rso(pdev, vdev_id, roam_arg->requestor,
+			    REASON_DRIVER_DISABLED);
 }
 
 QDF_STATUS if_mgr_disable_roaming(struct wlan_objmgr_pdev *pdev,
@@ -126,17 +200,25 @@ if_mgr_enable_roaming_on_connected_sta(struct wlan_objmgr_pdev *pdev,
 				       struct wlan_objmgr_vdev *vdev)
 {
 	struct wlan_objmgr_psoc *psoc;
-	uint8_t vdev_id;
+	uint8_t vdev_id = wlan_vdev_get_id(vdev);
+
+	if (wlan_vdev_mlme_get_opmode(vdev) != QDF_STA_MODE)
+		return QDF_STATUS_E_FAILURE;
+
+	/*
+	 * When link switch is in progress, don't send RSO Enable before vdev
+	 * is up. RSO Enable will be sent as part of install keys once
+	 * link switch connect sequence is complete.
+	 */
+	if (mlo_mgr_is_link_switch_in_progress(vdev))
+		return QDF_STATUS_SUCCESS;
 
 	psoc = wlan_vdev_get_psoc(vdev);
 	if (!psoc)
 		return QDF_STATUS_E_FAILURE;
 
-	vdev_id = wlan_vdev_get_id(vdev);
-
 	if (policy_mgr_is_sta_active_connection_exists(psoc) &&
-	    wlan_vdev_mlme_get_opmode(vdev) == QDF_STA_MODE) {
-		ifmgr_debug("Enable roaming on connected sta for vdev_id %d", vdev_id);
+	    mlo_is_enable_roaming_on_connected_sta_allowed(vdev)) {
 		wlan_cm_enable_roaming_on_connected_sta(pdev, vdev_id);
 		policy_mgr_set_pcl_for_connected_vdev(psoc, vdev_id, true);
 	}
@@ -382,7 +464,6 @@ static bool if_mgr_validate_sta_bcn_intrvl(struct wlan_objmgr_vdev *vdev,
 	uint32_t beacon_interval;
 	struct wlan_channel *chan;
 	enum QDF_OPMODE curr_persona;
-	enum wlan_peer_type bss_persona;
 	uint8_t allow_mcc_go_diff_bi;
 	uint8_t conc_rule1 = 0, conc_rule2 = 0;
 	uint8_t vdev_id = wlan_vdev_get_id(vdev);
@@ -396,11 +477,11 @@ static bool if_mgr_validate_sta_bcn_intrvl(struct wlan_objmgr_vdev *vdev,
 		return false;
 
 	curr_persona = wlan_vdev_mlme_get_opmode(vdev);
-	bss_persona = wlan_peer_get_peer_type(peer);
 
 	wlan_objmgr_peer_release_ref(peer, WLAN_IF_MGR_ID);
 
-	if (curr_persona == QDF_P2P_CLIENT_MODE) {
+	if (curr_persona == QDF_STA_MODE ||
+	    curr_persona == QDF_P2P_CLIENT_MODE) {
 		ifmgr_debug("Bcn Intrvl validation not require for STA/CLIENT");
 		return false;
 	}
@@ -422,7 +503,7 @@ static bool if_mgr_validate_sta_bcn_intrvl(struct wlan_objmgr_vdev *vdev,
 	wlan_util_vdev_mlme_get_param(vdev_mlme, WLAN_MLME_CFG_BEACON_INTERVAL,
 				      &beacon_interval);
 
-	if (bss_persona == WLAN_PEER_AP &&
+	if (curr_persona == QDF_SAP_MODE &&
 	    (chan->ch_cfreq1 != bss_arg->ch_freq ||
 	     chan->ch_cfreq2 != bss_arg->ch_freq)) {
 		ifmgr_debug("*** MCC with SAP+STA sessions ****");
@@ -430,7 +511,7 @@ static bool if_mgr_validate_sta_bcn_intrvl(struct wlan_objmgr_vdev *vdev,
 		return true;
 	}
 
-	if (bss_persona == WLAN_PEER_P2P_GO &&
+	if (curr_persona == QDF_P2P_GO_MODE &&
 	    (chan->ch_cfreq1 != bss_arg->ch_freq ||
 	     chan->ch_cfreq2 != bss_arg->ch_freq) &&
 	    beacon_interval != bss_arg->bss_beacon_interval) {
@@ -442,7 +523,7 @@ static bool if_mgr_validate_sta_bcn_intrvl(struct wlan_objmgr_vdev *vdev,
 			bss_arg->status = QDF_STATUS_SUCCESS;
 			return true;
 		case ALLOW_MCC_GO_DIFF_BI_WORKAROUND:
-			/* fall through */
+			fallthrough;
 		case ALLOW_MCC_GO_DIFF_BI_NO_DISCONNECT:
 			policy_mgr_get_conc_rule1(psoc, &conc_rule1);
 			policy_mgr_get_conc_rule2(psoc, &conc_rule2);
@@ -686,11 +767,8 @@ bool if_mgr_is_beacon_interval_valid(struct wlan_objmgr_pdev *pdev,
 	if (!bss_arg.is_done)
 		return true;
 
-	if (bss_arg.bss_beacon_interval != candidate->beacon_interval) {
-		candidate->beacon_interval = bss_arg.bss_beacon_interval;
-		if (bss_arg.status == QDF_STATUS_SUCCESS)
-			return true;
-	}
+	if (bss_arg.is_done && QDF_IS_STATUS_SUCCESS(bss_arg.status))
+		return true;
 
 	return false;
 }
@@ -723,6 +801,110 @@ static void if_mgr_get_vdev_id_from_bssid(struct wlan_objmgr_pdev *pdev,
 	wlan_objmgr_peer_release_ref(peer, WLAN_IF_MGR_ID);
 }
 
+#ifdef WLAN_FEATURE_11BE_MLO
+static QDF_STATUS
+if_mgr_t2lm_validate_candidate(struct cnx_mgr *cm_ctx,
+			       struct scan_cache_entry *scan_entry)
+{
+	struct wlan_objmgr_vdev *vdev;
+	struct wlan_objmgr_psoc *psoc;
+
+	if (!scan_entry || !cm_ctx || !cm_ctx->vdev)
+		return QDF_STATUS_E_NULL_VALUE;
+
+	vdev = cm_ctx->vdev;
+	psoc = wlan_vdev_get_psoc(vdev);
+	if (!psoc)
+		return QDF_STATUS_E_NULL_VALUE;
+
+	if (!wlan_mlme_get_t2lm_negotiation_supported(psoc))
+		return QDF_STATUS_SUCCESS;
+
+	/*
+	 * Skip T2LM validation for following cases:
+	 *  - Is link VDEV
+	 *  - Is not STA VDEV
+	 *  - T2LM IE not present in scan entry
+	 */
+	if (wlan_vdev_mlme_is_mlo_link_vdev(vdev) ||
+	    wlan_vdev_mlme_get_opmode(vdev) != QDF_STA_MODE ||
+	    !scan_entry->ie_list.t2lm[0])
+		return QDF_STATUS_SUCCESS;
+
+	return wlan_t2lm_validate_candidate(scan_entry);
+}
+
+/**
+ * if_mgr_get_conc_ext_flags() - get extended flags for concurrency check
+ * @vdev: pointer to vdev on which new connection is coming up
+ * @candidate_info: interface manager validate candidate data
+ *
+ * Return: extended flags for concurrency check
+ */
+static inline uint32_t
+if_mgr_get_conc_ext_flags(struct wlan_objmgr_vdev *vdev,
+			  struct validate_bss_data *candidate_info)
+{
+	struct qdf_mac_addr *mld_addr;
+
+	/* If connection is happening on non-ML VDEV
+	 * force the ML AP candidate as non-MLO to
+	 * downgrade connection to 11ax.
+	 */
+	mld_addr = (struct qdf_mac_addr *)wlan_vdev_mlme_get_mldaddr(vdev);
+	if (qdf_is_macaddr_zero(mld_addr))
+		return policy_mgr_get_conc_ext_flags(vdev, false);
+
+	return policy_mgr_get_conc_ext_flags(vdev, candidate_info->is_mlo);
+}
+
+static void if_mgr_update_candidate(struct wlan_objmgr_psoc *psoc,
+				    struct wlan_objmgr_vdev *vdev,
+				    struct validate_bss_data *candidate_info)
+{
+	struct scan_cache_entry *scan_entry = candidate_info->scan_entry;
+	struct action_oui_search_attr attr = {0};
+
+	if (!(scan_entry->ie_list.multi_link_bv || scan_entry->ie_list.ehtcap ||
+	      scan_entry->ie_list.ehtop))
+		return;
+
+	attr.ie_data = util_scan_entry_ie_data(scan_entry);
+	attr.ie_length = util_scan_entry_ie_len(scan_entry);
+
+	if (!mlme_get_bss_11be_allowed(psoc, &candidate_info->peer_addr,
+				       attr.ie_data, attr.ie_length) ||
+	    wlan_vdev_mlme_get_user_dis_eht_flag(vdev) ||
+	    !wlan_reg_phybitmap_support_11be(wlan_vdev_get_pdev(vdev))) {
+		scan_entry->ie_list.multi_link_bv = NULL;
+		scan_entry->ie_list.ehtcap = NULL;
+		scan_entry->ie_list.ehtop = NULL;
+		qdf_mem_zero(&scan_entry->ml_info, sizeof(scan_entry->ml_info));
+		candidate_info->is_mlo = false;
+		return;
+	}
+}
+#else
+static inline QDF_STATUS
+if_mgr_t2lm_validate_candidate(struct cnx_mgr *cm_ctx,
+			       struct scan_cache_entry *scan_entry)
+{
+	return QDF_STATUS_SUCCESS;
+}
+static inline uint32_t
+if_mgr_get_conc_ext_flags(struct wlan_objmgr_vdev *vdev,
+			  struct validate_bss_data *candidate_info)
+{
+	return 0;
+}
+
+static void if_mgr_update_candidate(struct wlan_objmgr_psoc *psoc,
+				    struct wlan_objmgr_vdev *vdev,
+				    struct validate_bss_data *candidate_info)
+{
+}
+#endif
+
 QDF_STATUS if_mgr_validate_candidate(struct wlan_objmgr_vdev *vdev,
 				     struct if_mgr_event_data *event_data)
 {
@@ -734,7 +916,13 @@ QDF_STATUS if_mgr_validate_candidate(struct wlan_objmgr_vdev *vdev,
 	struct validate_bss_data *candidate_info =
 		&event_data->validate_bss_info;
 	uint32_t chan_freq = candidate_info->chan_freq;
-	uint32_t conc_freq = 0;
+	uint32_t conc_freq = 0, conc_ext_flags;
+	struct cnx_mgr *cm_ctx;
+	QDF_STATUS status;
+
+	cm_ctx = cm_get_cm_ctx(vdev);
+	if (!cm_ctx)
+		return QDF_STATUS_E_FAILURE;
 
 	op_mode = wlan_vdev_mlme_get_opmode(vdev);
 
@@ -746,18 +934,37 @@ QDF_STATUS if_mgr_validate_candidate(struct wlan_objmgr_vdev *vdev,
 	if (!psoc)
 		return QDF_STATUS_E_FAILURE;
 
-	/*
-	 * Do not allow STA to connect on 6Ghz or indoor channel for non dbs
-	 * hardware if SAP and skip_6g_and_indoor_freq_scan ini are present
-	 */
-	if (op_mode == QDF_STA_MODE &&
-	    !policy_mgr_is_sta_chan_valid_for_connect_and_roam(pdev,
-							       chan_freq)) {
-		ifmgr_debug("STA connection not allowed on bssid: "QDF_MAC_ADDR_FMT" with freq: %d (6Ghz or indoor(%d)), as not valid for connection",
-			    QDF_MAC_ADDR_REF(candidate_info->peer_addr.bytes),
-			    chan_freq,
-			    wlan_reg_is_freq_indoor(pdev, chan_freq));
-		return QDF_STATUS_E_INVAL;
+	if_mgr_update_candidate(psoc, vdev, candidate_info);
+
+	if (op_mode == QDF_STA_MODE) {
+		/*
+		 * Do not allow STA to connect on 6Ghz or indoor channel for
+		 * non dbs hardware if SAP and skip_6g_and_indoor_freq_scan
+		 * ini are present
+		 */
+		if (!policy_mgr_is_sta_chan_valid_for_connect_and_roam(pdev,
+								       chan_freq)) {
+			ifmgr_debug("STA connection not allowed on bssid: "QDF_MAC_ADDR_FMT" with freq: %d (6Ghz or indoor(%d)), as not valid for connection",
+				    QDF_MAC_ADDR_REF(candidate_info->peer_addr.bytes),
+				    chan_freq,
+				    wlan_reg_is_freq_indoor(pdev, chan_freq));
+			return QDF_STATUS_E_INVAL;
+		}
+
+		/*
+		 * If TTLM mapping and self link ID are not same then
+		 * return FAILURE
+		 */
+		status =
+			if_mgr_t2lm_validate_candidate(cm_ctx,
+						       candidate_info->scan_entry);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			ifmgr_debug("STA connection not allowed on bssid: "QDF_MAC_ADDR_FMT" with freq: %d (6Ghz or indoor(%d)), as TTLM is not mapped on this link",
+				    QDF_MAC_ADDR_REF(candidate_info->peer_addr.bytes),
+				    chan_freq,
+				    wlan_reg_is_freq_indoor(pdev, chan_freq));
+			return QDF_STATUS_E_INVAL;
+		}
 	}
 
 	/*
@@ -783,10 +990,20 @@ QDF_STATUS if_mgr_validate_candidate(struct wlan_objmgr_vdev *vdev,
 	 * If concurrency enabled take the concurrent connected channel first.
 	 * Valid multichannel concurrent sessions exempted
 	 */
-	mode = policy_mgr_convert_device_mode_to_qdf_type(op_mode);
+	mode = policy_mgr_qdf_opmode_to_pm_con_mode(psoc, op_mode,
+						    wlan_vdev_get_id(vdev));
+
 	/* If concurrency is not allowed select next bss */
-	if (!policy_mgr_is_concurrency_allowed(psoc, mode, chan_freq,
-					       HW_MODE_20_MHZ)) {
+	conc_ext_flags = if_mgr_get_conc_ext_flags(vdev, candidate_info);
+	/*
+	 * Apply concurrency check only for non ML and ML assoc links only
+	 * For non-assoc ML link if concurrency check fails its will be forced
+	 * disabled in peer assoc.
+	 */
+	if (!wlan_vdev_mlme_is_mlo_link_vdev(vdev) &&
+	    !policy_mgr_is_concurrency_allowed(psoc, mode, chan_freq,
+					       HW_MODE_20_MHZ, conc_ext_flags,
+					       NULL)) {
 		ifmgr_info("Concurrency not allowed for this channel freq %d bssid "QDF_MAC_ADDR_FMT", selecting next",
 			   chan_freq,
 			   QDF_MAC_ADDR_REF(bssid_arg.peer_addr.bytes));
@@ -814,6 +1031,9 @@ QDF_STATUS if_mgr_validate_candidate(struct wlan_objmgr_vdev *vdev,
 
 		if (conc_freq) {
 			if ((conc_freq == chan_freq) ||
+			    (policy_mgr_is_hw_sbs_capable(psoc) &&
+			     policy_mgr_are_sbs_chan(psoc, conc_freq,
+			     chan_freq)) ||
 			    (policy_mgr_is_hw_dbs_capable(psoc) &&
 			    !wlan_reg_is_same_band_freqs(conc_freq,
 							 chan_freq))) {
@@ -832,5 +1052,33 @@ QDF_STATUS if_mgr_validate_candidate(struct wlan_objmgr_vdev *vdev,
 	if (conc_freq)
 		return QDF_STATUS_E_INVAL;
 
+	if (op_mode == QDF_P2P_CLIENT_MODE &&
+	    wlan_reg_is_dfs_for_freq(pdev, chan_freq) &&
+	    wlan_p2p_is_vdev_wfd_r2_mode(vdev)) {
+		const uint8_t *ie;
+		uint16_t ie_len;
+		bool is_dfs_owner = false, is_valid_ap_assist = false;
+
+		ie = util_scan_entry_ie_data(candidate_info->scan_entry);
+		ie_len = util_scan_entry_ie_len(candidate_info->scan_entry);
+		wlan_p2p_extract_ap_assist_dfs_params(vdev, ie, ie_len,
+						      true, chan_freq, true);
+		wlan_p2p_get_ap_assist_dfs_params(vdev, &is_dfs_owner,
+						  &is_valid_ap_assist,
+						  NULL, NULL, NULL, NULL);
+		if (is_dfs_owner)
+			goto end;
+
+		if (!wlan_p2p_fw_support_ap_assist_dfs_group(psoc)) {
+			ifmgr_debug("FW doesn't support assisted AP for P2P");
+			return QDF_STATUS_E_INVAL;
+		}
+
+		if (!is_valid_ap_assist) {
+			ifmgr_debug("Invalid AP assist params");
+			return QDF_STATUS_E_INVAL;
+		}
+	}
+end:
 	return QDF_STATUS_SUCCESS;
 }

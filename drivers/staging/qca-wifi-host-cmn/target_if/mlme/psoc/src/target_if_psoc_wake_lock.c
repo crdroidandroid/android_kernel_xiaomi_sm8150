@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2013-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022,2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -50,8 +51,9 @@ void target_if_wake_lock_init(struct wlan_objmgr_psoc *psoc)
 	qdf_wake_lock_create(&psoc_wakelock->stop_wakelock, "vdev_stop");
 	qdf_wake_lock_create(&psoc_wakelock->delete_wakelock, "vdev_delete");
 
-	qdf_runtime_lock_init(&psoc_wakelock->wmi_cmd_rsp_runtime_lock);
 	qdf_runtime_lock_init(&psoc_wakelock->prevent_runtime_lock);
+	qdf_runtime_lock_init(&psoc_wakelock->roam_sync_runtime_lock);
+
 	psoc_wakelock->is_link_up = false;
 }
 
@@ -73,8 +75,8 @@ void target_if_wake_lock_deinit(struct wlan_objmgr_psoc *psoc)
 	qdf_wake_lock_destroy(&psoc_wakelock->stop_wakelock);
 	qdf_wake_lock_destroy(&psoc_wakelock->delete_wakelock);
 
-	qdf_runtime_lock_deinit(&psoc_wakelock->wmi_cmd_rsp_runtime_lock);
 	qdf_runtime_lock_deinit(&psoc_wakelock->prevent_runtime_lock);
+	qdf_runtime_lock_deinit(&psoc_wakelock->roam_sync_runtime_lock);
 }
 
 QDF_STATUS target_if_wake_lock_timeout_acquire(
@@ -109,9 +111,6 @@ QDF_STATUS target_if_wake_lock_timeout_acquire(
 		target_if_err("operation mode is invalid");
 		return QDF_STATUS_E_FAILURE;
 	}
-
-	qdf_runtime_pm_prevent_suspend(
-				&psoc_wakelock->wmi_cmd_rsp_runtime_lock);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -148,8 +147,6 @@ QDF_STATUS target_if_wake_lock_timeout_release(
 		return QDF_STATUS_E_FAILURE;
 	}
 
-	qdf_runtime_pm_allow_suspend(&psoc_wakelock->wmi_cmd_rsp_runtime_lock);
-
 	return QDF_STATUS_SUCCESS;
 }
 
@@ -166,7 +163,7 @@ target_if_vote_for_link_down(struct wlan_objmgr_psoc *psoc,
 	}
 
 	if (psoc_wakelock->is_link_up) {
-		htc_vote_link_down(htc_handle);
+		htc_vote_link_down(htc_handle, HTC_LINK_VOTE_SAP_DFS_USER_ID);
 		qdf_runtime_pm_allow_suspend(&psoc_wakelock->prevent_runtime_lock);
 		psoc_wakelock->is_link_up = false;
 	}
@@ -185,7 +182,7 @@ target_if_vote_for_link_up(struct wlan_objmgr_psoc *psoc,
 	}
 
 	if (!psoc_wakelock->is_link_up) {
-		htc_vote_link_up(htc_handle);
+		htc_vote_link_up(htc_handle, HTC_LINK_VOTE_SAP_DFS_USER_ID);
 		qdf_runtime_pm_prevent_suspend(&psoc_wakelock->prevent_runtime_lock);
 		psoc_wakelock->is_link_up = true;
 	}
@@ -203,6 +200,7 @@ void target_if_vdev_start_link_handler(struct wlan_objmgr_vdev *vdev,
 	enum phy_ch_width ch_width, prev_ch_width;
 	uint32_t is_dfs, prev_ch_is_dfs;
 	enum channel_state ch_state, prev_ch_state;
+	struct ch_params ch_params = {0};
 
 	psoc = wlan_vdev_get_psoc(vdev);
 	pdev = wlan_vdev_get_pdev(vdev);
@@ -216,8 +214,12 @@ void target_if_vdev_start_link_handler(struct wlan_objmgr_vdev *vdev,
 	ch_freq = curr_channel->ch_freq;
 	ch_width = curr_channel->ch_width;
 	is_dfs = wlan_reg_is_dfs_for_freq(pdev, ch_freq);
-	ch_state = wlan_reg_get_5g_bonded_channel_state_for_freq(pdev, ch_freq,
-								 ch_width);
+
+	ch_params.ch_width = ch_width;
+	ch_state =
+	    wlan_reg_get_5g_bonded_channel_state_for_pwrmode(
+						pdev, ch_freq, &ch_params,
+						REG_CURRENT_PWR_MODE);
 	rx_ops = target_if_vdev_mgr_get_rx_ops(psoc);
 	if (!rx_ops || !rx_ops->psoc_get_wakelock_info) {
 		mlme_err("psoc_id:%d No Rx Ops",
@@ -233,9 +235,12 @@ void target_if_vdev_start_link_handler(struct wlan_objmgr_vdev *vdev,
 			prev_ch_width = prev_channel->ch_width;
 			prev_ch_is_dfs = wlan_reg_is_dfs_for_freq(pdev,
 								  prev_ch_freq);
+			ch_params.ch_width = prev_ch_width;
 			prev_ch_state =
-				wlan_reg_get_5g_bonded_channel_state_for_freq(pdev,
-						prev_ch_freq, prev_ch_width);
+			wlan_reg_get_5g_bonded_channel_state_for_pwrmode(
+						pdev,
+						prev_ch_freq, &ch_params,
+						REG_CURRENT_PWR_MODE);
 			/*
 			 * In restart case, if SAP is on non DFS channel and
 			 * previously it was on DFS channel then vote for link
@@ -270,6 +275,7 @@ void target_if_vdev_stop_link_handler(struct wlan_objmgr_vdev *vdev)
 	uint32_t ch_freq;
 	enum phy_ch_width ch_width;
 	uint32_t is_dfs;
+	struct ch_params ch_params = {0};
 
 	psoc = wlan_vdev_get_psoc(vdev);
 	pdev = wlan_vdev_get_pdev(vdev);
@@ -292,10 +298,45 @@ void target_if_vdev_stop_link_handler(struct wlan_objmgr_vdev *vdev)
 	}
 
 	psoc_wakelock = rx_ops->psoc_get_wakelock_info(psoc);
+	ch_params.ch_width = ch_width;
 	if (wlan_vdev_mlme_get_opmode(vdev) == QDF_SAP_MODE)
 		if (is_dfs ||
-		    (wlan_reg_get_5g_bonded_channel_state_for_freq(pdev,
-			ch_freq, ch_width) == CHANNEL_STATE_DFS))
+		    (wlan_reg_get_5g_bonded_channel_state_for_pwrmode(
+				pdev,
+				ch_freq,
+				&ch_params,
+				REG_CURRENT_PWR_MODE) == CHANNEL_STATE_DFS))
 			target_if_vote_for_link_down(psoc, psoc_wakelock);
 }
 
+void target_if_prevent_pm_during_roam_sync(struct wlan_objmgr_psoc *psoc)
+{
+	struct psoc_mlme_wakelock *psoc_wakelock;
+	struct wlan_lmac_if_mlme_rx_ops *rx_ops;
+
+	rx_ops = target_if_vdev_mgr_get_rx_ops(psoc);
+	if (!rx_ops || !rx_ops->psoc_get_wakelock_info) {
+		target_if_err("psoc_id:%d No Rx Ops",
+			      wlan_psoc_get_id(psoc));
+		return;
+	}
+
+	psoc_wakelock = rx_ops->psoc_get_wakelock_info(psoc);
+	qdf_runtime_pm_prevent_suspend(&psoc_wakelock->roam_sync_runtime_lock);
+}
+
+void target_if_allow_pm_after_roam_sync(struct wlan_objmgr_psoc *psoc)
+{
+	struct psoc_mlme_wakelock *psoc_wakelock;
+	struct wlan_lmac_if_mlme_rx_ops *rx_ops;
+
+	rx_ops = target_if_vdev_mgr_get_rx_ops(psoc);
+	if (!rx_ops || !rx_ops->psoc_get_wakelock_info) {
+		target_if_err("psoc_id:%d No Rx Ops",
+			      wlan_psoc_get_id(psoc));
+		return;
+	}
+
+	psoc_wakelock = rx_ops->psoc_get_wakelock_info(psoc);
+	qdf_runtime_pm_allow_suspend(&psoc_wakelock->roam_sync_runtime_lock);
+}

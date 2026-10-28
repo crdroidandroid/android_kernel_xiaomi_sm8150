@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -198,8 +199,8 @@ iot_sim_add_peer(struct iot_sim_context *isc, struct qdf_mac_addr *mac)
 					   (struct iot_sim_rule_per_peer));
 		if (!peer_rule) {
 			iot_sim_err("Memory alloc failed for peer: "
-				    QDF_FULL_MAC_FMT,
-				    QDF_FULL_MAC_REF(mac->bytes));
+				    QDF_MAC_ADDR_FMT,
+				    QDF_MAC_ADDR_REF(mac->bytes));
 			goto rel_lock;
 		}
 
@@ -208,8 +209,8 @@ iot_sim_add_peer(struct iot_sim_context *isc, struct qdf_mac_addr *mac)
 					      &peer_rule->node);
 		if (QDF_IS_STATUS_ERROR(status)) {
 			iot_sim_err("peer_list enqueue failed for peer "
-				    QDF_FULL_MAC_FMT,
-				    QDF_FULL_MAC_REF(mac->bytes));
+				    QDF_MAC_ADDR_FMT,
+				    QDF_MAC_ADDR_REF(mac->bytes));
 			qdf_mem_free(peer_rule);
 			peer_rule = NULL;
 		}
@@ -865,8 +866,8 @@ iot_sim_delete_rule_for_mac(struct iot_sim_context *isc,
 	if (qdf_is_macaddr_zero(mac))
 		iot_sim_info("Rule deletion for all peers");
 	else
-		iot_sim_info("Rule deletion for " QDF_FULL_MAC_FMT,
-			     QDF_FULL_MAC_REF(mac->bytes));
+		iot_sim_info("Rule deletion for " QDF_MAC_ADDR_FMT,
+			     QDF_MAC_ADDR_REF(mac->bytes));
 
 	iot_sim_debug("oper:%s seq: %hu %s:%hu/%hu",
 		      iot_sim_oper_to_str(oper), seq,
@@ -1132,8 +1133,8 @@ iot_sim_add_rule_for_mac(struct iot_sim_context *isc,
 		if (qdf_is_macaddr_zero(mac))
 			iot_sim_info("Rule addition for all peers");
 		else
-			iot_sim_info("Rule addition for " QDF_FULL_MAC_FMT,
-				     QDF_FULL_MAC_REF(mac->bytes));
+			iot_sim_info("Rule addition for " QDF_MAC_ADDR_FMT,
+				     QDF_MAC_ADDR_REF(mac->bytes));
 
 		iot_sim_info("oper:%s seq: %hu %s:%hu/%hu delay:%hu",
 			     iot_sim_oper_to_str(oper), seq,
@@ -1349,8 +1350,8 @@ iot_sim_parse_user_input_delay(struct iot_sim_context *isc,
 	if (argv[5])
 		status = qdf_mac_parse(argv[5], addr);
 
-	iot_sim_err("delay rule mac address " QDF_FULL_MAC_FMT,
-		    QDF_FULL_MAC_REF(addr->bytes));
+	iot_sim_err("delay rule mac address " QDF_MAC_ADDR_FMT,
+		    QDF_MAC_ADDR_REF(addr->bytes));
 
 	return status;
 err:
@@ -1539,8 +1540,8 @@ iot_sim_parse_user_input_drop(struct iot_sim_context *isc,
 	if (argv[5])
 		status = qdf_mac_parse(argv[5], addr);
 
-	iot_sim_err("drop rule mac address " QDF_FULL_MAC_FMT,
-		    QDF_FULL_MAC_REF(addr->bytes));
+	iot_sim_err("drop rule mac address " QDF_MAC_ADDR_FMT,
+		    QDF_MAC_ADDR_REF(addr->bytes));
 
 	return status;
 err:
@@ -1711,7 +1712,7 @@ struct iot_sim_dbgfs_file iot_sim_dbgfs_files[IOT_SIM_DEBUGFS_FILE_NUM] = {
 static QDF_STATUS
 iot_sim_debugfs_deinit(struct iot_sim_context *isc)
 {
-	debugfs_remove_recursive(isc->iot_sim_dbgfs_ctx.iot_sim_dir_de);
+	qdf_debugfs_remove_dir_recursive(isc->iot_sim_dbgfs_ctx.iot_sim_dir_de);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -1780,30 +1781,32 @@ iot_sim_debugfs_init(struct iot_sim_context *isc)
 {
 	struct dentry *dbgfs_dir = NULL;
 	struct dentry *de = NULL;
-	uint8_t i, pdev_id;
-	char buf[32];
+	uint8_t i, pdev_id, psoc_id;
+	char buf[32] = {0};
 
 	if (!isc)
 		return QDF_STATUS_E_FAILURE;
 
 	pdev_id = wlan_objmgr_pdev_get_pdev_id(isc->pdev_obj);
+	psoc_id = wlan_psoc_get_id(wlan_pdev_get_psoc(isc->pdev_obj));
 
 	qdf_mem_zero(buf, sizeof(buf));
-	snprintf(buf, sizeof(buf), "iot_sim_pdev%u", pdev_id);
+	snprintf(buf, sizeof(buf), "iot_sim_soc%u_pdev%u", psoc_id, pdev_id);
 
-	dbgfs_dir = debugfs_create_dir(buf, NULL);
+	dbgfs_dir = qdf_debugfs_create_dir(buf, NULL);
 	isc->iot_sim_dbgfs_ctx.iot_sim_dir_de = dbgfs_dir;
 
 	if (!isc->iot_sim_dbgfs_ctx.iot_sim_dir_de) {
-		iot_sim_err("dbgfs dir creation failed for pdev%u", pdev_id);
+		iot_sim_err("dbgfs dir creation failed for psoc%u_pdev%u",
+			    psoc_id, pdev_id);
 		return QDF_STATUS_E_FAILURE;
 	}
 
 	for (i = 0; i < IOT_SIM_DEBUGFS_FILE_NUM; ++i) {
-		de = debugfs_create_file(iot_sim_dbgfs_files[i].name,
-					 0644,
-					 dbgfs_dir, isc,
-					 iot_sim_dbgfs_files[i].ops);
+		de = qdf_debugfs_create_entry(iot_sim_dbgfs_files[i].name,
+					      IOT_SIM_DBG_FILE_PERM,
+					      dbgfs_dir, isc,
+					      iot_sim_dbgfs_files[i].ops);
 
 		if (!de) {
 			iot_sim_err("dbgfs file creation failed for pdev%u",
@@ -1816,7 +1819,7 @@ iot_sim_debugfs_init(struct iot_sim_context *isc)
 	return QDF_STATUS_SUCCESS;
 
 out:
-	debugfs_remove_recursive(dbgfs_dir);
+	qdf_debugfs_remove_dir_recursive(dbgfs_dir);
 	qdf_mem_set(isc->iot_sim_dbgfs_ctx.iot_sim_file_de,
 		    sizeof(isc->iot_sim_dbgfs_ctx.iot_sim_file_de), 0);
 

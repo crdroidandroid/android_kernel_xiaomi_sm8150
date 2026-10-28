@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2017-2020 The Linux Foundation. All rights reserved.
- *
+ * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -24,6 +24,12 @@
 
 #ifndef __REG_OPCLASS_H__
 #define __REG_OPCLASS_H__
+
+#ifdef CONFIG_AFC_SUPPORT
+#include <wlan_reg_afc.h>
+#endif
+
+#define OPCLS_132 132
 
 #ifdef HOST_OPCLASS
 /**
@@ -59,7 +65,7 @@ uint16_t reg_dmn_get_opclass_from_channel(uint8_t *country, uint8_t channel,
  */
 uint8_t reg_dmn_get_opclass_from_freq_width(uint8_t *country,
 					    qdf_freq_t freq,
-					    uint8_t ch_width,
+					    uint16_t ch_width,
 					    uint16_t behav_limit);
 
 /**
@@ -78,9 +84,9 @@ uint8_t reg_get_band_cap_from_op_class(const uint8_t *country,
 				       const uint8_t *opclass);
 
 /**
- * reg_dmn_get_opclass_from_channe() - Print channels in op class.
+ * reg_dmn_print_channels_in_opclass() - Print channels in op class.
  * @country: Country code.
- * @opclass: opclass.
+ * @op_class: opclass.
  *
  * Return: Void.
  */
@@ -111,6 +117,7 @@ uint16_t reg_dmn_get_curr_opclasses(uint8_t *num_classes, uint8_t *class);
  * @n_opclasses: Pointer to number of opclasses.
  * @max_supp_op_class: Maximum number of operating classes supported.
  * @global_tbl_lookup: Whether to lookup global op class table.
+ * @in_6g_pwr_mode: 6g power type which decides 6G channel list lookup.
  *
  * Return: QDF_STATUS_SUCCESS if success, else return QDF_STATUS_FAILURE.
  */
@@ -118,7 +125,42 @@ QDF_STATUS reg_get_opclass_details(struct wlan_objmgr_pdev *pdev,
 				   struct regdmn_ap_cap_opclass_t *reg_ap_cap,
 				   uint8_t *n_opclasses,
 				   uint8_t max_supp_op_class,
-				   bool global_tbl_lookup);
+				   bool global_tbl_lookup,
+				   enum supported_6g_pwr_types in_6g_pwr_mode);
+
+/**
+ * reg_get_opclass_from_map() - Get opclass from map.
+ * @map: Pointer to pointer to regdmn_ap_cap_opclass_t.
+ * @is_global_op_table_needed: Whether to lookup global op class table.
+ *
+ * Return: QDF_STATUS_SUCCESS if success, else return QDF_STATUS_FAILURE.
+ */
+QDF_STATUS reg_get_opclass_from_map(const struct reg_dmn_op_class_map_t **map,
+				    bool is_global_op_table_needed);
+
+/**
+ * reg_get_opclass_for_cur_hwmode() - Get details about the opclasses for
+ * the current hwmode.
+ * @pdev: Pointer to pdev.
+ * @reg_ap_cap: Pointer to reg_ap_cap.
+ * @n_opclasses: Pointer to number of opclasses.
+ * @max_supp_op_class: Maximum number of operating classes supported.
+ * @global_tbl_lookup: Whether to lookup global op class table.
+ * @max_chwidth: Max channel width supported by cur hwmode
+ * @is_80p80_supp: Bool to indicate if 80p80 is supported
+ * @in_6g_pwr_mode: 6g power type which decides 6G channel list lookup.
+ *
+ * Return: QDF_STATUS_SUCCESS if success, else return QDF_STATUS_FAILURE.
+ */
+QDF_STATUS
+reg_get_opclass_for_cur_hwmode(struct wlan_objmgr_pdev *pdev,
+			       struct regdmn_ap_cap_opclass_t *reg_ap_cap,
+			       uint8_t *n_opclasses,
+			       uint8_t max_supp_op_class,
+			       bool global_tbl_lookup,
+			       enum phy_ch_width max_chwidth,
+			       bool is_80p80_supp,
+			       enum supported_6g_pwr_types in_6g_pwr_mode);
 
 /**
  * reg_is_5ghz_op_class() - Check if the input opclass is a 5GHz opclass.
@@ -253,6 +295,27 @@ qdf_freq_t reg_country_chan_opclass_to_freq(struct wlan_objmgr_pdev *pdev,
 					    const uint8_t country[3],
 					    uint8_t chan, uint8_t op_class,
 					    bool strict);
+
+/**
+ * reg_chan_opclass_to_freq_prefer_global() - API to find the operating
+ * channel freq from chan num and opclass.
+ * @pdev: PDEV object manager pointer
+ * @country: Two byte CC pointer
+ * @chan_num: Channel index number.
+ * @opclass: Operating class
+ *
+ * The API will check the global operating class table to convert the opclass
+ * chan_num tuple to channel frequency and if there is not entry in global
+ * opclass table for this tuple and if @country is not %NULL, then attempts to
+ * convert the opclass and chan_num to channel frequency using the country
+ * specific opclass table.
+ *
+ * Return: Valid channel frequency if success else zero
+ */
+qdf_freq_t
+reg_chan_opclass_to_freq_prefer_global(struct wlan_objmgr_pdev *pdev,
+				       const uint8_t *country, uint8_t chan_num,
+				       uint8_t opclass);
 #endif
 
 /**
@@ -308,7 +371,7 @@ static inline uint16_t reg_dmn_get_opclass_from_channel(
 static inline
 uint8_t reg_dmn_get_opclass_from_freq_width(uint8_t *country,
 					    qdf_freq_t freq,
-					    uint8_t ch_width,
+					    uint16_t ch_width,
 					    uint16_t behav_limit)
 {
 	return 0;
@@ -332,7 +395,15 @@ QDF_STATUS reg_get_opclass_details(struct wlan_objmgr_pdev *pdev,
 				   struct regdmn_ap_cap_opclass_t *reg_ap_cap,
 				   uint8_t *n_opclasses,
 				   uint8_t max_supp_op_class,
-				   bool global_tbl_lookup)
+				   bool global_tbl_lookup,
+				   enum supported_6g_pwr_types in_6g_pwr_mode)
+{
+	return QDF_STATUS_E_FAILURE;
+}
+
+static inline
+QDF_STATUS reg_get_opclass_from_map(const struct reg_dmn_op_class_map_t **map,
+				    bool is_global_op_table_needed);
 {
 	return QDF_STATUS_E_FAILURE;
 }
@@ -347,6 +418,19 @@ static inline
 bool reg_is_2ghz_op_class(const uint8_t *country, uint8_t op_class)
 {
 	return false;
+}
+
+static inline QDF_STATUS
+reg_get_opclass_for_cur_hwmode(struct wlan_objmgr_pdev *pdev,
+			       struct regdmn_ap_cap_opclass_t *reg_ap_cap,
+			       uint8_t *n_opclasses,
+			       uint8_t max_supp_op_class,
+			       bool global_tbl_lookup,
+			       enum phy_ch_width max_ch_width,
+			       bool is_80p80_supp,
+			       enum supported_6g_pwr_types in_6g_pwr_mode)
+{
+	return QDF_STATUS_E_FAILURE;
 }
 
 #ifdef CONFIG_CHAN_FREQ_API
@@ -410,6 +494,14 @@ qdf_freq_t reg_country_chan_opclass_to_freq(struct wlan_objmgr_pdev *pdev,
 {
 	return 0;
 }
+
+static inline qdf_freq_t
+reg_chan_opclass_to_freq_prefer_global(struct wlan_objmgr_pdev *pdev,
+				       const uint8_t *country, uint8_t chan_num,
+				       uint8_t opclass)
+{
+	return 0;
+}
 #endif
 
 static inline uint16_t
@@ -429,12 +521,12 @@ reg_chan_opclass_to_freq_auto(uint8_t chan, uint8_t op_class,
 #endif
 
 /**
- * reg_dmn_get_chanwidth_from_opclass_auto()- Get channel width for the
+ * reg_dmn_get_chanwidth_from_opclass_auto() - Get channel width for the
  * given channel and opclass. If not found then search it in the global
  * op class.
- * @country - Country
- * @channel - Channel for which channel spacing is required
- * @opclass - Opclass to search from.
+ * @country: Country
+ * @channel: Channel for which channel spacing is required
+ * @opclass: Opclass to search from.
  *
  * Return: valid channel spacing if found. If not found then
  * return 0.
@@ -442,4 +534,80 @@ reg_chan_opclass_to_freq_auto(uint8_t chan, uint8_t op_class,
 uint16_t reg_dmn_get_chanwidth_from_opclass_auto(uint8_t *country,
 						 uint8_t channel,
 						 uint8_t opclass);
+
+#ifdef CONFIG_AFC_SUPPORT
+
+/**
+ * reg_dmn_get_6g_opclasses_and_channels() - Get the following from the
+ * operating class table for 6Ghz band: number of operating classes, list of
+ * opclasses, list channel sizes, list of channel lists.
+ * @p_frange_lst: Pointer to frequency range list (AFC)
+ * @pdev: Pointer to pdev.
+ * @num_opclasses: Pointer to number of operating classes. This is the number
+ * of elements in the list array arguments
+ * @opclass_lst: Pointer to pointer to memory of list of opclasses
+ * @chansize_lst: Pointer to pointer to memory of list of channel sizes
+ * @channel_lists: Array of pointers to pointer to memory of list of channels
+ *
+ * Return: QDF_STATUS
+ * NOTE:- All memory allocations done by this function should be freed by the
+ *        caller. The caller may use the function
+ *        'reg_dmn_free_6g_opclasses_and_channels' to free the allocations.
+ */
+
+QDF_STATUS reg_dmn_get_6g_opclasses_and_channels(struct wlan_objmgr_pdev *pdev,
+						 struct wlan_afc_frange_list *p_frange_lst,
+						 uint8_t *num_opclasses,
+						 uint8_t **opclass_lst,
+						 uint8_t **chansize_lst,
+						 uint8_t **channel_lists[]);
+
+/**
+ * reg_dmn_free_6g_opclasses_and_channels() - Free the memory allocated by
+ * the pointers and arrays indicated by the arguments.
+ * @pdev: Pointer to pdev.
+ * @num_opclasses: Number of operating classes. This is the number of
+ * elements in the 'channel_lists' array.
+ * @opclass_lst: Pointer to memory of list of opclasses
+ * @chansize_lst: Pointer to memory of list of channel sizes
+ * @channel_lists: Array of pointers to memory of list of channels
+ *
+ * Return: void
+ */
+void reg_dmn_free_6g_opclasses_and_channels(struct wlan_objmgr_pdev *pdev,
+					    uint8_t num_opclasses,
+					    uint8_t *opclass_lst,
+					    uint8_t *chansize_lst,
+					    uint8_t *channel_lists[]);
+#endif
+
+#ifndef CONFIG_REG_CLIENT
+/**
+ * reg_enable_disable_opclass_chans() - Disable or enable the input 20 MHz
+ * operating channels in the radio's current channel list
+ * @pdev: Pointer to pdev
+ * @is_disable: Boolean to disable or enable the channels
+ * @opclass: Operating class. Only 20MHz opclasses are supported.
+ * @ieee_chan_list: Pointer to ieee_chan_list
+ * @chan_list_size: Size of ieee_chan_list
+ * @global_tbl_lookup: Whether to lookup global op class table
+ *
+ * Return - Return QDF_STATUS
+ */
+QDF_STATUS reg_enable_disable_opclass_chans(struct wlan_objmgr_pdev *pdev,
+					    bool is_disable, uint8_t opclass,
+					    uint8_t *ieee_chan_list,
+					    uint8_t chan_list_size,
+					    bool global_tbl_lookup);
+#endif
+/**
+ * reg_convert_chan_spacing_to_width() - Convert channel spacing to
+ * channel width.
+ * @chan_spacing: Channel spacing
+ * @opclass_chwidth: Opclass channel width
+ *
+ * Return: None
+ */
+void reg_convert_chan_spacing_to_width(uint16_t chan_spacing,
+				       uint16_t *opclass_chwidth);
 #endif

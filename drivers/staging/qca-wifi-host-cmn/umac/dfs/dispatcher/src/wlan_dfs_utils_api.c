@@ -1,6 +1,7 @@
 /*
- * Copyright (c) 2016-2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ *
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -55,6 +56,10 @@ QDF_STATUS utils_dfs_reset(struct wlan_objmgr_pdev *pdev)
 	dfs_reset(dfs);
 	dfs_nol_update(dfs);
 	dfs_reset_precaclists(dfs);
+	dfs_init_chan_state_array(pdev);
+
+	if (dfs->dfs_use_puncture && !dfs->dfs_is_stadfs_enabled)
+		dfs_punc_sm_stop_all(dfs);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -69,24 +74,6 @@ bool utils_dfs_is_freq_in_nol(struct wlan_objmgr_pdev *pdev, uint32_t freq)
 
 	return dfs_is_freq_in_nol(dfs, freq);
 }
-
-#ifdef CONFIG_CHAN_NUM_API
-QDF_STATUS utils_dfs_cac_valid_reset(struct wlan_objmgr_pdev *pdev,
-		uint8_t prevchan_ieee,
-		uint32_t prevchan_flags)
-{
-	struct wlan_dfs *dfs;
-
-	dfs = wlan_pdev_get_dfs_obj(pdev);
-	if (!dfs)
-		return  QDF_STATUS_E_FAILURE;
-
-	dfs_cac_valid_reset(dfs, prevchan_ieee, prevchan_flags);
-
-	return QDF_STATUS_SUCCESS;
-}
-qdf_export_symbol(utils_dfs_cac_valid_reset);
-#endif
 
 #ifdef CONFIG_CHAN_FREQ_API
 QDF_STATUS utils_dfs_cac_valid_reset_for_freq(struct wlan_objmgr_pdev *pdev,
@@ -120,21 +107,6 @@ QDF_STATUS utils_dfs_reset_precaclists(struct wlan_objmgr_pdev *pdev)
 	return QDF_STATUS_SUCCESS;
 }
 qdf_export_symbol(utils_dfs_reset_precaclists);
-
-#ifdef CONFIG_CHAN_NUM_API
-void utils_dfs_unmark_precac_nol(struct wlan_objmgr_pdev *pdev, uint8_t chan)
-{
-	struct wlan_dfs *dfs;
-
-	dfs = wlan_pdev_get_dfs_obj(pdev);
-	if (!dfs)
-		return;
-
-	dfs_unmark_precac_nol(dfs, chan);
-}
-
-qdf_export_symbol(utils_dfs_unmark_precac_nol);
-#endif
 
 #ifdef CONFIG_CHAN_FREQ_API
 void utils_dfs_unmark_precac_nol_for_freq(struct wlan_objmgr_pdev *pdev,
@@ -185,44 +157,9 @@ QDF_STATUS utils_dfs_start_precac_timer(struct wlan_objmgr_pdev *pdev)
 	return QDF_STATUS_SUCCESS;
 }
 #else
-#ifdef CONFIG_CHAN_NUM_API
-QDF_STATUS utils_dfs_start_precac_timer(struct wlan_objmgr_pdev *pdev)
-{
-	struct wlan_dfs *dfs;
-
-	dfs = wlan_pdev_get_dfs_obj(pdev);
-	if (!dfs) {
-		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS, "NULL dfs");
-		return  QDF_STATUS_E_FAILURE;
-	}
-
-	if (!dfs->dfs_precac_secondary_freq)
-		return QDF_STATUS_E_FAILURE;
-	dfs_start_precac_timer(dfs,
-			       dfs->dfs_precac_secondary_freq);
-	return QDF_STATUS_SUCCESS;
-}
-#endif
 #endif
 
 #ifdef WLAN_DFS_PRECAC_AUTO_CHAN_SUPPORT
-#ifdef CONFIG_CHAN_NUM_API
-bool
-utils_dfs_precac_decide_pref_chan(struct wlan_objmgr_pdev *pdev,
-				  uint8_t *ch_ieee,
-				  enum wlan_phymode mode)
-{
-	struct wlan_dfs *dfs;
-
-	dfs = wlan_pdev_get_dfs_obj(pdev);
-	if (!dfs) {
-		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS, "NULL dfs");
-		return false;
-	}
-	return dfs_decide_precac_preferred_chan(dfs, ch_ieee, mode);
-}
-#endif
-
 #ifdef CONFIG_CHAN_FREQ_API
 bool
 utils_dfs_precac_decide_pref_chan_for_freq(struct wlan_objmgr_pdev *pdev,
@@ -268,6 +205,33 @@ QDF_STATUS utils_dfs_start_cac_timer(struct wlan_objmgr_pdev *pdev)
 }
 qdf_export_symbol(utils_dfs_start_cac_timer);
 
+QDF_STATUS utils_dfs_deliver_cac_state_events(struct wlan_objmgr_pdev *pdev)
+{
+	struct wlan_dfs *dfs;
+
+	dfs = wlan_pdev_get_dfs_obj(pdev);
+	if (!dfs)
+		return  QDF_STATUS_E_FAILURE;
+
+	dfs_deliver_cac_state_events(dfs);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+utils_dfs_deliver_cac_state_events_for_prevchan(struct wlan_objmgr_pdev *pdev)
+{
+	struct wlan_dfs *dfs;
+
+	dfs = wlan_pdev_get_dfs_obj(pdev);
+	if (!dfs)
+		return  QDF_STATUS_E_FAILURE;
+
+	dfs_deliver_cac_state_events_for_prevchan(dfs);
+
+	return QDF_STATUS_SUCCESS;
+}
+
 QDF_STATUS utils_dfs_cac_stop(struct wlan_objmgr_pdev *pdev)
 {
 	struct wlan_dfs *dfs;
@@ -301,19 +265,6 @@ static void dfs_fill_chan_info(struct dfs_channel *chan,
 	chan->dfs_ch_mhz_freq_seg1 = wlan_chan->ch_cfreq1;
 	chan->dfs_ch_mhz_freq_seg2 = wlan_chan->ch_cfreq2;
 }
-#else
-#ifdef CONFIG_CHAN_NUM_API
-static void dfs_fill_chan_info(struct dfs_channel *chan,
-			       struct wlan_channel *wlan_chan)
-{
-	chan->dfs_ch_freq = wlan_chan->ch_freq;
-	chan->dfs_ch_flags = wlan_chan->ch_flags;
-	chan->dfs_ch_flagext = wlan_chan->ch_flagext;
-	chan->dfs_ch_ieee = wlan_chan->ch_ieee;
-	chan->dfs_ch_vhtop_ch_freq_seg1 = wlan_chan->ch_freq_seg1;
-	chan->dfs_ch_vhtop_ch_freq_seg2 = wlan_chan->ch_freq_seg2;
-}
-#endif
 #endif
 
 bool utils_dfs_is_precac_done(struct wlan_objmgr_pdev *pdev,
@@ -350,12 +301,13 @@ bool utils_dfs_is_cac_required(struct wlan_objmgr_pdev *pdev,
 	return dfs_is_cac_required(dfs,
 				   &cur_channel,
 				   &prev_channel,
-				   continue_current_cac);
+				   continue_current_cac, true);
 }
 
 bool
 utils_dfs_is_cac_required_on_dfs_curchan(struct wlan_objmgr_pdev *pdev,
-					 bool *continue_current_cac)
+					 bool *continue_current_cac,
+					 bool is_vap_restart)
 {
 	struct wlan_dfs *dfs;
 
@@ -366,7 +318,8 @@ utils_dfs_is_cac_required_on_dfs_curchan(struct wlan_objmgr_pdev *pdev,
 	return dfs_is_cac_required(dfs,
 				   dfs->dfs_curchan,
 				   dfs->dfs_prevchan,
-				   continue_current_cac);
+				   continue_current_cac,
+				   is_vap_restart);
 }
 
 QDF_STATUS utils_dfs_stacac_stop(struct wlan_objmgr_pdev *pdev)
@@ -396,6 +349,66 @@ QDF_STATUS utils_dfs_get_usenol(struct wlan_objmgr_pdev *pdev, uint16_t *usenol)
 	return QDF_STATUS_SUCCESS;
 }
 qdf_export_symbol(utils_dfs_get_usenol);
+
+bool utils_dfs_is_spruce_spur_war_applicable(struct wlan_objmgr_pdev *pdev)
+{
+	struct wlan_dfs *dfs;
+	struct wlan_objmgr_psoc *psoc;
+	struct wlan_lmac_if_tx_ops *tx_ops;
+	uint32_t target_type;
+	struct wlan_lmac_if_target_tx_ops *tgt_tx_ops;
+	qdf_freq_t cur_freq;
+
+	dfs = wlan_pdev_get_dfs_obj(pdev);
+	if (!dfs)
+		return false;
+
+	psoc = dfs->dfs_soc_obj->psoc;
+
+	tx_ops = wlan_psoc_get_lmac_if_txops(psoc);
+	if (!tx_ops) {
+		dfs_info(dfs, WLAN_DEBUG_DFS_ALWAYS, "tx_ops is NULL");
+		return false;
+	}
+
+	tgt_tx_ops = &tx_ops->target_tx_ops;
+	target_type = lmac_get_target_type(dfs->dfs_pdev_obj);
+
+	/* Is the target Spruce? */
+	if (!tgt_tx_ops->tgt_is_tgt_type_qcn6122 ||
+	    !tgt_tx_ops->tgt_is_tgt_type_qcn9160)
+		return false;
+
+	if (!tgt_tx_ops->tgt_is_tgt_type_qcn6122(target_type) ||
+	    !tgt_tx_ops->tgt_is_tgt_type_qcn9160(target_type))
+		return false;
+
+	cur_freq = dfs->dfs_curchan->dfs_ch_freq;
+
+	/* Is the current channel width 80MHz? */
+	if (WLAN_IS_CHAN_MODE_80(dfs->dfs_curchan) ||
+	    WLAN_IS_CHAN_MODE_40(dfs->dfs_curchan) ||
+	    WLAN_IS_CHAN_MODE_20(dfs->dfs_curchan)) {
+		/* is the primary channel 52/56/60/64? */
+		bool is_chan_spur_80mhzfreq =
+		    DFS_IS_CHAN_SPRUCE_SPUR_FREQ_80MHZ(cur_freq);
+		if (is_chan_spur_80mhzfreq)
+			return true;
+		return false;
+	}
+
+	/* If the current channel width is not 80, is it 160MHz? */
+	if (WLAN_IS_CHAN_MODE_160(dfs->dfs_curchan)) {
+		/* is the primary channel 36/44/48/52/56/60/64? */
+		bool is_chan_spur_160mhz_freq =
+		    DFS_IS_CHAN_SPRUCE_SPUR_FREQ_160MHZ(cur_freq);
+		if (is_chan_spur_160mhz_freq)
+			return true;
+		return false;
+	}
+
+	return false;
+}
 
 QDF_STATUS utils_dfs_radar_disable(struct wlan_objmgr_pdev *pdev)
 {
@@ -665,55 +678,20 @@ static void utils_dfs_get_max_sup_width(struct wlan_objmgr_pdev *pdev,
 }
 
 #ifndef QCA_DFS_USE_POLICY_MANAGER
-void utils_dfs_get_nol_history_chan_list(struct wlan_objmgr_pdev *pdev,
-					 void *clist, uint32_t *num_chan)
-{
-	int i, j = 0;
-	struct regulatory_channel *cur_chan_list;
-	struct wlan_dfs *dfs;
-	struct dfs_channel *chan_list = (struct dfs_channel *)clist;
-
-	*num_chan = 0;
-
-	dfs = wlan_pdev_get_dfs_obj(pdev);
-	if (!dfs)
-		return;
-
-	cur_chan_list = qdf_mem_malloc(NUM_CHANNELS * sizeof(*cur_chan_list));
-	if (!cur_chan_list)
-		return;
-
-	if (wlan_reg_get_current_chan_list(
-			pdev, cur_chan_list) != QDF_STATUS_SUCCESS) {
-		dfs_alert(dfs, WLAN_DEBUG_DFS_ALWAYS,
-			  "failed to get cur_chan list");
-		qdf_mem_free(cur_chan_list);
-		return;
-	}
-
-	for (i = 0; i < NUM_CHANNELS; i++) {
-		if (cur_chan_list[i].nol_history) {
-			chan_list[j].dfs_ch_freq = cur_chan_list[i].center_freq;
-			j++;
-		}
-	}
-
-	*num_chan = j;
-	qdf_mem_free(cur_chan_list);
-}
-
 void utils_dfs_get_chan_list(struct wlan_objmgr_pdev *pdev,
 			     void *clist, uint32_t *num_chan)
 {
-	int i = 0, j = 0;
+	uint32_t i = 0, j = 0;
 	enum channel_state state;
 	struct regulatory_channel *cur_chan_list;
 	struct wlan_dfs *dfs;
 	struct dfs_channel *chan_list = (struct dfs_channel *)clist;
 
 	dfs = wlan_pdev_get_dfs_obj(pdev);
-	if (!dfs)
+	if (!dfs) {
+		*num_chan = 0;
 		return;
+	}
 
 	cur_chan_list = qdf_mem_malloc(NUM_CHANNELS *
 			sizeof(struct regulatory_channel));
@@ -757,7 +735,7 @@ void utils_dfs_get_chan_list(struct wlan_objmgr_pdev *pdev,
  * on current channel list.
  * @pdev: Pointer to pdev structure.
  * @vdev: vdev of request
- * @chan: Pointer to channel list.
+ * @chan_list: Pointer to channel list.
  * @num_chan: number of channels.
  *
  * Get regdb channel list based on dfs current channel.
@@ -780,7 +758,7 @@ static void utils_dfs_get_channel_list(struct wlan_objmgr_pdev *pdev,
 	uint8_t chan_num;
 	uint16_t center_freq;
 	uint16_t flagext;
-	int i, j = 0;
+	uint32_t i, j = 0;
 
 	dfs = wlan_pdev_get_dfs_obj(pdev);
 	if (!dfs) {
@@ -840,76 +818,8 @@ static void utils_dfs_get_channel_list(struct wlan_objmgr_pdev *pdev,
 
 	qdf_mem_free(tmp_chan_list);
 }
-#else /* NUM_API */
-#ifdef CONFIG_CHAN_NUM_API
-static void utils_dfs_get_channel_list(struct wlan_objmgr_pdev *pdev,
-				       struct wlan_objmgr_vdev *vdev,
-				       struct dfs_channel *chan_list,
-				       uint32_t *num_chan)
-{
-	struct dfs_channel *tmp_chan_list = NULL;
-	struct wlan_dfs *dfs;
-	bool is_curchan_5g;
-	bool is_curchan_24g;
-	bool is_curchan_49g;
-	uint32_t chan_num;
-	uint32_t center_freq;
-	uint16_t flagext;
-	int i, j = 0;
-
-	dfs = wlan_pdev_get_dfs_obj(pdev);
-	if (!dfs) {
-		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS, "null dfs");
-		return;
-	}
-
-	tmp_chan_list = qdf_mem_malloc(*num_chan * sizeof(*tmp_chan_list));
-	if (!tmp_chan_list)
-		return;
-
-	utils_dfs_get_chan_list(pdev, (void *)tmp_chan_list, num_chan);
-
-	chan_num = dfs->dfs_curchan->dfs_ch_ieee;
-	center_freq = dfs->dfs_curchan->dfs_ch_freq;
-	is_curchan_5g = WLAN_REG_IS_5GHZ_CH_FREQ(center_freq);
-	is_curchan_24g = WLAN_REG_IS_24GHZ_CH_FREQ(center_freq);
-	is_curchan_49g = WLAN_REG_IS_49GHZ_FREQ(center_freq);
-
-	for (i = 0; i < *num_chan; i++) {
-		chan_num = tmp_chan_list[i].dfs_ch_ieee;
-		center_freq = tmp_chan_list[i].dfs_ch_freq;
-		flagext = tmp_chan_list[i].dfs_ch_flagext;
-
-		if (!dfs_mlme_check_allowed_prim_chanlist(pdev, chan_num))
-			continue;
-
-		if ((is_curchan_5g) && WLAN_REG_IS_5GHZ_CH_FREQ(center_freq)) {
-			chan_list[j].dfs_ch_ieee = chan_num;
-			chan_list[j].dfs_ch_freq = center_freq;
-			chan_list[j].dfs_ch_flagext = flagext;
-			j++;
-		} else if ((is_curchan_24g) &&
-				WLAN_REG_IS_24GHZ_CH_FREQ(center_freq)) {
-			chan_list[j].dfs_ch_ieee = chan_num;
-			chan_list[j].dfs_ch_freq = center_freq;
-			j++;
-		} else if ((is_curchan_49g) &&
-				WLAN_REG_IS_49GHZ_FREQ(center_freq)) {
-			chan_list[j].dfs_ch_ieee = chan_num;
-			chan_list[j].dfs_ch_freq = center_freq;
-			j++;
-		}
-	}
-
-	*num_chan = j;
-
-	qdf_mem_free(tmp_chan_list);
-}
 #endif
-#endif
-
 #else
-
 void utils_dfs_get_nol_history_chan_list(struct wlan_objmgr_pdev *pdev,
 					 void *clist, uint32_t *num_chan)
 {
@@ -925,10 +835,12 @@ static void utils_dfs_get_channel_list(struct wlan_objmgr_pdev *pdev,
 	uint8_t weight_list[NUM_CHANNELS] = {0};
 	uint32_t len;
 	uint32_t weight_len;
-	int i;
+	uint32_t i;
 	struct wlan_objmgr_psoc *psoc;
 	uint32_t conn_count = 0;
 	enum policy_mgr_con_mode mode;
+	uint8_t vdev_id = WLAN_INVALID_VDEV_ID;
+	enum QDF_OPMODE op_mode;
 
 	psoc = wlan_pdev_get_psoc(pdev);
 	if (!psoc) {
@@ -940,20 +852,23 @@ static void utils_dfs_get_channel_list(struct wlan_objmgr_pdev *pdev,
 	len = QDF_ARRAY_SIZE(pcl_ch);
 	weight_len = QDF_ARRAY_SIZE(weight_list);
 
-	if (vdev)
-		mode = policy_mgr_convert_device_mode_to_qdf_type(
-				wlan_vdev_mlme_get_opmode(vdev));
-	else
+	if (vdev) {
+		vdev_id = wlan_vdev_get_id(vdev);
+		op_mode = wlan_vdev_mlme_get_opmode(vdev);
+		mode = policy_mgr_qdf_opmode_to_pm_con_mode(psoc, op_mode,
+							    vdev_id);
+	} else {
 		mode = PM_SAP_MODE;
+	}
 	conn_count = policy_mgr_mode_specific_connection_count(
 			psoc, mode, NULL);
 	if (0 == conn_count)
 		policy_mgr_get_pcl(psoc, mode, pcl_ch,
-				   &len, weight_list, weight_len);
+				   &len, weight_list, weight_len, vdev_id);
 	else
-		policy_mgr_get_pcl_for_existing_conn(
-			psoc, mode, pcl_ch, &len, weight_list,
-			weight_len, true);
+		policy_mgr_get_pcl_for_scc_in_same_mode(psoc, mode, pcl_ch,
+							&len, weight_list,
+							weight_len, vdev_id);
 
 	if (*num_chan < len) {
 		dfs_err(NULL, WLAN_DEBUG_DFS_ALWAYS,
@@ -967,6 +882,8 @@ static void utils_dfs_get_channel_list(struct wlan_objmgr_pdev *pdev,
 		chan_list[i].dfs_ch_ieee  =
 			wlan_reg_freq_to_chan(pdev, pcl_ch[i]);
 		chan_list[i].dfs_ch_freq  = pcl_ch[i];
+		if (wlan_reg_is_dfs_for_freq(pdev, pcl_ch[i]))
+			chan_list[i].dfs_ch_flagext |= WLAN_CHAN_DFS;
 	}
 	*num_chan = i;
 	dfs_info(NULL, WLAN_DEBUG_DFS_ALWAYS, "num channels %d", i);
@@ -984,81 +901,6 @@ bool utils_dfs_can_ignore_radar_event(struct wlan_objmgr_pdev *pdev)
 	return policy_mgr_get_can_skip_radar_event(
 		wlan_pdev_get_psoc(pdev), INVALID_VDEV_ID);
 }
-#endif
-
-#ifdef CONFIG_CHAN_NUM_API
-QDF_STATUS utils_dfs_get_vdev_random_channel(
-	struct wlan_objmgr_pdev *pdev, struct wlan_objmgr_vdev *vdev,
-	uint16_t flags, struct ch_params *ch_params, uint32_t *hw_mode,
-	uint8_t *target_chan, struct dfs_acs_info *acs_info)
-{
-	uint32_t dfs_reg;
-	uint32_t num_chan = NUM_CHANNELS;
-	struct wlan_dfs *dfs = NULL;
-	struct wlan_objmgr_psoc *psoc;
-	struct dfs_channel *chan_list = NULL;
-	struct dfs_channel cur_chan;
-	QDF_STATUS status = QDF_STATUS_E_FAILURE;
-
-	*target_chan = 0;
-	psoc = wlan_pdev_get_psoc(pdev);
-	if (!psoc) {
-		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,  "null psoc");
-		goto random_chan_error;
-	}
-
-	dfs = wlan_pdev_get_dfs_obj(pdev);
-	if (!dfs) {
-		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,  "null dfs");
-		goto random_chan_error;
-	}
-
-	wlan_reg_get_dfs_region(pdev, &dfs_reg);
-	chan_list = qdf_mem_malloc(num_chan * sizeof(*chan_list));
-	if (!chan_list)
-		goto random_chan_error;
-
-	utils_dfs_get_channel_list(pdev, vdev, chan_list, &num_chan);
-	if (!num_chan) {
-		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,  "zero channels");
-		goto random_chan_error;
-	}
-
-	cur_chan.dfs_ch_vhtop_ch_freq_seg1 = ch_params->center_freq_seg0;
-	cur_chan.dfs_ch_vhtop_ch_freq_seg2 = ch_params->center_freq_seg1;
-
-	if (!ch_params->ch_width)
-		utils_dfs_get_max_sup_width(pdev,
-				(uint8_t *)&ch_params->ch_width);
-
-	*target_chan = dfs_prepare_random_channel(dfs, chan_list,
-		num_chan, flags, (uint8_t *)&ch_params->ch_width,
-		&cur_chan, (uint8_t)dfs_reg, acs_info);
-
-	ch_params->center_freq_seg0 = cur_chan.dfs_ch_vhtop_ch_freq_seg1;
-	ch_params->center_freq_seg1 = cur_chan.dfs_ch_vhtop_ch_freq_seg2;
-	dfs_info(dfs, WLAN_DEBUG_DFS_RANDOM_CHAN,
-			"input width=%d", ch_params->ch_width);
-
-	if (*target_chan) {
-		wlan_reg_set_channel_params(pdev,
-				*target_chan, 0, ch_params);
-		utils_dfs_get_max_phy_mode(pdev, hw_mode);
-		status = QDF_STATUS_SUCCESS;
-	}
-
-	dfs_info(dfs, WLAN_DEBUG_DFS_RANDOM_CHAN,
-			"ch=%d, seg0=%d, seg1=%d, width=%d",
-			*target_chan, ch_params->center_freq_seg0,
-			ch_params->center_freq_seg1, ch_params->ch_width);
-
-random_chan_error:
-	qdf_mem_free(chan_list);
-
-	return status;
-}
-
-qdf_export_symbol(utils_dfs_get_vdev_random_channel);
 #endif
 
 #ifdef CONFIG_CHAN_FREQ_API
@@ -1110,8 +952,10 @@ QDF_STATUS utils_dfs_get_vdev_random_channel_for_freq(
 		 "input width=%d", chan_params->ch_width);
 
 	if (*target_chan_freq) {
-		wlan_reg_set_channel_params_for_freq(pdev, *target_chan_freq, 0,
-						     chan_params);
+		wlan_reg_set_channel_params_for_pwrmode(
+						     pdev, *target_chan_freq, 0,
+						     chan_params,
+						     REG_CURRENT_PWR_MODE);
 		utils_dfs_get_max_phy_mode(pdev, hw_mode);
 		status = QDF_STATUS_SUCCESS;
 	}
@@ -1130,22 +974,6 @@ random_chan_error:
 qdf_export_symbol(utils_dfs_get_vdev_random_channel_for_freq);
 #endif
 
-#ifdef CONFIG_CHAN_NUM_API
-QDF_STATUS utils_dfs_get_random_channel(
-	struct wlan_objmgr_pdev *pdev,
-	uint16_t flags,
-	struct ch_params *ch_params,
-	uint32_t *hw_mode,
-	uint8_t *target_chan,
-	struct dfs_acs_info *acs_info)
-{
-	return utils_dfs_get_vdev_random_channel(
-		pdev, NULL, flags, ch_params, hw_mode, target_chan,
-		acs_info);
-}
-qdf_export_symbol(utils_dfs_get_random_channel);
-#endif
-
 #ifdef CONFIG_CHAN_FREQ_API
 QDF_STATUS utils_dfs_get_random_channel_for_freq(
 	struct wlan_objmgr_pdev *pdev,
@@ -1162,56 +990,6 @@ QDF_STATUS utils_dfs_get_random_channel_for_freq(
 }
 
 qdf_export_symbol(utils_dfs_get_random_channel_for_freq);
-#endif
-
-#ifdef CONFIG_CHAN_NUM_API
-QDF_STATUS utils_dfs_bw_reduced_channel(
-	struct wlan_objmgr_pdev *pdev,
-	struct ch_params *ch_params,
-	uint32_t *hw_mode,
-	uint8_t *target_chan)
-{
-	struct wlan_dfs *dfs = NULL;
-	struct wlan_objmgr_psoc *psoc;
-	enum channel_state ch_state;
-	QDF_STATUS status = QDF_STATUS_E_FAILURE;
-
-	*target_chan = 0;
-	psoc = wlan_pdev_get_psoc(pdev);
-	if (!psoc) {
-		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,  "null psoc");
-		return status;
-	}
-
-	dfs = wlan_pdev_get_dfs_obj(pdev);
-	if (!dfs) {
-		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,  "null dfs");
-		return status;
-	}
-
-	ch_state = wlan_reg_get_channel_state(pdev,
-					      dfs->dfs_curchan->dfs_ch_ieee);
-
-	if (ch_state == CHANNEL_STATE_DFS ||
-	    ch_state == CHANNEL_STATE_ENABLE) {
-		ch_params->center_freq_seg0 =
-			dfs->dfs_curchan->dfs_ch_vhtop_ch_freq_seg1;
-		ch_params->center_freq_seg1 =
-			dfs->dfs_curchan->dfs_ch_vhtop_ch_freq_seg2;
-		wlan_reg_set_channel_params(pdev,
-					    dfs->dfs_curchan->dfs_ch_ieee,
-					    0, ch_params);
-
-		*target_chan = dfs->dfs_curchan->dfs_ch_ieee;
-		utils_dfs_get_max_phy_mode(pdev, hw_mode);
-
-		return QDF_STATUS_SUCCESS;
-	}
-
-	return status;
-}
-
-qdf_export_symbol(utils_dfs_bw_reduced_channel);
 #endif
 
 #ifdef CONFIG_CHAN_FREQ_API
@@ -1241,18 +1019,29 @@ QDF_STATUS utils_dfs_bw_reduced_channel_for_freq(
 	}
 	dfs_curchan = dfs->dfs_curchan;
 	ch_state =
-	    wlan_reg_get_channel_state_for_freq(pdev,
-						dfs_curchan->dfs_ch_freq);
+		wlan_reg_get_channel_state_for_pwrmode(pdev,
+						       dfs_curchan->dfs_ch_freq,
+						       REG_CURRENT_PWR_MODE);
 
 	if (ch_state == CHANNEL_STATE_DFS ||
 	    ch_state == CHANNEL_STATE_ENABLE) {
+		/* If the current channel is 80P80MHz and radar is detected on
+		 * the channel, the next highest bandwidth that maybe available
+		 * is 80MHz. Since the current regulatory algorithm reduces the
+		 * bandwidth from 80P80MHz to 160MHz, provide the channel
+		 * width as 80MHz if current channel is 80P80MHz.
+		 */
+		if (chan_params->ch_width == CH_WIDTH_80P80MHZ)
+			chan_params->ch_width = CH_WIDTH_80MHZ;
+
 		chan_params->mhz_freq_seg0 =
 			dfs_curchan->dfs_ch_mhz_freq_seg1;
 		chan_params->mhz_freq_seg1 =
 			dfs_curchan->dfs_ch_mhz_freq_seg2;
-		wlan_reg_set_channel_params_for_freq(pdev,
-						     dfs_curchan->dfs_ch_freq,
-						     0, chan_params);
+		wlan_reg_set_channel_params_for_pwrmode(pdev, dfs_curchan->
+							dfs_ch_freq,
+							0, chan_params,
+							REG_CURRENT_PWR_MODE);
 
 		*target_chan_freq = dfs_curchan->dfs_ch_freq;
 		utils_dfs_get_max_phy_mode(pdev, hw_mode);
@@ -1306,12 +1095,89 @@ void utils_dfs_init_nol(struct wlan_objmgr_pdev *pdev)
 	}
 	qdf_mem_free(dfs_nolinfo);
 }
-#endif
 qdf_export_symbol(utils_dfs_init_nol);
+#endif
+
+void utils_dfs_retrieve_nol(struct wlan_objmgr_pdev *pdev)
+{
+	struct wlan_dfs *dfs;
+	struct dfsreq_nolinfo *dfs_persistent_nol;
+	uint16_t cc = 0;
+
+	dfs = wlan_pdev_get_dfs_obj(pdev);
+	if (!dfs) {
+		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,  "null dfs");
+		return;
+	}
+
+	if (!dfs->is_retain_nol_cfg_enabled) {
+		dfs_debug(dfs, WLAN_DEBUG_DFS_NOL, "Store NOL cfg disabled");
+		return;
+	}
+
+	dfs_persistent_nol = dfs->dfs_mm_nolinfo;
+	if (!dfs_persistent_nol)
+		return;
+
+	if (dfs_persistent_nol->dfs_ch_nchans) {
+		if (global_dfs_to_mlme.mlme_dfs_get_cc)
+			global_dfs_to_mlme.mlme_dfs_get_cc(pdev, &cc);
+
+		if (cc && (cc == dfs_persistent_nol->cc)) {
+			dfs_debug(dfs, WLAN_DEBUG_DFS_NOL,
+				  "Initialising stored NOL chans %pK cc %d",
+				  dfs_persistent_nol, dfs_persistent_nol->cc);
+			dfs_set_nol(dfs, dfs_persistent_nol->dfs_nol,
+				    dfs_persistent_nol->dfs_ch_nchans);
+			DFS_PRINT_NOL_LOCKED(dfs);
+		} else {
+			dfs_debug(dfs, WLAN_DEBUG_DFS_NOL,
+				  "CC Mismatch. Current CC %d CC in NOL %d",
+				  cc, dfs_persistent_nol->cc);
+		}
+	} else {
+		dfs_debug(dfs, WLAN_DEBUG_DFS_NOL, "No NOL Channels");
+	}
+}
 
 #ifndef QCA_DFS_NOL_PLATFORM_DRV_SUPPORT
 void utils_dfs_save_nol(struct wlan_objmgr_pdev *pdev)
 {
+	struct dfsreq_nolinfo *dfs_persistent_nol;
+	struct wlan_dfs *dfs;
+	int num_chans;
+
+	dfs = wlan_pdev_get_dfs_obj(pdev);
+	if (!dfs) {
+		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,  "null dfs");
+		return;
+	}
+
+	if (!dfs->is_retain_nol_cfg_enabled) {
+		dfs_debug(dfs, WLAN_DEBUG_DFS_NOL, "Store NOL cfg disabled");
+		return;
+	}
+
+	dfs_persistent_nol = dfs->dfs_mm_nolinfo;
+	if (!dfs_persistent_nol) {
+		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,  "null dfs mm");
+		return;
+	}
+
+	DFS_GET_NOL_LOCKED(dfs, dfs_persistent_nol->dfs_nol, &num_chans);
+
+	if (num_chans > DFS_CHAN_MAX)
+		dfs_persistent_nol->dfs_ch_nchans = DFS_CHAN_MAX;
+	else
+		dfs_persistent_nol->dfs_ch_nchans = num_chans;
+
+	if (global_dfs_to_mlme.mlme_dfs_get_cc)
+		global_dfs_to_mlme.mlme_dfs_get_cc(pdev,
+						   &dfs_persistent_nol->cc);
+
+	dfs_debug(dfs, WLAN_DEBUG_DFS_NOL,
+		  "%pK Num NOL Chans %d cc %d", dfs_persistent_nol,
+		  dfs_persistent_nol->dfs_ch_nchans, dfs_persistent_nol->cc);
 }
 #else
 void utils_dfs_save_nol(struct wlan_objmgr_pdev *pdev)
@@ -1398,18 +1264,6 @@ void utils_dfs_clear_nol_channels(struct wlan_objmgr_pdev *pdev)
 }
 qdf_export_symbol(utils_dfs_clear_nol_channels);
 
-#ifdef CONFIG_CHAN_NUM_API
-void utils_dfs_reg_update_nol_ch(struct wlan_objmgr_pdev *pdev,
-		uint8_t *ch_list,
-		uint8_t num_ch,
-		bool nol_ch)
-{
-	/* TODO : Need locking?*/
-	wlan_reg_update_nol_ch(pdev, ch_list, num_ch, nol_ch);
-}
-qdf_export_symbol(utils_dfs_reg_update_nol_ch);
-#endif
-
 #ifdef CONFIG_CHAN_FREQ_API
 void utils_dfs_reg_update_nol_chan_for_freq(struct wlan_objmgr_pdev *pdev,
 					  uint16_t *freq_list,
@@ -1420,16 +1274,6 @@ void utils_dfs_reg_update_nol_chan_for_freq(struct wlan_objmgr_pdev *pdev,
 }
 
 qdf_export_symbol(utils_dfs_reg_update_nol_chan_for_freq);
-#endif
-
-#ifdef CONFIG_CHAN_NUM_API
-void utils_dfs_reg_update_nol_history_ch(struct wlan_objmgr_pdev *pdev,
-					 uint8_t *ch_list,
-					 uint8_t num_ch,
-					 bool nol_history_ch)
-{
-	wlan_reg_update_nol_history_ch(pdev, ch_list, num_ch, nol_history_ch);
-}
 #endif
 
 #ifdef CONFIG_CHAN_FREQ_API
@@ -1484,25 +1328,7 @@ uint32_t utils_dfs_chan_to_freq(uint8_t chan)
 }
 qdf_export_symbol(utils_dfs_chan_to_freq);
 
-#ifdef QCA_MCL_DFS_SUPPORT
-#ifdef CONFIG_CHAN_NUM_API
-QDF_STATUS utils_dfs_mark_leaking_ch(struct wlan_objmgr_pdev *pdev,
-	enum phy_ch_width ch_width,
-	uint8_t temp_ch_lst_sz,
-	uint8_t *temp_ch_lst)
-{
-	struct wlan_dfs *dfs = NULL;
-
-	dfs = wlan_pdev_get_dfs_obj(pdev);
-	if (!dfs) {
-		dfs_err(dfs, WLAN_DEBUG_DFS_ALWAYS,  "null dfs");
-		return  QDF_STATUS_E_FAILURE;
-	}
-
-	return dfs_mark_leaking_ch(dfs, ch_width, temp_ch_lst_sz, temp_ch_lst);
-}
-qdf_export_symbol(utils_dfs_mark_leaking_ch);
-#endif
+#ifdef MOBILE_DFS_SUPPORT
 
 #ifdef CONFIG_CHAN_FREQ_API
 QDF_STATUS utils_dfs_mark_leaking_chan_for_freq(struct wlan_objmgr_pdev *pdev,
@@ -1534,22 +1360,13 @@ int utils_get_dfsdomain(struct wlan_objmgr_pdev *pdev)
 	return dfsdomain;
 }
 
-uint16_t utils_dfs_get_cur_rd(struct wlan_objmgr_pdev *pdev)
-{
-	struct cur_regdmn_info cur_regdmn;
-
-	wlan_reg_get_curr_regdomain(pdev, &cur_regdmn);
-
-	return cur_regdmn.regdmn_pair_id;
-}
-
 #if defined(WLAN_DFS_PARTIAL_OFFLOAD) && defined(HOST_DFS_SPOOF_TEST)
 QDF_STATUS utils_dfs_is_spoof_check_failed(struct wlan_objmgr_pdev *pdev,
 					   bool *is_spoof_check_failed)
 {
 	struct wlan_dfs *dfs;
 
-	if (!tgt_dfs_is_pdev_5ghz(pdev))
+	if (!tgt_dfs_is_5ghz_supported_in_pdev(pdev))
 		return QDF_STATUS_SUCCESS;
 
 	dfs = wlan_pdev_get_dfs_obj(pdev);
@@ -1591,7 +1408,7 @@ QDF_STATUS utils_dfs_get_disable_radar_marking(struct wlan_objmgr_pdev *pdev,
 {
 	struct wlan_dfs *dfs;
 
-	if (!tgt_dfs_is_pdev_5ghz(pdev))
+	if (!tgt_dfs_is_5ghz_supported_in_pdev(pdev))
 		return QDF_STATUS_SUCCESS;
 
 	dfs = wlan_pdev_get_dfs_obj(pdev);
@@ -1632,7 +1449,7 @@ void utils_dfs_reset_dfs_prevchan(struct wlan_objmgr_pdev *pdev)
 {
 	struct wlan_dfs *dfs;
 
-	if (!tgt_dfs_is_pdev_5ghz(pdev))
+	if (!tgt_dfs_is_5ghz_supported_in_pdev(pdev))
 		return;
 
 	dfs = wlan_pdev_get_dfs_obj(pdev);
@@ -1651,8 +1468,9 @@ void utils_dfs_agile_sm_deliver_evt(struct wlan_objmgr_pdev *pdev,
 {
 	struct wlan_dfs *dfs;
 	void *event_data;
+	struct dfs_soc_priv_obj *dfs_soc_obj;
 
-	if (!tgt_dfs_is_pdev_5ghz(pdev))
+	if (!tgt_dfs_is_5ghz_supported_in_pdev(pdev))
 		return;
 
 	dfs = wlan_pdev_get_dfs_obj(pdev);
@@ -1664,6 +1482,8 @@ void utils_dfs_agile_sm_deliver_evt(struct wlan_objmgr_pdev *pdev,
 	if (!dfs_is_agile_cac_enabled(dfs))
 		return;
 
+	dfs_soc_obj = dfs->dfs_soc_obj;
+	dfs_soc_obj->dfs_priv[dfs->dfs_psoc_idx].agile_precac_active = true;
 	event_data = (void *)dfs;
 
 	dfs_agile_sm_deliver_evt(dfs->dfs_soc_obj,
@@ -1722,5 +1542,289 @@ utils_dfs_precac_status_for_channel(struct wlan_objmgr_pdev *pdev,
 	dfs_fill_chan_info(&chan, deschan);
 
 	return dfs_precac_status_for_channel(dfs, &chan);
+}
+#endif
+
+#define FIRST_DFS_CHAN_NUM  52
+#define CHAN_NUM_SPACING     4
+#define INVALID_INDEX     (-1)
+
+void utils_dfs_convert_freq_to_index(qdf_freq_t freq, int8_t *index)
+{
+	uint16_t chan_num;
+	int8_t tmp_index;
+
+	chan_num = (freq - WLAN_5_GHZ_BASE_FREQ) / WLAN_CHAN_SPACING_5MHZ;
+	tmp_index = (chan_num - FIRST_DFS_CHAN_NUM) / CHAN_NUM_SPACING;
+	*index = ((tmp_index >= 0) && (tmp_index < NUM_DFS_CHANS)) ?
+		  tmp_index : INVALID_INDEX;
+}
+
+#if defined(WLAN_DISP_CHAN_INFO)
+/**
+ * utils_dfs_update_chan_state_array_element() - Update the per dfs channel
+ * state array element indexed by the frequency with the new state.
+ * @dfs: DFS context
+ * @freq: Input DFS Channel frequency which will converted to channel state
+ * array index.
+ * @state: Input DFS state with which the value indexed by frequency will be
+ * updated with.
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS
+utils_dfs_update_chan_state_array_element(struct wlan_dfs *dfs,
+					  qdf_freq_t freq,
+					  enum channel_dfs_state state)
+{
+	int8_t index;
+	enum channel_enum chan_enum;
+
+	if (state == CH_DFS_S_INVALID)
+		return QDF_STATUS_E_INVAL;
+
+	chan_enum = wlan_reg_get_chan_enum_for_freq(freq);
+	/* Do not send DFS events on invalid IEEE channels */
+	if (chan_enum == INVALID_CHANNEL)
+		return QDF_STATUS_E_INVAL;
+
+	utils_dfs_convert_freq_to_index(freq, &index);
+
+	if (index == INVALID_INDEX)
+		return QDF_STATUS_E_INVAL;
+
+	dfs->dfs_channel_state_array[index] = state;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS dfs_init_chan_state_array(struct wlan_objmgr_pdev *pdev)
+{
+	struct regulatory_channel *cur_chan_list;
+	struct wlan_dfs *dfs;
+	int i;
+
+	dfs = wlan_pdev_get_dfs_obj(pdev);
+	if (!dfs)
+		return QDF_STATUS_E_FAILURE;
+
+	cur_chan_list = qdf_mem_malloc(NUM_CHANNELS *
+			sizeof(struct regulatory_channel));
+	if (!cur_chan_list)
+		return QDF_STATUS_E_NOMEM;
+
+	if (wlan_reg_get_current_chan_list(
+				pdev, cur_chan_list) != QDF_STATUS_SUCCESS) {
+		qdf_mem_free(cur_chan_list);
+		dfs_alert(dfs, WLAN_DEBUG_DFS_ALWAYS,
+			  "failed to get curr channel list");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	for (i = 0; i < NUM_CHANNELS; i++) {
+		qdf_freq_t freq = cur_chan_list[i].center_freq;
+
+		if (!IS_CHAN_DFS(cur_chan_list[i].chan_flags))
+			continue;
+
+		utils_dfs_update_chan_state_array_element(dfs,
+							  freq,
+							  CH_DFS_S_CAC_REQ);
+	}
+
+	qdf_mem_free(cur_chan_list);
+	qdf_err("channel state array initialized");
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS utils_dfs_get_chan_dfs_state(struct wlan_objmgr_pdev *pdev,
+					enum channel_dfs_state *dfs_ch_s)
+{
+	struct wlan_dfs *dfs;
+
+	dfs = wlan_pdev_get_dfs_obj(pdev);
+
+	if (!dfs)
+		return QDF_STATUS_E_FAILURE;
+
+	qdf_mem_copy(dfs_ch_s,
+		     dfs->dfs_channel_state_array,
+		     sizeof(dfs->dfs_channel_state_array));
+
+	return QDF_STATUS_SUCCESS;
+}
+
+qdf_export_symbol(utils_dfs_get_chan_dfs_state);
+
+/**
+ * convert_event_to_state() - Converts the dfs events WLAN_DFS_EVENTS to dfs
+ * states channel_dfs_state.
+ * @event: Input DFS event.
+ * @state: Output DFS state.
+ *
+ * Return: void.
+ */
+static
+void convert_event_to_state(enum WLAN_DFS_EVENTS event,
+			    enum channel_dfs_state *state)
+{
+	static const
+	enum channel_dfs_state ev_to_state[WLAN_EV_PCAC_COMPLETED + 1] = {
+	[WLAN_EV_RADAR_DETECTED] = CH_DFS_S_INVALID,
+	[WLAN_EV_CAC_RESET]      = CH_DFS_S_CAC_REQ,
+	[WLAN_EV_CAC_STARTED]    = CH_DFS_S_CAC_STARTED,
+	[WLAN_EV_CAC_COMPLETED]  = CH_DFS_S_CAC_COMPLETED,
+	[WLAN_EV_NOL_STARTED]    = CH_DFS_S_NOL,
+	[WLAN_EV_NOL_FINISHED]   = CH_DFS_S_CAC_REQ,
+	[WLAN_EV_PCAC_STARTED]   = CH_DFS_S_PRECAC_STARTED,
+	[WLAN_EV_PCAC_COMPLETED] = CH_DFS_S_PRECAC_COMPLETED,
+	};
+
+	*state = ev_to_state[event];
+}
+
+QDF_STATUS utils_dfs_update_chan_state_array(struct wlan_objmgr_pdev *pdev,
+					     qdf_freq_t freq,
+					     enum WLAN_DFS_EVENTS event)
+{
+	enum channel_dfs_state state;
+	struct wlan_dfs *dfs;
+
+	dfs = wlan_pdev_get_dfs_obj(pdev);
+	if (!dfs)
+		return QDF_STATUS_E_FAILURE;
+
+	convert_event_to_state(event, &state);
+	return utils_dfs_update_chan_state_array_element(dfs, freq, state);
+}
+#endif /* WLAN_DISP_CHAN_INFO */
+
+QDF_STATUS utils_dfs_radar_enable(struct wlan_objmgr_pdev *pdev)
+{
+	return tgt_dfs_radar_enable(pdev, 0, 0, true);
+}
+
+#ifdef WLAN_FEATURE_11BE
+enum phy_ch_width
+utils_dfs_convert_wlan_phymode_to_chwidth(enum wlan_phymode phymode)
+{
+		switch (phymode) {
+		case WLAN_PHYMODE_11NA_HT20:
+		case WLAN_PHYMODE_11NG_HT20:
+		case WLAN_PHYMODE_11AC_VHT20:
+		case WLAN_PHYMODE_11AC_VHT20_2G:
+		case WLAN_PHYMODE_11AXA_HE20:
+		case WLAN_PHYMODE_11AXG_HE20:
+		case WLAN_PHYMODE_11BEG_EHT20:
+		case WLAN_PHYMODE_11BEA_EHT20:
+			return CH_WIDTH_20MHZ;
+		case WLAN_PHYMODE_11NA_HT40:
+		case WLAN_PHYMODE_11NG_HT40PLUS:
+		case WLAN_PHYMODE_11NG_HT40MINUS:
+		case WLAN_PHYMODE_11NG_HT40:
+		case WLAN_PHYMODE_11AC_VHT40:
+		case WLAN_PHYMODE_11AC_VHT40PLUS_2G:
+		case WLAN_PHYMODE_11AC_VHT40MINUS_2G:
+		case WLAN_PHYMODE_11AC_VHT40_2G:
+		case WLAN_PHYMODE_11AXG_HE40PLUS:
+		case WLAN_PHYMODE_11AXG_HE40MINUS:
+		case WLAN_PHYMODE_11AXG_HE40:
+		case WLAN_PHYMODE_11BEA_EHT40:
+		case WLAN_PHYMODE_11BEG_EHT40PLUS:
+		case WLAN_PHYMODE_11BEG_EHT40MINUS:
+		case WLAN_PHYMODE_11BEG_EHT40:
+			return CH_WIDTH_40MHZ;
+		case WLAN_PHYMODE_11AC_VHT80:
+		case WLAN_PHYMODE_11AC_VHT80_2G:
+		case WLAN_PHYMODE_11AXA_HE80:
+		case WLAN_PHYMODE_11AXG_HE80:
+		case WLAN_PHYMODE_11BEA_EHT80:
+			return CH_WIDTH_80MHZ;
+		case WLAN_PHYMODE_11AC_VHT160:
+		case WLAN_PHYMODE_11AXA_HE160:
+		case WLAN_PHYMODE_11BEA_EHT160:
+			return CH_WIDTH_160MHZ;
+		case WLAN_PHYMODE_11AC_VHT80_80:
+		case WLAN_PHYMODE_11AXA_HE80_80:
+			return CH_WIDTH_80P80MHZ;
+		case WLAN_PHYMODE_11BEA_EHT320:
+			return CH_WIDTH_320MHZ;
+		default:
+			return CH_WIDTH_INVALID;
+		}
+}
+#else
+enum phy_ch_width
+utils_dfs_convert_wlan_phymode_to_chwidth(enum wlan_phymode phymode)
+{
+		switch (phymode) {
+		case WLAN_PHYMODE_11NA_HT20:
+		case WLAN_PHYMODE_11NG_HT20:
+		case WLAN_PHYMODE_11AC_VHT20:
+		case WLAN_PHYMODE_11AC_VHT20_2G:
+		case WLAN_PHYMODE_11AXA_HE20:
+		case WLAN_PHYMODE_11AXG_HE20:
+			return CH_WIDTH_20MHZ;
+		case WLAN_PHYMODE_11NA_HT40:
+		case WLAN_PHYMODE_11NG_HT40PLUS:
+		case WLAN_PHYMODE_11NG_HT40MINUS:
+		case WLAN_PHYMODE_11NG_HT40:
+		case WLAN_PHYMODE_11AC_VHT40:
+		case WLAN_PHYMODE_11AC_VHT40PLUS_2G:
+		case WLAN_PHYMODE_11AC_VHT40MINUS_2G:
+		case WLAN_PHYMODE_11AC_VHT40_2G:
+		case WLAN_PHYMODE_11AXG_HE40PLUS:
+		case WLAN_PHYMODE_11AXG_HE40MINUS:
+		case WLAN_PHYMODE_11AXG_HE40:
+			return CH_WIDTH_40MHZ;
+		case WLAN_PHYMODE_11AC_VHT80:
+		case WLAN_PHYMODE_11AC_VHT80_2G:
+		case WLAN_PHYMODE_11AXA_HE80:
+		case WLAN_PHYMODE_11AXG_HE80:
+			return CH_WIDTH_80MHZ;
+		case WLAN_PHYMODE_11AC_VHT160:
+		case WLAN_PHYMODE_11AXA_HE160:
+			return CH_WIDTH_160MHZ;
+		case WLAN_PHYMODE_11AC_VHT80_80:
+		case WLAN_PHYMODE_11AXA_HE80_80:
+			return CH_WIDTH_80P80MHZ;
+		default:
+			return CH_WIDTH_INVALID;
+		}
+}
+#endif
+
+#if defined(WLAN_FEATURE_11BE) && defined(QCA_DFS_BW_PUNCTURE) && \
+	defined(QCA_DFS_RCSA_SUPPORT)
+uint16_t
+utils_dfs_get_radar_bitmap_from_nolie(struct wlan_objmgr_pdev *pdev,
+				      qdf_freq_t nol_ie_start_freq,
+				      uint8_t nol_ie_bitmap,
+				      bool *is_ignore_radar_puncture)
+{
+	struct wlan_dfs *dfs;
+
+	dfs = wlan_pdev_get_dfs_obj(pdev);
+	if (!dfs)
+		return 0;
+
+	return dfs_get_radar_bitmap_from_nolie(dfs, nol_ie_start_freq,
+					       nol_ie_bitmap,
+					       is_ignore_radar_puncture);
+}
+#endif
+
+#if defined(WLAN_FEATURE_11BE) && defined(QCA_DFS_BW_PUNCTURE)
+void utils_dfs_stop_punc_sm(struct wlan_objmgr_pdev *pdev)
+{
+	struct wlan_dfs *dfs = wlan_pdev_get_dfs_obj(pdev);
+
+	if (!dfs)
+		return;
+
+	if (dfs->dfs_use_puncture)
+		dfs_punc_sm_stop_all(dfs);
+
+	return;
 }
 #endif

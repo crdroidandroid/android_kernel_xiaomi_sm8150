@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2017-2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -26,21 +26,153 @@
 #include <qdf_types.h>
 #include <osdep.h>
 
+/* Subfields in Frame Control field (except Type and Subtype) */
+#define WLAN_FC0_PVER      0x0003
+#define WLAN_FC1_DIR_MASK  0x03
+#define WLAN_FC1_TODS      0x01
+#define WLAN_FC1_FROMDS    0x02
+#define WLAN_FC1_DSTODS    0x03
+#define WLAN_FC1_MOREFRAG  0x04
+#define WLAN_FC1_RETRY     0x08
+#define WLAN_FC1_PWRMGT    0x10
+#define WLAN_FC1_MOREDATA  0x20
+#define WLAN_FC1_ISWEP     0x40
+#define WLAN_FC1_ORDER     0x80
+
+/* Definitions for Type subfield in Frame Control field */
+#define WLAN_FC0_TYPE_MGMT        0
+#define WLAN_FC0_TYPE_CTRL        1
+#define WLAN_FC0_TYPE_DATA        2
+
+/* Definitions for management frame subtypes in Frame Control field */
+#define WLAN_FC0_STYPE_INVALID       -1
+#define WLAN_FC0_STYPE_ASSOC_REQ      0
+#define WLAN_FC0_STYPE_ASSOC_RESP     1
+#define WLAN_FC0_STYPE_REASSOC_REQ    2
+#define WLAN_FC0_STYPE_REASSOC_RESP   3
+#define WLAN_FC0_STYPE_PROBE_REQ      4
+#define WLAN_FC0_STYPE_PROBE_RESP     5
+#define WLAN_FC0_STYPE_BEACON         8
+#define WLAN_FC0_STYPE_ATIM           9
+#define WLAN_FC0_STYPE_DISASSOC      10
+#define WLAN_FC0_STYPE_AUTH          11
+#define WLAN_FC0_STYPE_DEAUTH        12
+#define WLAN_FC0_STYPE_ACTION        13
+
+/* Definitions for control frame subtypes in Frame Control field */
+#define WLAN_FC0_STYPE_PSPOLL        10
+#define WLAN_FC0_STYPE_RTS           11
+#define WLAN_FC0_STYPE_CTS           12
+#define WLAN_FC0_STYPE_ACK           13
+#define WLAN_FC0_STYPE_CFEND         14
+#define WLAN_FC0_STYPE_CFENDACK      15
+
+/* Definitions for data frame subtypes in Frame Control field */
+#define WLAN_FC0_STYPE_DATA                0
+#define WLAN_FC0_STYPE_DATA_CFACK          1
+#define WLAN_FC0_STYPE_DATA_CFPOLL         2
+#define WLAN_FC0_STYPE_DATA_CFACKPOLL      3
+#define WLAN_FC0_STYPE_NULLFUNC            4
+#define WLAN_FC0_STYPE_CFACK               5
+#define WLAN_FC0_STYPE_CFPOLL              6
+#define WLAN_FC0_STYPE_CFACKPOLL           7
+#define WLAN_FC0_STYPE_QOS_DATA            8
+#define WLAN_FC0_STYPE_QOS_DATA_CFACK      9
+#define WLAN_FC0_STYPE_QOS_DATA_CFPOLL    10
+#define WLAN_FC0_STYPE_QOS_DATA_CFACKPOLL 11
+#define WLAN_FC0_STYPE_QOS_NULL           12
+#define WLAN_FC0_STYPE_QOS_CFPOLL         14
+#define WLAN_FC0_STYPE_QOS_CFACKPOLL      15
+
+
+/* Get Type/Subtype subfields in Frame Control field */
+#define WLAN_FC0_GET_TYPE(fc)    (((fc) & 0x0c) >> 2)
+#define WLAN_FC0_GET_STYPE(fc)   (((fc) & 0xf0) >> 4)
+
+/* Definitions related to sequence number processing, TID, etc. */
+#define WLAN_INVALID_MGMT_SEQ   0xffff
+#define WLAN_SEQ_MASK           0x0fff
+#define WLAN_GET_SEQ_FRAG(seq) ((seq) & (BIT(3) | BIT(2) | BIT(1) | BIT(0)))
+#define WLAN_GET_SEQ_SEQ(seq) \
+	(((seq) & (~(BIT(3) | BIT(2) | BIT(1) | BIT(0)))) >> 4)
+#define WLAN_QOS_TID_MASK       0x0f
+#define WLAN_TID_SIZE           17
+#define WLAN_NONQOS_SEQ         16
+
+/* Length of Timestamp field */
+#define WLAN_TIMESTAMP_LEN         8
+
+/* Length of Beacon Interval field */
+#define WLAN_BEACONINTERVAL_LEN    2
+
+/* Length of Capability Information field */
+#define WLAN_CAPABILITYINFO_LEN    2
+
+/* Length of Listen Interval field */
+#define WLAN_LISTENINTERVAL_LEN    2
+
+/* Length of Status code field */
+#define WLAN_STATUSCODE_LEN        2
+
+/* Length of AID field */
+#define WLAN_AID_LEN               2
+
+/* Length of dtim count field */
+#define WLAN_DTIMCOUNT_LEN         1
+
+/* Length of dtim period field */
+#define WLAN_DTIMPERIOD_LEN        1
+
+/* Length of Action fields */
+#define WLAN_ACTION_LEN            3
+
+/* Assoc resp IE offset Capability(2) + Status Code(2) + AID(2) */
+#define WLAN_ASSOC_RSP_IES_OFFSET \
+	(WLAN_CAPABILITYINFO_LEN  + WLAN_STATUSCODE_LEN + WLAN_AID_LEN)
+
+/* Assoc req IE offset - Capability(2) + LI(2) */
+#define WLAN_ASSOC_REQ_IES_OFFSET \
+	(WLAN_CAPABILITYINFO_LEN + WLAN_LISTENINTERVAL_LEN)
+
+/* Reassoc req IE offset - Capability(2) + LI(2) + current AP address(6) */
+#define WLAN_REASSOC_REQ_IES_OFFSET \
+	(WLAN_CAPABILITYINFO_LEN + WLAN_LISTENINTERVAL_LEN + QDF_MAC_ADDR_SIZE)
+
+/* Probe response IE offset - timestamp(8) + Beacon Int(2) + Cap info(2) */
+#define WLAN_PROBE_RESP_IES_OFFSET \
+	(WLAN_TIMESTAMP_LEN + WLAN_BEACONINTERVAL_LEN + WLAN_CAPABILITYINFO_LEN)
+
+/* Beacon IE offset - timestamp(8) + Beacon Int(2) + Cap info(2) */
+#define WLAN_BEACON_IES_OFFSET \
+	(WLAN_TIMESTAMP_LEN + WLAN_BEACONINTERVAL_LEN + WLAN_CAPABILITYINFO_LEN)
+
+/* Action IE offset - Category(1) + Action Code(1) + Dialog token(1) */
+#define WLAN_ACTION_IES_OFFSET \
+	(WLAN_ACTION_LEN)
+
+/* Length (in bytes) of MAC header in 3 address format */
+#define WLAN_MAC_HDR_LEN_3A 24
+
 #define IEEE80211_CCMP_HEADERLEN    8
 #define IEEE80211_HT_CTRL_LEN       4
 #define IEEE80211_CCMP_MICLEN       8
 #define WLAN_IEEE80211_GCMP_HEADERLEN    8
 #define WLAN_IEEE80211_GCMP_MICLEN       16
+
+#define IEEE80211_FC1_RETRY         0x08
 #define IEEE80211_FC1_WEP           0x40
 #define IEEE80211_FC1_ORDER         0x80
+
 #define WLAN_HDR_IV_LEN            3
 #define WLAN_HDR_EXT_IV_BIT        0x20
 #define WLAN_HDR_EXT_IV_LEN        4
 
 #define WLAN_SEQ_SEQ_SHIFT 4
 
-#define P2P_WFA_OUI {0x50, 0x6f, 0x9a}
+#define WFA_OUI {0x50, 0x6f, 0x9a}
 #define P2P_WFA_VER 0x09
+
+#define NAN_WFA_VER 0x13
 
 #define WSC_OUI 0x0050f204
 #define MBO_OCE_OUI 0x506f9a16
@@ -50,6 +182,7 @@
 #define AP_TX_PWR_ATTR 107
 #define OCE_SUBNET_ID_ATTR 108
 #define OCE_SUBNET_ID_LEN 6
+#define OSEN_OUI 0x506f9a12
 
 /* WCN IE */
 /* Microsoft OUI */
@@ -71,7 +204,47 @@
 #define SFA_OUI_TYPE 0x14
 /* QCA OUI (in little endian) */
 #define QCA_OUI 0xf0fd8c
+#define QCN_OUI_TYPE_CMN 0x01
 #define QCA_OUI_WHC_TYPE  0x00
+#define QCA_OUI_WHC_REPT_TYPE 0x01
+
+/**
+ * enum qcn_attribute_id: QCN IE attribute ID
+ * @QCN_ATTRIB_VERSION: QCN version
+ * @QCN_ATTRIB_VHT_MCS10_11_SUPP: VHT MCS 10-11 support
+ * @QCN_ATTRIB_HE_400NS_SGI_SUPP: HE 400 NS SGI support
+ * @QCN_ATTRIB_HE_2XLTF_160_80P80_SUPP: HE 2X LTF 160 80P80 support
+ * @QCN_ATTRIB_HE_DL_OFDMA_SUPP: HE DL OFDMA support
+ * @QCN_ATTRIB_TRANSITION_REASON: Transition reason
+ * @QCN_ATTRIB_TRANSITION_REJECTION: Transition rejection
+ * @QCN_ATTRIB_HE_DL_MUMIMO_SUPP: DL MUMIMO support
+ * @QCN_ATTRIB_HE_MCS12_13_SUPP: MCS 12-13 support
+ * @QCN_ATTRIB_REPEATER_INFO: Repeater information
+ * @QCN_ATTRIB_HE_240_MHZ_SUPP: HE 240 MHZ support
+ * @QCN_ATTRIB_ECSA_SUPP: ECSA support
+ * @QCN_ATTRIB_EDCA_PIFS_PARAM: EDCA PIFS param
+ * @QCN_ATTRIB_ECSA_TARGET_TSF_INFO: ECSA Target TSF information
+ * @QCN_ATTRIB_MAX: Maximum attribute
+ * @QCN_ATTRIB_5G_CCK_RX_TX_SUPP: 5 GHz CCK RX/TX support
+ */
+enum qcn_attribute_id {
+	QCN_ATTRIB_VERSION                  = 0x01,
+	QCN_ATTRIB_VHT_MCS10_11_SUPP        = 0X02,
+	QCN_ATTRIB_HE_400NS_SGI_SUPP        = 0X03,
+	QCN_ATTRIB_HE_2XLTF_160_80P80_SUPP  = 0X04,
+	QCN_ATTRIB_HE_DL_OFDMA_SUPP         = 0X05,
+	QCN_ATTRIB_TRANSITION_REASON        = 0x06,
+	QCN_ATTRIB_TRANSITION_REJECTION     = 0x07,
+	QCN_ATTRIB_HE_DL_MUMIMO_SUPP        = 0X08,
+	QCN_ATTRIB_HE_MCS12_13_SUPP         = 0X09,
+	QCN_ATTRIB_REPEATER_INFO            = 0X0A,
+	QCN_ATTRIB_HE_240_MHZ_SUPP          = 0X0B,
+	QCN_ATTRIB_ECSA_SUPP                = 0X0C,
+	QCN_ATTRIB_EDCA_PIFS_PARAM          = 0X0D,
+	QCN_ATTRIB_ECSA_TARGET_TSF_INFO     = 0x0E,
+	QCN_ATTRIB_5G_CCK_RX_TX_SUPP	    = 0x0F,
+	QCN_ATTRIB_MAX,
+};
 
 /* Extender vendor specific IE */
 #define QCA_OUI_EXTENDER_TYPE           0x03
@@ -82,6 +255,9 @@
 #define OUI_LENGTH              4
 #define OUI_TYPE_BITS           24
 #define MAX_ADAPTIVE_11R_IE_LEN 8
+
+/* Minimum length of Non-Inheritance element (inclusive of the IE header) */
+#define MIN_NONINHERITANCEELEM_LEN 5
 
 /*
  * sae single pmk vendor specific IE details
@@ -111,6 +287,38 @@
 #define ATH_HE_CAP_SUBTYPE          0x01
 #define ATH_HE_OP_SUBTYPE           0x02
 
+/*
+ * Multi RSNO OUI definitions:
+ * The below OUI definitions are defined under section 14.4 "Information
+ * elements for RSN overriding" of WPA3-Personal compatibility mode
+ * (Multi-RSNO) WFA specification.
+ */
+#define RSN_OVERRIDE_OUI       0x9a6f50
+#define RSNO_SUBTYPE_WIFI6_RSN 0x29
+#define RSNO_SUBTYPE_WIFI7_RSN 0x2a
+#define RSNO_SUBTYPE_RSNXE     0x2b
+#define RSNO_SUBTYPE_SELECTION 0x2c
+#define RSNO_OUI_WIFI6_RSN     "\x50\x6f\x9a\x29"
+#define RSNO_OUI_WIFI7_RSN     "\x50\x6f\x9a\x2a"
+#define RSNO_OUI_RSNXE         "\x50\x6f\x9a\x2b"
+#define RSNO_OUI_SELECTION     "\x50\x6f\x9a\x2c"
+#define RSNO_OUI_SIZE          4
+#define RSN_SEL_ID_OFFSET      6
+/*
+ * enum rsn_element_identifier : Identifier for the type of RSN IE being used
+ * @RSN_LEGACY     : Denotes the IEEE 80211 spec defined RSN IE EID
+ * @RSNO_GEN_WIFI6 : Denotes the WFA spec defined MRSNO OUI RSNO_OUI_WIFI6_RSN
+ * @RSNO_GEN_WIFI7 : Denotes the WFA spec defined MRSNO OUI RSNO_OUI_WIFI7_RSN
+ * @RSNO_GEN_MAX   : Max supported RSNO GEN
+ */
+enum rsn_element_identifier {
+	RSN_LEGACY = 1,
+	RSNO_GEN_WIFI6 = 2,
+	RSNO_GEN_WIFI7 = 3,
+	/* Set max to the last element */
+	RSNO_GEN_MAX = RSNO_GEN_WIFI7
+};
+
 /* EPR information element flags */
 #define ERP_NON_ERP_PRESENT   0x01
 #define ERP_USE_PROTECTION    0x02
@@ -123,6 +331,7 @@
 
 /* Individual element IEs length checks */
 
+/* Maximum supported basic/mandatory rates are 12 */
 #define WLAN_SUPPORTED_RATES_IE_MAX_LEN          12
 #define WLAN_FH_PARAM_IE_MAX_LEN                 5
 #define WLAN_DS_PARAM_IE_MAX_LEN                 1
@@ -133,7 +342,8 @@
 #define WLAN_XCSA_IE_MAX_LEN                     4
 #define WLAN_SECCHANOFF_IE_MAX_LEN               1
 #define WLAN_EXT_SUPPORTED_RATES_IE_MAX_LEN      12
-#define WLAN_EXTCAP_IE_MAX_LEN                   15
+
+#define WLAN_EXTCAP_IE_MAX_LEN                   255
 #define WLAN_FILS_INDICATION_IE_MIN_LEN          2
 #define WLAN_MOBILITY_DOMAIN_IE_MAX_LEN          3
 #define WLAN_OPMODE_IE_MAX_LEN                   1
@@ -142,22 +352,67 @@
 #define WLAN_REQUEST_IE_MAX_LEN                  255
 #define WLAN_RM_CAPABILITY_IE_MAX_LEN            5
 #define WLAN_RNR_IE_MIN_LEN                      5
+#define WLAN_RNR_TBTT_OFFSET_INVALID             255
+#define WLAN_TPE_IE_MIN_LEN                      2
+#define WLAN_MAX_NUM_TPE_IE                      8
+/* Number of max TX power elements supported plus size of Transmit Power
+ * Information element.
+ * For 320 MHz, the maximum number of subchannels is 16.
+ * And 2 extra octets for (1) Transmit Power Information Field and
+ * (2) Extension Transmit PSD Information Field
+ */
+#define WLAN_TPE_IE_MAX_LEN                      18
+
+/* BSS Parameters subield of RNR IE */
+
+/* Bit-0 of BSS Parameters subfield */
+#define WLAN_RNR_BSS_PARAM_OCT_RECOMMENDED                   0x01
+/* Bit-1 of BSS Parameters subfield */
+#define WLAN_RNR_BSS_PARAM_SAME_SSID                         0x02
+/* Bit-2 of BSS Parameters subfield */
+#define WLAN_RNR_BSS_PARAM_MBSSID                            0x04
+/* Bit-3 of BSS Parameters subfield */
+#define WLAN_RNR_BSS_PARAM_TRANSMITTED_BSSID                 0x08
+/* Bit-4 of BSS Parameters subfield */
+#define WLAN_RNR_BSS_PARAM_ESS_WITH_COLOCATED_AP_IN_24_OR_5  0x10
+/* Bit-5 of BSS Parameters subfield */
+#define WLAN_RNR_BSS_PARAM_UNSOLICITED_PROBE_RESPONSE        0x20
+/* Bit-6 of BSS Parameters subfield */
+#define WLAN_RNR_BSS_PARAM_COLOCATED_AP                      0x40
 
 /* Wide band channel switch IE length */
 #define WLAN_WIDE_BW_CHAN_SWITCH_IE_LEN          3
 
-/* Number of max TX power elements supported plus size of Transmit Power
- * Information element.
- */
-#define WLAN_TPE_IE_MAX_LEN                      9
+#ifdef WLAN_FEATURE_11BE
+/* Bandwidth indication element IE maximum length */
+#define WLAN_BW_IND_IE_MAX_LEN              9
 
-#define WLAN_TPE_IE_MIN_LEN                      2
-#define WLAN_MAX_NUM_TPE_IE                      8
+/* header length is id(1) + length(1)*/
+#define WLAN_IE_HDR_LEN                     2
+
+/* 20MHz Operating Channel width */
+#define IEEE80211_11BEOP_CHWIDTH_20              0
+/* 40MHz Operating Channel width */
+#define IEEE80211_11BEOP_CHWIDTH_40              1
+/* 80MHz Operating Channel width */
+#define IEEE80211_11BEOP_CHWIDTH_80              2
+/* 160 MHz Operating Channel width */
+#define IEEE80211_11BEOP_CHWIDTH_160             3
+/* 320 MHz Operating Channel width */
+#define IEEE80211_11BEOP_CHWIDTH_320             4
+#endif
+
 /* Max channel switch time IE length */
 #define WLAN_MAX_CHAN_SWITCH_TIME_IE_LEN         4
 
-/* Length of Timestamp field */
-#define WLAN_TIMESTAMP_LEN                       8
+#define WLAN_MAX_SRP_IE_LEN                      21
+#define WLAN_MAX_MUEDCA_IE_LEN                   255
+#define WLAN_MIN_HECAP_IE_LEN                    22
+#define WLAN_MAX_HECAP_IE_LEN                    55
+#define WLAN_MAX_HE_6G_CAP_IE_LEN                7
+#define WLAN_MAX_HEOP_IE_LEN                     16
+#define WLAN_HEOP_OUI_TYPE                       "\x24"
+#define WLAN_HEOP_OUI_SIZE                       1
 
 /* HT capability flags */
 #define WLAN_HTCAP_C_ADVCODING             0x0001
@@ -202,14 +457,6 @@
 /* 80 + 80 MHz Operating Channel  (revised signalling) */
 #define WLAN_VHTOP_CHWIDTH_REVSIG_80_80  1
 
-#define WLAN_MAX_HEOP_IE_LEN              16
-#define WLAN_HEOP_OUI_TYPE                "\x24"
-#define WLAN_HEOP_OUI_SIZE                1
-#define WLAN_MIN_HECAP_IE_LEN             22
-#define WLAN_MAX_HECAP_IE_LEN             55
-#define WLAN_HE_MCS_MAP_LEN               2
-#define WLAN_INVALID_RX_MCS_MAP           0xFFFF
-
 #define WLAN_HEOP_FIXED_PARAM_LENGTH       7
 #define WLAN_HEOP_VHTOP_LENGTH             3
 #define WLAN_HEOP_CO_LOCATED_BSS_LENGTH    1
@@ -223,6 +470,21 @@
 #define WLAN_HE_6GHZ_CHWIDTH_80           2 /* 80MHz Oper Ch width */
 #define WLAN_HE_6GHZ_CHWIDTH_160_80_80    3 /* 160/80+80 MHz Oper Ch width */
 
+#define WLAN_HE_NON_SRG_PD_SR_DISALLOWED 0x02
+#define WLAN_HE_NON_SRG_OFFSET_PRESENT 0x04
+#define WLAN_HE_SIGA_SR_VAL15_ALLOWED  0x10
+
+#ifdef WLAN_FEATURE_11BE
+#define WLAN_EHT_CHWIDTH_20           0 /* 20MHz Oper Ch width */
+#define WLAN_EHT_CHWIDTH_40           1 /* 40MHz Oper Ch width */
+#define WLAN_EHT_CHWIDTH_80           2 /* 80MHz Oper Ch width */
+#define WLAN_EHT_CHWIDTH_160          3 /* 160MHz Oper Ch width */
+#define WLAN_EHT_CHWIDTH_320          4 /* 320MHz Oper Ch width */
+#endif
+
+/* Max length of 802.11 subelement */
+#define WLAN_MAX_SUBELEM_LEN          255
+
 #define WLAN_RATE_VAL              0x7f
 #define WLAN_BASIC_RATE_MASK       0x80
 
@@ -234,6 +496,12 @@
 #define WLAN_BSS_MEMBERSHIP_SELECTOR_EPD          124
 #define WLAN_BSS_MEMBERSHIP_SELECTOR_SAE_H2E      123
 #define WLAN_BSS_MEMBERSHIP_SELECTOR_HE_PHY       122
+
+/* EXT cap bit definitions based on IEEE 802.11az D4.0 - 9.4.2.26 */
+#define WLAN_EXT_CAPA11_NTB_RANGING_RESPONDER          BIT(2)
+#define WLAN_EXT_CAPA11_TB_RANGING_RESPONDER           BIT(3)
+#define WLAN_EXT_CAPA11_PASSIVE_TB_RANGING_RESPONDER   BIT(4)
+#define WLAN_EXT_CAPA11_PASSIVE_TB_RANGING_INITIATOR   BIT(5)
 
 #define WLAN_CHAN_IS_5GHZ(chanidx) \
 	((chanidx > 30) ? true : false)
@@ -300,7 +568,7 @@ enum ext_chan_offset {
 };
 
 /**
- * enum element_ie :- Management information element
+ * enum element_ie - Management information element
  * @WLAN_ELEMID_SSID: ssid IE
  * @WLAN_ELEMID_RATES: Rates IE
  * @WLAN_ELEMID_FHPARMS: FH param IE
@@ -311,6 +579,7 @@ enum ext_chan_offset {
  * @WLAN_ELEMID_COUNTRY: Country code IE
  * @WLAN_ELEMID_REQINFO: Req Info IE
  * @WLAN_ELEMID_QBSS_LOAD: Qbss load IE
+ * @WLAN_ELEMID_EDCAPARMS: EDCA Parameter Set element
  * @WLAN_ELEMID_TCLAS: TCLAS IE
  * @WLAN_ELEMID_CHALLENGE: Challenge IE
  * @WLAN_ELEMID_PWRCNSTR: Power cn IE
@@ -326,6 +595,7 @@ enum ext_chan_offset {
  * @WLAN_ELEMID_ERP: ERP IE
  * @WLAN_ELEMID_TCLAS_PROCESS: TCLAS process IE
  * @WLAN_ELEMID_HTCAP_ANA: HTT Capability IE
+ * @WLAN_ELEMID_QOS_CAPABILITY: QoS Capability element
  * @WLAN_ELEMID_RSN: RSN IE
  * @WLAN_ELEMID_XRATES: Extended rate IE
  * @WLAN_ELEMID_HTCAP_VENDOR: HT cap vendor IE
@@ -350,11 +620,12 @@ enum ext_chan_offset {
  * @WLAN_ELEMID_FMS_DESCRIPTOR: 802.11v FMS descriptor IE
  * @WLAN_ELEMID_FMS_REQUEST: 802.11v FMS request IE
  * @WLAN_ELEMID_FMS_RESPONSE: 802.11v FMS response IE
- * @WLAN_ELEMID_BSSMAX_IDLE_PERIOD = 90: BSS MAX IDLE PERIOD
+ * @WLAN_ELEMID_BSSMAX_IDLE_PERIOD: BSS Max Idle Period element
  * @WLAN_ELEMID_TFS_REQUEST: TFS req IE
  * @WLAN_ELEMID_TFS_RESPONSE: TFS resp IE
  * @WLAN_ELEMID_TIM_BCAST_REQUEST: TIM bcast req IE
  * @WLAN_ELEMID_TIM_BCAST_RESPONSE: TIM bcast resp IE
+ * @WLAN_ELEMID_LINK_IDENTIFIER: link id IE
  * @WLAN_ELEMID_INTERWORKING: Interworking IE
  * @WLAN_ELEMID_QOS_MAP: QOS MAP IE
  * @WLAN_ELEMID_XCAPS: Extended capability IE
@@ -369,8 +640,15 @@ enum ext_chan_offset {
  * @WLAN_ELEMID_AID: AID
  * @WLAN_ELEMID_QUIET_CHANNEL: Quiet Channel
  * @WLAN_ELEMID_OP_MODE_NOTIFY: Operating Mode Notification
+ * @WLAN_ELEMID_REDUCED_NEIGHBOR_REPORT: Reduced Neighbor Report element
+ * @WLAN_ELEMID_TWT: Target wake time IE
  * @WLAN_ELEMID_VENDOR: vendor private
+ * @WLAN_ELEMID_FILS_INDICATION: FILS Indication element
+ * @WLAN_ELEMID_FRAGMENT: Fragment
+ * @WLAN_ELEMID_RSNXE: RSN Extension element (RSNXE)
  * @WLAN_ELEMID_EXTN_ELEM: extended IE
+ *
+ * Reference IEEE Std 802.11-2020 Table 9-92—Element IDs
  */
 enum element_ie {
 	WLAN_ELEMID_SSID             = 0,
@@ -431,6 +709,7 @@ enum element_ie {
 	WLAN_ELEMID_TFS_RESPONSE     = 92,
 	WLAN_ELEMID_TIM_BCAST_REQUEST  = 94,
 	WLAN_ELEMID_TIM_BCAST_RESPONSE = 95,
+	WLAN_ELEMID_LINK_IDENTIFIER  = 101,
 	WLAN_ELEMID_INTERWORKING     = 107,
 	WLAN_ELEMID_QOS_MAP          = 110,
 	WLAN_ELEMID_XCAPS            = 127,
@@ -446,31 +725,60 @@ enum element_ie {
 	WLAN_ELEMID_QUIET_CHANNEL    = 198,
 	WLAN_ELEMID_OP_MODE_NOTIFY   = 199,
 	WLAN_ELEMID_REDUCED_NEIGHBOR_REPORT = 201,
+	WLAN_ELEMID_TWT              = 216,
 	WLAN_ELEMID_VENDOR           = 221,
 	WLAN_ELEMID_FILS_INDICATION  = 240,
+	WLAN_ELEMID_FRAGMENT         = 242,
 	WLAN_ELEMID_RSNXE            = 244,
 	WLAN_ELEMID_EXTN_ELEM        = 255,
 };
 
 /**
  * enum extn_element_ie :- extended management information element
- * @WLAN_EXTN_ELEMID_MAX_CHAN_SWITCH_TIME: Maximum Channel Switch Time IE
  * @WLAN_EXTN_ELEMID_HECAP:  HE capabilities IE
  * @WLAN_EXTN_ELEMID_HEOP:   HE Operation IE
+ * @WLAN_EXTN_ELEMID_UORA: UL OFDMA-based random access Parameter Set element
  * @WLAN_EXTN_ELEMID_MUEDCA: MU-EDCA IE
- * @WLAN_EXTN_ELEMID_NONINHERITANCE: Non inheritance IE
  * @WLAN_EXTN_ELEMID_HE_6G_CAP: HE 6GHz Band Capabilities IE
  * @WLAN_EXTN_ELEMID_SRP:    spatial reuse parameter IE
+ * @WLAN_EXTN_ELEMID_BSS_COLOR_CHANGE_ANNOUNCE: BSS Color Change Announcement IE
+ * @WLAN_EXTN_ELEMID_MAX_CHAN_SWITCH_TIME: Maximum Channel Switch Time IE
+ * @WLAN_EXTN_ELEMID_OCI:    OCI IE
+ * @WLAN_EXTN_ELEMID_NONINHERITANCE: Non inheritance IE
+ * @WLAN_EXTN_ELEMID_EHTOP: EHT Operation IE
+ * @WLAN_EXTN_ELEMID_ESP: Estimated Service Parameters Inbound element
+ * @WLAN_EXTN_ELEMID_MULTI_LINK: Multi-Link IE
+ * @WLAN_EXTN_ELEMID_EHTCAP: EHT Capabilities IE
+ * @WLAN_EXTN_ELEMID_T2LM: TID-to-link mapping IE
+ * @WLAN_EXTN_ELEMID_MULTI_LINK_TRAFFIC_IND: Multi-link Traffic Indication IE
+ * @WLAN_EXTN_ELEMID_BW_IND: Bandwidth Indication Element Sub IE
  */
 enum extn_element_ie {
-	WLAN_EXTN_ELEMID_MAX_CHAN_SWITCH_TIME = 34,
+	WLAN_EXTN_ELEMID_ESP         = 11,
 	WLAN_EXTN_ELEMID_HECAP       = 35,
 	WLAN_EXTN_ELEMID_HEOP        = 36,
+	WLAN_EXTN_ELEMID_UORA        = 37,
 	WLAN_EXTN_ELEMID_MUEDCA      = 38,
 	WLAN_EXTN_ELEMID_SRP         = 39,
+	WLAN_EXTN_ELEMID_BSS_COLOR_CHANGE_ANNOUNCE = 42,
+	WLAN_EXTN_ELEMID_MAX_CHAN_SWITCH_TIME = 52,
+	WLAN_EXTN_ELEMID_OCI         = 54,
 	WLAN_EXTN_ELEMID_NONINHERITANCE = 56,
 	WLAN_EXTN_ELEMID_HE_6G_CAP   = 59,
-	WLAN_EXTN_ELEMID_ESP         = 11,
+#ifdef WLAN_FEATURE_11BE
+	WLAN_EXTN_ELEMID_EHTOP       = 106,
+#endif
+#ifdef WLAN_FEATURE_11BE_MLO
+	WLAN_EXTN_ELEMID_MULTI_LINK  = 107,
+#endif
+#ifdef WLAN_FEATURE_11BE
+	WLAN_EXTN_ELEMID_EHTCAP      = 108,
+#endif
+	WLAN_EXTN_ELEMID_T2LM        = 109,
+	WLAN_EXTN_ELEMID_MULTI_LINK_TRAFFIC_IND = 110,
+#ifdef WLAN_FEATURE_11BE
+	WLAN_EXTN_ELEMID_BW_IND = 135,
+#endif
 };
 
 /**
@@ -520,7 +828,7 @@ enum extn_element_ie {
  * by SSP request
  * @REASON_NO_SSP_ROAMING_AGREEMENT: Disassociated because of lack of SSP
  * roaming agreement
- * REASON_BAD_CIPHER_OR_AKM: Requested service rejected because of SSP
+ * @REASON_BAD_CIPHER_OR_AKM: Requested service rejected because of SSP
  * cipher suite or AKM requirement
  * @REASON_LOCATION_NOT_AUTHORIZED: Requested service not authorized in
  * this location
@@ -593,7 +901,11 @@ enum extn_element_ie {
  * REASON_PROP_START and decrease the value of REASON_PROP_START
  * accordingly.
  *
+ * @REASON_KEY_FAIL_TO_INSTALL: key fail to install reason code
  * @REASON_PROP_START: Start of prop reason code
+ * @REASON_FW_TRIGGERED_LINK_SWITCH: Link Switch from active to standby link
+ * @REASON_HOST_TRIGGERED_LINK_DELETE: Dynamic link removal
+ * @REASON_OCI_MISMATCH: Reason OCI Mismatch happens
  * @REASON_HOST_TRIGGERED_ROAM_FAILURE: Reason host triggered roam failed
  * @REASON_FW_TRIGGERED_ROAM_FAILURE: Firmware triggered roam failed
  * @REASON_GATEWAY_REACHABILITY_FAILURE: Due to NUD failure
@@ -610,6 +922,7 @@ enum extn_element_ie {
  * @REASON_CHANNEL_SWITCH_FAILED: as channel switch failed
  * @REASON_BEACON_MISSED: due to beacon miss
  * @REASON_USER_TRIGGERED_ROAM_FAILURE: Reason user triggered roam failed
+ * @REASON_HOST_TRIGGERED_SILENT_DEAUTH: deauth without sending deauth frame
  */
 enum wlan_reason_code {
 	REASON_UNSPEC_FAILURE = 1,
@@ -677,7 +990,17 @@ enum wlan_reason_code {
 	/* 72–65535 reserved */
 
 	/* Internal reason codes */
-	REASON_PROP_START = 65519,
+
+	/*
+	 * Internal reason codes: Add any internal reason code just after
+	 * REASON_PROP_START and decrease the value of REASON_PROP_START
+	 * accordingly.
+	 */
+	REASON_KEY_FAIL_TO_INSTALL = 65514,
+	REASON_PROP_START = 65515,
+	REASON_FW_TRIGGERED_LINK_SWITCH = 65516,
+	REASON_HOST_TRIGGERED_LINK_DELETE = 65517,
+	REASON_OCI_MISMATCH = 65518,
 	REASON_HOST_TRIGGERED_ROAM_FAILURE  = 65519,
 	REASON_FW_TRIGGERED_ROAM_FAILURE = 65520,
 	REASON_GATEWAY_REACHABILITY_FAILURE = 65521,
@@ -694,6 +1017,8 @@ enum wlan_reason_code {
 	REASON_CHANNEL_SWITCH_FAILED = 65532,
 	REASON_BEACON_MISSED = 65533,
 	REASON_USER_TRIGGERED_ROAM_FAILURE = 65534,
+	REASON_HOST_TRIGGERED_SILENT_DEAUTH = 65535,
+	/* Do not add any reason code below this */
 };
 
 /**
@@ -780,6 +1105,28 @@ enum wlan_reason_code {
  * listen interval is too large.
  * @STATUS_INVALID_FT_ACTION_FRAME_COUNT: Invalid FT Action frame count.
  * @STATUS_INVALID_PMKID: Invalid pairwise master key identifier (PMKID).
+ * @STATUS_DENIED_STA_AFFILIATED_WITH_MLD_WITH_EXISTING_MLD_ASSOC: Association
+ * denied because the requesting STA is affiliated with a non-AP MLD that is
+ * associated with the AP MLD.
+ * @STATUS_EPCS_DENIED_UNAUTHORIZED: EPCS priority access denied because the
+ * non-AP MLD is not authorized to use the service.
+ * @STATUS_EPCS_DENIED_OTHER_REASON: EPCS priority access denied due to a
+ * reason outside the scope of this standard.
+ * @STATUS_DENIED_TID_TO_LINK_MAPPING: Request denied because the requested
+ * TID-to-link mapping is unacceptable.
+ * @STATUS_PREFERRED_TID_TO_LINK_MAPPING_SUGGESTED: Preferred TID-to-link
+ * mapping suggested.
+ * @STATUS_DENIED_EHT_NOT_SUPPORTED: Association denied because the requesting
+ * STA does not support EHT features.
+ * @STATUS_DENIED_LINK_ON_WHICH_THE_ASSOC_FRAME_IS_TXED_NOT_ACCEPTED: Link not
+ * accepted because the link on which the (Re)Association Request frame is
+ * transmitted is not accepted.
+ * @STATUS_EPCS_DENIED_VERIFICATION_FAILURE: EPCS priority access is
+ * temporarily denied because the receiving AP MLD is unable to verify that the
+ * non-AP MLD is authorized for an unspecified reason.
+ * @STATUS_DENIED_OPERATION_PARAMETER_UPDATE: Operation parameter update denied
+ * because the requested operation parameters or capabilities are not
+ * acceptable.
  *
  * Internal status codes: Add any internal status code just after
  * STATUS_PROP_START and decrease the value of STATUS_PROP_START
@@ -841,6 +1188,15 @@ enum wlan_status_code {
 	STATUS_ASSOC_DENIED_LISTEN_INT_TOO_LARGE = 51,
 	STATUS_INVALID_FT_ACTION_FRAME_COUNT = 52,
 	STATUS_INVALID_PMKID = 53,
+	STATUS_DENIED_STA_AFFILIATED_WITH_MLD_WITH_EXISTING_MLD_ASSOC = 130,
+	STATUS_EPCS_DENIED_UNAUTHORIZED = 131,
+	STATUS_EPCS_DENIED_OTHER_REASON = 132,
+	STATUS_DENIED_TID_TO_LINK_MAPPING = 133,
+	STATUS_PREFERRED_TID_TO_LINK_MAPPING_SUGGESTED = 134,
+	STATUS_DENIED_EHT_NOT_SUPPORTED = 135,
+	STATUS_DENIED_LINK_ON_WHICH_THE_ASSOC_FRAME_IS_TXED_NOT_ACCEPTED = 139,
+	STATUS_EPCS_DENIED_VERIFICATION_FAILURE = 140,
+	STATUS_DENIED_OPERATION_PARAMETER_UPDATE = 141,
 
 	/* Error STATUS code for intenal usage*/
 	STATUS_PROP_START = 65528,
@@ -860,6 +1216,16 @@ enum wlan_status_code {
 #define PMKID_LEN 16
 #define MAX_PMK_LEN 64
 #define MAX_PMKID 4
+#define MAX_KEK_LENGTH 64
+#define MAX_KCK_LEN 32
+#define REPLAY_CTR_LEN 8
+#define KCK_KEY_LEN 16
+#define KEK_KEY_LEN 16
+#define KCK_192BIT_KEY_LEN 24
+#define KEK_256BIT_KEY_LEN 32
+
+#define WLAN_MAX_SECURE_LTF_KEYSEED_LEN 48
+#define WLAN_MIN_SECURE_LTF_KEYSEED_LEN 32
 
 #define WLAN_WPA_OUI 0xf25000
 #define WLAN_WPA_OUI_TYPE 0x01
@@ -908,6 +1274,8 @@ enum wlan_status_code {
 #define WLAN_AKM_FILS_FT_SHA256   0x10
 #define WLAN_AKM_FILS_FT_SHA384   0x11
 #define WLAN_AKM_OWE              0x12
+#define WLAN_AKM_SAE_EXT_KEY      0x18
+#define WLAN_AKM_FT_SAE_EXT_KEY   0x19
 
 #define WLAN_ASE_NONE                    0x00
 #define WLAN_ASE_8021X_UNSPEC            0x01
@@ -966,6 +1334,9 @@ enum wlan_status_code {
 #define WLAN_FD_CAP_PHY_INDEX_HT           2
 #define WLAN_FD_CAP_PHY_INDEX_VHT          3
 #define WLAN_FD_CAP_PHY_INDEX_HE           4
+#ifdef WLAN_FEATURE_11BE
+#define WLAN_FD_CAP_PHY_INDEX_EHT          5
+#endif /* WLAN_FEATURE_11BE */
 
 #define WLAN_FD_CAP_MIN_RATE               0
 
@@ -996,7 +1367,7 @@ struct wlan_rsn_ie_hdr {
 
 /**
  * struct wlan_wpa_ie_hdr: wpa ie header
- * @elem_id: Wpa element id, vender specific.
+ * @elem_id: Wpa element id, vendor specific.
  * @len: wpa ie length
  * @oui: 24-bit OUI followed by 8-bit OUI type
  * @version: wpa ver
@@ -1023,6 +1394,7 @@ struct wlan_wpa_ie_hdr {
  * @i_addr1: mac address 1
  * @i_addr2: mac address 2
  * @i_addr3: mac address 3
+ * @i_addr_all: all 3 of the above in a single array
  * @i_seq: seq info
  */
 struct wlan_frame_hdr {
@@ -1090,6 +1462,7 @@ struct wlan_seq_ctl {
 
 /**
  * union wlan_capability : wlan_capability info
+ * @wlan_caps: individual capability bits
  * @value: capability value
  */
 union wlan_capability {
@@ -1174,6 +1547,65 @@ struct erp_ie {
 } qdf_packed;
 
 /**
+ * struct ac_param_record: AC Parameter Record
+ * @aci_aifsn: ACI/AIFSN field
+ * @ecw_min_max: ECWmin/ECWmax field
+ * @txop_limit: TXOP Limit
+ */
+struct ac_param_record {
+	uint8_t aci_aifsn;
+	uint8_t ecw_min_max;
+	uint16_t txop_limit;
+} qdf_packed;
+
+/* Max number of access catogeries */
+#define MAX_NUM_AC 4
+
+/**
+ * struct edca_ie: EDCA Parameter Set element
+ * @ie: EDCA Element id
+ * @len: EDCA IE length
+ * @qos_info: QOS information
+ * @update_edca_info: Update EDCA Info
+ * @ac_record: AC Parameter Record
+ */
+struct edca_ie {
+	uint8_t ie;
+	uint8_t len;
+	uint8_t qos_info;
+	uint8_t update_edca_info;
+	struct ac_param_record ac_record[MAX_NUM_AC];
+} qdf_packed;
+
+/**
+ * struct muac_param_record: MU AC Parameter Record
+ * @aci_aifsn: ACI/AIFSN field
+ * @ecw_min_max: ECWmin/ECWmax field
+ * @mu_edca_timer: MU EDCA Timer
+ */
+struct muac_param_record {
+	uint8_t aci_aifsn;
+	uint8_t ecw_min_max;
+	uint8_t mu_edca_timer;
+} qdf_packed;
+
+/**
+ * struct muedca_ie: MU EDCA Parameter Set element
+ * @elem_id: MU EDCA Element id
+ * @elem_len: MU EDCA IE length
+ * @elem_id_extn: MU EDCA extension element id
+ * @qos_info: QoS Info
+ * @mu_record: MU AC Parameter Record
+ */
+struct muedca_ie {
+	uint8_t elem_id;
+	uint8_t elem_len;
+	uint8_t elem_id_extn;
+	uint8_t qos_info;
+	struct muac_param_record mu_record[MAX_NUM_AC];
+} qdf_packed;
+
+/**
  * struct htcap_cmn_ie: HT common IE info
  * @hc_cap: HT capabilities
  * @ampdu_param: ampdu params
@@ -1201,6 +1633,43 @@ struct htcap_ie {
 	uint8_t id;
 	uint8_t len;
 	struct htcap_cmn_ie ie;
+} qdf_packed;
+
+/*
+ * Definitions for Neighbor AP Information field of Reduced
+ * Neighbor Report element.
+ */
+
+/* HDR FIELD TYPE */
+#define WLAN_RNR_NBR_AP_INFO_HDR_INFO_FIELD_TYPE_IDX                   0
+#define WLAN_RNR_NBR_AP_INFO_HDR_INFO_FIELD_TYPE_BITS                  2
+/* HDR FILTERED NEIGHBOR CNT */
+#define WLAN_RNR_NBR_AP_INFO_HDR_INFO_FILTERED_NBR_AP_IDX              2
+#define WLAN_RNR_NBR_AP_INFO_HDR_INFO_FILTERED_NBR_AP_BITS             1
+/* HDR RESERVED */
+#define WLAN_RNR_NBR_AP_INFO_HDR_INFO_RESERVED_IDX                     3
+#define WLAN_RNR_NBR_AP_INFO_HDR_INFO_RESERVED_BITS                    1
+/* HDR INFO CNT */
+#define WLAN_RNR_NBR_AP_INFO_HDR_INFO_CNT_IDX                          4
+#define WLAN_RNR_NBR_AP_INFO_HDR_INFO_CNT_BITS                         4
+/* HDR INFO LEN */
+#define WLAN_RNR_NBR_AP_INFO_HDR_INFO_LEN_IDX                          8
+#define WLAN_RNR_NBR_AP_INFO_HDR_INFO_LEN_BITS                         8
+
+/**
+ * struct tbtt_information_header - TBTT information header
+ * @tbbt_info_fieldtype: TBTT information field type
+ * @filtered_neighbor_ap: filtered neighbor ap
+ * @reserved: reserved bit
+ * @tbtt_info_count: TBTT information count
+ * @tbtt_info_length: TBTT information length
+ */
+struct tbtt_information_header {
+	uint16_t tbbt_info_fieldtype:2,
+		 filtered_neighbor_ap:1,
+		 reserved:1,
+		 tbtt_info_count:4,
+		 tbtt_info_length:8;
 } qdf_packed;
 
 /**
@@ -1252,14 +1721,14 @@ struct wlan_vendor_ie_htcap {
 } qdf_packed;
 
 /**
- * struct wlan_ie_htinfo_cmn: ht info comman
+ * struct wlan_ie_htinfo_cmn: ht info command
  * @hi_ctrlchannel: control channel
  * @hi_extchoff: B0-1 extension channel offset
  * @hi_txchwidth: B2 recommended xmiss width set
  * @hi_rifsmode: rifs mode
  * @hi_ctrlaccess: controlled access only
  * @hi_serviceinterval: B5-7 svc interval granularity
- * @uhi_opmode: B0-1 operating mode
+ * @hi_opmode: B0-1 operating mode
  * @hi_nongfpresent: B2 non greenfield devices present
  * @hi_txburstlimit: B3 transmit burst limit
  * @hi_obssnonhtpresent: B4 OBSS non-HT STA present
@@ -1272,7 +1741,7 @@ struct wlan_vendor_ie_htcap {
  * @hi_pcoactive: B10 pco active
  * @hi_pcophase: B11 pco phase
  * @hi_reserved1: B12-15 reserved
- * @hi_basicmcsset[16]: basic MCS set
+ * @hi_basicmcsset: basic MCS set
  */
 struct wlan_ie_htinfo_cmn {
 	uint8_t hi_ctrlchannel;
@@ -1310,7 +1779,7 @@ struct wlan_ie_htinfo {
 } qdf_packed;
 
 /**
- * struct wlan_ie_htinfo: vendor private HT info IE
+ * struct wlan_vendor_ie_htinfo: vendor private HT info IE
  * @hi_id: HT info IE
  * @hi_len: HT info IE len
  * @hi_oui: vendor OUI
@@ -1337,8 +1806,8 @@ struct wlan_vendor_ie_htinfo {
  * @ldpc_coding: LDPC coding capability
  * @shortgi80: short GI 80 support
  * @shortgi160and80plus80: short Gi 160 & 80+80 support
- * @tx_stbc; Tx STBC cap
- * @tx_stbc: Rx STBC cap
+ * @tx_stbc: Tx STBC cap
+ * @rx_stbc: Rx STBC cap
  * @su_beam_former: SU beam former cap
  * @su_beam_formee: SU beam formee cap
  * @csnof_beamformer_antSup: Antenna support for beamforming
@@ -1351,10 +1820,13 @@ struct wlan_vendor_ie_htinfo {
  * @vht_link_adapt: VHT link adapatation capable
  * @rx_antpattern: Rx Antenna pattern
  * @tx_antpattern: Tx Antenna pattern
+ * @unused: reserved bits
  * @rx_mcs_map: RX MCS map
  * @rx_high_sup_data_rate : highest RX supported data rate
+ * @reserved2: reserved bits
  * @tx_mcs_map: TX MCS map
  * @tx_sup_data_rate: highest TX supported data rate
+ * @reserved3: reserved bits
  */
 struct wlan_ie_vhtcaps {
 	uint8_t elem_id;
@@ -1414,7 +1886,8 @@ struct wlan_ie_vhtop {
 #define WLAN_HE_MACCAP_LEN 6
 #define WLAN_HE_PHYCAP_LEN 11
 #define WLAN_HE_MAX_MCS_MAPS 3
-
+#define WLAN_HE_MCS_MAP_LEN 2
+#define WLAN_INVALID_RX_MCS_MAP 0xFFFF
 /**
  * struct wlan_ie_hecaps - HT capabilities
  * @elem_id: HE caps IE
@@ -1447,10 +1920,1335 @@ struct wlan_ie_hecaps {
 } qdf_packed;
 
 /**
+ * struct subelem_header: Subelement header
+ * @subelem_id: Subelement ID
+ * @subelem_len: Subelement length
+ */
+struct subelem_header {
+	uint8_t subelem_id;
+	uint8_t subelem_len;
+} qdf_packed;
+
+#ifdef WLAN_FEATURE_11BE
+#define WLAN_EHT_MACCAP_LEN 2
+#define WLAN_EHT_PHYCAP_LEN 9
+
+#define WLAN_EHT_MAX_MCS_MAPS 3
+
+#define EHTCAP_MAC_EPCSPRIACCESS_IDX                    0
+#define EHTCAP_MAC_EPCSPRIACCESS_BITS                   1
+#define EHTCAP_MAC_EHTOMCTRL_IDX                        1
+#define EHTCAP_MAC_EHTOMCTRL_BITS                       1
+#define EHTCAP_MAC_TRIGGERED_TXOP_MODE1_IDX             2
+#define EHTCAP_MAC_TRIGGERED_TXOP_MODE1_BITS            1
+#define EHTCAP_MAC_TRIGGERED_TXOP_MODE2_IDX             3
+#define EHTCAP_MAC_TRIGGERED_TXOP_MODE2_BITS            1
+#define EHTCAP_MAC_RESTRICTED_TWT_IDX                   4
+#define EHTCAP_MAC_RESTRICTED_TWT_BITS                  1
+#define EHTCAP_MAC_SCS_TRAFFIC_DESC_IDX                 5
+#define EHTCAP_MAC_SCS_TRAFFIC_DESC_BITS                1
+#define EHTCAP_MAC_MAX_MPDU_LEN_IDX                     6
+#define EHTCAP_MAC_MAX_MPDU_LEN_BITS                    2
+#define EHTCAP_MAC_MAX_A_MPDU_LEN_IDX                   8
+#define EHTCAP_MAC_MAX_A_MPDU_LEN_BITS                  1
+#define EHTCAP_MAC_TRS_SUPPORT_IDX                      9
+#define EHTCAP_MAC_TRS_SUPPORT_BITS                     1
+#define EHTCAP_MAC_TXOP_RET_SUPPP_IN_SHARING_MODE2_IDX  10
+#define EHTCAP_MAC_TXOP_RET_SUPPP_IN_SHARING_MODE2_BITS 1
+#define EHTCAP_MAC_TWO_BQRS_SUPP_IDX                    11
+#define EHTCAP_MAC_TWO_BQRS_SUPP_BITS                   1
+#define EHTCAP_MAC_EHT_LINK_ADAPTATION_SUPP_IDX         12
+#define EHTCAP_MAC_EHT_LINK_ADAPTATION_SUPP_BITS        2
+
+#define EHTCAP_PHY_320MHZIN6GHZ_IDX                     1
+#define EHTCAP_PHY_320MHZIN6GHZ_BITS                    1
+#define EHTCAP_PHY_242TONERUBWLT20MHZ_IDX               2
+#define EHTCAP_PHY_242TONERUBWLT20MHZ_BITS              1
+#define EHTCAP_PHY_NDP4XEHTLTFAND320NSGI_IDX            3
+#define EHTCAP_PHY_NDP4XEHTLTFAND320NSGI_BITS           1
+#define EHTCAP_PHY_PARTIALBWULMU_IDX                    4
+#define EHTCAP_PHY_PARTIALBWULMU_BITS                   1
+#define EHTCAP_PHY_SUBFMR_IDX                           5
+#define EHTCAP_PHY_SUBFMR_BITS                          1
+#define EHTCAP_PHY_SUBFME_IDX                           6
+#define EHTCAP_PHY_SUBFME_BITS                          1
+#define EHTCAP_PHY_BFMESSLT80MHZ_IDX                    7
+#define EHTCAP_PHY_BFMESSLT80MHZ_BITS                   3
+#define EHTCAP_PHY_BFMESS160MHZ_IDX                     10
+#define EHTCAP_PHY_BFMESS160MHZ_BITS                    3
+#define EHTCAP_PHY_BFMESS320MHZ_IDX                     13
+#define EHTCAP_PHY_BFMESS320MHZ_BITS                    3
+#define EHTCAP_PHY_NUMSOUNDLT80MHZ_IDX                  16
+#define EHTCAP_PHY_NUMSOUNDLT80MHZ_BITS                 3
+#define EHTCAP_PHY_NUMSOUND160MHZ_IDX                   19
+#define EHTCAP_PHY_NUMSOUND160MHZ_BITS                  3
+#define EHTCAP_PHY_NUMSOUND320MHZ_IDX                   22
+#define EHTCAP_PHY_NUMSOUND320MHZ_BITS                  3
+#define EHTCAP_PHY_NG16SUFB_IDX                         25
+#define EHTCAP_PHY_NG16SUFB_BITS                        1
+#define EHTCAP_PHY_NG16MUFB_IDX                         26
+#define EHTCAP_PHY_NG16MUFB_BITS                        1
+#define EHTCAP_PHY_CODBK42SUFB_IDX                      27
+#define EHTCAP_PHY_CODBK42SUFB_BITS                     1
+#define EHTCAP_PHY_CODBK75MUFB_IDX                      28
+#define EHTCAP_PHY_CODBK75MUFB_BITS                     1
+#define EHTCAP_PHY_TRIGSUBFFB_IDX                       29
+#define EHTCAP_PHY_TRIGSUBFFB_BITS                      1
+#define EHTCAP_PHY_TRIGMUBFPARTBWFB_IDX                 30
+#define EHTCAP_PHY_TRIGMUBFPARTBWFB_BITS                1
+#define EHTCAP_PHY_TRIGCQIFB_IDX                        31
+#define EHTCAP_PHY_TRIGCQIFB_BITS                       1
+
+#define EHTCAP_PHY_PARTBWDLMUMIMO_IDX                   32
+#define EHTCAP_PHY_PARTBWDLMUMIMO_BITS                  1
+#define EHTCAP_PHY_PSRSR_IDX                            33
+#define EHTCAP_PHY_PSRSR_BITS                           1
+#define EHTCAP_PHY_PWRBSTFACTOR_IDX                     34
+#define EHTCAP_PHY_PWRBSTFACTOR_BITS                    1
+#define EHTCAP_PHY_4XEHTLTFAND800NSGI_IDX               35
+#define EHTCAP_PHY_4XEHTLTFAND800NSGI_BITS              1
+#define EHTCAP_PHY_MAXNC_IDX                            36
+#define EHTCAP_PHY_MAXNC_BITS                           4
+#define EHTCAP_PHY_NONTRIGCQIFB_IDX                     40
+#define EHTCAP_PHY_NONTRIGCQIFB_BITS                    1
+#define EHTCAP_PHY_TX1024AND4096QAMLS242TONERU_IDX      41
+#define EHTCAP_PHY_TX1024AND4096QAMLS242TONERU_BITS     1
+#define EHTCAP_PHY_RX1024AND4096QAMLS242TONERU_IDX      42
+#define EHTCAP_PHY_RX1024AND4096QAMLS242TONERU_BITS     1
+#define EHTCAP_PHY_PPETHRESPRESENT_IDX                  43
+#define EHTCAP_PHY_PPETHRESPRESENT_BITS                 1
+#define EHTCAP_PHY_CMNNOMPKTPAD_IDX                     44
+#define EHTCAP_PHY_CMNNOMPKTPAD_BITS                    2
+#define EHTCAP_PHY_MAXNUMEHTLTF_IDX                     46
+#define EHTCAP_PHY_MAXNUMEHTLTF_BITS                    5
+#define EHTCAP_PHY_SUPMCS15_IDX                         51
+#define EHTCAP_PHY_SUPMCS15_BITS                        4
+#define EHTCAP_PHY_EHTDUPIN6GHZ_IDX                     55
+#define EHTCAP_PHY_EHTDUPIN6GHZ_BITS                    1
+#define EHTCAP_PHY_20MHZOPSTARXNDPWIDERBW_IDX           56
+#define EHTCAP_PHY_20MHZOPSTARXNDPWIDERBW_BITS          1
+#define EHTCAP_PHY_NONOFDMAULMUMIMOLT80MHZ_IDX          57
+#define EHTCAP_PHY_NONOFDMAULMUMIMOLT80MHZ_BITS         1
+#define EHTCAP_PHY_NONOFDMAULMUMIMO160MHZ_IDX           58
+#define EHTCAP_PHY_NONOFDMAULMUMIMO160MHZ_BITS          1
+#define EHTCAP_PHY_NONOFDMAULMUMIMO320MHZ_IDX           59
+#define EHTCAP_PHY_NONOFDMAULMUMIMO320MHZ_BITS          1
+#define EHTCAP_PHY_MUBFMRLT80MHZ_IDX                    60
+#define EHTCAP_PHY_MUBFMRLT80MHZ_BITS                   1
+#define EHTCAP_PHY_MUBFMR160MHZ_IDX                     61
+#define EHTCAP_PHY_MUBFMR160MHZ_BITS                    1
+#define EHTCAP_PHY_MUBFMR320MHZ_IDX                     62
+#define EHTCAP_PHY_MUBFMR320MHZ_BITS                    1
+#define EHTCAP_PHY_TB_SOUNDING_FEEDBACK_RL_IDX          63
+#define EHTCAP_PHY_TB_SOUNDING_FEEDBACK_RL_BITS         1
+#define EHTCAP_PHY_RX_1K_QAM_IN_WIDER_BW_DL_OFDMA_IDX   64
+#define EHTCAP_PHY_RX_1K_QAM_IN_WIDER_BW_DL_OFDMA_BITS  1
+#define EHTCAP_PHY_RX_4K_QAM_IN_WIDER_BW_DL_OFDMA_IDX   65
+#define EHTCAP_PHY_RX_4K_QAM_IN_WIDER_BW_DL_OFDMA_BITS  1
+#define EHTCAP_PHY_20MHZ_ONLY_CAPS_IDX                  66
+#define EHTCAP_PHY_20MHZ_ONLY_CAPS_BITS                 1
+#define EHTCAP_PHY_20MHZ_ONLY_TRIGGER_MUBF_FL_BW_FB_DLMUMIMO_IDX  67
+#define EHTCAP_PHY_20MHZ_ONLY_TRIGGER_MUBF_FL_BW_FB_DLMUMIMO_BITS 1
+#define EHTCAP_PHY_20MHZ_ONLY_MRU_SUPP_IDX              68
+#define EHTCAP_PHY_20MHZ_ONLY_MRU_SUPP_BITS             1
+
+#define EHTCAP_RX_MCS_NSS_MAP_IDX                       0
+#define EHTCAP_RX_MCS_NSS_MAP_BITS                      4
+#define EHTCAP_TX_MCS_NSS_MAP_IDX                       4
+#define EHTCAP_TX_MCS_NSS_MAP_BITS                      4
+
+#define EHTCAP_PPET_NSS_IDX               0
+#define EHTCAP_PPET_NSS_BITS              4
+#define EHTCAP_PPET_RU_INDEX_BITMASK_IDX  4
+#define EHTCAP_PPET_RU_INDEX_BITMASK_BITS 5
+
+#define EHTOP_INFO_PRESENT_IDX                           0
+#define EHTOP_INFO_PRESENT_BITS                          1
+#define EHTOP_PARAM_DISABLED_SC_BITMAP_PRESENT_IDX       1
+#define EHTOP_PARAM_DISABLED_SC_BITMAP_PRESENT_BITS      1
+#define EHTOP_DEFAULT_PE_DURATION_IDX                    2
+#define EHTOP_DEFAULT_PE_DURATION_BITS                   1
+#define EHTOP_GRP_ADDRESSED_BU_IND_LIMIT_IDX             3
+#define EHTOP_GRP_ADDRESSED_BU_IND_LIMIT_BITS            1
+#define EHTOP_GRP_ADDRESSED_BU_IND_EXPONENT_IDX          4
+#define EHTOP_GRP_ADDRESSED_BU_IND_EXPONENT_BITS         2
+#define EHTOP_MCS15_DISABLE_IDX                          6
+#define EHTOP_MCS15_DISABLE_BITS                         1
+
+#define EHTOP_INFO_CHAN_WIDTH_IDX          0
+#define EHTOP_INFO_CHAN_WIDTH_BITS         3
+
+#define BW_IND_PARAM_DISABLED_SC_BITMAP_PRESENT_IDX       1
+#define BW_IND_PARAM_DISABLED_SC_BITMAP_PRESENT_BITS      1
+
+#define BW_IND_CHAN_WIDTH_IDX              0
+#define BW_IND_CHAN_WIDTH_BITS             3
+
+#define EHTOP_RX_MCS_NSS_MAP_IDX                       0
+#define EHTOP_RX_MCS_NSS_MAP_BITS                      4
+#define EHTOP_TX_MCS_NSS_MAP_IDX                       4
+#define EHTOP_TX_MCS_NSS_MAP_BITS                      4
+
+#define MAX_EHT_MCS_NSS_MAP_LEN 9
+
+/**
+ * struct eht_basic_mcs_nss_set - EHT Basic mcs nss set
+ * @max_nss_mcs_0_7: Rx, Tx Max Nss That Supports EHT-MCS 0-7
+ * @max_nss_mcs_8_9: Rx, Tx Max Nss That Supports EHT-MCS 8-9
+ * @max_nss_mcs_10_11: Rx, Tx Max Nss That Supports EHT-MCS 10-11
+ * @max_nss_mcs_12_13: Rx, Tx Max Nss That Supports EHT-MCS 12-13
+ */
+struct eht_basic_mcs_nss_set {
+	uint8_t max_nss_mcs_0_7;
+	uint8_t max_nss_mcs_8_9;
+	uint8_t max_nss_mcs_10_11;
+	uint8_t max_nss_mcs_12_13;
+} qdf_packed;
+
+/**
+ * struct wlan_ie_ehtcaps - EHT capabilities
+ * @elem_id: EHT caps IE
+ * @elem_len: EHT caps IE len
+ * @elem_id_extn: EHT caps extension id
+ * @eht_mac_cap: EHT mac capabilities
+ * @eht_phy_cap: EHT phy capabilities
+ * @phy_cap_bytes: EHT phy capability bytes
+ * @supported_ch_width_set: Supported channel width set
+ * @mcs_bw_map: MCS NSS map per bandwidth
+ * @rx_mcs_map: RX MCS map
+ * @tx_mcs_map: TX MCS map
+ * @qdf_packed: silence kernel-doc warning
+ */
+struct wlan_ie_ehtcaps {
+	uint8_t elem_id;
+	uint8_t elem_len;
+	uint8_t elem_id_extn;
+	uint8_t eht_mac_cap[WLAN_EHT_MACCAP_LEN];
+	union {
+		uint8_t phy_cap_bytes[WLAN_EHT_PHYCAP_LEN];
+		struct {
+			uint32_t reserved:1;
+			uint32_t supported_ch_width_set:7;
+		} qdf_packed;
+	} qdf_packed eht_phy_cap;
+	union {
+		struct {
+			uint8_t max_nss_mcs_0_9;
+			uint8_t max_nss_mcs_10_11;
+			uint8_t max_nss_mcs_12_13;
+		} qdf_packed mcs_bw_map[WLAN_EHT_MAX_MCS_MAPS];
+		struct eht_basic_mcs_nss_set mcs_bw_map_20_sta;
+		uint8_t mcs_nss_map_bytes[MAX_EHT_MCS_NSS_MAP_LEN];
+	} qdf_packed;
+} qdf_packed;
+
+/**
+ * struct wlan_ie_ehtops - EHT operation element
+ * @elem_id: EHT caps IE
+ * @elem_len: EHT caps IE len
+ * @elem_id_extn: EHT caps extension id
+ * @ehtop_param: EHT Operation Parameters
+ * @basic_mcs_nss_set: EHT basic mcs nss set
+ * @control: Control field in EHT Operation Information
+ * @ccfs0: EHT Channel Centre Frequency Segment0 information
+ * @ccfs1: EHT Channel Centre Frequency Segment1 information
+ * @disabled_sub_chan_bitmap: Bitmap to indicate 20MHz subchannel is punctured
+ *                            or not
+ */
+struct wlan_ie_ehtops {
+	uint8_t elem_id;
+	uint8_t elem_len;
+	uint8_t elem_id_extn;
+	uint8_t ehtop_param;
+	struct eht_basic_mcs_nss_set basic_mcs_nss_set;
+	uint8_t control;
+	uint8_t ccfs0;
+	uint8_t ccfs1;
+	uint8_t disabled_sub_chan_bitmap[2];
+} qdf_packed;
+
+/**
+ * struct wlan_ie_bw_ind - Bandwidth Indication Element
+ * @elem_id: Element ID
+ * @elem_len: Element length
+ * @elem_id_extn: Element ID extension
+ * @bw_ind_param: bw indication element parameters
+ * @control: Control field in bw_ind Operation Information
+ * @ccfs0: EHT Channel Centre Frequency Segment0 information
+ * @ccfs1: EHT Channel Centre Frequency Segment1 information
+ * @disabled_sub_chan_bitmap: Bitmap to indicate 20MHz subchannel
+ *                            is punctured or not
+ */
+struct wlan_ie_bw_ind {
+	uint8_t elem_id;
+	uint8_t elem_len;
+	uint8_t elem_id_extn;
+	uint8_t bw_ind_param;
+	uint8_t control;
+	uint8_t ccfs0;
+	uint8_t ccfs1;
+	uint8_t disabled_sub_chan_bitmap[2];
+} qdf_packed;
+
+#ifdef WLAN_FEATURE_11BE_MLO
+#define WLAN_MLO_MAX_VDEVS 2
+
+#ifndef WLAN_MAX_ML_BSS_LINKS
+#define WLAN_MAX_ML_BSS_LINKS 3
+#endif
+
+/* Size in octets of the BSS Parameters Change Count (sub)field */
+#define WLAN_ML_BSSPARAMCHNGCNT_SIZE                    1
+
+/**
+ * struct rnr_mld_info - Reduced Neighbor Report MLD information
+ * @mld_id: MLD ID
+ * @link_id: Link ID
+ * @bss_param_change_cnt: BSS parameters change count
+ * @all_updates_included: All Updates Included
+ * @reserved: Reserved/Spare bits
+ */
+struct rnr_mld_info {
+	uint8_t mld_id;
+	uint16_t link_id: 4,
+		 bss_param_change_cnt: 8,
+		 all_updates_included: 1,
+		 reserved: 3;
+} qdf_packed;
+
+/**
+ * struct wlan_ie_multilink - Fixed fields in Multi-Link IE
+ * @elem_id: Element ID
+ * @elem_len: Element length
+ * @elem_id_ext: Element ID extension
+ * @mlcontrol: Multi-Link element Control field
+ */
+struct wlan_ie_multilink {
+	uint8_t elem_id;
+	uint8_t elem_len;
+	uint8_t elem_id_ext;
+	uint16_t mlcontrol;
+} qdf_packed;
+
+/**
+ * struct wlan_sta_profile - Per STA profile IE
+ * @sub_elem_id: Sub element ID
+ * @per_sta_len: Per STA profile length
+ * @sta_control: STA control field
+ * @num_data: Number of valid data bytes
+ * @data: Per STA profile IE elements
+ */
+struct wlan_sta_profile {
+	uint8_t sub_elem_id;
+	uint8_t per_sta_len;
+	uint16_t sta_control;
+	uint8_t num_data;
+	uint8_t *data;
+} qdf_packed;
+
+/**
+ * struct wlan_ml_probe_req - Multi-Link Probe req IE
+ * @ml_ie_ff: Multi Link IE fixed field
+ * @common_info_len: Common info length
+ * @mld_id: MLD ID
+ * @sta_profile: STA profile IE
+ */
+struct wlan_ml_probe_req {
+	struct wlan_ie_multilink ml_ie_ff;
+	uint8_t common_info_len;
+	uint8_t mld_id;
+	struct wlan_sta_profile sta_profile[WLAN_MLO_MAX_VDEVS];
+} qdf_packed;
+/* The above fixed fields may be followed by:
+ * Common Info (variable size)
+ * Link Info (variable size)
+ */
+
+/* Definitions related to Multi-Link element Control field applicable across
+ * variants.
+ */
+
+/* The below fields and subfields have been transitioned to D1.5, and the rest
+ * will be checked and transitioned to D1.5 separately:
+ * 1. Presence bitmap subfield in the Multi-Link Control field.
+ * 2. Common Info Length subfield of Common Info field.
+ * 3. STA Control field in Per-STA Profile subelement in Basic variant
+ *    Multi-Link element Link Info field.
+ * 4. STA Info Length subfield in STA Info field in Per-STA Profile subelement
+ *    in Basic variant Multi-Link element Link Info field.
+ * 5. EML Capabilities subfield of Common Info field.
+ * 6. MLD Capabilities subfield of Common Info field.
+ */
+
+/* Size in octets of Multi-Link element Control field */
+#define WLAN_ML_CTRL_SIZE                                          2
+
+/* Definitions for subfields in Multi-Link element Control field. Any unused
+ * bits are reserved.
+ */
+/* Type */
+#define WLAN_ML_CTRL_TYPE_IDX                                       0
+#define WLAN_ML_CTRL_TYPE_BITS                                      3
+/* Presence Bitmap */
+#define WLAN_ML_CTRL_PBM_IDX                                        4
+#define WLAN_ML_CTRL_PBM_BITS                                       12
+
+/**
+ * enum wlan_ml_variant - Encoding for Type subfield in Multi-Link element
+ * Control field, which provides the Multi-Link element variant.
+ * Note: In case of holes in the enumeration, scheme for invalid value
+ * determination should be changed.
+ * @WLAN_ML_VARIANT_BASIC: Basic variant
+ * @WLAN_ML_VARIANT_PROBEREQ: Probe Request variant
+ * @WLAN_ML_VARIANT_RECONFIG: Reconfiguration variant
+ * @WLAN_ML_VARIANT_TDLS: TDLS variant
+ * @WLAN_ML_VARIANT_PRIORITYACCESS: Priority Access variant
+ * @WLAN_ML_VARIANT_INVALIDSTART: Start of invalid value range
+ */
+enum wlan_ml_variant {
+	WLAN_ML_VARIANT_BASIC = 0,
+	WLAN_ML_VARIANT_PROBEREQ = 1,
+	WLAN_ML_VARIANT_RECONFIG = 2,
+	WLAN_ML_VARIANT_TDLS = 3,
+	WLAN_ML_VARIANT_PRIORITYACCESS = 4,
+	WLAN_ML_VARIANT_INVALIDSTART,
+};
+
+/**
+ *  enum wlan_ml_linfo_subelementid - IDs for subelements in Multi-Link element
+ *  Link Info field.
+ *  @WLAN_ML_LINFO_SUBELEMID_PERSTAPROFILE: Per-STA Profile
+ *  @WLAN_ML_LINFO_SUBELEMID_VENDOR: Vendor specific
+ *  @WLAN_ML_LINFO_SUBELEMID_FRAGMENT: Fragment
+ */
+enum wlan_ml_linfo_subelementid {
+	WLAN_ML_LINFO_SUBELEMID_PERSTAPROFILE  = 0,
+	WLAN_ML_LINFO_SUBELEMID_VENDOR = 221,
+	WLAN_ML_LINFO_SUBELEMID_FRAGMENT = 254,
+};
+
+/* End of definitions related to Multi-Link element Control field applicable
+ * across variants.
+ */
+
+/* Definitions related to Basic variant Multi-Link element. */
+
+/* Definitions for bits in the Presence Bitmap subfield in Basic variant
+ * Multi-Link element Control field. Any unused bits are reserved.
+ */
+/* Link ID Info Present */
+#define WLAN_ML_BV_CTRL_PBM_LINKIDINFO_P               ((uint16_t)BIT(0))
+/* BSS Parameters Change Count Present */
+#define WLAN_ML_BV_CTRL_PBM_BSSPARAMCHANGECNT_P        ((uint16_t)BIT(1))
+/* Medium Synchronization Delay Information Present */
+#define WLAN_ML_BV_CTRL_PBM_MEDIUMSYNCDELAYINFO_P      ((uint16_t)BIT(2))
+/* EML Capabilities Present */
+#define WLAN_ML_BV_CTRL_PBM_EMLCAP_P                   ((uint16_t)BIT(3))
+/* MLD Capabilities and operation Present */
+#define WLAN_ML_BV_CTRL_PBM_MLDCAPANDOP_P              ((uint16_t)BIT(4))
+/* MLD ID Present */
+#define WLAN_ML_BV_CTRL_PBM_MLDID_P                    ((uint16_t)BIT(5))
+/* Extended MLD Capabilities and Operations Present */
+#define WLAN_ML_BV_CTRL_PBM_EXT_MLDCAPANDOP_P          ((uint16_t)BIT(6))
+
+/* Definitions related to Basic variant Multi-Link element Common Info field */
+
+/* Size in octets of Common Info Length subfield of Common Info field in
+ * Basic variant Multi-Link element.
+ */
+/* Common Info Length  */
+#define WLAN_ML_BV_CINFO_LENGTH_SIZE                               1
+
+/* Size in octets of Link ID Info subfield in Basic variant Multi-Link element
+ * Common Info field.
+ */
+#define WLAN_ML_BV_CINFO_LINKIDINFO_SIZE                            1
+
+/* Definitions for sub-sub fields in Link ID Info subfield in Basic variant
+ * Multi-Link element Common Info field. Any unused bits are reserved.
+ */
+/* Link ID */
+#define WLAN_ML_BV_CINFO_LINKIDINFO_LINKID_IDX                      0
+#define WLAN_ML_BV_CINFO_LINKIDINFO_LINKID_BITS                     4
+
+/* Size in octets of Medium Synchronization Delay Information subfield in Basic
+ * variant Multi-Link element Common Info field.
+ */
+#define WLAN_ML_BV_CINFO_MEDMSYNCDELAYINFO_SIZE                      2
+
+/* Definitions for sub-sub fields in Medium Synchronization Delay Information
+ * subfield in Basic variant Multi-Link element Common Info field.
+ */
+/* Medium Synchronization Duration */
+#define WLAN_ML_BV_CINFO_MEDMSYNCDELAYINFO_DURATION_IDX             0
+#define WLAN_ML_BV_CINFO_MEDMSYNCDELAYINFO_DURATION_BITS            8
+/* Medium Synchronization OFDM ED Threshold  */
+#define WLAN_ML_BV_CINFO_MEDMSYNCDELAYINFO_OFDMEDTHRESH_IDX         8
+#define WLAN_ML_BV_CINFO_MEDMSYNCDELAYINFO_OFDMEDTHRESH_BITS        4
+/* Medium Synchronization Maximum Number Of TXOPs  */
+#define WLAN_ML_BV_CINFO_MEDMSYNCDELAYINFO_MAXTXOPS_IDX             12
+#define WLAN_ML_BV_CINFO_MEDMSYNCDELAYINFO_MAXTXOPS_BITS            4
+
+/* Size in octets of EML Capabilities subfield in Basic variant Multi-Link
+ * element Common Info field.
+ */
+#define WLAN_ML_BV_CINFO_EMLCAP_SIZE                                2
+
+/* Definitions for sub-sub fields in EML Capabilities subfield in Basic variant
+ * Multi-Link element Common Info field as per IEEE P802.11be/D1.5.
+ * Any unused bits are reserved.
+ */
+/* EMLSR Support */
+#define WLAN_ML_BV_CINFO_EMLCAP_EMLSRSUPPORT_IDX                    0
+#define WLAN_ML_BV_CINFO_EMLCAP_EMLSRSUPPORT_BITS                   1
+/* EMLSR Delay */
+#define WLAN_ML_BV_CINFO_EMLCAP_EMLSR_PADDINGDELAY_IDX              1
+#define WLAN_ML_BV_CINFO_EMLCAP_EMLSR_PADDINGDELAY_BITS             3
+/* EMLSR Transition Delay */
+#define WLAN_ML_BV_CINFO_EMLCAP_EMLSRTRANSDELAY_IDX                 4
+#define WLAN_ML_BV_CINFO_EMLCAP_EMLSRTRANSDELAY_BITS                3
+/* EMLMR Support */
+#define WLAN_ML_BV_CINFO_EMLCAP_EMLMRSUPPORT_IDX                    7
+#define WLAN_ML_BV_CINFO_EMLCAP_EMLMRSUPPORT_BITS                   1
+/* EMLMR Delay */
+#define WLAN_ML_BV_CINFO_EMLCAP_EMLMRDELAY_IDX                      8
+#define WLAN_ML_BV_CINFO_EMLCAP_EMLMRDELAY_BITS                     3
+/* Transition Timeout */
+#define WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_IDX                    11
+#define WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_BITS                   4
+
+/**
+ * enum wlan_ml_bv_cinfo_emlcap_emlsr_padding_delay - Encoding for EMLSR Padding
+ * Delay sub field in EML Capabilities subfield in Basic variant Multi-Link
+ * element Common Info field.
+ * Note: In case of holes in the enumeration, scheme for invalid value
+ * determination should be changed.
+ * @WLAN_ML_BV_CINFO_EMLCAP_EMLSRDELAY_0US: EMLSR delay of 0 us
+ * @WLAN_ML_BV_CINFO_EMLCAP_EMLSRDELAY_32US: EMLSR delay of 32 us
+ * @WLAN_ML_BV_CINFO_EMLCAP_EMLSRDELAY_64US: EMLSR delay of 64 us
+ * @WLAN_ML_BV_CINFO_EMLCAP_EMLSRDELAY_128US: EMLSR delay of 128 us
+ * @WLAN_ML_BV_CINFO_EMLCAP_EMLSRDELAY_256US: EMLSR delay of 256 us
+ * @WLAN_ML_BV_CINFO_EMLCAP_EMLSRDELAY_INVALIDSTART: Start of invalid value
+ * range
+ */
+enum wlan_ml_bv_cinfo_emlcap_emlsr_padding_delay {
+	WLAN_ML_BV_CINFO_EMLCAP_EMLSRDELAY_0US = 0,
+	WLAN_ML_BV_CINFO_EMLCAP_EMLSRDELAY_32US = 1,
+	WLAN_ML_BV_CINFO_EMLCAP_EMLSRDELAY_64US = 2,
+	WLAN_ML_BV_CINFO_EMLCAP_EMLSRDELAY_128US = 3,
+	WLAN_ML_BV_CINFO_EMLCAP_EMLSRDELAY_256US = 4,
+	WLAN_ML_BV_CINFO_EMLCAP_EMLSRDELAY_INVALIDSTART,
+};
+
+/**
+ * enum wlan_ml_bv_cinfo_emlsr_transition_delay - Encoding for EMLSR
+ * Transition delay in EML Capabilities subfield in Basic variant
+ * Multi-Link element Common Info field.
+ * @WLAN_ML_BV_CINFO_EMLCAP_EMLSRTRANSDELAY_0US: EMLSR transition delay of 0 us
+ * @WLAN_ML_BV_CINFO_EMLCAP_EMLSRTRANSDELAY_16US: EMLSR transition delay of
+ * 16 us
+ * @WLAN_ML_BV_CINFO_EMLCAP_EMLSRTRANSDELAY_32US: EMLSR transition delay of
+ * 32 us
+ * @WLAN_ML_BV_CINFO_EMLCAP_EMLSRTRANSDELAY_64US: EMLSR transition delay of
+ * 64 us
+ * @WLAN_ML_BV_CINFO_EMLCAP_EMLSRTRANSDELAY_128US: EMLSR transition delay of
+ * 128 us
+ * @WLAN_ML_BV_CINFO_EMLCAP_EMLSRTRANSDELAY_256US: EMLSR transition delay of
+ * 256 us
+ * @WLAN_ML_BV_CINFO_EMLCAP_EMLSRTRANSDELAY_INVALIDSTART: Start of invalid
+ * value range
+ */
+enum wlan_ml_bv_cinfo_emlsr_transition_delay {
+	WLAN_ML_BV_CINFO_EMLCAP_EMLSRTRANSDELAY_0US = 0,
+	WLAN_ML_BV_CINFO_EMLCAP_EMLSRTRANSDELAY_16US = 1,
+	WLAN_ML_BV_CINFO_EMLCAP_EMLSRTRANSDELAY_32US = 2,
+	WLAN_ML_BV_CINFO_EMLCAP_EMLSRTRANSDELAY_64US = 3,
+	WLAN_ML_BV_CINFO_EMLCAP_EMLSRTRANSDELAY_128US = 4,
+	WLAN_ML_BV_CINFO_EMLCAP_EMLSRTRANSDELAY_256US = 5,
+	WLAN_ML_BV_CINFO_EMLCAP_EMLSRTRANSDELAY_INVALIDSTART,
+};
+
+/**
+ * enum wlan_ml_bv_cinfo_emlcap_emlmrdelay - Encoding for EMLMR Delay
+ * sub-sub field in EML Capabilities subfield in Basic variant
+ * Multi-Link element Common Info field
+ * Note: In case of holes in the enumeration, scheme for invalid value
+ * determination should be changed.
+ * @WLAN_ML_BV_CINFO_EMLCAP_EMLMRDELAY_0US: EMLMR delay of 0 us
+ * @WLAN_ML_BV_CINFO_EMLCAP_EMLMRDELAY_32US: EMLMR delay of 32 us
+ * @WLAN_ML_BV_CINFO_EMLCAP_EMLMRDELAY_64US: EMLMR delay of 64 us
+ * @WLAN_ML_BV_CINFO_EMLCAP_EMLMRDELAY_128US: EMLMR delay of 128 us
+ * @WLAN_ML_BV_CINFO_EMLCAP_EMLMRDELAY_256US: EMLMR delay of 256 us
+ * @WLAN_ML_BV_CINFO_EMLCAP_EMLMRDELAY_INVALIDSTART: Start of invalid
+ *                                                   value range
+ */
+enum wlan_ml_bv_cinfo_emlcap_emlmrdelay {
+	WLAN_ML_BV_CINFO_EMLCAP_EMLMRDELAY_0US = 0,
+	WLAN_ML_BV_CINFO_EMLCAP_EMLMRDELAY_32US = 1,
+	WLAN_ML_BV_CINFO_EMLCAP_EMLMRDELAY_64US = 2,
+	WLAN_ML_BV_CINFO_EMLCAP_EMLMRDELAY_128US = 3,
+	WLAN_ML_BV_CINFO_EMLCAP_EMLMRDELAY_256US = 4,
+	WLAN_ML_BV_CINFO_EMLCAP_EMLMRDELAY_INVALIDSTART,
+};
+
+/**
+ * enum wlan_ml_bv_cinfo_emlcap_transtimeout - Encoding for Transition Timeout
+ * sub-sub field in EML Capabilities subfield in Basic variant Multi-Link
+ * element Common Info field.
+ * Note: a) In case of holes in the enumeration, scheme for invalid value
+ * determination should be changed. b) A mathematical formula could have been
+ * used instead of an enumeration. However, the standard explicitly lists out
+ * values instead of using a formula, and we reflect this accordingly using an
+ * enumeration.
+ * @WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_0TU: Transition Timeout value of 0 TUs
+ * @WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_128MU: Transition Timeout value of
+ *                                              128μs
+ * @WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_256MU: Transition Timeout value of
+ *                                              256μs
+ * @WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_512MU: Transition Timeout value of
+ *                                              512μs
+ * @WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_1TU: Transition Timeout value of 1 TU
+ * @WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_2TU: Transition Timeout value of 2 TUs
+ * @WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_4TU: Transition Timeout value of 4 TUs
+ * @WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_8TU: Transition Timeout value of 8 TUs
+ * @WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_16TU: Transition Timeout value of 16
+ *                                             TUs
+ * @WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_32TU: Transition Timeout value of 32
+ *                                             TUs
+ * @WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_64TU: Transition Timeout value of 64
+ *                                             TUs
+ * @WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_INVALIDSTART: Start of invalid value
+ *                                                     range
+ */
+enum wlan_ml_bv_cinfo_emlcap_transtimeout {
+	WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_0TU = 0,
+	WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_128MU = 1,
+	WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_256MU = 2,
+	WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_512MU = 3,
+	WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_1TU = 4,
+	WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_2TU = 5,
+	WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_4TU = 6,
+	WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_8TU = 7,
+	WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_16TU = 8,
+	WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_32TU = 9,
+	WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_64TU = 10,
+	WLAN_ML_BV_CINFO_EMLCAP_TRANSTIMEOUT_INVALIDSTART,
+};
+
+/* Size in octets of MLD Capabilities and operation subfield in Basic variant
+ * Multi-Link element Common Info field as per IEEE P802.11be/D1.5.
+ */
+#define WLAN_ML_BV_CINFO_MLDCAPANDOP_SIZE                                2
+
+/* Definitions for sub-sub fields in MLD Capabilities subfield in Basic variant
+ * Multi-Link element Common Info field. Any unused bits are reserved.
+ */
+/* Maximum Number Of Simultaneous Links */
+#define WLAN_ML_BV_CINFO_MLDCAPANDOP_MAXSIMULLINKS_IDX                   0
+#define WLAN_ML_BV_CINFO_MLDCAPANDOP_MAXSIMULLINKS_BITS                  4
+/* SRS Support */
+#define WLAN_ML_BV_CINFO_MLDCAPANDOP_SRSSUPPORT_IDX                      4
+#define WLAN_ML_BV_CINFO_MLDCAPANDOP_SRSSUPPORT_BITS                     1
+/* TID-To-Link Mapping Negotiation Supported */
+#define WLAN_ML_BV_CINFO_MLDCAPANDOP_TIDTOLINKMAPNEGSUPPORT_IDX          5
+#define WLAN_ML_BV_CINFO_MLDCAPANDOP_TIDTOLINKMAPNEGSUPPORT_BITS         2
+/* Frequency Separation For STR */
+#define WLAN_ML_BV_CINFO_MLDCAPANDOP_STRFREQSEPARATION_IDX               7
+#define WLAN_ML_BV_CINFO_MLDCAPANDOP_STRFREQSEPARATION_BITS              5
+/* AAR Support */
+#define WLAN_ML_BV_CINFO_MLDCAPANDOP_AARSUPPORT_IDX                      12
+#define WLAN_ML_BV_CINFO_MLDCAPANDOP_AARSUPPORT_BITS                     1
+/* Link Reconfig Support */
+#define WLAN_ML_BV_CINFO_MLDCAPANDOP_LINK_RECONFIG_IDX                   13
+#define WLAN_ML_BV_CINFO_MLDCAPANDOP_LINK_RECONFIG_BITS                  1
+
+/* Size in octets of MLD ID subfield in Basic variant Multi-Link
+ * element Common Info field.
+ */
+#define WLAN_ML_BV_CINFO_MLDID_SIZE                                      1
+
+/* Size in octets of Extended MLD Capabilities And Operations subfield in Basic
+ * variant Multi-Link element Common Info field as per IEEE P802.11be/D4.0.
+ */
+#define WLAN_ML_BV_CINFO_EXT_MLDCAPANDOP_SIZE                            2
+
+/* Definitions for sub-sub fields in Extended MLD Capabilities And Operations
+ * subfield in Basic variant Multi-Link element Common Info field. Any unused
+ * bits are reserved.
+ */
+/* Operation Parameter Update Support */
+#define WLAN_ML_BV_CINFO_EXTMLDCAPINFO_OP_PARAM_SUPP_IDX                 0
+#define WLAN_ML_BV_CINFO_EXTMLDCAPINFO_OP_PARAM_SUPP_BITS                1
+/* Recommended Max Simultaneous Links */
+#define WLAN_ML_BV_CINFO_EXTMLDCAPINFO_RECOM_MAX_SIMULT_LINKS_IDX        1
+#define WLAN_ML_BV_CINFO_EXTMLDCAPINFO_RECOM_MAX_SIMULT_LINKS_BITS       4
+/* EMLSR Enablement On One Link Support */
+#define WLAN_ML_BV_CINFO_EXTMLDCAPINFO_EMLSR_ENABLE_ONE_LINK_IDX         6
+#define WLAN_ML_BV_CINFO_EXTMLDCAPINFO_EMLSR_ENABLE_ONE_LINK_BITS        1
+/* BTM MLD Recommendation For Multiple APs Support */
+#define WLAN_ML_BV_CINFO_EXTMLDCAPINFO_BTM_MLD_RECOM_MULTI_AP_IDX        7
+#define WLAN_ML_BV_CINFO_EXTMLDCAPINFO_BTM_MLD_RECOM_MULTI_AP_BITS       1
+
+/* Max value in octets of Common Info Length subfield of Common Info field in
+ * Basic variant Multi-Link element
+ */
+#define WLAN_ML_BV_CINFO_LENGTH_MAX \
+	(WLAN_ML_BV_CINFO_LENGTH_SIZE + \
+	 QDF_MAC_ADDR_SIZE + \
+	 WLAN_ML_BV_CINFO_LINKIDINFO_SIZE + \
+	 WLAN_ML_BSSPARAMCHNGCNT_SIZE + \
+	 WLAN_ML_BV_CINFO_MEDMSYNCDELAYINFO_SIZE + \
+	 WLAN_ML_BV_CINFO_EMLCAP_SIZE + \
+	 WLAN_ML_BV_CINFO_MLDCAPANDOP_SIZE + \
+	 WLAN_ML_BV_CINFO_MLDID_SIZE + \
+	 WLAN_ML_BV_CINFO_EXT_MLDCAPANDOP_SIZE)
+
+/* End of definitions related to Basic variant Multi-Link element Common Info
+ * field.
+ */
+
+/* Definitions related to Basic variant Multi-Link element Link Info field */
+
+/* Basic variant Multi-Link element Link Info field contains zero or more
+ * subelements.
+ */
+
+/**
+ * struct wlan_ml_bv_linfo_perstaprof - Fixed fields of Per-STA Profile
+ * subelement in Basic variant Multi-Link element Link Info field
+ * @subelem_id: Subelement ID
+ * @subelem_len: Subelement length
+ * @stacontrol: STA Control
+ */
+struct wlan_ml_bv_linfo_perstaprof {
+	uint8_t subelem_id;
+	uint8_t subelem_len;
+	uint16_t stacontrol;
+} qdf_packed;
+
+/* The above fixed fields may be followed by:
+ * STA Info (variable size)
+ * STA Profile (variable size)
+ */
+
+/* Size in octets of STA Control field of Per-STA Profile subelement in Basic
+ * variant Multi-Link element Link Info field.
+ */
+#define WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_SIZE                   2
+
+/* Definitions for subfields in STA Control field of Per-STA Profile subelement
+ * in Basic variant Multi-Link element Link Info field. Any unused bits are
+ * reserved.
+ */
+/* Link ID */
+#define WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_LINKID_IDX              0
+#define WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_LINKID_BITS             4
+/* Complete Profile */
+#define WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_CMPLTPROF_IDX           4
+#define WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_CMPLTPROF_BITS          1
+/* MAC Address Present */
+#define WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_MACADDRP_IDX            5
+#define WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_MACADDRP_BITS           1
+/* Beacon Interval Present */
+#define WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_BCNINTP_IDX             6
+#define WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_BCNINTP_BITS            1
+/* TSF Offset Present */
+#define WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_TSFOFFSETP_IDX          7
+#define WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_TSFOFFSETP_BITS         1
+/* DTIM Info Present */
+#define WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_DTIMINFOP_IDX           8
+#define WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_DTIMINFOP_BITS          1
+/* NSTR Link Pair Present */
+#define WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_NSTRLINKPRP_IDX         9
+#define WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_NSTRLINKPRP_BITS        1
+/* NSTR Bitmap Size */
+#define WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_NSTRBMSZ_IDX            10
+#define WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_NSTRBMSZ_BITS           1
+/* BSS Parameters Change Count Present */
+#define WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_BSSPARAMCHNGCNTP_IDX    11
+#define WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_BSSPARAMCHNGCNTP_BITS   1
+
+/* Definitions for subfields in STA Info field of Per-STA Profile subelement
+ * in Basic variant Multi-Link element Link Info field.
+ */
+/* STA Info Length */
+#define WLAN_ML_BV_LINFO_PERSTAPROF_STAINFO_LENGTH_SIZE             1
+
+/* Size in octets of the TSF Offset in STA info field of Per-STA Profile
+ * subelement in Basic variant Multi-Link element Link Info field.
+ */
+#define WLAN_ML_TSF_OFFSET_SIZE             8
+
+/**
+ * enum wlan_ml_bv_linfo_perstaprof_stactrl_nstrbmsz - Encoding for
+ * NSTR Bitmap Size in STA Control field of Per-STA Profile subelement
+ * in Basic variant Multi-Link element Link Info field.
+ * Note: In case of holes in the enumeration, scheme for invalid value
+ * determination should be changed.
+ * @WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_NSTRBMSZ_1_OCTET: NSTR Indication
+ * Bitmap size of 1 octet
+ * @WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_NSTRBMSZ_2_OCTETS: NSTR Indication
+ * Bitmap size of 2 octets
+ * @WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_NSTRBMSZ_INVALIDSTART: Start of invalid
+ * value range
+ */
+enum wlan_ml_bv_linfo_perstaprof_stactrl_nstrbmsz {
+	WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_NSTRBMSZ_1_OCTET = 0,
+	WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_NSTRBMSZ_2_OCTETS = 1,
+	WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_NSTRBMSZ_INVALIDSTART,
+};
+
+/* Max size in octets of the NSTR Bitmap in STA Control field of Per-STA Profile
+ * subelement in Basic variant Multi-Link element Link Info field.
+ */
+#define WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_NSTRBMSZ_MAX 2
+
+/**
+ * struct wlan_ml_bv_linfo_perstaprof_stainfo_dtiminfo - DTIM info in STA info
+ * in Per-STA Profile subelement in Basic variant Multi-Link element Link Info
+ * field.
+ * @dtimcount: DTIM Count
+ * @dtimperiod: DTIM Period
+ */
+struct wlan_ml_bv_linfo_perstaprof_stainfo_dtiminfo {
+	uint8_t dtimcount;
+	uint8_t dtimperiod;
+} qdf_packed;
+
+/* Max value in octets of STA Info Length in STA Info field of Per-STA Profile
+ * subelement in Basic variant Multi-Link element Link Info field.
+ */
+#define WLAN_ML_BV_LINFO_PERSTAPROF_STAINFO_LENGTH_MAX \
+	(WLAN_ML_BV_LINFO_PERSTAPROF_STAINFO_LENGTH_SIZE + \
+	 QDF_MAC_ADDR_SIZE + \
+	 WLAN_BEACONINTERVAL_LEN + \
+	 WLAN_ML_TSF_OFFSET_SIZE + \
+	 sizeof(struct wlan_ml_bv_linfo_perstaprof_stainfo_dtiminfo) + \
+	 WLAN_ML_BV_LINFO_PERSTAPROF_STACTRL_NSTRBMSZ_MAX + \
+	 WLAN_ML_BSSPARAMCHNGCNT_SIZE)
+
+/* End of definitions related to Basic variant Multi-Link element Link Info
+ * field.
+ */
+
+/* End of definitions related to Basic variant Multi-Link element. */
+
+/* Definitions related to Probe Req Multi-Link element Link Info field */
+
+/* Probe Req variant Multi-Link element Link Info field contains zero or more
+ * subelements.
+ */
+
+/**
+ * struct wlan_ml_prv_linfo_perstaprof - Fixed fields of Per-STA Profile
+ * subelement in Probe Request variant Multi-Link element Link Info field
+ * @subelem_id: Subelement ID
+ * @subelem_len: Subelement length
+ * @stacontrol: STA Control
+ */
+struct wlan_ml_prv_linfo_perstaprof {
+	uint8_t subelem_id;
+	uint8_t subelem_len;
+	uint16_t stacontrol;
+} qdf_packed;
+
+/* The above fixed fields may be followed by:
+ * STA Profile (variable size)
+ */
+
+/* Size in octets of STA Control field of Per-STA Profile subelement in Basic
+ * variant Multi-Link element Link Info field.
+ */
+#define WLAN_ML_PRV_LINFO_PERSTAPROF_STACTRL_SIZE                   2
+
+/* Definitions for subfields in STA Control field of Per-STA Profile subelement
+ * in Probe Req variant Multi-Link element Link Info field. Any unused bits are
+ * reserved.
+ */
+/* Link ID */
+#define WLAN_ML_PRV_LINFO_PERSTAPROF_STACTRL_LINKID_IDX              0
+#define WLAN_ML_PRV_LINFO_PERSTAPROF_STACTRL_LINKID_BITS             4
+/* Complete Profile */
+#define WLAN_ML_PRV_LINFO_PERSTAPROF_STACTRL_CMPLTPROF_IDX           4
+#define WLAN_ML_PRV_LINFO_PERSTAPROF_STACTRL_CMPLTPROF_BITS          1
+
+/* Definitions for bits in the Presence Bitmap subfield in Probe Req variant
+ * Multi-Link element Control field. Any unused bits are reserved.
+ */
+/* MLD ID Present */
+#define WLAN_ML_PRV_CTRL_PBM_MLDID_P               ((uint16_t)BIT(0))
+/* Size in octets of Common Info Length subfield of Common Info field in
+ * Probe Req variant Multi-Link element.
+ */
+/* Common Info Length  */
+#define WLAN_ML_PRV_CINFO_LENGTH_SIZE                               1
+
+/* Size in octets of MLD ID subfield in Probe Req variant Multi-Link
+ * element Common Info field.
+ */
+#define WLAN_ML_PRV_CINFO_MLDID_SIZE                                1
+
+/* Max value in octets of Common Info Length subfield of Common Info field in
+ * Probe Req variant Multi-Link element
+ */
+#define WLAN_ML_PRV_CINFO_LENGTH_MAX \
+	(WLAN_ML_PRV_CINFO_LENGTH_SIZE + \
+	 WLAN_ML_PRV_CINFO_MLDID_SIZE)
+
+/* End of definitions related to Probe Request variant Multi-Link element. */
+
+/* Definitions related to Reconfiguration variant Multi-Link element (per
+ * IEEE802.11be D7.0)
+ */
+
+/* Definitions for bits in the Presence Bitmap subfield in Reconfiguration
+ * variant Multi-Link element Control field. Any unused bits are reserved.
+ */
+/* MLD MAC Address Present */
+#define WLAN_ML_RV_CTRL_PBM_MLDMACADDR_P               ((uint16_t)BIT(0))
+/* EML Capabilities Present */
+#define WLAN_ML_RV_CTRL_PBM_EMLCAP_P                   ((uint16_t)BIT(1))
+/* MLD Capabilities And Operations Present */
+#define WLAN_ML_RV_CTRL_PBM_MLDCAPANDOP_P              ((uint16_t)BIT(2))
+/* Extended MLD Capabilities And Operations Present */
+#define WLAN_ML_RV_CTRL_PBM_EXT_MLDCAPANDOP_P          ((uint16_t)BIT(3))
+
+/* Definitions related to Reconfiguration variant Multi-Link element Common Info
+ * field.
+ */
+
+/* Size in octets of Common Info Length subfield of Common Info field in
+ * Reconfiguration variant Multi-Link element.
+ */
+#define WLAN_ML_RV_CINFO_LENGTH_SIZE                               1
+#define WLAN_ML_RV_CINFO_MLDCAPANDOP_SIZE                          2
+#define WLAN_ML_RV_CINFO_EMLCAP_SIZE                               2
+#define WLAN_ML_RV_CINFO_EXT_MLDCAPANDOP_SIZE                      2
+#define WLAN_ML_RV_CINFO_EXT_MLDCAPANDOP_SIZE                      2
+
+/* Definitions related to the EML Capabilities subfield of the Common Info field
+ * of the Reconfiguration variant Multi-Link element:
+ *
+ * As per the IEEE802.11be specification, this subfield has the same definition
+ * as the EML Capabilities subfield of the Common Info field of the Basic
+ * variant Multi-Link element. Hence the definitions related to the EML
+ * Capabilities subfield of the Common Info field of the Basic variant
+ * Multi-Link element should be re-used here.
+ */
+
+/* Definitions related to the MLD Capabilities And Operations subfield of the
+ * Common Info field of the Reconfiguration variant Multi-Link element:
+ *
+ * As per the IEEE802.11be specification, this subfield has the same definition
+ * as the MLD Capabilities And Operations subfield of the Common Info field of
+ * the Basic variant Multi-Link element. Hence the definitions related to the
+ * MLD Capabilities And Operations subfield of the Common Info field of the
+ * Basic variant Multi-Link element should be re-used here.
+ */
+
+/* Definitions related to the Extended MLD Capabilities And Operations subfield
+ * of the Common Info field of the Reconfiguration variant Multi-Link element:
+ *
+ * As per the IEEE802.11be specification, this subfield has the same definition
+ * as the Extended MLD Capabilities And Operations subfield of the Common Info
+ * field of the Basic variant Multi-Link element. Hence the definitions related
+ * to the Extended MLD Capabilities And Operations subfield of the Common Info
+ * field of the Basic Multi-Link variant element should be re-used here.
+ */
+
+/* Max recognized value in octets of Common Info Length subfield of Common Info
+ * field in Reconfiguration variant Multi-Link element.
+ */
+#define WLAN_ML_RV_CINFO_LENGTH_MAX \
+	(WLAN_ML_RV_CINFO_LENGTH_SIZE + \
+	 QDF_MAC_ADDR_SIZE + \
+	 WLAN_ML_BV_CINFO_EMLCAP_SIZE +\
+	 WLAN_ML_BV_CINFO_MLDCAPANDOP_SIZE +\
+	 WLAN_ML_BV_CINFO_EXT_MLDCAPANDOP_SIZE)
+
+/* End of definitions related to Reconfiguration variant Multi-Link element
+ * Common Info field.
+ */
+
+/* Definitions related to Reconfiguration variant Multi-Link element Link Info
+ * field
+ */
+
+/**
+ * struct wlan_ml_rv_linfo_perstaprof - Fixed fields of Per-STA Profile
+ * subelement in Reconfiguration variant Multi-Link element Link Info field
+ * @subelem_id: Subelement ID
+ * @subelem_len: Subelement length
+ * @stacontrol: STA Control
+ */
+struct wlan_ml_rv_linfo_perstaprof {
+	uint8_t subelem_id;
+	uint8_t subelem_len;
+	uint16_t stacontrol;
+} qdf_packed;
+
+/* The above fixed fields may be followed by:
+ * STA Info (variable size)
+ * STA Profile (variable size)
+ */
+
+/* Size in octets of STA Control field of Per-STA Profile subelement in
+ * Reconfiguration variant Multi-Link element Link Info field.
+ */
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_SIZE                   2
+
+/* Definitions for subfields in STA Control field of Per-STA Profile subelement
+ * in Reconfiguration variant Multi-Link element Link Info field. Any unused
+ * bits are reserved.
+ */
+/* Link ID */
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_LINKID_IDX              0
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_LINKID_BITS             4
+/* Complete Profile */
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_CMPLTPROF_IDX           4
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_CMPLTPROF_BITS          1
+/* STA MAC Address Present */
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_STAMACADDRP_IDX         5
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_STAMACADDRP_BITS        1
+/* AP Removal Timer Present */
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_APREMOVALTIMERP_IDX     6
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_APREMOVALTIMERP_BITS    1
+/* Reconfiguration Operation Type */
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_RECONFOPTYPE_IDX        7
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_RECONFOPTYPE_BITS       4
+/* Operation Parameters Present */
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_OPPARAMSP_IDX           11
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_OPPARAMSP_BITS          1
+/* NSTR Bitmap Size */
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_NSTRBMSZ_IDX            12
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_NSTRBMSZ_BITS           1
+/* NSTR Indication Bitmap Present */
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_NSTRINDBMP_IDX          13
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_NSTRINDBMP_BITS         1
+
+/**
+ * enum wlan_ml_rv_linfo_perstaprof_stactrl_reconfoptype - Encoding for the
+ * Reconfiguration Operation Type subfield in STA Control field of Per-STA
+ * Profile subelement in Reconfiguration variant Multi-Link element Link Info
+ * field. Note: In case of future holes in the enumeration, scheme for reserved
+ * value determination should be changed.
+ * @WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_RECONFOPTYPE_APREMOVAL: AP Removal
+ * @WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_RECONFOPTYPE_OPPARAMUPDATE: Operation
+ * Parameter Update
+ * @WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_RECONFOPTYPE_ADDLINK: Add Link
+ * @WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_RECONFOPTYPE_DELETELINK: Delete Link
+ * @WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_RECONFOPTYPE_NSTRSTATUSUPDATE: NSTR
+ * Status Update
+ * @WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_RECONFOPTYPE_RESERVEDSTART: Start of
+ * reserved value range
+ */
+enum wlan_ml_rv_linfo_perstaprof_stactrl_reconfoptype {
+	WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_RECONFOPTYPE_APREMOVAL = 0,
+	WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_RECONFOPTYPE_OPPARAMUPDATE = 1,
+	WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_RECONFOPTYPE_ADDLINK = 2,
+	WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_RECONFOPTYPE_DELETELINK = 3,
+	WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_RECONFOPTYPE_NSTRSTATUSUPDATE = 4,
+	WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_RECONFOPTYPE_RESERVEDSTART,
+};
+
+/**
+ * enum wlan_ml_rv_linfo_perstaprof_stactrl_nstrbmsz - Encoding for
+ * NSTR Bitmap Size in STA Control field of Per-STA Profile subelement
+ * in Reconfiguration variant Multi-Link element Link Info field.
+ * @WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_NSTRBMSZ_1_OCTET: NSTR Indication
+ * Bitmap size of 1 octet
+ * @WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_NSTRBMSZ_2_OCTETS: NSTR Indication
+ * Bitmap size of 2 octets
+ * @WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_NSTRBMSZ_INVALIDSTART: Start of invalid
+ * value range
+ */
+enum wlan_ml_rv_linfo_perstaprof_stactrl_nstrbmsz {
+	WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_NSTRBMSZ_1_OCTET = 0,
+	WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_NSTRBMSZ_2_OCTETS = 1,
+	WLAN_ML_RV_LINFO_PERSTAPROF_STACTRL_NSTRBMSZ_INVALIDSTART,
+};
+
+/* Definitions for subfields in STA Info field of Per-STA Profile subelement
+ * in Reconfiguration variant Multi-Link element Link Info field.
+ */
+
+/* STA Info Length */
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STAINFO_LENGTH_SIZE             1
+
+/* Size in octets of the AP Removal Timer subfield in STA info field of Per-STA
+ * Profile subelement in Reconfiguration variant Multi-Link element Link Info
+ * field.
+ */
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STAINFO_APREMOVALTIMER_SIZE     2
+
+/**
+ * struct wlan_ml_rv_linfo_perstaprof_stainfo_opparams - Operation Parameters in
+ * STA info in Per-STA Profile subelement in Reconfiguration variant Multi-Link
+ * element Link Info field.
+ * @presence_ind: Presence Indication
+ * @opparam_info: Operation Parameter Info
+ */
+struct wlan_ml_rv_linfo_perstaprof_stainfo_opparams {
+	uint8_t presence_ind;
+	uint16_t opparam_info;
+} qdf_packed;
+
+/* Definitions for bits in the Presence Indication subfield in Operation
+ * Parameters in STA info in Per-STA Profile subelement in Reconfiguration
+ * variant Multi-Link element Link Info field. Any unused bits are reserved.
+ */
+/* Maximum MPDU Length Present */
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STAINFO_OPPARAMS_PIND_MAXMPDULEN_P  \
+	((uint8_t)BIT(0))
+/* Maximum A-MSDU Length Present */
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STAINFO_OPPARAMS_PIND_MAXAMSDULEN_P  \
+	((uint8_t)BIT(1))
+
+/* Note: The contents are variable in the Operation Parameter Info subfield in
+ * Operation Parameters in STA info in Per-STA Profile subelement in
+ * Reconfiguration variant Multi-Link element Link Info field. Please refer to
+ * the IEEE802.11be standard.
+ */
+
+/* Max size in octets of the NSTR Indication Bitmap subfield in STA info field
+ * of Per-STA Profile subelement in Reconfiguration variant Multi-Link element
+ * Link Info field.
+ */
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STAINFO_NSTRINDBM_MAXSIZE       2
+
+/* Max recognized value in octets of STA Info Length in STA Info field of
+ * Per-STA Profile subelement in Reconfiguration variant Multi-Link element Link
+ * Info field.
+ */
+#define WLAN_ML_RV_LINFO_PERSTAPROF_STAINFO_LENGTH_MAX \
+	(WLAN_ML_RV_LINFO_PERSTAPROF_STAINFO_LENGTH_SIZE + \
+	 QDF_MAC_ADDR_SIZE + \
+	 WLAN_ML_RV_LINFO_PERSTAPROF_STAINFO_APREMOVALTIMER_SIZE + \
+	 sizeof(struct wlan_ml_rv_linfo_perstaprof_stainfo_opparams) + \
+	 WLAN_ML_RV_LINFO_PERSTAPROF_STAINFO_NSTRINDBM_MAXSIZE)
+
+/* End of definitions related to Reconfiguration variant Multi-Link element Link
+ * Info field.
+ */
+
+/* Max length of element info and common info in Reconfiguration variant
+ * Multi-Link IE
+ */
+#define WLAN_ML_RV_ELEM_COMMON_MAX_LEN \
+	(sizeof(struct wlan_ie_multilink) + \
+	 WLAN_ML_RV_CINFO_LENGTH_MAX)
+
+/* Max link info length of Reconfiguration variant Multi-Link IE */
+#define WLAN_ML_RV_LINK_INFO_MAX_LEN \
+	(sizeof(struct wlan_ml_rv_linfo_perstaprof) + \
+	  WLAN_ML_RV_LINFO_PERSTAPROF_STAINFO_LENGTH_MAX + \
+	  WLAN_STA_PROFILE_MAX_LEN)
+
+/* End of definitions related to Reconfiguration variant Multi-Link element. */
+
+/*
+ * Definitions related to MLO specific aspects of Reduced Neighbor Report
+ * element.
+ */
+
+/*
+ * Definitions for MLD Parameters subfield in TBTT Information field present as
+ * part of TBTT Information Set in Neighbor AP Information field of Reduced
+ * Neighbor Report element.
+ */
+/* MLD ID */
+#define WLAN_RNR_NBRAPINFO_TBTTINFO_MLDPARAMS_MLDID_IDX                  0
+#define WLAN_RNR_NBRAPINFO_TBTTINFO_MLDPARAMS_MLDID_BITS                 8
+/* Link ID */
+#define WLAN_RNR_NBRAPINFO_TBTTINFO_MLDPARAMS_LINKID_IDX                 8
+#define WLAN_RNR_NBRAPINFO_TBTTINFO_MLDPARAMS_LINKID_BITS                4
+/* BSS Parameters Change Count */
+#define WLAN_RNR_NBRAPINFO_TBTTINFO_MLDPARAMS_BSSPARAMCHANGECNT_IDX      12
+#define WLAN_RNR_NBRAPINFO_TBTTINFO_MLDPARAMS_BSSPARAMCHANGECNT_BITS     8
+/* All Updates Included */
+#define WLAN_RNR_NBRAPINFO_TBTTINFO_MLDPARAMS_ALLUPDATESINC_IDX          20
+#define WLAN_RNR_NBRAPINFO_TBTTINFO_MLDPARAMS_ALLUPDATESINC_BITS         1
+/* Disabled link indication */
+#define WLAN_RNR_NBRAPINFO_TBTTINFO_MLDPARAMS_DISABLEDLINKIND_IDX        21
+#define WLAN_RNR_NBRAPINFO_TBTTINFO_MLDPARAMS_DISABLEDLINKIND_BITS       1
+
+/*
+ * End of definitions related to MLO specific aspects of Reduced Neighbor Report
+ * element.
+ */
+
+/* Definitions related to Priority access variant Multi-Link element
+ * Common Info field
+ */
+
+/* Size in octets of Common Info Length subfield of Common Info field in
+ * Priority access variant Multi-Link element.
+ */
+/* Common Info Length  */
+#define WLAN_ML_PAV_CINFO_LENGTH_SIZE                               1
+
+/* Max value in octets of Common Info Length subfield of Common Info field in
+ * Priority access variant Multi-Link element
+ */
+#define WLAN_ML_PAV_CINFO_LENGTH_MAX \
+	(WLAN_ML_PAV_CINFO_LENGTH_SIZE + \
+	 QDF_MAC_ADDR_SIZE)
+
+/**
+ * struct wlan_ml_pav_linfo_perstaprof - Fixed fields of Per-STA Profile
+ * subelement in Priority access variant Multi-Link element Link Info field
+ * @subelem_id: Subelement ID
+ * @subelem_len: Subelement length
+ * @stacontrol: STA Control
+ */
+struct wlan_ml_pav_linfo_perstaprof {
+	uint8_t subelem_id;
+	uint8_t subelem_len;
+	uint16_t stacontrol;
+} qdf_packed;
+
+/* The above fixed fields may be followed by:
+ * STA profile (variable size)
+ */
+
+/* Size in octets of STA Control field of Per-STA Profile subelement in
+ * Priority access variant Multi-Link element Link Info field.
+ */
+#define WLAN_ML_PAV_LINFO_PERSTAPROF_STACTRL_SIZE                   2
+
+/* Definitions for subfields in STA Control field of Per-STA Profile subelement
+ * in Priority access variant Multi-Link element Link Info field. Any unused
+ * bits are reserved.
+ */
+
+/* Link ID */
+#define WLAN_ML_PAV_LINFO_PERSTAPROF_STACTRL_LINKID_IDX              0
+#define WLAN_ML_PAV_LINFO_PERSTAPROF_STACTRL_LINKID_BITS             4
+
+/* End of definitions related to priority access variant Multi-Link element Link
+ * Info field.
+ */
+
+/* Maximum size of IEs present in sta profile for a link
+ * EDCA IE and MU EDCA IE are part of this.
+ */
+#define WLAN_ML_PAV_LINFO_STAPROF_MAXSIZE \
+	(sizeof(struct edca_ie) + sizeof(struct muedca_ie))
+
+/* End of definitions related to priority access variant Multi-Link element. */
+
+#endif /* WLAN_FEATURE_11BE_MLO */
+#endif /* WLAN_FEATURE_11BE */
+
+/**
+ * struct wlan_ie_tid_to_link_mapping - TID-to-link mapping IE
+ * @elem_id: T2LM IE
+ * @elem_len: T2LM IE len
+ * @elem_id_extn: T2LM extension id
+ * @data: Variable length data described below
+ */
+struct wlan_ie_tid_to_link_mapping {
+	uint8_t elem_id;
+	uint8_t elem_len;
+	uint8_t elem_id_extn;
+	uint8_t data[];
+} qdf_packed;
+
+/* Size in octets of Tid to Link mapping control */
+#define WLAN_T2LM_CTRL_SIZE                                     2
+/* Size in octets of Mapping switch time size */
+#define WLAN_T2LM_MAPPING_SWITCH_TIME_SIZE                      2
+/* Size in octets of Expected duration size */
+#define WLAN_T2LM_EXPECTED_DURATION_SIZE                        3
+/* Size in octets of Link mapping of TID 0-7 size */
+#define WLAN_T2LM_LINK_MAPPING_SIZE                             2
+
+/* The variable length data in wlan_ie_tid_to_link_mapping structure has the
+ * following fields.
+ * - TID-to-link mapping control (2 octet)
+ * - Mapping switch time (0 or 2 octet)
+ * - Expected duration (0 or 3 octet)
+ * - Link mapping presence indicator (0 or 1 octet)
+ * - Link mapping of TID 0(optional) to TID 7(optional). Each field has 0 or 1
+ *   or 2 octets.
+ */
+
+/* Definitions related TID-to-link mapping control*/
+/* Direction */
+#define WLAN_T2LM_CONTROL_DIRECTION_IDX                         0
+#define WLAN_T2LM_CONTROL_DIRECTION_BITS                        2
+/* Default link mapping */
+#define WLAN_T2LM_CONTROL_DEFAULT_LINK_MAPPING_IDX              2
+#define WLAN_T2LM_CONTROL_DEFAULT_LINK_MAPPING_BITS             1
+/* Mapping switch time present bit */
+#define WLAN_T2LM_CONTROL_MAPPING_SWITCH_TIME_PRESENT_IDX       3
+#define WLAN_T2LM_CONTROL_MAPPING_SWITCH_TIME_PRESENT_BITS      1
+/* Expected duration present bit */
+#define WLAN_T2LM_CONTROL_EXPECTED_DURATION_PRESENT_IDX         4
+#define WLAN_T2LM_CONTROL_EXPECTED_DURATION_PRESENT_BITS        1
+/* Link Mapping size bit */
+#define WLAN_T2LM_CONTROL_LINK_MAPPING_SIZE_IDX                 5
+#define WLAN_T2LM_CONTROL_LINK_MAPPING_SIZE_BITS                1
+/* Bits 5-7 are reserved */
+/* Link mapping presence indicator */
+#define WLAN_T2LM_CONTROL_LINK_MAPPING_PRESENCE_INDICATOR_IDX   8
+#define WLAN_T2LM_CONTROL_LINK_MAPPING_PRESENCE_INDICATOR_BITS  8
+
+/**
+ * struct wlan_ie_multi_link_traffic_indication - Multi-link traffic indication
+ * element
+ * @elem_id: Multi-link traffic indication IE
+ * @elem_len: Multi-link traffic indication IE length
+ * @elem_id_extn: Multi-link traffic indication extension ID
+ * @ml_traffic_ind_control: Multi-link traffic indication control
+ * @per_link_traffic_ind_list: Indicates the per-link traffic indication. Each
+ *                             bit in the per_link_traffic_ind_list corresponds
+ *                             to a link of the MLD.
+ */
+struct wlan_ie_multi_link_traffic_indication {
+	uint8_t elem_id;
+	uint8_t elem_len;
+	uint8_t elem_id_extn;
+	uint16_t ml_traffic_ind_control;
+	uint16_t per_link_traffic_ind_list[];
+} qdf_packed;
+
+/**
+ * struct wlan_action_frame - Generic action frame format
+ * @category: Action frame category
+ * @action: action (valid values from 0 to 255)
+ *
+ * Reference IEEE Std 802.11-2020 9.4.1.11 Action field
+ */
+struct wlan_action_frame {
+	int8_t category;
+	uint8_t action;
+} __packed;
+
+/**
+ * struct wlan_action_frame_args - Generic action frame arguments
+ * @category: Action frame category
+ * @action: action
+ * @arg1: argument1
+ * @arg2: argument2
+ * @arg3: argument3
+ * @arg4: Pointer to argument4
+ */
+struct wlan_action_frame_args {
+	uint8_t category;
+	uint8_t action;
+	uint32_t arg1;
+	uint32_t arg2;
+	uint32_t arg3;
+	uint8_t *arg4;
+};
+
+/**
  * struct he_oper_6g_param: 6 Ghz params for HE
  * @primary_channel: HE 6GHz Primary channel number
  * @width: HE 6GHz BSS Channel Width
  * @duplicate_beacon: HE 6GHz Duplicate beacon field
+ * @reg_info: Power mode
  * @reserved: Reserved bits
  * @chan_freq_seg0: HE 6GHz Channel Centre Frequency Segment 0
  * @chan_freq_seg1: HE 6GHz Channel Centre Frequency Segment 1
@@ -1460,7 +3258,8 @@ struct he_oper_6g_param {
 	uint8_t primary_channel;
 	uint8_t width:2,
 		duplicate_beacon:1,
-		reserved:5;
+		reg_info:4,
+		reserved:1;
 	uint8_t chan_freq_seg0;
 	uint8_t chan_freq_seg1;
 	uint8_t minimum_rate;
@@ -1479,12 +3278,14 @@ struct wlan_country_ie {
 } qdf_packed;
 
 /**
- * struct wlan_country_ie: country IE
+ * struct qbss_load_ie - QBSS load IE
  * @ie: QBSS IE
  * @len: IE len
  * @station_count: number of station associated
  * @qbss_chan_load: qbss channel load
  * @qbss_load_avail: qbss_load_avail
+ *
+ * Reference IEEE Std 802.11-2020 9.4.2.27 BSS Load element
  */
 struct qbss_load_ie {
 	uint8_t ie;
@@ -1545,16 +3346,24 @@ struct rsn_mdie {
 } qdf_packed;
 
 /**
- * struct srp_ie: Spatial reuse parameter IE
+ * struct wlan_srp_ie - Spatial reuse parameter IE
  * @srp_id: SRP IE id
  * @srp_len: SRP IE len
  * @srp_id_extn: SRP Extension ID
  * @sr_control: sr control
- * @non_srg_obsspd_max_offset: non srg obsspd max offset
- * @srg_obss_pd_min_offset: srg obss pd min offset
- * @srg_obss_pd_max_offset: srg obss pd max offset
- * @srg_bss_color_bitmap: srg bss color bitmap
- * @srg_partial_bssid_bitmap: srg partial bssid bitmap
+ * @nonsrg_srg_info:
+ * @nonsrg_srg_info.non_srg_obsspd_max_offset: non srg obsspd max offset
+ * @nonsrg_srg_info.srg_obss_pd_min_offset: srg obss pd min offset
+ * @nonsrg_srg_info.srg_obss_pd_max_offset: srg obss pd max offset
+ * @nonsrg_srg_info.srg_bss_color_bitmap: srg bss color bitmap
+ * @nonsrg_srg_info.srg_partial_bssid_bitmap: srg partial bssid bitmap
+ * @nonsrg_info:
+ * @nonsrg_info.non_srg_obsspd_max_offset: non srg obsspd max offset
+ * @srg_info:
+ * @srg_info.srg_obss_pd_min_offset: srg obss pd min offset
+ * @srg_info.srg_obss_pd_max_offset: srg obss pd max offset
+ * @srg_info.srg_bss_color_bitmap: srg bss color bitmap
+ * @srg_info.srg_partial_bssid_bitmap: srg partial bssid bitmap
  */
 struct wlan_srp_ie {
 	uint8_t srp_id;
@@ -1672,6 +3481,608 @@ struct wlan_ext_cap_ie {
 	uint8_t ext_caps[];
 } qdf_packed;
 
+/* EHT caps fixed field = 2 bytes (EHT mac caps) + 9 bytes (EHT phy caps) */
+#define EHT_CAP_FIXED_FIELDS         11
+#define EHT_CAP_320M_MCS_MAP_LEN      3
+#define EHT_CAP_160M_MCS_MAP_LEN      3
+#define EHT_CAP_80M_MCS_MAP_LEN       3
+#define EHT_CAP_20M_MCS_MAP_LEN       4
+#define EHT_CAP_OUI_LEN               3
+
+/**
+ * struct wlan_eht_cap_info - struct for eht capabilities information
+ * @epcs_pri_access: EPCS priority access support
+ * @eht_om_ctl: EHT OM control support
+ * @triggered_txop_sharing_mode1: Triggered TXOP sharing support mode 1 support
+ * @triggered_txop_sharing_mode2: Triggered TXOP sharing mode 2 support
+ * @restricted_twt: Restricted TWT support
+ * @scs_traffic_desc: SCS traffic description support
+ * @max_mpdu_len: Maximum MPDU length
+ * @max_a_mpdu_len_exponent_ext: Maximum A-MPDU Length Exponent Extension
+ * @eht_trs_support: EHT TRS SUPPORT
+ * @txop_return_support_txop_share_m2: TXOP Return Support in TXOP Share Mode 2
+ * @two_bqrs_support: Two BQRs Support
+ * @eht_link_adaptation_support: EHT Link Adaptation Support
+ * @reserved: reserved bits
+ * @reserved2: reserved bits
+ * @support_320mhz_6ghz: support 320mhz in 6gz
+ * @ru_242tone_wt_20mhz: Support For 242-tone RU In BW Wider Than 20 MHz
+ * @ndp_4x_eht_ltf_3dot2_us_gi: NDP With 4 EHT-LTF And 3.2 μs GI
+ * @partial_bw_mu_mimo: Partial Bandwidth UL MU-MIMO
+ * @su_beamformer: SU Beamformer
+ * @su_beamformee: SU Beamformer
+ * @bfee_ss_le_80mhz: Beamformee SS (≤ 80 MHz)
+ * @bfee_ss_160mhz: Beamformee SS (= 160 MHz)
+ * @bfee_ss_320mhz: Beamformee SS (= 320 MHz)
+ * @num_sounding_dim_le_80mhz: Number Of Sounding Dimensions (≤ 80 MHz)
+ * @num_sounding_dim_160mhz: Number Of Sounding Dimensions (= 160 MHz)
+ * @num_sounding_dim_320mhz: Number Of Sounding Dimensions (= 320 MHz)
+ * @ng_16_su_feedback: Ng = 16 SU Feedback
+ * @ng_16_mu_feedback: Ng = 16 MU Feedback
+ * @cb_sz_4_2_su_feedback: Codebook Size SU Feedback
+ * @cb_sz_7_5_su_feedback: Codebook Size SU Feedback
+ * @trig_su_bforming_feedback: Triggered SU Beamforming Feedback
+ * @trig_mu_bforming_partial_bw_feedback: Triggered MU Partial
+ *                                        Beamforming Feedback
+ * @triggered_cqi_feedback: Triggered SU Beamforming Feedback
+ * @partial_bw_dl_mu_mimo: Partial Bandwidth DL MU-MIMO
+ * @psr_based_sr: PSR-based SR Support
+ * @power_boost_factor: Power Boost Factor Support
+ * @eht_mu_ppdu_4x_ltf_0_8_us_gi: EHT MU PPDU With 4 EHT-LTF And 0.8 μs GI
+ * @max_nc: Max Nc
+ * @non_trig_cqi_feedback: Non-Triggered CQI Feedback
+ * @tx_1024_4096_qam_lt_242_tone_ru: Tx 1024-QAM And 4096-QAM < 242-tone
+ *                                   RU Support
+ * @rx_1024_4096_qam_lt_242_tone_ru: Rx 1024-QAM And 4096-QAM < 242-tone
+ *                                   RU Support
+ * @ppet_present: PPE Thresholds Present
+ * @common_nominal_pkt_padding: Common Nominal Packet Padding
+ * @max_num_eht_ltf: Maximum Number Of Supported EHT-LTFs
+ * @mcs_15: Support Of MCS 15
+ * @eht_dup_6ghz: Support Of EHT DUP In 6 GHz
+ * @op_sta_rx_ndp_wider_bw_20mhz: Support For 20 MHz Operating STA
+ *                                Receiving NDP With Wider Bandwidth
+ * @non_ofdma_ul_mu_mimo_le_80mhz: Non-OFDMA UL MU-MIMO (BW ≤ 80 MHz)
+ * @non_ofdma_ul_mu_mimo_160mhz: Non-OFDMA UL MU-MIMO (BW ≤ 160 MHz)
+ * @non_ofdma_ul_mu_mimo_320mhz: Non-OFDMA UL MU-MIMO (BW ≤ 320 MHz)
+ * @mu_bformer_le_80mhz: MU Beamformer (BW ≤ 80 MHz)
+ * @mu_bformer_160mhz: MU Beamformer (BW ≤ 160 MHz)
+ * @mu_bformer_320mhz: MU Beamformer (BW ≤ 320 MHz)
+ * @tb_sounding_feedback_rl: TB sounding feedback rate limit
+ * @rx_1k_qam_in_wider_bw_dl_ofdma: Rx 1024-QAM in wider bandwidth DL
+ *                                 OFDMA support
+ * @rx_4k_qam_in_wider_bw_dl_ofdma: Rx 4096-QAM in wider bandwidth DL
+ *                                 OFDMA support
+ * @limited_cap_support_20mhz: 20 MHz-Only Limited Capabilities Support
+ * @triggered_mu_bf_full_bw_fb_and_dl_mumimo: 20 MHz-Only Triggered MU Beam-
+ *                                   forming Full BW Feedback And DL MU-MIMO
+ * @mru_support_20mhz: 20 MHz-Only M-RU Support
+ * @reserved3: reserved bits
+ * @bw_20_rx_max_nss_for_mcs_0_to_7: Max Rx NSS for MCS 0 to 7 (BW = 20MHz)
+ * @bw_20_tx_max_nss_for_mcs_0_to_7: Max Tx NSS for MCS 0 to 7 (BW = 20MHz)
+ * @bw_20_rx_max_nss_for_mcs_8_and_9: Max Rx NSS for MCS 8 and 9 (BW = 20MHz)
+ * @bw_20_tx_max_nss_for_mcs_8_and_9: Max Tx NSS for MCS 8 and 9 (BW = 20MHz)
+ * @bw_20_rx_max_nss_for_mcs_10_and_11: Max Rx NSS for MCS 10 and 11
+ *                                      (BW = 20MHz)
+ * @bw_20_tx_max_nss_for_mcs_10_and_11: Max Tx NSS for MCS 10 and 11
+ *                                      (BW = 20MHz)
+ * @bw_20_rx_max_nss_for_mcs_12_and_13: Max Rx NSS for MCS 12 and 13
+ *                                      (BW = 20MHz)
+ * @bw_20_tx_max_nss_for_mcs_12_and_13: Max Tx NSS for MCS 12 and 13
+ *                                      (BW = 20MHz)
+ * @bw_le_80_rx_max_nss_for_mcs_0_to_9: Max Rx NSS for MCS 0 to 9 (BW <= 80MHz)
+ * @bw_le_80_tx_max_nss_for_mcs_0_to_9: Max Tx NSS for MCS 0 to 9 (BW <= 80MHz)
+ * @bw_le_80_rx_max_nss_for_mcs_10_and_11: Max Rx NSS for MCS 10 and 11
+ *                                        (BW <= 80MHz)
+ * @bw_le_80_tx_max_nss_for_mcs_10_and_11: Max Tx NSS for MCS 10 and 11
+ *                                        (BW <= 80MHz)
+ * @bw_le_80_rx_max_nss_for_mcs_12_and_13: Max Rx NSS for MCS 12 and 13
+ *                                        (BW <= 80MHz)
+ * @bw_le_80_tx_max_nss_for_mcs_12_and_13: Max Tx NSS for MCS 12 and 13
+ *                                        (BW <= 80MHz)
+ * @bw_160_rx_max_nss_for_mcs_0_to_9: Max Rx NSS for MCS 0 to 9 (BW = 160MHz)
+ * @bw_160_tx_max_nss_for_mcs_0_to_9: Max Tx NSS for MCS 0 to 9 (BW = 160MHz)
+ * @bw_160_rx_max_nss_for_mcs_10_and_11: Max Rx NSS for MCS 10 and 11
+ *                                      (BW = 160MHz)
+ * @bw_160_tx_max_nss_for_mcs_10_and_11: Max Tx NSS for MCS 10 and 11
+ *                                      (BW = 160MHz)
+ * @bw_160_rx_max_nss_for_mcs_12_and_13: Max Rx NSS for MCS 12 and 13
+ *                                      (BW = 160MHz)
+ * @bw_160_tx_max_nss_for_mcs_12_and_13: Max Tx NSS for MCS 12 and 13
+ *                                      (BW = 160MHz)
+ * @bw_320_rx_max_nss_for_mcs_0_to_9: Max Rx NSS for MCS 0 to 9 (BW = 320MHz)
+ * @bw_320_tx_max_nss_for_mcs_0_to_9: Max Tx NSS for MCS 0 to 9 (BW = 320MHz)
+ * @bw_320_rx_max_nss_for_mcs_10_and_11: Max Rx NSS for MCS 10 and 11
+ *                                      (BW = 320MHz)
+ * @bw_320_tx_max_nss_for_mcs_10_and_11: Max Tx NSS for MCS 10 and 11
+ *                                      (BW = 320MHz)
+ * @bw_320_rx_max_nss_for_mcs_12_and_13: Max Rx NSS for MCS 12 and 13
+ *                                      (BW = 320MHz)
+ * @bw_320_tx_max_nss_for_mcs_12_and_13: Max Tx NSS for MCS 12 and 13
+ *                                      (BW = 320MHz)
+ */
+struct wlan_eht_cap_info {
+#ifndef ANI_LITTLE_BIT_ENDIAN
+	uint16_t reserved:2;
+	uint16_t eht_link_adaptation_support:2;
+	uint16_t two_bqrs_support:1;
+	uint16_t txop_return_support_txop_share_m2:1;
+	uint16_t eht_trs_support:1;
+	uint16_t max_a_mpdu_len_exponent_ext:1;
+	uint16_t max_mpdu_len:2;
+	uint16_t scs_traffic_desc:1;
+	uint16_t restricted_twt:1;
+	uint16_t triggered_txop_sharing_mode2:1;
+	uint16_t triggered_txop_sharing_mode1:1;
+	uint16_t eht_om_ctl:1;
+	uint16_t epcs_pri_access:1;
+
+	uint32_t triggered_cqi_feedback:1;
+	uint32_t trig_mu_bforming_partial_bw_feedback:1;
+	uint32_t trig_su_bforming_feedback:1;
+	uint32_t cb_sz_7_5_su_feedback:1;
+	uint32_t cb_sz_4_2_su_feedback:1;
+	uint32_t ng_16_mu_feedback:1;
+	uint32_t ng_16_su_feedback:1;
+	uint32_t num_sounding_dim_320mhz:3;
+	uint32_t num_sounding_dim_160mhz:3;
+	uint32_t num_sounding_dim_le_80mhz:3;
+	uint32_t bfee_ss_320mhz:3;
+	uint32_t bfee_ss_160mhz:3;
+	uint32_t bfee_ss_le_80mhz:3;
+	uint32_t su_beamformee:1;
+	uint32_t su_beamformer:1;
+	uint32_t partial_bw_mu_mimo:1;
+	uint32_t ndp_4x_eht_ltf_3dot2_us_gi:1;
+	uint32_t ru_242tone_wt_20mhz:1;
+	uint32_t support_320mhz_6ghz:1;
+	uint32_t reserved2:1;
+
+	uint32_t tb_sounding_feedback_rl:1;
+	uint32_t mu_bformer_320mhz:1;
+	uint32_t mu_bformer_160mhz:1;
+	uint32_t mu_bformer_le_80mhz:1;
+	uint32_t non_ofdma_ul_mu_mimo_320mhz:1;
+	uint32_t non_ofdma_ul_mu_mimo_160mhz:1;
+	uint32_t non_ofdma_ul_mu_mimo_le_80mhz:1;
+	uint32_t op_sta_rx_ndp_wider_bw_20mhz:1;
+	uint32_t eht_dup_6ghz:1;
+	uint32_t mcs_15:4;
+	uint32_t max_num_eht_ltf:5;
+	uint32_t common_nominal_pkt_padding:2;
+	uint32_t ppet_present:1;
+	uint32_t rx_1024_4096_qam_lt_242_tone_ru:1;
+	uint32_t tx_1024_4096_qam_lt_242_tone_ru:1;
+	uint32_t non_trig_cqi_feedback:1;
+	uint32_t max_nc:4;
+	uint32_t eht_mu_ppdu_4x_ltf_0_8_us_gi:1;
+	uint32_t power_boost_factor:1;
+	uint32_t psr_based_sr:1;
+	uint32_t partial_bw_dl_mu_mimo:1;
+
+	uint8_t reserved3:3;
+	uint8_t mru_support_20mhz:1;
+	uint8_t triggered_mu_bf_full_bw_fb_and_dl_mumimo:1;
+	uint8_t limited_cap_support_20mhz:1;
+	uint8_t rx_4k_qam_in_wider_bw_dl_ofdma:1;
+	uint8_t rx_1k_qam_in_wider_bw_dl_ofdma:1;
+
+	uint32_t bw_20_rx_max_nss_for_mcs_12_and_13:4;
+	uint32_t bw_20_tx_max_nss_for_mcs_12_and_13:4;
+	uint32_t bw_20_rx_max_nss_for_mcs_10_and_11:4;
+	uint32_t bw_20_tx_max_nss_for_mcs_10_and_11:4;
+	uint32_t bw_20_rx_max_nss_for_mcs_8_and_9:4;
+	uint32_t bw_20_tx_max_nss_for_mcs_8_and_9:4;
+	uint32_t bw_20_rx_max_nss_for_mcs_0_to_7:4;
+	uint32_t bw_20_tx_max_nss_for_mcs_0_to_7:4;
+
+	uint32_t bw_le_80_rx_max_nss_for_mcs_12_and_13:4;
+	uint32_t bw_le_80_tx_max_nss_for_mcs_12_and_13:4;
+	uint32_t bw_le_80_rx_max_nss_for_mcs_10_and_11:4;
+	uint32_t bw_le_80_tx_max_nss_for_mcs_10_and_11:4;
+	uint32_t bw_le_80_rx_max_nss_for_mcs_0_to_9:4;
+	uint32_t bw_le_80_tx_max_nss_for_mcs_0_to_9:4;
+	uint32_t bw_160_rx_max_nss_for_mcs_12_and_13:4;
+	uint32_t bw_160_tx_max_nss_for_mcs_12_and_13:4;
+
+	uint32_t bw_160_rx_max_nss_for_mcs_10_and_11:4;
+	uint32_t bw_160_tx_max_nss_for_mcs_10_and_11:4;
+	uint32_t bw_160_rx_max_nss_for_mcs_0_to_9:4;
+	uint32_t bw_160_tx_max_nss_for_mcs_0_to_9:4;
+	uint32_t bw_320_rx_max_nss_for_mcs_12_and_13:4;
+	uint32_t bw_320_tx_max_nss_for_mcs_12_and_13:4;
+	uint32_t bw_320_rx_max_nss_for_mcs_10_and_11:4;
+	uint32_t bw_320_tx_max_nss_for_mcs_10_and_11:4;
+
+	uint8_t bw_320_rx_max_nss_for_mcs_0_to_9:4;
+	uint8_t bw_320_tx_max_nss_for_mcs_0_to_9:4;
+
+#else
+	uint16_t epcs_pri_access:1;
+	uint16_t eht_om_ctl:1;
+	uint16_t triggered_txop_sharing_mode1:1;
+	uint16_t triggered_txop_sharing_mode2:1;
+	uint16_t restricted_twt:1;
+	uint16_t scs_traffic_desc:1;
+	uint16_t max_mpdu_len:2;
+	uint16_t max_a_mpdu_len_exponent_ext:1;
+	uint16_t eht_trs_support:1;
+	uint16_t txop_return_support_txop_share_m2:1;
+	uint16_t two_bqrs_support:1;
+	uint16_t eht_link_adaptation_support:2;
+	uint16_t reserved:2;
+
+	uint32_t reserved2:1;
+	uint32_t support_320mhz_6ghz:1;
+	uint32_t ru_242tone_wt_20mhz:1;
+	uint32_t ndp_4x_eht_ltf_3dot2_us_gi:1;
+	uint32_t partial_bw_mu_mimo:1;
+	uint32_t su_beamformer:1;
+	uint32_t su_beamformee:1;
+	uint32_t bfee_ss_le_80mhz:3;
+	uint32_t bfee_ss_160mhz:3;
+	uint32_t bfee_ss_320mhz:3;
+	uint32_t num_sounding_dim_le_80mhz:3;
+	uint32_t num_sounding_dim_160mhz:3;
+	uint32_t num_sounding_dim_320mhz:3;
+	uint32_t ng_16_su_feedback:1;
+	uint32_t ng_16_mu_feedback:1;
+	uint32_t cb_sz_4_2_su_feedback:1;
+	uint32_t cb_sz_7_5_su_feedback:1;
+	uint32_t trig_su_bforming_feedback:1;
+	uint32_t trig_mu_bforming_partial_bw_feedback:1;
+	uint32_t triggered_cqi_feedback:1;
+
+	uint32_t partial_bw_dl_mu_mimo:1;
+	uint32_t psr_based_sr:1;
+	uint32_t power_boost_factor:1;
+	uint32_t eht_mu_ppdu_4x_ltf_0_8_us_gi:1;
+	uint32_t max_nc:4;
+	uint32_t non_trig_cqi_feedback:1;
+	uint32_t tx_1024_4096_qam_lt_242_tone_ru:1;
+	uint32_t rx_1024_4096_qam_lt_242_tone_ru:1;
+	uint32_t ppet_present:1;
+	uint32_t common_nominal_pkt_padding:2;
+	uint32_t max_num_eht_ltf:5;
+	uint32_t mcs_15:4;
+	uint32_t eht_dup_6ghz:1;
+	uint32_t op_sta_rx_ndp_wider_bw_20mhz:1;
+	uint32_t non_ofdma_ul_mu_mimo_le_80mhz:1;
+	uint32_t non_ofdma_ul_mu_mimo_160mhz:1;
+	uint32_t non_ofdma_ul_mu_mimo_320mhz:1;
+	uint32_t mu_bformer_le_80mhz:1;
+	uint32_t mu_bformer_160mhz:1;
+	uint32_t mu_bformer_320mhz:1;
+	uint32_t tb_sounding_feedback_rl:1;
+
+	uint8_t limited_cap_support_20mhz:1;
+	uint8_t triggered_mu_bf_full_bw_fb_and_dl_mumimo:1;
+	uint8_t mru_support_20mhz:1;
+	uint8_t rx_1k_qam_in_wider_bw_dl_ofdma:1;
+	uint8_t rx_4k_qam_in_wider_bw_dl_ofdma:1;
+	uint8_t reserved3:3;
+
+	uint32_t bw_20_rx_max_nss_for_mcs_0_to_7:4;
+	uint32_t bw_20_tx_max_nss_for_mcs_0_to_7:4;
+	uint32_t bw_20_rx_max_nss_for_mcs_8_and_9:4;
+	uint32_t bw_20_tx_max_nss_for_mcs_8_and_9:4;
+	uint32_t bw_20_rx_max_nss_for_mcs_10_and_11:4;
+	uint32_t bw_20_tx_max_nss_for_mcs_10_and_11:4;
+	uint32_t bw_20_rx_max_nss_for_mcs_12_and_13:4;
+	uint32_t bw_20_tx_max_nss_for_mcs_12_and_13:4;
+
+	uint32_t bw_le_80_rx_max_nss_for_mcs_0_to_9:4;
+	uint32_t bw_le_80_tx_max_nss_for_mcs_0_to_9:4;
+	uint32_t bw_le_80_rx_max_nss_for_mcs_10_and_11:4;
+	uint32_t bw_le_80_tx_max_nss_for_mcs_10_and_11:4;
+	uint32_t bw_le_80_rx_max_nss_for_mcs_12_and_13:4;
+	uint32_t bw_le_80_tx_max_nss_for_mcs_12_and_13:4;
+
+	uint32_t bw_160_rx_max_nss_for_mcs_0_to_9:4;
+	uint32_t bw_160_tx_max_nss_for_mcs_0_to_9:4;
+	uint32_t bw_160_rx_max_nss_for_mcs_10_and_11:4;
+	uint32_t bw_160_tx_max_nss_for_mcs_10_and_11:4;
+	uint32_t bw_160_rx_max_nss_for_mcs_12_and_13:4;
+	uint32_t bw_160_tx_max_nss_for_mcs_12_and_13:4;
+
+	uint32_t bw_320_rx_max_nss_for_mcs_0_to_9:4;
+	uint32_t bw_320_tx_max_nss_for_mcs_0_to_9:4;
+	uint32_t bw_320_rx_max_nss_for_mcs_10_and_11:4;
+	uint32_t bw_320_tx_max_nss_for_mcs_10_and_11:4;
+	uint8_t bw_320_rx_max_nss_for_mcs_12_and_13:4;
+	uint8_t bw_320_tx_max_nss_for_mcs_12_and_13:4;
+#endif
+} qdf_packed;
+
+/**
+ * struct wlan_eht_cap_info_network_endian - struct for eht capabilities
+ *                                           information
+ * @epcs_pri_access: EPCS priority access support
+ * @eht_om_ctl: EHT OM control support
+ * @triggered_txop_sharing_mode1: Triggered TXOP sharing mode 1 support
+ * @triggered_txop_sharing_mode2: Triggered TXOP sharing mode 2 support
+ * @restricted_twt: Restricted TWT support
+ * @scs_traffic_desc: SCS traffic description support
+ * @max_mpdu_len: Maximum MPDU length
+ * @max_a_mpdu_len_exponent_ext: Maximum A-MPDU Length Exponent Extension
+ * @eht_trs_support: EHT TRS SUPPORT
+ * @txop_return_support_txop_share_m2: TXOP Return Support in TXOP Share Mode 2
+ * @two_bqrs_support: Two BQRs Support
+ * @eht_link_adaptation_support: EHT Link Adaptation Support
+ * @reserved: reserved bits
+ * @reserved2: reserved bits
+ * @support_320mhz_6ghz: support 320mhz in 6gz
+ * @ru_242tone_wt_20mhz: Support For 242-tone RU In BW Wider Than 20 MHz
+ * @ndp_4x_eht_ltf_3dot2_us_gi: NDP With 4 EHT-LTF And 3.2 μs GI
+ * @partial_bw_mu_mimo: Partial Bandwidth UL MU-MIMO
+ * @su_beamformer: SU Beamformer
+ * @su_beamformee: SU Beamformer
+ * @bfee_ss_le_80mhz: Beamformee SS (≤ 80 MHz)
+ * @bfee_ss_160mhz: Beamformee SS (= 160 MHz)
+ * @bfee_ss_320mhz: Beamformee SS (= 320 MHz)
+ * @num_sounding_dim_le_80mhz: Number Of Sounding Dimensions (≤ 80 MHz)
+ * @num_sounding_dim_160mhz: Number Of Sounding Dimensions (= 160 MHz)
+ * @num_sounding_dim_320mhz: Number Of Sounding Dimensions (= 320 MHz)
+ * @ng_16_su_feedback: Ng = 16 SU Feedback
+ * @ng_16_mu_feedback: Ng = 16 MU Feedback
+ * @cb_sz_4_2_su_feedback: Codebook Size SU Feedback
+ * @cb_sz_7_5_su_feedback: Codebook Size SU Feedback
+ * @trig_su_bforming_feedback: Triggered SU Beamforming Feedback
+ * @trig_mu_bforming_partial_bw_feedback: Triggered MU Partial
+ *                                        Beamforming Feedback
+ * @triggered_cqi_feedback: Triggered SU Beamforming Feedback
+ * @partial_bw_dl_mu_mimo: Partial Bandwidth DL MU-MIMO
+ * @psr_based_sr: PSR-based SR Support
+ * @power_boost_factor: Power Boost Factor Support
+ * @eht_mu_ppdu_4x_ltf_0_8_us_gi: EHT MU PPDU With 4 EHT-LTF And 0.8 μs GI
+ * @max_nc: Max Nc
+ * @non_trig_cqi_feedback: Non-Triggered CQI Feedback
+ * @tx_1024_4096_qam_lt_242_tone_ru: Tx 1024-QAM And 4096-QAM < 242-tone
+ *                                   RU Support
+ * @rx_1024_4096_qam_lt_242_tone_ru: Rx 1024-QAM And 4096-QAM < 242-tone
+ *                                   RU Support
+ * @ppet_present: PPE Thresholds Present
+ * @common_nominal_pkt_padding: Common Nominal Packet Padding
+ * @max_num_eht_ltf: Maximum Number Of Supported EHT-LTFs
+ * @mcs_15: Support Of MCS 15
+ * @eht_dup_6ghz: Support Of EHT DUP In 6 GHz
+ * @op_sta_rx_ndp_wider_bw_20mhz: Support For 20 MHz Operating STA
+ *                                Receiving NDP With Wider Bandwidth
+ * @non_ofdma_ul_mu_mimo_le_80mhz: Non-OFDMA UL MU-MIMO (BW ≤ 80 MHz)
+ * @non_ofdma_ul_mu_mimo_160mhz: Non-OFDMA UL MU-MIMO (BW ≤ 160 MHz)
+ * @non_ofdma_ul_mu_mimo_320mhz: Non-OFDMA UL MU-MIMO (BW ≤ 320 MHz)
+ * @mu_bformer_le_80mhz: MU Beamformer (BW ≤ 80 MHz)
+ * @mu_bformer_160mhz: MU Beamformer (BW ≤ 160 MHz)
+ * @mu_bformer_320mhz: MU Beamformer (BW ≤ 320 MHz)
+ * @tb_sounding_feedback_rl: TB sounding feedback rate limit
+ * @rx_1k_qam_in_wider_bw_dl_ofdma: Rx 1024-QAM in wider bandwidth DL
+ *                                 OFDMA support
+ * @rx_4k_qam_in_wider_bw_dl_ofdma: Rx 4096-QAM in wider bandwidth DL
+ *                                 OFDMA support
+ * @limited_cap_support_20mhz: 20 MHz-Only Limited Capabilities Support
+ * @triggered_mu_bf_full_bw_fb_and_dl_mumimo: 20 MHz-Only Triggered MU Beam-
+ *                                   forming Full BW Feedback And DL MU-MIMO
+ * @mru_support_20mhz: 20 MHz-Only M-RU Support
+ * @reserved3: reserved bits
+ * @bw_20_rx_max_nss_for_mcs_0_to_7: Max Rx NSS for MCS 0 to 7 (BW = 20MHz)
+ * @bw_20_tx_max_nss_for_mcs_0_to_7: Max Tx NSS for MCS 0 to 7 (BW = 20MHz)
+ * @bw_20_rx_max_nss_for_mcs_8_and_9: Max Rx NSS for MCS 8 and 9 (BW = 20MHz)
+ * @bw_20_tx_max_nss_for_mcs_8_and_9: Max Tx NSS for MCS 8 and 9 (BW = 20MHz
+ * @bw_20_rx_max_nss_for_mcs_10_and_11: Max Rx NSS for MCS 10 and 11
+ *                                      (BW = 20MHz)
+ * @bw_20_tx_max_nss_for_mcs_10_and_11: Max Tx NSS for MCS 10 and 11
+ *                                      (BW = 20MHz)
+ * @bw_20_rx_max_nss_for_mcs_12_and_13: Max Rx NSS for MCS 12 and 13
+ *                                      (BW = 20MHz)
+ * @bw_20_tx_max_nss_for_mcs_12_and_13: Max Tx NSS for MCS 12 and 13
+ *                                      (BW = 20MHz)
+ * @bw_le_80_rx_max_nss_for_mcs_0_to_9: Max Rx NSS for MCS 0 to 9 (BW <= 80MHz)
+ * @bw_le_80_tx_max_nss_for_mcs_0_to_9: Max Tx NSS for MCS 0 to 9 (BW <= 80MHz)
+ * @bw_le_80_rx_max_nss_for_mcs_10_and_11: Max Rx NSS for MCS 10 and 11
+ *                                        (BW <= 80MHz)
+ * @bw_le_80_tx_max_nss_for_mcs_10_and_11: Max Tx NSS for MCS 10 and 11
+ *                                        (BW <= 80MHz)
+ * @bw_le_80_rx_max_nss_for_mcs_12_and_13: Max Rx NSS for MCS 12 and 13
+ *                                        (BW <= 80MHz)
+ * @bw_le_80_tx_max_nss_for_mcs_12_and_13: Max Tx NSS for MCS 12 and 13
+ *                                        (BW <= 80MHz)
+ * @bw_160_rx_max_nss_for_mcs_0_to_9: Max Rx NSS for MCS 0 to 9 (BW = 160MHz)
+ * @bw_160_tx_max_nss_for_mcs_0_to_9: Max Tx NSS for MCS 0 to 9 (BW = 160MHz)
+ * @bw_160_rx_max_nss_for_mcs_10_and_11: Max Rx NSS for MCS 10 and 11
+ *                                      (BW = 160MHz)
+ * @bw_160_tx_max_nss_for_mcs_10_and_11: Max Tx NSS for MCS 10 and 11
+ *                                      (BW = 160MHz)
+ * @bw_160_rx_max_nss_for_mcs_12_and_13: Max Rx NSS for MCS 12 and 13
+ *                                      (BW = 160MHz)
+ * @bw_160_tx_max_nss_for_mcs_12_and_13: Max Tx NSS for MCS 12 and 13
+ *                                      (BW = 160MHz)
+ * @bw_320_rx_max_nss_for_mcs_0_to_9: Max Rx NSS for MCS 0 to 9 (BW = 320MHz)
+ * @bw_320_tx_max_nss_for_mcs_0_to_9: Max Tx NSS for MCS 0 to 9 (BW = 320MHz)
+ * @bw_320_rx_max_nss_for_mcs_10_and_11: Max Rx NSS for MCS 10 and 11
+ *                                      (BW = 320MHz)
+ * @bw_320_tx_max_nss_for_mcs_10_and_11: Max Tx NSS for MCS 10 and 11
+ *                                      (BW = 320MHz)
+ * @bw_320_rx_max_nss_for_mcs_12_and_13: Max Rx NSS for MCS 12 and 13
+ *                                      (BW = 320MHz)
+ * @bw_320_tx_max_nss_for_mcs_12_and_13: Max Tx NSS for MCS 12 and 13
+ *                                      (BW = 320MHz)
+ */
+struct wlan_eht_cap_info_network_endian {
+	uint16_t epcs_pri_access:1;
+	uint16_t eht_om_ctl:1;
+	uint16_t triggered_txop_sharing_mode1:1;
+	uint16_t triggered_txop_sharing_mode2:1;
+	uint16_t restricted_twt:1;
+	uint16_t scs_traffic_desc:1;
+	uint16_t max_mpdu_len:2;
+	uint16_t max_a_mpdu_len_exponent_ext:1;
+	uint16_t eht_trs_support:1;
+	uint16_t txop_return_support_txop_share_m2:1;
+	uint16_t two_bqrs_support:1;
+	uint16_t eht_link_adaptation_support:2;
+	uint16_t reserved:2;
+
+	uint32_t reserved2:1;
+	uint32_t support_320mhz_6ghz:1;
+	uint32_t ru_242tone_wt_20mhz:1;
+	uint32_t ndp_4x_eht_ltf_3dot2_us_gi:1;
+	uint32_t partial_bw_mu_mimo:1;
+	uint32_t su_beamformer:1;
+	uint32_t su_beamformee:1;
+	uint32_t bfee_ss_le_80mhz:3;
+	uint32_t bfee_ss_160mhz:3;
+	uint32_t bfee_ss_320mhz:3;
+	uint32_t num_sounding_dim_le_80mhz:3;
+	uint32_t num_sounding_dim_160mhz:3;
+	uint32_t num_sounding_dim_320mhz:3;
+	uint32_t ng_16_su_feedback:1;
+	uint32_t ng_16_mu_feedback:1;
+	uint32_t cb_sz_4_2_su_feedback:1;
+	uint32_t cb_sz_7_5_su_feedback:1;
+	uint32_t trig_su_bforming_feedback:1;
+	uint32_t trig_mu_bforming_partial_bw_feedback:1;
+	uint32_t triggered_cqi_feedback:1;
+
+	uint32_t partial_bw_dl_mu_mimo:1;
+	uint32_t psr_based_sr:1;
+	uint32_t power_boost_factor:1;
+	uint32_t eht_mu_ppdu_4x_ltf_0_8_us_gi:1;
+	uint32_t max_nc:4;
+	uint32_t non_trig_cqi_feedback:1;
+	uint32_t tx_1024_4096_qam_lt_242_tone_ru:1;
+	uint32_t rx_1024_4096_qam_lt_242_tone_ru:1;
+	uint32_t ppet_present:1;
+	uint32_t common_nominal_pkt_padding:2;
+	uint32_t max_num_eht_ltf:5;
+	uint32_t mcs_15:4;
+	uint32_t eht_dup_6ghz:1;
+	uint32_t op_sta_rx_ndp_wider_bw_20mhz:1;
+	uint32_t non_ofdma_ul_mu_mimo_le_80mhz:1;
+	uint32_t non_ofdma_ul_mu_mimo_160mhz:1;
+	uint32_t non_ofdma_ul_mu_mimo_320mhz:1;
+	uint32_t mu_bformer_le_80mhz:1;
+	uint32_t mu_bformer_160mhz:1;
+	uint32_t mu_bformer_320mhz:1;
+	uint32_t tb_sounding_feedback_rl:1;
+
+	uint8_t rx_1k_qam_in_wider_bw_dl_ofdma:1;
+	uint8_t rx_4k_qam_in_wider_bw_dl_ofdma:1;
+	uint8_t mru_support_20mhz:1;
+	uint8_t triggered_mu_bf_full_bw_fb_and_dl_mumimo:1;
+	uint8_t limited_cap_support_20mhz:1;
+	uint8_t reserved3:3;
+
+	uint32_t bw_20_rx_max_nss_for_mcs_0_to_7:4;
+	uint32_t bw_20_tx_max_nss_for_mcs_0_to_7:4;
+	uint32_t bw_20_rx_max_nss_for_mcs_8_and_9:4;
+	uint32_t bw_20_tx_max_nss_for_mcs_8_and_9:4;
+	uint32_t bw_20_rx_max_nss_for_mcs_10_and_11:4;
+	uint32_t bw_20_tx_max_nss_for_mcs_10_and_11:4;
+	uint32_t bw_20_rx_max_nss_for_mcs_12_and_13:4;
+	uint32_t bw_20_tx_max_nss_for_mcs_12_and_13:4;
+
+	uint32_t bw_le_80_rx_max_nss_for_mcs_0_to_9:4;
+	uint32_t bw_le_80_tx_max_nss_for_mcs_0_to_9:4;
+	uint32_t bw_le_80_rx_max_nss_for_mcs_10_and_11:4;
+	uint32_t bw_le_80_tx_max_nss_for_mcs_10_and_11:4;
+	uint32_t bw_le_80_rx_max_nss_for_mcs_12_and_13:4;
+	uint32_t bw_le_80_tx_max_nss_for_mcs_12_and_13:4;
+
+	uint32_t bw_160_rx_max_nss_for_mcs_0_to_9:4;
+	uint32_t bw_160_tx_max_nss_for_mcs_0_to_9:4;
+	uint32_t bw_160_rx_max_nss_for_mcs_10_and_11:4;
+	uint32_t bw_160_tx_max_nss_for_mcs_10_and_11:4;
+	uint32_t bw_160_rx_max_nss_for_mcs_12_and_13:4;
+	uint32_t bw_160_tx_max_nss_for_mcs_12_and_13:4;
+
+	uint32_t bw_320_rx_max_nss_for_mcs_0_to_9:4;
+	uint32_t bw_320_tx_max_nss_for_mcs_0_to_9:4;
+	uint32_t bw_320_rx_max_nss_for_mcs_10_and_11:4;
+	uint32_t bw_320_tx_max_nss_for_mcs_10_and_11:4;
+	uint8_t bw_320_rx_max_nss_for_mcs_12_and_13:4;
+} qdf_packed;
+
+/**
+ * struct edca_param: struct for edca_param
+ * @acvo_aifsn: ac vo aifsn
+ * @acvo_acm: ac vo acm
+ * @acvo_aci: ac vo aci
+ * @unused: unused bit
+ * @acvo_cwmin: ac vo cwmin
+ * @acvo_cwmax: ac vo cwmax
+ * @acvo_txoplimit: ac vo txoplimit
+ */
+struct edca_param {
+	uint8_t acvo_aifsn:4;
+	uint8_t acvo_acm:1;
+	uint8_t acvo_aci:2;
+	uint8_t unused:1;
+	uint8_t acvo_cwmin:4;
+	uint8_t acvo_cwmax:4;
+	uint16_t acvo_txoplimit;
+};
+
+/**
+ * struct pifs_param: struct for pifs_param
+ * @sap_pifs_offset: sap pifs offset
+ * @leb_pifs_offset: left earbud offset
+ * @reb_pifs_offset: right earbud offset
+ */
+struct pifs_param {
+	uint8_t sap_pifs_offset;
+	uint8_t leb_pifs_offset;
+	uint8_t reb_pifs_offset;
+};
+
+/**
+ * struct wlan_edca_pifs_param_ie: struct for QCN_ATTRIB_EDCA_PIFS_PARAM
+ * @edca_param_type: edca param type
+ * @edca_pifs_param: union of param types
+ * @edca_pifs_param.eparam: structure for edca_param
+ * @edca_pifs_param.pparam: structure for pifs_param
+ */
+struct wlan_edca_pifs_param_ie {
+	uint8_t edca_param_type;
+	union {
+		struct edca_param eparam; /* edca_param_type = 0 */
+		struct pifs_param pparam; /* edca_param_type = 1 */
+	} qdf_packed edca_pifs_param;
+} qdf_packed;
+
+/**
+ * struct csa_ie: Channel Switch Announcement IE
+ * @id: CSA IE
+ * @len: CSA IE len
+ * @switch_mode: Channel Switch Mode
+ * @new_channel: New channel to which CSA is announced
+ * @tbtt_count: CSA count in beacon intervals
+ */
+struct csa_ie {
+	uint8_t id;
+	uint8_t len;
+	uint8_t switch_mode;
+	uint8_t new_channel;
+	uint8_t tbtt_count;
+} qdf_packed;
+
+/**
+ * struct xcsa_ie: Extended Channel Switch Announcement IE
+ * @id: CSA IE
+ * @len: CSA IE len
+ * @switch_mode: Channel Switch Mode
+ * @new_class: New operating class
+ * @new_channel: New channel to which CSA is announced
+ * @tbtt_count: CSA count in beacon intervals
+ */
+struct xcsa_ie {
+	uint8_t id;
+	uint8_t len;
+	uint8_t switch_mode;
+	uint8_t new_class;
+	uint8_t new_channel;
+	uint8_t tbtt_count;
+} qdf_packed;
+
 /**
  * struct oce_reduced_wan_metrics: struct for oce wan metrics
  * @downlink_av_cap: Download available capacity
@@ -1740,6 +4151,35 @@ is_wcn_oui(uint8_t *frm)
 		((WCN_OUI_TYPE << 24) | WCN_OUI));
 }
 
+static inline bool
+is_qcn_oui(uint8_t *frm)
+{
+	return ((frm[1] > 4) && (LE_READ_4(frm + 2) ==
+		((QCN_OUI_TYPE_CMN << 24) | QCA_OUI)));
+}
+
+static inline bool
+is_vendor_wifi6_rsno_oui(uint8_t *frm)
+{
+	return (frm[1] > 4) && (LE_READ_4(frm + 2) ==
+		((RSNO_SUBTYPE_WIFI6_RSN << OUI_TYPE_BITS) | RSN_OVERRIDE_OUI));
+}
+
+static inline bool
+is_vendor_rsnxo_oui(uint8_t *frm)
+{
+	return (frm[1] > 4) && (LE_READ_4(frm + 2) ==
+		((RSNO_SUBTYPE_RSNXE << OUI_TYPE_BITS) | RSN_OVERRIDE_OUI));
+}
+
+static inline bool
+is_vendor_wifi7_rsno_oui(uint8_t *frm)
+{
+	return (frm[1] > 4) && (LE_READ_4(frm + 2) ==
+		((RSNO_SUBTYPE_WIFI7_RSN << OUI_TYPE_BITS) | RSN_OVERRIDE_OUI));
+}
+
+#define WLAN_VENDOR_WME_IE_LEN 24
 /**
  * is_wme_param() - If vendor IE is WME param type
  * @frm: vendor IE pointer
@@ -1772,6 +4212,7 @@ is_wme_info(const uint8_t *frm)
 		(frm[6] == WME_INFO_OUI_SUBTYPE);
 }
 
+#define WLAN_VENDOR_ATHCAPS_IE_LEN 9
 /**
  * is_atheros_oui() - If vendor IE is Atheros type
  * @frm: vendor IE pointer
@@ -1787,6 +4228,7 @@ is_atheros_oui(const uint8_t *frm)
 		((ATH_OUI_TYPE << 24) | ATH_OUI);
 }
 
+#define WLAN_VENDOR_ATH_EXTCAP_IE_LEN 10
 /**
  * is_atheros_extcap_oui() - If vendor IE is Atheros ext cap
  * @frm: vendor IE pointer
@@ -1802,6 +4244,7 @@ is_atheros_extcap_oui(uint8_t *frm)
 		((ATH_OUI_EXTCAP_TYPE << 24) | ATH_OUI));
 }
 
+#define WLAN_VENDOR_SFA_IE_LEN 5
 /**
  * is_sfa_oui() - If vendor IE is SFA type
  * @frm: vendor IE pointer
@@ -1828,13 +4271,32 @@ is_sfa_oui(uint8_t *frm)
 static inline bool
 is_p2p_oui(const uint8_t *frm)
 {
-	const uint8_t wfa_oui[3] = P2P_WFA_OUI;
+	const uint8_t wfa_oui[3] = WFA_OUI;
 
 	return (frm[1] >= 4) &&
 		(frm[2] == wfa_oui[0]) &&
 		(frm[3] == wfa_oui[1]) &&
 		(frm[4] == wfa_oui[2]) &&
 		(frm[5] == P2P_WFA_VER);
+}
+
+/**
+ * is_nan_oui() - If vendor OUI is NAN type
+ * @frm: pointer to OUI array
+ *
+ * API to check if frame is NAN
+ *
+ * Return: true if its NAN frame otherwise false
+ */
+static inline bool
+is_nan_oui(const uint8_t *frm)
+{
+	const uint8_t wfa_oui[3] = WFA_OUI;
+
+	return (frm[0] == wfa_oui[0]) &&
+		(frm[1] == wfa_oui[1]) &&
+		(frm[2] == wfa_oui[2]) &&
+		(frm[3] == NAN_WFA_VER);
 }
 
 /**
@@ -1852,6 +4314,23 @@ is_qca_son_oui(uint8_t *frm, uint8_t whc_subtype)
 	return (frm[1] > 4) && (LE_READ_4(frm + 2) ==
 		((QCA_OUI_WHC_TYPE << 24) | QCA_OUI)) &&
 		(*(frm + 6) == whc_subtype);
+}
+
+/**
+ * is_qca_son_rept_oui() - If vendor IE is QCA WHC repeater type
+ * @frm: vendor IE pointer
+ * @whc_subtype: subtype
+ *
+ * API to check if vendor IE is QCA WHC REPT
+ *
+ * Return: true if its QCA WHC REPT IE
+ */
+static inline bool
+is_qca_son_rept_oui(u_int8_t *frm, u_int8_t whc_subtype)
+{
+	return ((frm[1] > 4) && (LE_READ_4(frm + 2) ==
+		((QCA_OUI_WHC_REPT_TYPE << 24) | QCA_OUI)) &&
+		(*(frm + 6) == whc_subtype));
 }
 
 /**
@@ -1916,7 +4395,7 @@ is_bwnss_oui(uint8_t *frm)
 		((ATH_OUI_BW_NSS_MAP_TYPE << 24) | ATH_OUI));
 }
 
-#define WLAN_BWNSS_MAP_OFFSET 6
+#define WLAN_BWNSS_MAP_OFFSET 7
 
 /**
  * is_he_cap_oui() - If vendor IE is HE CAP OUI
@@ -2049,7 +4528,7 @@ wlan_parse_oce_reduced_wan_metrics_ie(uint8_t *mbo_oce_ie,
  * While parsing vendor IE, is_mbo_oce_oui() API does sanity of
  * length and attribute ID for MBO_OCE_OUI and after passing the
  * sanity only mbo_oce IE is stored in scan cache.
- * It is a callers responsiblity to get the mbo_oce_ie pointer
+ * It is a callers responsibility to get the mbo_oce_ie pointer
  * using util_scan_entry_mbo_oce() API, which points to mbo_oce
  * stored in scan cache. Thus caller is responsible for ensuring
  * the length of the IE is consistent with the embedded length.
@@ -2186,4 +4665,50 @@ wlan_parse_oce_ap_tx_pwr_ie(uint8_t *mbo_oce_ie, int8_t *ap_tx_pwr_dbm)
 
 	return false;
 }
+
+/**
+ * enum mlme_csa_event_ies_present_flag - IE present flag in CSA event
+ * @MLME_CSA_IE_PRESENT: CSA IE is present
+ * @MLME_XCSA_IE_PRESENT: extend CSA IE is present
+ * @MLME_WBW_IE_PRESENT: wide bandwidth channel switch IE is present
+ * @MLME_CSWRAP_IE_EXTENDED_PRESENT: channel switch wrapper IE is present
+ * @MLME_CSWRAP_IE_EXT_V2_PRESENT: channel switch wrapper IE V2 is present
+ */
+enum mlme_csa_event_ies_present_flag {
+	MLME_CSA_IE_PRESENT    = 0x00000001,
+	MLME_XCSA_IE_PRESENT   = 0x00000002,
+	MLME_WBW_IE_PRESENT    = 0x00000004,
+	MLME_CSWRAP_IE_EXTENDED_PRESENT = 0x00000008,
+	MLME_CSWRAP_IE_EXT_V2_PRESENT    = 0x00000010,
+};
+
+/**
+ * struct csa_offload_params - STA CSA offload request parameters
+ * @channel: channel
+ * @csa_chan_freq: channel frequency (MHz)
+ * @switch_mode: switch mode
+ * @sec_chan_offset: secondary channel offset
+ * @new_ch_width: new channel width
+ * @new_punct_bitmap: new puncture bitmap based on new channel width
+ * @new_op_class: new operating class
+ * @new_ch_freq_seg1: channel center freq 1
+ * @new_ch_freq_seg2: channel center freq 2
+ * @ies_present_flag: BIT MAP of MLME_CSA_EVENT_IES_PRESENT_FLAG
+ * @bssid: BSSID which triggers CSA
+ */
+struct csa_offload_params {
+	uint8_t channel;
+	uint32_t csa_chan_freq;
+	uint8_t switch_mode;
+	uint8_t sec_chan_offset;
+	enum phy_ch_width new_ch_width;
+#ifdef WLAN_FEATURE_11BE
+	uint16_t new_punct_bitmap;
+#endif
+	uint8_t new_op_class;
+	uint8_t new_ch_freq_seg1;
+	uint8_t new_ch_freq_seg2;
+	uint32_t ies_present_flag;
+	struct qdf_mac_addr bssid;
+};
 #endif /* _WLAN_CMN_IEEE80211_DEFS_H_ */

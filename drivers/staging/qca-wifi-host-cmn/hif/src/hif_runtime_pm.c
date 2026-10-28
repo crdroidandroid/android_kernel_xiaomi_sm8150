@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2013-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -42,133 +42,177 @@
 #include "targaddrs.h"
 #include "hif_exec.h"
 
+#define CNSS_RUNTIME_FILE "cnss_runtime_pm"
+#define CNSS_RUNTIME_FILE_PERM QDF_FILE_USR_READ
+
 #ifdef FEATURE_RUNTIME_PM
-#define PREVENT_LIST_STRING_LEN 200
+
+static struct hif_rtpm_ctx g_hif_rtpm_ctx;
+static struct hif_rtpm_ctx *gp_hif_rtpm_ctx;
 
 /**
- * hif_pci_pm_runtime_enabled() - To check if Runtime PM is enabled
- * @scn: hif context
+ * hif_rtpm_id_to_string() - Convert dbgid to respective string
+ * @id: debug id
  *
- * This function will check if Runtime PM is enabled or not.
+ * Debug support function to convert  dbgid to string.
+ * Please note to add new string in the array at index equal to
+ * its enum value in wlan_rtpm_dbgid.
  *
- * Return: void
+ * Return: String of ID
  */
-static bool hif_pci_pm_runtime_enabled(struct hif_softc *scn)
+static const char *hif_rtpm_id_to_string(enum hif_rtpm_client_id id)
 {
-	if (scn->hif_config.enable_runtime_pm)
-		return true;
+	static const char * const strings[] = {
+					"HIF_RTPM_ID_RESERVED",
+					"HIF_RTPM_HAL_REO_CMD",
+					"HIF_RTPM_WMI",
+					"HIF_RTPM_HTT",
+					"HIF_RTPM_DP",
+					"HIF_RTPM_RING_STATS",
+					"HIF_RTPM_CE",
+					"HIF_RTPM_FORCE_WAKE",
+					"HIF_RTPM_ID_PM_QOS_NOTIFY",
+					"HIF_RTPM_ID_WIPHY_SUSPEND",
+					"HIF_RTPM_ID_DP_STC",
+					"HIF_RTPM_ID_OPT_DP",
+					"HIF_RTPM_ID_MAX"
+	};
 
-	return pm_runtime_enabled(hif_bus_get_dev(scn));
+	return strings[id];
 }
 
 /**
- * hif_pm_runtime_state_to_string() - Mapping state into string
- * @state: runtime pm state
+ * hif_rtpm_read_usage_count() - Read device usage count
  *
- * This function will map the runtime pm state into corresponding
- * string for debug purpose.
- *
- * Return: pointer to the string
+ * Return: current usage count
  */
-static const char *hif_pm_runtime_state_to_string(uint32_t state)
+static inline int hif_rtpm_read_usage_count(void)
 {
-	switch (state) {
-	case HIF_PM_RUNTIME_STATE_NONE:
-		return "INIT_STATE";
-	case HIF_PM_RUNTIME_STATE_ON:
-		return "ON";
-	case HIF_PM_RUNTIME_STATE_RESUMING:
-		return "RESUMING";
-	case HIF_PM_RUNTIME_STATE_SUSPENDING:
-		return "SUSPENDING";
-	case HIF_PM_RUNTIME_STATE_SUSPENDED:
-		return "SUSPENDED";
-	default:
-		return "INVALID STATE";
+	return qdf_atomic_read(&gp_hif_rtpm_ctx->dev->power.usage_count);
+}
+
+/**
+ * hif_rtpm_print(): print stats for runtimepm
+ * @type: type of caller
+ * @index: pointer to index to keep track of print position
+ * @buf: pointer of buffer to print to
+ * @fmt: format string
+ *
+ * debugging tool added to allow for unified API for debug/sys fs rtpm printing
+ */
+static void
+hif_rtpm_print(enum hif_rtpm_fill_type type, int *index, void *buf,
+	       char *fmt, ...)
+{
+	va_list args;
+
+	va_start(args, fmt);
+	if (type == HIF_RTPM_FILL_TYPE_SYSFS) {
+		if (index)
+			*index += vscnprintf((char *)buf + *index, PAGE_SIZE,
+					     fmt, args);
+	} else if (type == HIF_RTPM_FILL_TYPE_DEBUGFS) {
+		seq_vprintf((struct seq_file *)buf, fmt, args);
 	}
+
+	va_end(args);
 }
 
-#define HIF_PCI_RUNTIME_PM_STATS(_s, _rpm_ctx, _name) \
-	seq_printf(_s, "%30s: %u\n", #_name, (_rpm_ctx)->pm_stats._name)
-/**
- * hif_pci_runtime_pm_warn() - Runtime PM Debugging API
- * @hif_ctx: hif_softc context
- * @msg: log message
- *
- * log runtime pm stats when something seems off.
- *
- * Return: void
- */
-static void hif_pci_runtime_pm_warn(struct hif_softc *scn,
-				    const char *msg)
+#define HIF_RTPM_STATS(_type, _index,  _s, _rtpm_ctx, _name) \
+	hif_rtpm_print(_type, _index,  _s, "%30s: %u\n", #_name, \
+		       (_rtpm_ctx)->stats._name)
+
+int hif_rtpm_log_debug_stats(void *s, enum hif_rtpm_fill_type type)
 {
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-	struct device *dev = hif_bus_get_dev(scn);
+	int index = 0;
+	struct hif_rtpm_client *client = NULL;
 	struct hif_pm_runtime_lock *ctx;
+	static const char * const autopm_state[] = {"NONE", "ON", "RESUMING",
+			"RESUMING_LINKUP", "SUSPENDING", "SUSPENDED"};
+	int pm_state = qdf_atomic_read(&gp_hif_rtpm_ctx->pm_state);
 	int i;
 
-	hif_nofl_debug("%s: usage_count: %d, pm_state: %s, prevent_suspend_cnt: %d",
-		       msg, atomic_read(&dev->power.usage_count),
-		       hif_pm_runtime_state_to_string(
-				atomic_read(&rpm_ctx->pm_state)),
-		       rpm_ctx->prevent_suspend_cnt);
+	hif_rtpm_print(type, &index, s, "%30s: %llu\n", "Current timestamp",
+		       qdf_get_log_timestamp());
 
-	hif_nofl_debug("runtime_status: %d, runtime_error: %d, disable_depth: %d autosuspend_delay: %d",
-		       dev->power.runtime_status,
-		       dev->power.runtime_error,
-		       dev->power.disable_depth,
-		       dev->power.autosuspend_delay);
+	hif_rtpm_print(type, &index, s, "%30s: %s\n", "Runtime PM state",
+		       autopm_state[pm_state]);
 
-	hif_nofl_debug("runtime_get: %u, runtime_put: %u, request_resume: %u",
-		       qdf_atomic_read(&rpm_ctx->pm_stats.runtime_get),
-		       qdf_atomic_read(&rpm_ctx->pm_stats.runtime_put),
-		       rpm_ctx->pm_stats.request_resume);
+	hif_rtpm_print(type, &index, s, "%30s: %llu\n", "Last Busy timestamp",
+		       gp_hif_rtpm_ctx->stats.last_busy_ts);
 
-	hif_nofl_debug("get  put  get-timestamp put-timestamp :DBGID_NAME");
-	for (i = 0; i < RTPM_ID_MAX; i++) {
-		hif_nofl_debug("%-10d %-10d  0x%-10llx  0x%-10llx :%-30s",
-			       qdf_atomic_read(
-				       &rpm_ctx->pm_stats.runtime_get_dbgid[i]),
-			       qdf_atomic_read(
-				       &rpm_ctx->pm_stats.runtime_put_dbgid[i]),
-			       rpm_ctx->pm_stats.runtime_get_timestamp_dbgid[i],
-			       rpm_ctx->pm_stats.runtime_put_timestamp_dbgid[i],
-			       rtpm_string_from_dbgid(i));
+	hif_rtpm_print(type, &index, s, "%30s: %llu\n", "Last resume request timestamp",
+		       gp_hif_rtpm_ctx->stats.request_resume_ts);
+
+	hif_rtpm_print(type, &index, s, "%30s: %llu\n",
+		       "Last resume request by",
+		       gp_hif_rtpm_ctx->stats.request_resume_id);
+
+	hif_rtpm_print(type, &index, s, "%30s: %ps\n", "Last Busy Marker",
+		       gp_hif_rtpm_ctx->stats.last_busy_marker);
+
+	hif_rtpm_print(type, &index, s, "Rx busy marker counts:\n");
+	hif_rtpm_print(type, &index, s, "%30s: %u %llu\n",
+		       hif_rtpm_id_to_string(HIF_RTPM_ID_DP),
+		       gp_hif_rtpm_ctx->clients[HIF_RTPM_ID_DP]->last_busy_cnt,
+		       gp_hif_rtpm_ctx->clients[HIF_RTPM_ID_DP]->last_busy_ts);
+
+	hif_rtpm_print(type, &index, s, "%30s: %u %llu\n",
+		       hif_rtpm_id_to_string(HIF_RTPM_ID_CE),
+		       gp_hif_rtpm_ctx->clients[HIF_RTPM_ID_CE]->last_busy_cnt,
+		       gp_hif_rtpm_ctx->clients[HIF_RTPM_ID_CE]->last_busy_ts);
+
+	HIF_RTPM_STATS(type, &index, s, gp_hif_rtpm_ctx, last_busy_id);
+
+	if (pm_state == HIF_RTPM_STATE_SUSPENDED) {
+		hif_rtpm_print(type, &index, s, "%30s: %llx us\n",
+			       "Suspended Since",
+			       gp_hif_rtpm_ctx->stats.suspend_ts);
 	}
 
-	hif_nofl_debug("allow_suspend: %u, prevent_suspend: %u",
-		       qdf_atomic_read(&rpm_ctx->pm_stats.allow_suspend),
-		       qdf_atomic_read(&rpm_ctx->pm_stats.prevent_suspend));
+	HIF_RTPM_STATS(type, &index, s, gp_hif_rtpm_ctx, resume_count);
+	HIF_RTPM_STATS(type, &index, s, gp_hif_rtpm_ctx, suspend_count);
+	HIF_RTPM_STATS(type, &index, s, gp_hif_rtpm_ctx, suspend_err_count);
 
-	hif_nofl_debug("prevent_suspend_timeout: %u, allow_suspend_timeout: %u",
-		       rpm_ctx->pm_stats.prevent_suspend_timeout,
-		       rpm_ctx->pm_stats.allow_suspend_timeout);
+	hif_rtpm_print(type, &index, s, "%30s: %d\n", "PM Usage count",
+		       hif_rtpm_read_usage_count());
 
-	hif_nofl_debug("Suspended: %u, resumed: %u count",
-		       rpm_ctx->pm_stats.suspended,
-		       rpm_ctx->pm_stats.resumed);
+	hif_rtpm_print(type, &index, s,
+		       "get  put  get-timestamp put-timestamp :DBGID_NAME\n");
+	for (i = 0; i < HIF_RTPM_ID_MAX; i++) {
+		client = gp_hif_rtpm_ctx->clients[i];
+		if (!client)
+			continue;
+		hif_rtpm_print(type, &index, s, "%-10d ",
+			       qdf_atomic_read(&client->get_count));
+		hif_rtpm_print(type, &index, s, "%-10d ",
+			       qdf_atomic_read(&client->put_count));
+		hif_rtpm_print(type, &index, s, "0x%-10llx ", client->get_ts);
+		hif_rtpm_print(type, &index, s, "0x%-10llx ", client->put_ts);
+		hif_rtpm_print(type, &index, s, ":%-2d %-30s\n", i,
+			       hif_rtpm_id_to_string(i));
+	}
+	hif_rtpm_print(type, &index, s, "\n");
 
-	hif_nofl_debug("suspend_err: %u, runtime_get_err: %u",
-		       rpm_ctx->pm_stats.suspend_err,
-		       rpm_ctx->pm_stats.runtime_get_err);
-
-	hif_nofl_debug("Active Wakeup Sources preventing Runtime Suspend: ");
-
-	list_for_each_entry(ctx, &rpm_ctx->prevent_suspend_list, list) {
-		hif_nofl_debug("source %s; timeout %d ms",
-			       ctx->name, ctx->timeout);
+	qdf_spin_lock_bh(&gp_hif_rtpm_ctx->prevent_list_lock);
+	if (list_empty(&gp_hif_rtpm_ctx->prevent_list)) {
+		qdf_spin_unlock_bh(&gp_hif_rtpm_ctx->prevent_list_lock);
+		return index;
 	}
 
-	if (qdf_is_fw_down()) {
-		hif_err("fw is down");
-		return;
+	hif_rtpm_print(type, &index, s, "%30s: ", "Active Wakeup_Sources");
+	list_for_each_entry(ctx, &gp_hif_rtpm_ctx->prevent_list, list) {
+		hif_rtpm_print(type, &index, s, "%s", ctx->name);
+		hif_rtpm_print(type, &index, s, " ");
 	}
+	qdf_spin_unlock_bh(&gp_hif_rtpm_ctx->prevent_list_lock);
+	hif_rtpm_print(type, &index, s, "\n");
 
-	QDF_DEBUG_PANIC("hif_pci_runtime_pm_warn");
+	return index;
 }
 
 /**
- * hif_pci_pm_runtime_debugfs_show(): show debug stats for runtimepm
+ * hif_rtpm_debugfs_show(): show debug stats for runtimepm
  * @s: file to print to
  * @data: unused
  *
@@ -176,167 +220,69 @@ static void hif_pci_runtime_pm_warn(struct hif_softc *scn,
  *
  * Return: 0
  */
-static int hif_pci_pm_runtime_debugfs_show(struct seq_file *s, void *data)
+
+static int hif_rtpm_debugfs_show(struct seq_file *s, void *data)
 {
-	struct hif_softc *scn = s->private;
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-	struct device *dev = hif_bus_get_dev(scn);
-	static const char * const autopm_state[] = {"NONE", "ON", "RESUMING",
-		"SUSPENDING", "SUSPENDED"};
-	unsigned int msecs_age;
-	qdf_time_t usecs_age;
-	int pm_state = atomic_read(&rpm_ctx->pm_state);
-	unsigned long timer_expires;
-	struct hif_pm_runtime_lock *ctx;
-	int i;
-
-	seq_printf(s, "%30s: %s\n", "Runtime PM state", autopm_state[pm_state]);
-	seq_printf(s, "%30s: %ps\n", "Last Resume Caller",
-		   rpm_ctx->pm_stats.last_resume_caller);
-	seq_printf(s, "%30s: %ps\n", "Last Busy Marker",
-		   rpm_ctx->pm_stats.last_busy_marker);
-
-	usecs_age = qdf_get_log_timestamp_usecs() -
-		rpm_ctx->pm_stats.last_busy_timestamp;
-	seq_printf(s, "%30s: %lu.%06lus\n", "Last Busy Timestamp",
-		   rpm_ctx->pm_stats.last_busy_timestamp / 1000000,
-		   rpm_ctx->pm_stats.last_busy_timestamp % 1000000);
-	seq_printf(s, "%30s: %lu.%06lus\n", "Last Busy Since",
-		   usecs_age / 1000000, usecs_age % 1000000);
-
-	if (pm_state == HIF_PM_RUNTIME_STATE_SUSPENDED) {
-		msecs_age = jiffies_to_msecs(jiffies -
-					     rpm_ctx->pm_stats.suspend_jiffies);
-		seq_printf(s, "%30s: %d.%03ds\n", "Suspended Since",
-			   msecs_age / 1000, msecs_age % 1000);
-	}
-
-	seq_printf(s, "%30s: %d\n", "PM Usage count",
-		   atomic_read(&dev->power.usage_count));
-
-	seq_printf(s, "%30s: %u\n", "prevent_suspend_cnt",
-		   rpm_ctx->prevent_suspend_cnt);
-
-	HIF_PCI_RUNTIME_PM_STATS(s, rpm_ctx, suspended);
-	HIF_PCI_RUNTIME_PM_STATS(s, rpm_ctx, suspend_err);
-	HIF_PCI_RUNTIME_PM_STATS(s, rpm_ctx, resumed);
-
-	HIF_PCI_RUNTIME_PM_STATS(s, rpm_ctx, request_resume);
-	seq_printf(s, "%30s: %u\n", "prevent_suspend",
-		   qdf_atomic_read(&rpm_ctx->pm_stats.prevent_suspend));
-	seq_printf(s, "%30s: %u\n", "allow_suspend",
-		   qdf_atomic_read(&rpm_ctx->pm_stats.allow_suspend));
-
-	HIF_PCI_RUNTIME_PM_STATS(s, rpm_ctx, prevent_suspend_timeout);
-	HIF_PCI_RUNTIME_PM_STATS(s, rpm_ctx, allow_suspend_timeout);
-	HIF_PCI_RUNTIME_PM_STATS(s, rpm_ctx, runtime_get_err);
-
-	seq_printf(s, "%30s: %u\n", "runtime_get",
-		   qdf_atomic_read(&rpm_ctx->pm_stats.runtime_get));
-	seq_printf(s, "%30s: %u\n", "runtime_put",
-		   qdf_atomic_read(&rpm_ctx->pm_stats.runtime_put));
-	seq_puts(s, "get  put  get-timestamp put-timestamp :DBGID_NAME\n");
-	for (i = 0; i < RTPM_ID_MAX; i++) {
-		seq_printf(s, "%-10d ",
-			   qdf_atomic_read(
-				 &rpm_ctx->pm_stats.runtime_get_dbgid[i]));
-		seq_printf(s, "%-10d ",
-			   qdf_atomic_read(
-				 &rpm_ctx->pm_stats.runtime_put_dbgid[i]));
-		seq_printf(s, "0x%-10llx ",
-			   rpm_ctx->pm_stats.runtime_get_timestamp_dbgid[i]);
-		seq_printf(s, "0x%-10llx ",
-			   rpm_ctx->pm_stats.runtime_put_timestamp_dbgid[i]);
-		seq_printf(s, ":%-30s\n", rtpm_string_from_dbgid(i));
-	}
-
-	timer_expires = rpm_ctx->runtime_timer_expires;
-	if (timer_expires > 0) {
-		msecs_age = jiffies_to_msecs(timer_expires - jiffies);
-		seq_printf(s, "%30s: %d.%03ds\n", "Prevent suspend timeout",
-			   msecs_age / 1000, msecs_age % 1000);
-	}
-
-	spin_lock_bh(&rpm_ctx->runtime_lock);
-	if (list_empty(&rpm_ctx->prevent_suspend_list)) {
-		spin_unlock_bh(&rpm_ctx->runtime_lock);
-		return 0;
-	}
-
-	seq_printf(s, "%30s: ", "Active Wakeup_Sources");
-	list_for_each_entry(ctx, &rpm_ctx->prevent_suspend_list, list) {
-		seq_printf(s, "%s", ctx->name);
-		if (ctx->timeout)
-			seq_printf(s, "(%d ms)", ctx->timeout);
-		seq_puts(s, " ");
-	}
-	seq_puts(s, "\n");
-	spin_unlock_bh(&rpm_ctx->runtime_lock);
-
-	return 0;
+	return hif_rtpm_log_debug_stats((void *)s, HIF_RTPM_FILL_TYPE_DEBUGFS);
 }
 
-#undef HIF_PCI_RUNTIME_PM_STATS
+#undef HIF_RTPM_STATS
 
 /**
- * hif_pci_autopm_open() - open a debug fs file to access the runtime pm stats
- * @inode
- * @file
+ * hif_rtpm_debugfs_open() - open a debug fs file to access the runtime pm stats
+ * @inode:
+ * @file:
  *
  * Return: linux error code of single_open.
  */
-static int hif_pci_runtime_pm_open(struct inode *inode, struct file *file)
+static int hif_rtpm_debugfs_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, hif_pci_pm_runtime_debugfs_show,
+	return single_open(file, hif_rtpm_debugfs_show,
 			inode->i_private);
 }
 
-static const struct file_operations hif_pci_runtime_pm_fops = {
+static const struct file_operations hif_rtpm_fops = {
 	.owner          = THIS_MODULE,
-	.open           = hif_pci_runtime_pm_open,
+	.open           = hif_rtpm_debugfs_open,
 	.release        = single_release,
 	.read           = seq_read,
 	.llseek         = seq_lseek,
 };
 
 /**
- * hif_runtime_pm_debugfs_create() - creates runtimepm debugfs entry
- * @scn: hif context
+ * hif_rtpm_debugfs_create() - creates runtimepm debugfs entry
  *
  * creates a debugfs entry to debug the runtime pm feature.
  */
-static void hif_runtime_pm_debugfs_create(struct hif_softc *scn)
+static void hif_rtpm_debugfs_create(void)
 {
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-
-	rpm_ctx->pm_dentry = debugfs_create_file("cnss_runtime_pm",
-						 0400, NULL, scn,
-						 &hif_pci_runtime_pm_fops);
+	gp_hif_rtpm_ctx->pm_dentry = qdf_debugfs_create_entry(CNSS_RUNTIME_FILE,
+							CNSS_RUNTIME_FILE_PERM,
+							NULL,
+							NULL,
+							&hif_rtpm_fops);
 }
 
 /**
- * hif_runtime_pm_debugfs_remove() - removes runtimepm debugfs entry
- * @sc: pci context
+ * hif_rtpm_debugfs_remove() - removes runtimepm debugfs entry
  *
  * removes the debugfs entry to debug the runtime pm feature.
  */
-static void hif_runtime_pm_debugfs_remove(struct hif_softc *scn)
+static void hif_rtpm_debugfs_remove(void)
 {
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-
-	debugfs_remove(rpm_ctx->pm_dentry);
+	qdf_debugfs_remove_file(gp_hif_rtpm_ctx->pm_dentry);
 }
 
 /**
- * hif_runtime_init() - Initialize Runtime PM
+ * hif_rtpm_init() - Initialize Runtime PM
  * @dev: device structure
- * @delay: delay to be confgured for auto suspend
+ * @delay: delay to be configured for auto suspend
  *
  * This function will init all the Runtime PM config.
  *
  * Return: void
  */
-static void hif_runtime_init(struct device *dev, int delay)
+static void hif_rtpm_init(struct device *dev, int delay)
 {
 	pm_runtime_set_autosuspend_delay(dev, delay);
 	pm_runtime_use_autosuspend(dev);
@@ -347,522 +293,1004 @@ static void hif_runtime_init(struct device *dev, int delay)
 }
 
 /**
- * hif_runtime_exit() - Deinit/Exit Runtime PM
+ * hif_rtpm_exit() - Deinit/Exit Runtime PM
  * @dev: device structure
  *
  * This function will deinit all the Runtime PM config.
  *
  * Return: void
  */
-static void hif_runtime_exit(struct device *dev)
+static void hif_rtpm_exit(struct device *dev)
 {
 	pm_runtime_get_noresume(dev);
 	pm_runtime_set_active(dev);
-	/* Symmetric call to make sure default usage count == 2 */
 	pm_runtime_forbid(dev);
 }
 
-static void hif_pm_runtime_lock_timeout_fn(void *data);
-
-/**
- * hif_pm_runtime_start(): start the runtime pm
- * @scn: hif context
- *
- * After this call, runtime pm will be active.
- */
-void hif_pm_runtime_start(struct hif_softc *scn)
-{
-	uint32_t mode = hif_get_conparam(scn);
-	struct device *dev = hif_bus_get_dev(scn);
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-
-	if (!scn->hif_config.enable_runtime_pm) {
-		hif_info("RUNTIME PM is disabled in ini");
-		return;
-	}
-
-	if (mode == QDF_GLOBAL_FTM_MODE || QDF_IS_EPPING_ENABLED(mode) ||
-	    mode == QDF_GLOBAL_MONITOR_MODE) {
-		hif_info("RUNTIME PM is disabled for FTM/EPPING mode");
-		return;
-	}
-
-	qdf_timer_init(NULL, &rpm_ctx->runtime_timer,
-		       hif_pm_runtime_lock_timeout_fn,
-		       scn, QDF_TIMER_TYPE_WAKE_APPS);
-
-	hif_info("Enabling RUNTIME PM, Delay: %d ms",
-		 scn->hif_config.runtime_pm_delay);
-
-	qdf_atomic_set(&rpm_ctx->pm_state, HIF_PM_RUNTIME_STATE_ON);
-	hif_runtime_init(dev, scn->hif_config.runtime_pm_delay);
-	hif_runtime_pm_debugfs_create(scn);
-}
-
-/**
- * hif_pm_runtime_stop(): stop runtime pm
- * @scn: hif context
- *
- * Turns off runtime pm and frees corresponding resources
- * that were acquired by hif_runtime_pm_start().
- */
-void hif_pm_runtime_stop(struct hif_softc *scn)
-{
-	uint32_t mode = hif_get_conparam(scn);
-	struct device *dev = hif_bus_get_dev(scn);
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-
-	if (!scn->hif_config.enable_runtime_pm)
-		return;
-
-	if (mode == QDF_GLOBAL_FTM_MODE || QDF_IS_EPPING_ENABLED(mode) ||
-	    mode == QDF_GLOBAL_MONITOR_MODE)
-		return;
-
-	hif_runtime_exit(dev);
-
-	hif_pm_runtime_sync_resume(GET_HIF_OPAQUE_HDL(scn));
-
-	qdf_atomic_set(&rpm_ctx->pm_state, HIF_PM_RUNTIME_STATE_NONE);
-
-	hif_runtime_pm_debugfs_remove(scn);
-	qdf_timer_free(&rpm_ctx->runtime_timer);
-}
-
-/**
- * hif_pm_runtime_open(): initialize runtime pm
- * @scn: hif ctx
- *
- * Early initialization
- */
-void hif_pm_runtime_open(struct hif_softc *scn)
+static void hif_rtpm_alloc_last_busy_hist(void)
 {
 	int i;
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
 
-	spin_lock_init(&rpm_ctx->runtime_lock);
-	qdf_spinlock_create(&rpm_ctx->runtime_suspend_lock);
-	qdf_atomic_init(&rpm_ctx->pm_state);
-	hif_runtime_lock_init(&rpm_ctx->prevent_linkdown_lock,
-			      "prevent_linkdown_lock");
-	qdf_atomic_set(&rpm_ctx->pm_state, HIF_PM_RUNTIME_STATE_NONE);
-	qdf_atomic_init(&rpm_ctx->pm_stats.runtime_get);
-	qdf_atomic_init(&rpm_ctx->pm_stats.runtime_put);
-	qdf_atomic_init(&rpm_ctx->pm_stats.allow_suspend);
-	qdf_atomic_init(&rpm_ctx->pm_stats.prevent_suspend);
-	for (i = 0; i < RTPM_ID_MAX; i++) {
-		qdf_atomic_init(&rpm_ctx->pm_stats.runtime_get_dbgid[i]);
-		qdf_atomic_init(&rpm_ctx->pm_stats.runtime_put_dbgid[i]);
-	}
-	INIT_LIST_HEAD(&rpm_ctx->prevent_suspend_list);
-}
-
-/**
- * hif_check_for_get_put_out_of_sync() - Check if Get/Put is out of sync
- * @scn: hif context
- *
- * This function will check if get and put are out of sync or not.
- *
- * Return: void
- */
-static void  hif_check_for_get_put_out_of_sync(struct hif_softc *scn)
-{
-	int32_t i;
-	int32_t get_count, put_count;
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-
-	if (qdf_is_fw_down())
-		return;
-
-	for (i = 0; i < RTPM_ID_MAX; i++) {
-		get_count = qdf_atomic_read(
-				&rpm_ctx->pm_stats.runtime_get_dbgid[i]);
-		put_count = qdf_atomic_read(
-				&rpm_ctx->pm_stats.runtime_put_dbgid[i]);
-		if (get_count != put_count) {
-			QDF_DEBUG_PANIC("%s get-put out of sync. get %d put %d",
-					rtpm_string_from_dbgid(i),
-					get_count, put_count);
+	for (i = 0; i < CE_COUNT_MAX; i++) {
+		if (i != CE_ID_1 && i != CE_ID_2 && i != CE_ID_7) {
+			gp_hif_rtpm_ctx->busy_hist[i] = NULL;
+			continue;
 		}
+
+		gp_hif_rtpm_ctx->busy_hist[i] =
+			qdf_mem_malloc(sizeof(struct hif_rtpm_last_busy_hist));
+		if (!gp_hif_rtpm_ctx->busy_hist[i])
+			return;
 	}
 }
 
+static void hif_rtpm_free_last_busy_hist(void)
+{
+	int i;
+
+	for (i = 0; i < CE_COUNT_MAX; i++) {
+		if (i != CE_ID_1 && i != CE_ID_2 && i != CE_ID_7)
+			continue;
+
+		qdf_mem_free(gp_hif_rtpm_ctx->busy_hist[i]);
+	}
+}
+
+void hif_rtpm_open(struct hif_softc *scn)
+{
+	gp_hif_rtpm_ctx = &g_hif_rtpm_ctx;
+	gp_hif_rtpm_ctx->dev = scn->qdf_dev->dev;
+	qdf_spinlock_create(&gp_hif_rtpm_ctx->runtime_lock);
+	qdf_spinlock_create(&gp_hif_rtpm_ctx->runtime_suspend_lock);
+	qdf_spinlock_create(&gp_hif_rtpm_ctx->prevent_list_lock);
+	qdf_atomic_init(&gp_hif_rtpm_ctx->pm_state);
+	qdf_atomic_set(&gp_hif_rtpm_ctx->pm_state, HIF_RTPM_STATE_NONE);
+	qdf_atomic_init(&gp_hif_rtpm_ctx->monitor_wake_intr);
+	INIT_LIST_HEAD(&gp_hif_rtpm_ctx->prevent_list);
+	gp_hif_rtpm_ctx->client_count = 0;
+	gp_hif_rtpm_ctx->pending_job = 0;
+	hif_rtpm_register(HIF_RTPM_ID_CE, NULL);
+	hif_rtpm_register(HIF_RTPM_ID_FORCE_WAKE, NULL);
+	hif_rtpm_alloc_last_busy_hist();
+	hif_info_high("Runtime PM attached");
+}
+
+static int __hif_pm_runtime_allow_suspend(struct hif_pm_runtime_lock *lock);
+
 /**
- * hif_pm_runtime_sanitize_on_exit(): sanitize runtime PM gets/puts from driver
- * @scn: hif context
+ * hif_rtpm_sanitize_exit(): sanitize runtime PM gets/puts from driver
  *
  * Ensure all gets/puts are in sync before exiting runtime PM feature.
  * Also make sure all runtime PM locks are deinitialized properly.
  *
  * Return: void
  */
-static void hif_pm_runtime_sanitize_on_exit(struct hif_softc *scn)
+static void hif_rtpm_sanitize_exit(void)
 {
 	struct hif_pm_runtime_lock *ctx, *tmp;
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
+	struct hif_rtpm_client *client;
+	int i, active_count;
 
-	hif_check_for_get_put_out_of_sync(scn);
-
-	spin_lock_bh(&rpm_ctx->runtime_lock);
+	qdf_spin_lock_bh(&gp_hif_rtpm_ctx->prevent_list_lock);
 	list_for_each_entry_safe(ctx, tmp,
-				 &rpm_ctx->prevent_suspend_list, list) {
-		spin_unlock_bh(&rpm_ctx->runtime_lock);
-		hif_runtime_lock_deinit(GET_HIF_OPAQUE_HDL(scn), ctx);
-		spin_lock_bh(&rpm_ctx->runtime_lock);
+				 &gp_hif_rtpm_ctx->prevent_list, list) {
+		hif_runtime_lock_deinit(ctx);
 	}
-	spin_unlock_bh(&rpm_ctx->runtime_lock);
+	qdf_spin_unlock_bh(&gp_hif_rtpm_ctx->prevent_list_lock);
+
+	/* check if get and put out of sync for all clients */
+	for (i = 0; i < HIF_RTPM_ID_MAX; i++) {
+		client = gp_hif_rtpm_ctx->clients[i];
+		if (client) {
+			if (qdf_atomic_read(&client->active_count)) {
+				active_count =
+					qdf_atomic_read(&client->active_count);
+				hif_err("Client active: %u- %s", i,
+					hif_rtpm_id_to_string(i));
+				QDF_DEBUG_PANIC("Client active on exit!");
+				while (active_count--)
+					__hif_rtpm_put_noidle(
+							gp_hif_rtpm_ctx->dev);
+			}
+			QDF_DEBUG_PANIC("Client not deinitialized");
+			qdf_mem_free(client);
+			gp_hif_rtpm_ctx->clients[i] = NULL;
+		}
+	}
 }
 
-static int __hif_pm_runtime_allow_suspend(struct hif_softc *scn,
-					  struct hif_pm_runtime_lock *lock);
-
 /**
- * hif_pm_runtime_sanitize_on_ssr_exit() - Empty the suspend list on SSR
- * @scn: hif context
+ * hif_rtpm_sanitize_ssr_exit() - Empty the suspend list on SSR
  *
  * API is used to empty the runtime pm prevent suspend list.
  *
  * Return: void
  */
-static void hif_pm_runtime_sanitize_on_ssr_exit(struct hif_softc *scn)
+static void hif_rtpm_sanitize_ssr_exit(void)
 {
 	struct hif_pm_runtime_lock *ctx, *tmp;
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
 
-	spin_lock_bh(&rpm_ctx->runtime_lock);
+	qdf_spin_lock_bh(&gp_hif_rtpm_ctx->prevent_list_lock);
 	list_for_each_entry_safe(ctx, tmp,
-				 &rpm_ctx->prevent_suspend_list, list) {
-		__hif_pm_runtime_allow_suspend(scn, ctx);
+				 &gp_hif_rtpm_ctx->prevent_list, list) {
+		__hif_pm_runtime_allow_suspend(ctx);
 	}
-	spin_unlock_bh(&rpm_ctx->runtime_lock);
+	qdf_spin_unlock_bh(&gp_hif_rtpm_ctx->prevent_list_lock);
 }
 
-/**
- * hif_pm_runtime_close(): close runtime pm
- * @scn: hif ctx
- *
- * ensure runtime_pm is stopped before closing the driver
- */
-void hif_pm_runtime_close(struct hif_softc *scn)
+void hif_rtpm_close(struct hif_softc *scn)
 {
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-	struct hif_opaque_softc *hif_ctx = GET_HIF_OPAQUE_HDL(scn);
-
-	/*
-	 * Here cds hif context was already NULL,
-	 * so calling hif_runtime_lock_deinit, instead of
-	 * qdf_runtime_lock_deinit(&rpm_ctx->prevent_linkdown_lock);
-	 */
-	hif_runtime_lock_deinit(hif_ctx, rpm_ctx->prevent_linkdown_lock.lock);
+	hif_rtpm_free_last_busy_hist();
+	hif_rtpm_deregister(HIF_RTPM_ID_CE);
+	hif_rtpm_deregister(HIF_RTPM_ID_FORCE_WAKE);
 
 	hif_is_recovery_in_progress(scn) ?
-		hif_pm_runtime_sanitize_on_ssr_exit(scn) :
-		hif_pm_runtime_sanitize_on_exit(scn);
+		hif_rtpm_sanitize_ssr_exit() :
+		hif_rtpm_sanitize_exit();
 
-	qdf_spinlock_destroy(&rpm_ctx->runtime_suspend_lock);
+	qdf_mem_set(gp_hif_rtpm_ctx, sizeof(*gp_hif_rtpm_ctx), 0);
+	gp_hif_rtpm_ctx = NULL;
+	hif_info_high("Runtime PM context detached");
+}
+
+void hif_set_enable_rpm(struct hif_opaque_softc *hif_hdl)
+{
+	struct hif_softc *scn = HIF_GET_SOFTC(hif_hdl);
+
+	gp_hif_rtpm_ctx->enable_rpm = scn->hif_config.enable_runtime_pm;
+}
+
+void hif_rtpm_start(struct hif_softc *scn)
+{
+	uint32_t mode = hif_get_conparam(scn);
+
+	if (!gp_hif_rtpm_ctx->enable_rpm) {
+		hif_info_high("RUNTIME PM is disabled in ini");
+		return;
+	}
+
+	if (pld_is_one_msi(scn->qdf_dev->dev)) {
+		hif_info_high("RUNTIME PM is disabled for single MSI mode");
+		return;
+	}
+
+	if (mode == QDF_GLOBAL_FTM_MODE || QDF_IS_EPPING_ENABLED(mode) ||
+	    mode == QDF_GLOBAL_MONITOR_MODE) {
+		hif_info("RUNTIME PM is disabled for FTM/EPPING/MONITOR mode");
+		return;
+	}
+
+	hif_info_high("Enabling RUNTIME PM, Delay: %d ms",
+		      scn->hif_config.runtime_pm_delay);
+
+	qdf_atomic_set(&gp_hif_rtpm_ctx->pm_state, HIF_RTPM_STATE_ON);
+	hif_rtpm_init(gp_hif_rtpm_ctx->dev, scn->hif_config.runtime_pm_delay);
+	gp_hif_rtpm_ctx->cfg_delay = scn->hif_config.runtime_pm_delay;
+	gp_hif_rtpm_ctx->delay = gp_hif_rtpm_ctx->cfg_delay;
+	hif_rtpm_debugfs_create();
+}
+
+void hif_rtpm_stop(struct hif_softc *scn)
+{
+	uint32_t mode = hif_get_conparam(scn);
+
+	if (!gp_hif_rtpm_ctx->enable_rpm)
+		return;
+
+	if (mode == QDF_GLOBAL_FTM_MODE || QDF_IS_EPPING_ENABLED(mode) ||
+	    mode == QDF_GLOBAL_MONITOR_MODE)
+		return;
+
+	hif_rtpm_exit(gp_hif_rtpm_ctx->dev);
+
+	hif_rtpm_sync_resume();
+
+	qdf_atomic_set(&gp_hif_rtpm_ctx->pm_state, HIF_RTPM_STATE_NONE);
+	hif_rtpm_debugfs_remove();
+}
+
+QDF_STATUS hif_rtpm_register(uint32_t id, void (*hif_rtpm_cbk)(void))
+{
+	struct hif_rtpm_client *client;
+
+	if (qdf_unlikely(!gp_hif_rtpm_ctx)) {
+		hif_err("Runtime PM context NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (id >= HIF_RTPM_ID_MAX || gp_hif_rtpm_ctx->clients[id]) {
+		hif_err("Invalid client %d", id);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	client = qdf_mem_malloc(sizeof(struct hif_rtpm_client));
+	if (!client)
+		return QDF_STATUS_E_NOMEM;
+
+	client->hif_rtpm_cbk = hif_rtpm_cbk;
+	qdf_atomic_init(&client->active_count);
+	qdf_atomic_init(&client->get_count);
+	qdf_atomic_init(&client->put_count);
+
+	gp_hif_rtpm_ctx->clients[id] = client;
+	gp_hif_rtpm_ctx->client_count++;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS hif_rtpm_deregister(uint32_t id)
+{
+	struct hif_rtpm_client *client;
+	int active_count;
+
+	if (qdf_unlikely(!gp_hif_rtpm_ctx)) {
+		hif_err("Runtime PM context NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (id >= HIF_RTPM_ID_MAX || !gp_hif_rtpm_ctx->clients[id]) {
+		hif_err("invalid client, id: %u", id);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	client = gp_hif_rtpm_ctx->clients[id];
+	if (qdf_atomic_read(&client->active_count)) {
+		active_count = qdf_atomic_read(&client->active_count);
+		hif_err("Client: %u-%s Runtime PM active",
+			id, hif_rtpm_id_to_string(id));
+		hif_err("last get called: 0x%llx, get count: %d, put count: %d",
+			client->get_ts, qdf_atomic_read(&client->get_count),
+			qdf_atomic_read(&client->put_count));
+		QDF_DEBUG_PANIC("Get and PUT call out of sync!");
+		while (active_count--)
+			__hif_rtpm_put_noidle(gp_hif_rtpm_ctx->dev);
+	}
+
+	qdf_mem_free(client);
+	gp_hif_rtpm_ctx->clients[id] = NULL;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS hif_rtpm_set_autosuspend_delay(int delay)
+{
+	if ((delay < HIF_RTPM_DELAY_MIN || delay > HIF_RTPM_DELAY_MAX) &&
+	    delay > 0) {
+		hif_err("Invalid delay value %d ms", delay);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	__hif_rtpm_set_autosuspend_delay(gp_hif_rtpm_ctx->dev, delay);
+	gp_hif_rtpm_ctx->delay = delay;
+	hif_info_high("RTPM delay set: %d ms", delay);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS hif_rtpm_restore_autosuspend_delay(void)
+{
+	if (gp_hif_rtpm_ctx->delay == gp_hif_rtpm_ctx->cfg_delay) {
+		hif_info_rl("RTPM delay already default: %d",
+			    gp_hif_rtpm_ctx->delay);
+		return QDF_STATUS_E_ALREADY;
+	}
+
+	__hif_rtpm_set_autosuspend_delay(gp_hif_rtpm_ctx->dev,
+					 gp_hif_rtpm_ctx->cfg_delay);
+	gp_hif_rtpm_ctx->delay = gp_hif_rtpm_ctx->cfg_delay;
+	hif_info_rl("RTPM delay set: %d ms", gp_hif_rtpm_ctx->delay);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+int hif_rtpm_get_autosuspend_delay(void)
+{
+	return gp_hif_rtpm_ctx->delay;
+}
+
+int hif_runtime_lock_init(qdf_runtime_lock_t *lock, const char *name)
+{
+	struct hif_pm_runtime_lock *context;
+
+	if (qdf_unlikely(!gp_hif_rtpm_ctx)) {
+		hif_err("Runtime PM context NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	hif_debug("Initializing Runtime PM wakelock %s", name);
+
+	context = qdf_mem_malloc(sizeof(*context));
+	if (!context)
+		return -ENOMEM;
+
+	context->name = name ? name : "Default";
+	lock->lock = context;
+
+	return 0;
+}
+
+void hif_runtime_lock_deinit(struct hif_pm_runtime_lock *lock)
+{
+	if (!lock) {
+		hif_err("Runtime PM lock already freed");
+		return;
+	}
+
+	hif_debug("Deinitializing Runtime PM wakelock %s", lock->name);
+
+	if (gp_hif_rtpm_ctx) {
+		qdf_spin_lock_bh(&gp_hif_rtpm_ctx->prevent_list_lock);
+		__hif_pm_runtime_allow_suspend(lock);
+		qdf_spin_unlock_bh(&gp_hif_rtpm_ctx->prevent_list_lock);
+	}
+
+	qdf_mem_free(lock);
 }
 
 /**
- * hif_pm_runtime_sync_resume() - Invoke synchronous runtime resume.
- * @hif_ctx: hif context
+ * hif_rtpm_enabled() - To check if Runtime PM is enabled
  *
- * This function will invoke synchronous runtime resume.
+ * This function will check if Runtime PM is enabled or not.
+ *
+ * Return: void
+ */
+static bool hif_rtpm_enabled(void)
+{
+	if (qdf_unlikely(!gp_hif_rtpm_ctx))
+		return false;
+
+	if (!gp_hif_rtpm_ctx->enable_rpm)
+		return false;
+
+	return __hif_rtpm_enabled(gp_hif_rtpm_ctx->dev);
+}
+
+QDF_STATUS hif_rtpm_get(uint8_t type, uint32_t id)
+{
+	struct hif_rtpm_client *client = NULL;
+	int ret = QDF_STATUS_E_FAILURE;
+	int pm_state;
+
+	if (!hif_rtpm_enabled())
+		return QDF_STATUS_SUCCESS;
+
+	if (id >= HIF_RTPM_ID_MAX || !gp_hif_rtpm_ctx->clients[id]) {
+		QDF_DEBUG_PANIC("Invalid client, id: %u", id);
+		return -QDF_STATUS_E_INVAL;
+	}
+
+	client = gp_hif_rtpm_ctx->clients[id];
+
+	if (type != HIF_RTPM_GET_ASYNC) {
+		switch (type) {
+		case HIF_RTPM_GET_FORCE:
+			ret = __hif_rtpm_get(gp_hif_rtpm_ctx->dev);
+			break;
+		case HIF_RTPM_GET_SYNC:
+			ret = __hif_rtpm_get_sync(gp_hif_rtpm_ctx->dev);
+			break;
+		case HIF_RTPM_GET_NORESUME:
+			__hif_rtpm_get_noresume(gp_hif_rtpm_ctx->dev);
+			ret = 0;
+			break;
+		default:
+			QDF_DEBUG_PANIC("Invalid call type");
+			return QDF_STATUS_E_BADMSG;
+		}
+
+		if (ret < 0 && ret != -EINPROGRESS) {
+			hif_err("pm_state: %d ret: %d",
+				qdf_atomic_read(&gp_hif_rtpm_ctx->pm_state),
+				ret);
+			__hif_rtpm_put_noidle(gp_hif_rtpm_ctx->dev);
+		} else {
+			ret = QDF_STATUS_SUCCESS;
+		}
+		goto out;
+	}
+
+	pm_state = qdf_atomic_read(&gp_hif_rtpm_ctx->pm_state);
+	if (pm_state <= HIF_RTPM_STATE_RESUMING_LINKUP) {
+		ret = __hif_rtpm_get(gp_hif_rtpm_ctx->dev);
+		/* Get will return 1 if the device is already active,
+		 * just return success in that case
+		 */
+		if (ret > 0) {
+			ret = QDF_STATUS_SUCCESS;
+		} else if (ret == 0 || ret == -EINPROGRESS) {
+			qdf_spin_lock_bh(&gp_hif_rtpm_ctx->runtime_lock);
+			pm_state = qdf_atomic_read(&gp_hif_rtpm_ctx->pm_state);
+			if (pm_state >= HIF_RTPM_STATE_RESUMING) {
+				__hif_rtpm_put_noidle(gp_hif_rtpm_ctx->dev);
+				gp_hif_rtpm_ctx->stats.request_resume_ts =
+							qdf_get_log_timestamp();
+				gp_hif_rtpm_ctx->stats.request_resume_id = id;
+				ret = QDF_STATUS_E_FAILURE;
+			} else {
+				ret = QDF_STATUS_SUCCESS;
+			}
+			qdf_spin_unlock_bh(&gp_hif_rtpm_ctx->runtime_lock);
+		} else if (ret < 0) {
+			hif_err("pm_state: %d ret: %d",
+				qdf_atomic_read(&gp_hif_rtpm_ctx->pm_state),
+				ret);
+			__hif_rtpm_put_noidle(gp_hif_rtpm_ctx->dev);
+		}
+	} else if (pm_state >= HIF_RTPM_STATE_RESUMING) {
+		/* Do not log in performance path */
+		if (id != HIF_RTPM_ID_DP)
+			hif_info_high("request RTPM resume by %d- %s",
+				      id, hif_rtpm_id_to_string(id));
+		__hif_rtpm_request_resume(gp_hif_rtpm_ctx->dev);
+		gp_hif_rtpm_ctx->stats.request_resume_ts =
+						qdf_get_log_timestamp();
+		gp_hif_rtpm_ctx->stats.request_resume_id = id;
+		return QDF_STATUS_E_FAILURE;
+	}
+
+out:
+	if (QDF_IS_STATUS_SUCCESS(ret)) {
+		qdf_atomic_inc(&client->active_count);
+		qdf_atomic_inc(&client->get_count);
+		client->get_ts = qdf_get_log_timestamp();
+	}
+
+	return ret;
+}
+
+QDF_STATUS hif_rtpm_put(uint8_t type, uint32_t id)
+{
+	struct hif_rtpm_client *client;
+	int usage_count;
+
+	if (!hif_rtpm_enabled())
+		return QDF_STATUS_SUCCESS;
+
+	if (id >= HIF_RTPM_ID_MAX || !gp_hif_rtpm_ctx->clients[id]) {
+		hif_err("Invalid client, id: %u", id);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	client = gp_hif_rtpm_ctx->clients[id];
+
+	usage_count = hif_rtpm_read_usage_count();
+	if (usage_count == 2 && !gp_hif_rtpm_ctx->enable_rpm) {
+		hif_err("Unexpected PUT when runtime PM is disabled");
+		QDF_BUG(0);
+		return QDF_STATUS_E_CANCELED;
+	} else if (!usage_count || !qdf_atomic_read(&client->active_count)) {
+		hif_info_high("Put without a Get operation, %u-%s",
+			      id, hif_rtpm_id_to_string(id));
+		return QDF_STATUS_E_CANCELED;
+	}
+
+	switch (type) {
+	case HIF_RTPM_PUT_ASYNC:
+		__hif_rtpm_put_auto(gp_hif_rtpm_ctx->dev);
+		break;
+	case HIF_RTPM_PUT_NOIDLE:
+		__hif_rtpm_put_noidle(gp_hif_rtpm_ctx->dev);
+		break;
+	case HIF_RTPM_PUT_SYNC_SUSPEND:
+		__hif_rtpm_put_sync_suspend(gp_hif_rtpm_ctx->dev);
+		break;
+	default:
+		QDF_DEBUG_PANIC("Invalid call type");
+		return QDF_STATUS_E_BADMSG;
+	}
+
+	__hif_rtpm_mark_last_busy(gp_hif_rtpm_ctx->dev);
+	qdf_atomic_dec(&client->active_count);
+	qdf_atomic_inc(&client->put_count);
+	client->put_ts = qdf_get_log_timestamp();
+	gp_hif_rtpm_ctx->stats.last_busy_ts = client->put_ts;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * __hif_pm_runtime_prevent_suspend() - prevent runtime suspend for a protocol
+ *                                      reason
+ * @lock: runtime_pm lock being acquired
+ *
+ * Return: 0 if successful.
+ */
+static int __hif_pm_runtime_prevent_suspend(struct hif_pm_runtime_lock *lock)
+{
+	int ret = 0;
+
+	if (lock->active)
+		return 0;
+
+	ret = __hif_rtpm_get(gp_hif_rtpm_ctx->dev);
+
+	/**
+	 * The ret can be -EINPROGRESS, if Runtime status is RPM_RESUMING or
+	 * RPM_SUSPENDING. Any other negative value is an error.
+	 * We shouldn't do runtime_put here as in later point allow
+	 * suspend gets called with the context and there the usage count
+	 * is decremented, so suspend will be prevented.
+	 */
+	if (ret < 0 && ret != -EINPROGRESS) {
+		gp_hif_rtpm_ctx->stats.runtime_get_err++;
+		hif_err("pm_state: %d ret: %d",
+			qdf_atomic_read(&gp_hif_rtpm_ctx->pm_state),
+			ret);
+	}
+
+	list_add_tail(&lock->list, &gp_hif_rtpm_ctx->prevent_list);
+	lock->active = true;
+	gp_hif_rtpm_ctx->prevent_cnt++;
+	gp_hif_rtpm_ctx->stats.prevent_suspend++;
+	return ret;
+}
+
+/**
+ * __hif_pm_runtime_allow_suspend() - Allow Runtime suspend
+ * @lock: runtime pm lock
+ *
+ * This function will allow runtime suspend, by decrementing
+ * device's usage count.
  *
  * Return: status
  */
-int hif_pm_runtime_sync_resume(struct hif_opaque_softc *hif_ctx)
+static int __hif_pm_runtime_allow_suspend(struct hif_pm_runtime_lock *lock)
 {
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-	struct hif_runtime_pm_ctx *rpm_ctx;
-	int pm_state;
+	int ret = 0;
+	int usage_count;
 
-	if (!scn)
+	if (gp_hif_rtpm_ctx->prevent_cnt == 0 || !lock->active)
+		return ret;
+
+	usage_count = hif_rtpm_read_usage_count();
+	/*
+	 * For runtime PM enabled case, the usage count should never be 0
+	 * at this point. For runtime PM disabled case, it should never be
+	 * 2 at this point. Catch unexpected PUT without GET here.
+	 */
+	if (usage_count == 2 && !gp_hif_rtpm_ctx->enable_rpm) {
+		hif_err("Unexpected PUT when runtime PM is disabled");
+		QDF_BUG(0);
+		return QDF_STATUS_E_CANCELED;
+	} else if (!usage_count) {
+		hif_info_high("Put without a Get operation, %s", lock->name);
+		return QDF_STATUS_E_CANCELED;
+	}
+
+	hif_rtpm_mark_last_busy(HIF_RTPM_ID_RESERVED);
+	ret = __hif_rtpm_put_auto(gp_hif_rtpm_ctx->dev);
+
+	list_del(&lock->list);
+	lock->active = false;
+	gp_hif_rtpm_ctx->prevent_cnt--;
+	gp_hif_rtpm_ctx->stats.allow_suspend++;
+	return ret;
+}
+
+int hif_pm_runtime_prevent_suspend(struct hif_pm_runtime_lock *lock)
+{
+	if (!hif_rtpm_enabled() || !lock)
 		return -EINVAL;
 
-	if (!hif_pci_pm_runtime_enabled(scn))
-		return 0;
+	if (qdf_in_irq())
+		WARN_ON(1);
 
-	rpm_ctx = hif_bus_get_rpm_ctx(scn);
-	pm_state = qdf_atomic_read(&rpm_ctx->pm_state);
-	if (pm_state == HIF_PM_RUNTIME_STATE_SUSPENDED ||
-	    pm_state == HIF_PM_RUNTIME_STATE_SUSPENDING)
-		hif_info("Runtime PM resume is requested by %ps",
-			 (void *)_RET_IP_);
+	qdf_spin_lock_bh(&gp_hif_rtpm_ctx->prevent_list_lock);
+	__hif_pm_runtime_prevent_suspend(lock);
+	qdf_spin_unlock_bh(&gp_hif_rtpm_ctx->prevent_list_lock);
 
-	rpm_ctx->pm_stats.request_resume++;
-	rpm_ctx->pm_stats.last_resume_caller = (void *)_RET_IP_;
-
-	return pm_runtime_resume(hif_bus_get_dev(scn));
-}
-
-/**
- * hif_runtime_prevent_linkdown() - prevent or allow a runtime pm from occurring
- * @scn: hif context
- * @flag: prevent linkdown if true otherwise allow
- *
- * this api should only be called as part of bus prevent linkdown
- */
-void hif_runtime_prevent_linkdown(struct hif_softc *scn, bool flag)
-{
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-
-	if (flag)
-		qdf_runtime_pm_prevent_suspend(&rpm_ctx->prevent_linkdown_lock);
-	else
-		qdf_runtime_pm_allow_suspend(&rpm_ctx->prevent_linkdown_lock);
-}
-
-/**
- * __hif_runtime_pm_set_state(): utility function
- * @state: state to set
- *
- * indexes into the runtime pm state and sets it.
- */
-static void __hif_runtime_pm_set_state(struct hif_softc *scn,
-				       enum hif_pm_runtime_state state)
-{
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-
-	if (!rpm_ctx) {
-		hif_err("HIF_CTX not initialized");
-		return;
-	}
-
-	qdf_atomic_set(&rpm_ctx->pm_state, state);
-}
-
-/**
- * hif_runtime_pm_set_state_on():  adjust runtime pm state
- *
- * Notify hif that a the runtime pm state should be on
- */
-static void hif_runtime_pm_set_state_on(struct hif_softc *scn)
-{
-	__hif_runtime_pm_set_state(scn, HIF_PM_RUNTIME_STATE_ON);
-}
-
-/**
- * hif_runtime_pm_set_state_resuming(): adjust runtime pm state
- *
- * Notify hif that a runtime pm resuming has started
- */
-static void hif_runtime_pm_set_state_resuming(struct hif_softc *scn)
-{
-	__hif_runtime_pm_set_state(scn, HIF_PM_RUNTIME_STATE_RESUMING);
-}
-
-/**
- * hif_runtime_pm_set_state_suspending(): adjust runtime pm state
- *
- * Notify hif that a runtime pm suspend has started
- */
-static void hif_runtime_pm_set_state_suspending(struct hif_softc *scn)
-{
-	__hif_runtime_pm_set_state(scn, HIF_PM_RUNTIME_STATE_SUSPENDING);
-}
-
-/**
- * hif_runtime_pm_set_state_suspended():  adjust runtime pm state
- *
- * Notify hif that a runtime suspend attempt has been completed successfully
- */
-static void hif_runtime_pm_set_state_suspended(struct hif_softc *scn)
-{
-	__hif_runtime_pm_set_state(scn, HIF_PM_RUNTIME_STATE_SUSPENDED);
-}
-
-/**
- * hif_log_runtime_suspend_success() - log a successful runtime suspend
- */
-static void hif_log_runtime_suspend_success(struct hif_softc *hif_ctx)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-
-	if (!rpm_ctx)
-		return;
-
-	rpm_ctx->pm_stats.suspended++;
-	rpm_ctx->pm_stats.suspend_jiffies = jiffies;
-}
-
-/**
- * hif_log_runtime_suspend_failure() - log a failed runtime suspend
- *
- * log a failed runtime suspend
- * mark last busy to prevent immediate runtime suspend
- */
-static void hif_log_runtime_suspend_failure(void *hif_ctx)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-
-	if (!rpm_ctx)
-		return;
-
-	rpm_ctx->pm_stats.suspend_err++;
-}
-
-/**
- * hif_log_runtime_resume_success() - log a successful runtime resume
- *
- * log a successful runtime resume
- * mark last busy to prevent immediate runtime suspend
- */
-static void hif_log_runtime_resume_success(void *hif_ctx)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-
-	if (!rpm_ctx)
-		return;
-
-	rpm_ctx->pm_stats.resumed++;
-}
-
-/**
- * hif_process_runtime_suspend_failure() - bookkeeping of suspend failure
- *
- * Record the failure.
- * mark last busy to delay a retry.
- * adjust the runtime_pm state.
- */
-void hif_process_runtime_suspend_failure(struct hif_opaque_softc *hif_ctx)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-
-	hif_log_runtime_suspend_failure(hif_ctx);
-	hif_pm_runtime_mark_last_busy(hif_ctx);
-	hif_runtime_pm_set_state_on(scn);
-}
-
-static bool hif_pm_runtime_is_suspend_allowed(struct hif_softc *scn)
-{
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-	struct hif_pm_runtime_lock *ctx;
-	uint32_t prevent_suspend_cnt;
-	char *str_buf;
-	bool is_suspend_allowed;
-	int len = 0;
-
-	if (!scn->hif_config.enable_runtime_pm)
-		return false;
-
-	str_buf = qdf_mem_malloc(PREVENT_LIST_STRING_LEN);
-	if (!str_buf)
-		return false;
-
-	spin_lock_bh(&rpm_ctx->runtime_lock);
-	prevent_suspend_cnt = rpm_ctx->prevent_suspend_cnt;
-	is_suspend_allowed = (prevent_suspend_cnt == 0);
-	if (!is_suspend_allowed) {
-		list_for_each_entry(ctx, &rpm_ctx->prevent_suspend_list, list)
-			len += qdf_scnprintf(str_buf + len,
-				PREVENT_LIST_STRING_LEN - len,
-				"%s ", ctx->name);
-	}
-	spin_unlock_bh(&rpm_ctx->runtime_lock);
-
-	if (!is_suspend_allowed)
-		hif_info("prevent_suspend_cnt %u, prevent_list: %s",
-			 rpm_ctx->prevent_suspend_cnt, str_buf);
-
-	qdf_mem_free(str_buf);
-
-	return is_suspend_allowed;
-}
-
-void hif_print_runtime_pm_prevent_list(struct hif_opaque_softc *hif_ctx)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-
-	hif_pm_runtime_is_suspend_allowed(scn);
-
-	hif_info("Up_linkstate_vote %d", scn->linkstate_vote);
-}
-
-/**
- * hif_pre_runtime_suspend() - bookkeeping before beginning runtime suspend
- *
- * Makes sure that the pci link will be taken down by the suspend opperation.
- * If the hif layer is configured to leave the bus on, runtime suspend will
- * not save any power.
- *
- * Set the runtime suspend state to in progress.
- *
- * return -EINVAL if the bus won't go down.  otherwise return 0
- */
-int hif_pre_runtime_suspend(struct hif_opaque_softc *hif_ctx)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-
-	if (!hif_can_suspend_link(hif_ctx)) {
-		hif_err("Runtime PM not supported for link up suspend");
-		return -EINVAL;
-	}
-
-	hif_runtime_pm_set_state_suspending(scn);
-
-	/* keep this after set suspending */
-	if (!hif_pm_runtime_is_suspend_allowed(scn)) {
-		hif_info("Runtime PM not allowed now");
-		return -EINVAL;
-	}
+	if (qdf_atomic_read(&gp_hif_rtpm_ctx->pm_state) >=
+		HIF_RTPM_STATE_SUSPENDING)
+		hif_info_high("request RTPM resume by %s",
+			      lock->name);
 
 	return 0;
 }
 
 /**
- * hif_process_runtime_suspend_success() - bookkeeping of suspend success
+ * __hif_pm_runtime_prevent_suspend_sync() - synchronized prevent runtime
+ *  suspend for a protocol reason
+ * @lock: runtime_pm lock being acquired
  *
- * Record the success.
- * adjust the runtime_pm state
+ * Return: 0 if successful.
  */
-void hif_process_runtime_suspend_success(struct hif_opaque_softc *hif_ctx)
+static
+int __hif_pm_runtime_prevent_suspend_sync(struct hif_pm_runtime_lock *lock)
 {
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
+	int ret = 0;
 
-	hif_runtime_pm_set_state_suspended(scn);
-	hif_log_runtime_suspend_success(scn);
+	if (lock->active)
+		return 0;
+
+	ret = __hif_rtpm_get_sync(gp_hif_rtpm_ctx->dev);
+
+	/**
+	 * The ret can be -EINPROGRESS, if Runtime status is RPM_RESUMING or
+	 * RPM_SUSPENDING. Any other negative value is an error.
+	 * We shouldn't do runtime_put here as in later point allow
+	 * suspend gets called with the context and there the usage count
+	 * is decremented, so suspend will be prevented.
+	 */
+	if (ret < 0 && ret != -EINPROGRESS) {
+		gp_hif_rtpm_ctx->stats.runtime_get_err++;
+		hif_err("pm_state: %d ret: %d",
+			qdf_atomic_read(&gp_hif_rtpm_ctx->pm_state),
+			ret);
+	}
+
+	qdf_spin_lock_bh(&gp_hif_rtpm_ctx->prevent_list_lock);
+	list_add_tail(&lock->list, &gp_hif_rtpm_ctx->prevent_list);
+	lock->active = true;
+	gp_hif_rtpm_ctx->prevent_cnt++;
+	gp_hif_rtpm_ctx->stats.prevent_suspend++;
+	qdf_spin_unlock_bh(&gp_hif_rtpm_ctx->prevent_list_lock);
+
+	return ret;
+}
+
+int hif_pm_runtime_prevent_suspend_sync(struct hif_pm_runtime_lock *lock)
+{
+	if (!hif_rtpm_enabled())
+		return 0;
+
+	if (!lock)
+		return -EINVAL;
+
+	if (qdf_in_irq())
+		WARN_ON(1);
+
+	__hif_pm_runtime_prevent_suspend_sync(lock);
+
+	if (qdf_atomic_read(&gp_hif_rtpm_ctx->pm_state) >=
+		HIF_RTPM_STATE_SUSPENDING)
+		hif_info_high("request RTPM resume by %s",
+			      lock->name);
+
+	return 0;
+}
+
+int hif_pm_runtime_allow_suspend(struct hif_pm_runtime_lock *lock)
+{
+	if (!hif_rtpm_enabled())
+		return 0;
+
+	if (!lock)
+		return -EINVAL;
+
+	if (qdf_in_irq())
+		WARN_ON(1);
+
+	qdf_spin_lock_bh(&gp_hif_rtpm_ctx->prevent_list_lock);
+	__hif_pm_runtime_allow_suspend(lock);
+	qdf_spin_unlock_bh(&gp_hif_rtpm_ctx->prevent_list_lock);
+
+	return 0;
+}
+
+QDF_STATUS hif_rtpm_sync_resume(void)
+{
+	struct device *dev;
+	int pm_state;
+	int ret;
+
+	if (!hif_rtpm_enabled())
+		return 0;
+
+	dev = gp_hif_rtpm_ctx->dev;
+	pm_state = qdf_atomic_read(&gp_hif_rtpm_ctx->pm_state);
+
+	ret = __hif_rtpm_resume(dev);
+	__hif_rtpm_mark_last_busy(dev);
+
+	if (ret >= 0) {
+		gp_hif_rtpm_ctx->stats.resume_count++;
+		gp_hif_rtpm_ctx->stats.resume_ts = qdf_get_log_timestamp();
+		gp_hif_rtpm_ctx->stats.last_busy_ts =
+					gp_hif_rtpm_ctx->stats.resume_ts;
+		return QDF_STATUS_SUCCESS;
+	}
+
+	hif_err("pm_state: %d, err: %d", pm_state, ret);
+	return QDF_STATUS_E_FAILURE;
+}
+
+void hif_rtpm_request_resume(void)
+{
+	__hif_rtpm_request_resume(gp_hif_rtpm_ctx->dev);
+	hif_info_high("request RTPM resume %s", (char *)_RET_IP_);
+}
+
+void hif_rtpm_check_and_request_resume(bool suspend_in_progress)
+{
+	enum hif_rtpm_state state;
+
+	hif_rtpm_suspend_lock();
+	state = qdf_atomic_read(&gp_hif_rtpm_ctx->pm_state);
+	hif_rtpm_suspend_unlock();
+
+	if ((state == HIF_RTPM_STATE_SUSPENDED) ||
+	    (suspend_in_progress && (state == HIF_RTPM_STATE_SUSPENDING))) {
+		__hif_rtpm_request_resume(gp_hif_rtpm_ctx->dev);
+		gp_hif_rtpm_ctx->stats.request_resume_ts =
+						qdf_get_log_timestamp();
+		gp_hif_rtpm_ctx->stats.request_resume_id = HIF_RTPM_ID_RESERVED;
+	}
+}
+
+int hif_rtpm_get_monitor_wake_intr(void)
+{
+	return qdf_atomic_read(&gp_hif_rtpm_ctx->monitor_wake_intr);
+}
+
+void hif_rtpm_set_monitor_wake_intr(int val)
+{
+	qdf_atomic_set(&gp_hif_rtpm_ctx->monitor_wake_intr, val);
+}
+
+void hif_rtpm_display_last_busy_hist(struct hif_opaque_softc *hif_ctx)
+{
+	struct hif_softc *scn;
+	struct hif_rtpm_ctx *rtpm_ctx = gp_hif_rtpm_ctx;
+	struct hif_rtpm_last_busy_hist *hist;
+	unsigned long cur_idx;
+	int i;
+
+	scn = HIF_GET_SOFTC(hif_ctx);
+	if (!scn)
+		return;
+
+	hif_info_high("RTPM last busy ts:%llu client:%s from:%ps",
+		      rtpm_ctx->stats.last_busy_ts,
+		      hif_rtpm_id_to_string(rtpm_ctx->stats.last_busy_id),
+		      rtpm_ctx->stats.last_busy_marker);
+
+	/*Display CE and DP clients RTPM stats*/
+	for (i = 0; i < HIF_RTPM_ID_MAX; i++) {
+		if (!rtpm_ctx->clients[i] ||
+		    (i != HIF_RTPM_ID_CE && i != HIF_RTPM_ID_DP))
+			continue;
+		hif_info_high("RTPM client:%s busy_ts:%llu get_ts:%llu put_ts:%llu get_cnt:%d put_cnt:%d",
+			      hif_rtpm_id_to_string(i),
+			      rtpm_ctx->clients[i]->last_busy_ts,
+			      rtpm_ctx->clients[i]->get_ts,
+			      rtpm_ctx->clients[i]->put_ts,
+			      qdf_atomic_read(&rtpm_ctx->clients[i]->get_count),
+			      qdf_atomic_read(&rtpm_ctx->clients[i]->put_count));
+	}
+
+	for (i = 0; i < CE_COUNT_MAX; i++) {
+		hist = gp_hif_rtpm_ctx->busy_hist[i];
+		if (!hist)
+			continue;
+		cur_idx = hist->last_busy_idx;
+
+		hif_info_high("RTPM CE-%u last busy_cnt:%lu cur_idx:%lu ts1:%llu ts2:%llu ts3:%llu ts4:%llu",
+			      i, hist->last_busy_cnt, cur_idx,
+			      hist->last_busy_ts[cur_idx & HIF_RTPM_BUSY_HIST_MASK],
+			      hist->last_busy_ts[(cur_idx + 4) & HIF_RTPM_BUSY_HIST_MASK],
+			      hist->last_busy_ts[(cur_idx + 8) & HIF_RTPM_BUSY_HIST_MASK],
+			      hist->last_busy_ts[(cur_idx + 12) & HIF_RTPM_BUSY_HIST_MASK]);
+	}
+}
+
+void hif_rtpm_record_ce_last_busy_evt(struct hif_softc *scn,
+				      unsigned long ce_id)
+{
+	struct hif_rtpm_last_busy_hist *hist;
+	unsigned long idx;
+
+	if (!scn || !gp_hif_rtpm_ctx->busy_hist[ce_id])
+		return;
+
+	hist = gp_hif_rtpm_ctx->busy_hist[ce_id];
+	hist->last_busy_cnt++;
+	hist->last_busy_idx++;
+	idx = hist->last_busy_idx & HIF_RTPM_BUSY_HIST_MASK;
+	hist->last_busy_ts[idx] = qdf_get_log_timestamp();
+}
+
+void hif_rtpm_mark_last_busy(uint32_t id)
+{
+	__hif_rtpm_mark_last_busy(gp_hif_rtpm_ctx->dev);
+	gp_hif_rtpm_ctx->stats.last_busy_ts = qdf_get_log_timestamp();
+	gp_hif_rtpm_ctx->stats.last_busy_id = id;
+	gp_hif_rtpm_ctx->stats.last_busy_marker = (void *)_RET_IP_;
+	if (gp_hif_rtpm_ctx->clients[id]) {
+		gp_hif_rtpm_ctx->clients[id]->last_busy_cnt++;
+		gp_hif_rtpm_ctx->clients[id]->last_busy_ts =
+					gp_hif_rtpm_ctx->stats.last_busy_ts;
+	}
+}
+
+void hif_rtpm_set_client_job(uint32_t client_id)
+{
+	int pm_state;
+
+	if (!gp_hif_rtpm_ctx->clients[client_id])
+		return;
+
+	qdf_spin_lock_bh(&gp_hif_rtpm_ctx->runtime_lock);
+	pm_state = qdf_atomic_read(&gp_hif_rtpm_ctx->pm_state);
+	if (pm_state <= HIF_RTPM_STATE_RESUMING_LINKUP &&
+	    gp_hif_rtpm_ctx->clients[client_id]->hif_rtpm_cbk)
+		gp_hif_rtpm_ctx->clients[client_id]->hif_rtpm_cbk();
+	else
+		qdf_set_bit(client_id, &gp_hif_rtpm_ctx->pending_job);
+	qdf_spin_unlock_bh(&gp_hif_rtpm_ctx->runtime_lock);
 }
 
 /**
- * hif_pre_runtime_resume() - bookkeeping before beginning runtime resume
+ * hif_rtpm_pending_job() - continue jobs when bus resumed
  *
- * update the runtime pm state.
+ * Return: Void
  */
-void hif_pre_runtime_resume(struct hif_opaque_softc *hif_ctx)
+static void hif_rtpm_pending_job(void)
 {
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
+	int i;
 
-	hif_pm_runtime_set_monitor_wake_intr(hif_ctx, 0);
-	hif_runtime_pm_set_state_resuming(scn);
+	for (i = 0; i < gp_hif_rtpm_ctx->client_count; i++) {
+		if (qdf_test_and_clear_bit(i, &gp_hif_rtpm_ctx->pending_job)) {
+			qdf_spin_unlock_bh(&gp_hif_rtpm_ctx->runtime_lock);
+			if (gp_hif_rtpm_ctx->clients[i]->hif_rtpm_cbk)
+				gp_hif_rtpm_ctx->clients[i]->hif_rtpm_cbk();
+			qdf_spin_lock_bh(&gp_hif_rtpm_ctx->runtime_lock);
+		}
+	}
+}
+
+#define PREVENT_LIST_STRING_LEN 200
+
+void hif_rtpm_print_prevent_list(void)
+{
+	struct hif_rtpm_client *client;
+	struct hif_pm_runtime_lock *ctx;
+	char *str_buf;
+	int i, prevent_list_count, len = 0;
+
+	str_buf = qdf_mem_malloc(PREVENT_LIST_STRING_LEN);
+	if (!str_buf)
+		return;
+
+	qdf_spin_lock(&gp_hif_rtpm_ctx->prevent_list_lock);
+	prevent_list_count = gp_hif_rtpm_ctx->prevent_cnt;
+	if (prevent_list_count) {
+		list_for_each_entry(ctx, &gp_hif_rtpm_ctx->prevent_list, list)
+			len += qdf_scnprintf(str_buf + len,
+				PREVENT_LIST_STRING_LEN - len,
+				"%s ", ctx->name);
+	}
+	qdf_spin_unlock(&gp_hif_rtpm_ctx->prevent_list_lock);
+
+	if (prevent_list_count)
+		hif_info_high("prevent_suspend_cnt %u, prevent_list: %s",
+			      prevent_list_count, str_buf);
+
+	qdf_mem_free(str_buf);
+
+	for (i = 0; i < HIF_RTPM_ID_MAX; i++) {
+		client = gp_hif_rtpm_ctx->clients[i];
+		if (client && qdf_atomic_read(&client->active_count))
+			hif_info_high("client: %d: %s- active count: %d", i,
+				      hif_rtpm_id_to_string(i),
+				      qdf_atomic_read(&client->active_count));
+	}
 }
 
 /**
- * hif_process_runtime_resume_success() - bookkeeping after a runtime resume
+ * hif_rtpm_is_suspend_allowed() - Reject suspend if client is active
  *
- * record the success.
- * adjust the runtime_pm state
+ * Return: True if no clients are active
  */
-void hif_process_runtime_resume_success(struct hif_opaque_softc *hif_ctx)
+static bool hif_rtpm_is_suspend_allowed(void)
 {
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
+	if (!gp_hif_rtpm_ctx || !gp_hif_rtpm_ctx->enable_rpm)
+		return false;
 
-	hif_log_runtime_resume_success(hif_ctx);
-	hif_pm_runtime_mark_last_busy(hif_ctx);
-	hif_runtime_pm_set_state_on(scn);
+	if (!hif_rtpm_read_usage_count())
+		return true;
+
+	return false;
+}
+
+void hif_rtpm_suspend_lock(void)
+{
+	qdf_spin_lock_irqsave(&gp_hif_rtpm_ctx->runtime_suspend_lock);
+}
+
+void hif_rtpm_suspend_unlock(void)
+{
+	qdf_spin_unlock_irqrestore(&gp_hif_rtpm_ctx->runtime_suspend_lock);
 }
 
 /**
- * hif_runtime_suspend() - do the bus suspend part of a runtime suspend
+ * hif_rtpm_set_state(): utility function
+ * @state: state to set
  *
- * Return: 0 for success and non-zero error code for failure
+ * Return: Void
  */
+static inline
+void hif_rtpm_set_state(enum hif_rtpm_state state)
+{
+	qdf_atomic_set(&gp_hif_rtpm_ctx->pm_state, state);
+}
+
+int hif_rtpm_get_state(void)
+{
+	return qdf_atomic_read(&gp_hif_rtpm_ctx->pm_state);
+}
+
+int hif_pre_runtime_suspend(struct hif_opaque_softc *hif_ctx)
+{
+	if (!hif_can_suspend_link(hif_ctx)) {
+		hif_err("Runtime PM not supported for link up suspend");
+		return -EINVAL;
+	}
+
+	qdf_spin_lock_bh(&gp_hif_rtpm_ctx->runtime_lock);
+	hif_rtpm_set_state(HIF_RTPM_STATE_SUSPENDING);
+
+	/* keep this after set suspending */
+	if (!hif_rtpm_is_suspend_allowed()) {
+		qdf_spin_unlock_bh(&gp_hif_rtpm_ctx->runtime_lock);
+		hif_rtpm_print_prevent_list();
+		gp_hif_rtpm_ctx->stats.suspend_err_count++;
+		gp_hif_rtpm_ctx->stats.suspend_err_ts = qdf_get_log_timestamp();
+		hif_info_high("Runtime PM not allowed now");
+		return -EINVAL;
+	}
+
+	qdf_spin_unlock_bh(&gp_hif_rtpm_ctx->runtime_lock);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+void hif_process_runtime_suspend_success(void)
+{
+	hif_rtpm_set_state(HIF_RTPM_STATE_SUSPENDED);
+	gp_hif_rtpm_ctx->stats.suspend_count++;
+	gp_hif_rtpm_ctx->stats.suspend_ts = qdf_get_log_timestamp();
+}
+
+void hif_process_runtime_suspend_failure(void)
+{
+	qdf_spin_lock_bh(&gp_hif_rtpm_ctx->runtime_lock);
+	hif_rtpm_set_state(HIF_RTPM_STATE_ON);
+	hif_rtpm_pending_job();
+	qdf_spin_unlock_bh(&gp_hif_rtpm_ctx->runtime_lock);
+
+	gp_hif_rtpm_ctx->stats.suspend_err_count++;
+	gp_hif_rtpm_ctx->stats.suspend_err_ts = qdf_get_log_timestamp();
+	gp_hif_rtpm_ctx->stats.last_busy_ts = qdf_get_log_timestamp();
+	hif_rtpm_mark_last_busy(HIF_RTPM_ID_RESERVED);
+}
+
+void hif_pre_runtime_resume(void)
+{
+	qdf_spin_lock_bh(&gp_hif_rtpm_ctx->runtime_lock);
+	hif_rtpm_set_monitor_wake_intr(0);
+	hif_rtpm_set_state(HIF_RTPM_STATE_RESUMING);
+	qdf_spin_unlock_bh(&gp_hif_rtpm_ctx->runtime_lock);
+}
+
+void hif_process_runtime_resume_linkup(void)
+{
+	qdf_spin_lock_bh(&gp_hif_rtpm_ctx->runtime_lock);
+	hif_rtpm_set_state(HIF_RTPM_STATE_RESUMING_LINKUP);
+	hif_rtpm_pending_job();
+	qdf_spin_unlock_bh(&gp_hif_rtpm_ctx->runtime_lock);
+}
+
+void hif_process_runtime_resume_success(void)
+{
+	hif_rtpm_set_state(HIF_RTPM_STATE_ON);
+	gp_hif_rtpm_ctx->stats.resume_count++;
+	gp_hif_rtpm_ctx->stats.resume_ts = qdf_get_log_timestamp();
+	gp_hif_rtpm_ctx->stats.last_busy_ts = gp_hif_rtpm_ctx->stats.resume_ts;
+	hif_rtpm_mark_last_busy(HIF_RTPM_ID_RESERVED);
+}
+
 int hif_runtime_suspend(struct hif_opaque_softc *hif_ctx)
 {
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
 	int errno;
 
 	errno = hif_bus_suspend(hif_ctx);
@@ -871,16 +1299,14 @@ int hif_runtime_suspend(struct hif_opaque_softc *hif_ctx)
 		return errno;
 	}
 
-	hif_pm_runtime_set_monitor_wake_intr(hif_ctx, 1);
+	hif_rtpm_set_monitor_wake_intr(1);
 
 	errno = hif_bus_suspend_noirq(hif_ctx);
 	if (errno) {
 		hif_err("Failed bus suspend noirq: %d", errno);
-		hif_pm_runtime_set_monitor_wake_intr(hif_ctx, 0);
+		hif_rtpm_set_monitor_wake_intr(0);
 		goto bus_resume;
 	}
-
-	qdf_atomic_set(&rpm_ctx->pm_dp_rx_busy, 0);
 
 	return 0;
 
@@ -890,15 +1316,18 @@ bus_resume:
 	return errno;
 }
 
-/**
- * hif_fastpath_resume() - resume fastpath for runtimepm
- *
- * ensure that the fastpath write index register is up to date
- * since runtime pm may cause ce_send_fast to skip the register
- * write.
- *
- * fastpath only applicable to legacy copy engine
- */
+int hif_runtime_resume(struct hif_opaque_softc *hif_ctx)
+{
+	int errno;
+
+	QDF_BUG(!hif_bus_resume_noirq(hif_ctx));
+	errno = hif_bus_resume(hif_ctx);
+	if (errno)
+		hif_err("Failed runtime resume: %d", errno);
+
+	return errno;
+}
+
 void hif_fastpath_resume(struct hif_opaque_softc *hif_ctx)
 {
 	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
@@ -921,960 +1350,4 @@ void hif_fastpath_resume(struct hif_opaque_softc *hif_ctx)
 		Q_TARGET_ACCESS_END(scn);
 	}
 }
-
-/**
- * hif_runtime_resume() - do the bus resume part of a runtime resume
- *
- *  Return: 0 for success and non-zero error code for failure
- */
-int hif_runtime_resume(struct hif_opaque_softc *hif_ctx)
-{
-	int errno;
-
-	QDF_BUG(!hif_bus_resume_noirq(hif_ctx));
-	errno = hif_bus_resume(hif_ctx);
-	if (errno)
-		hif_err("Failed runtime resume: %d", errno);
-
-	return errno;
-}
-
-/**
- * hif_pm_stats_runtime_get_record() - record runtime get statistics
- * @scn: hif context
- * @rtpm_dbgid: debug id to trace who use it
- *
- *
- * Return: void
- */
-static void hif_pm_stats_runtime_get_record(struct hif_softc *scn,
-					    wlan_rtpm_dbgid rtpm_dbgid)
-{
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-
-	if (rtpm_dbgid >= RTPM_ID_MAX) {
-		QDF_BUG(0);
-		return;
-	}
-	qdf_atomic_inc(&rpm_ctx->pm_stats.runtime_get);
-	qdf_atomic_inc(&rpm_ctx->pm_stats.runtime_get_dbgid[rtpm_dbgid]);
-	rpm_ctx->pm_stats.runtime_get_timestamp_dbgid[rtpm_dbgid] =
-						qdf_get_log_timestamp();
-}
-
-/**
- * hif_pm_stats_runtime_put_record() - record runtime put statistics
- * @scn: hif context
- * @rtpm_dbgid: dbg_id to trace who use it
- *
- *
- * Return: void
- */
-static void hif_pm_stats_runtime_put_record(struct hif_softc *scn,
-					    wlan_rtpm_dbgid rtpm_dbgid)
-{
-	struct device *dev = hif_bus_get_dev(scn);
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-
-	if (rtpm_dbgid >= RTPM_ID_MAX) {
-		QDF_BUG(0);
-		return;
-	}
-
-	if (atomic_read(&dev->power.usage_count) <= 0) {
-		QDF_BUG(0);
-		return;
-	}
-
-	qdf_atomic_inc(&rpm_ctx->pm_stats.runtime_put);
-	qdf_atomic_inc(&rpm_ctx->pm_stats.runtime_put_dbgid[rtpm_dbgid]);
-	rpm_ctx->pm_stats.runtime_put_timestamp_dbgid[rtpm_dbgid] =
-						qdf_get_log_timestamp();
-}
-
-/**
- * hif_pm_runtime_get_sync() - do a get operation with sync resume
- * @hif_ctx: pointer of HIF context
- * @rtpm_dbgid: dbgid to trace who use it
- *
- * A get operation will prevent a runtime suspend until a corresponding
- * put is done. Unlike hif_pm_runtime_get(), this API will do a sync
- * resume instead of requesting a resume if it is runtime PM suspended
- * so it can only be called in non-atomic context.
- *
- * Return: 0 if it is runtime PM resumed otherwise an error code.
- */
-int hif_pm_runtime_get_sync(struct hif_opaque_softc *hif_ctx,
-			    wlan_rtpm_dbgid rtpm_dbgid)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-	struct device *dev = hif_bus_get_dev(scn);
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-	int pm_state;
-	int ret;
-
-	if (!rpm_ctx)
-		return -EINVAL;
-
-	if (!hif_pci_pm_runtime_enabled(scn))
-		return 0;
-
-	pm_state = qdf_atomic_read(&rpm_ctx->pm_state);
-	if (pm_state == HIF_PM_RUNTIME_STATE_SUSPENDED ||
-	    pm_state == HIF_PM_RUNTIME_STATE_SUSPENDING)
-		hif_info_high("Runtime PM resume is requested by %ps",
-			      (void *)_RET_IP_);
-
-	hif_pm_stats_runtime_get_record(scn, rtpm_dbgid);
-	ret = pm_runtime_get_sync(dev);
-
-	/* Get can return 1 if the device is already active, just return
-	 * success in that case.
-	 */
-	if (ret > 0)
-		ret = 0;
-
-	if (ret) {
-		rpm_ctx->pm_stats.runtime_get_err++;
-		hif_err("Runtime PM Get Sync error in pm_state: %d, ret: %d",
-			qdf_atomic_read(&rpm_ctx->pm_state), ret);
-		hif_pm_runtime_put(hif_ctx, rtpm_dbgid);
-	}
-
-	return ret;
-}
-
-/**
- * hif_pm_runtime_put_sync_suspend() - do a put operation with sync suspend
- * @hif_ctx: pointer of HIF context
- * @rtpm_dbgid: dbgid to trace who use it
- *
- * This API will do a runtime put operation followed by a sync suspend if usage
- * count is 0 so it can only be called in non-atomic context.
- *
- * Return: 0 for success otherwise an error code
- */
-int hif_pm_runtime_put_sync_suspend(struct hif_opaque_softc *hif_ctx,
-				    wlan_rtpm_dbgid rtpm_dbgid)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-	struct device *dev;
-	int usage_count;
-	char *err = NULL;
-
-	if (!scn)
-		return -EINVAL;
-
-	if (!hif_pci_pm_runtime_enabled(scn))
-		return 0;
-
-	dev = hif_bus_get_dev(scn);
-	usage_count = atomic_read(&dev->power.usage_count);
-	if (usage_count == 2 && !scn->hif_config.enable_runtime_pm)
-		err = "Uexpected PUT when runtime PM is disabled";
-	else if (usage_count == 0)
-		err = "PUT without a GET Operation";
-
-	if (err) {
-		hif_pci_runtime_pm_warn(scn, err);
-		return -EINVAL;
-	}
-
-	hif_pm_stats_runtime_put_record(scn, rtpm_dbgid);
-	return pm_runtime_put_sync_suspend(dev);
-}
-
-/**
- * hif_pm_runtime_request_resume() - Invoke async runtime resume
- * @hif_ctx: hif context
- *
- * This function will invoke asynchronous runtime resume.
- *
- * Return: status
- */
-int hif_pm_runtime_request_resume(struct hif_opaque_softc *hif_ctx)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-	struct hif_runtime_pm_ctx *rpm_ctx;
-	int pm_state;
-
-	if (!scn)
-		return -EINVAL;
-
-	if (!hif_pci_pm_runtime_enabled(scn))
-		return 0;
-
-	rpm_ctx = hif_bus_get_rpm_ctx(scn);
-	pm_state = qdf_atomic_read(&rpm_ctx->pm_state);
-	if (pm_state == HIF_PM_RUNTIME_STATE_SUSPENDED ||
-	    pm_state == HIF_PM_RUNTIME_STATE_SUSPENDING)
-		hif_info("Runtime PM resume is requested by %ps",
-			 (void *)_RET_IP_);
-
-	rpm_ctx->pm_stats.request_resume++;
-	rpm_ctx->pm_stats.last_resume_caller = (void *)_RET_IP_;
-
-	return hif_pm_request_resume(hif_bus_get_dev(scn));
-}
-
-/**
- * hif_pm_runtime_mark_last_busy() - Mark last busy time
- * @hif_ctx: hif context
- *
- * This function will mark the last busy time, this will be used
- * to check if auto suspend delay expired or not.
- *
- * Return: void
- */
-void hif_pm_runtime_mark_last_busy(struct hif_opaque_softc *hif_ctx)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-	struct hif_runtime_pm_ctx *rpm_ctx;
-
-	if (!scn)
-		return;
-
-	rpm_ctx = hif_bus_get_rpm_ctx(scn);
-	rpm_ctx->pm_stats.last_busy_marker = (void *)_RET_IP_;
-	rpm_ctx->pm_stats.last_busy_timestamp = qdf_get_log_timestamp_usecs();
-
-	pm_runtime_mark_last_busy(hif_bus_get_dev(scn));
-
-	return;
-}
-
-/**
- * hif_pm_runtime_get_noresume() - Inc usage count without resume
- * @hif_ctx: hif context
- * rtpm_dbgid: Id of the module calling get
- *
- * This function will increment device usage count to avoid runtime
- * suspend, but it would not do resume.
- *
- * Return: void
- */
-void hif_pm_runtime_get_noresume(struct hif_opaque_softc *hif_ctx,
-				 wlan_rtpm_dbgid rtpm_dbgid)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-
-	if (!scn)
-		return;
-
-	if (!hif_pci_pm_runtime_enabled(scn))
-		return;
-
-	hif_pm_stats_runtime_get_record(scn, rtpm_dbgid);
-	pm_runtime_get_noresume(hif_bus_get_dev(scn));
-}
-
-/**
- * hif_pm_runtime_get() - do a get opperation on the device
- * @hif_ctx: pointer of HIF context
- * @rtpm_dbgid: dbgid to trace who use it
- * @is_critical_ctx: Indication if this function called via a
- *		     critical context
- *
- * A get opperation will prevent a runtime suspend until a
- * corresponding put is done.  This api should be used when sending
- * data.
- *
- * CONTRARY TO THE REGULAR RUNTIME PM, WHEN THE BUS IS SUSPENDED,
- * THIS API WILL ONLY REQUEST THE RESUME AND NOT TO A GET!!!
- *
- * return: success if the bus is up and a get has been issued
- *   otherwise an error code.
- */
-int hif_pm_runtime_get(struct hif_opaque_softc *hif_ctx,
-		       wlan_rtpm_dbgid rtpm_dbgid,
-		       bool is_critical_ctx)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-	struct hif_runtime_pm_ctx *rpm_ctx;
-	struct device *dev;
-	int ret;
-	int pm_state;
-
-	if (!scn) {
-		hif_err("Could not do runtime get, scn is null");
-		return -EFAULT;
-	}
-
-	if (!hif_pci_pm_runtime_enabled(scn))
-		return 0;
-
-	dev = hif_bus_get_dev(scn);
-	rpm_ctx = hif_bus_get_rpm_ctx(scn);
-	pm_state = qdf_atomic_read(&rpm_ctx->pm_state);
-
-	if (pm_state  == HIF_PM_RUNTIME_STATE_ON ||
-	    pm_state == HIF_PM_RUNTIME_STATE_NONE) {
-		hif_pm_stats_runtime_get_record(scn, rtpm_dbgid);
-		ret = __hif_pm_runtime_get(dev);
-
-		/* Get can return 1 if the device is already active, just return
-		 * success in that case
-		 */
-		if (ret > 0)
-			ret = 0;
-
-		if (ret < 0)
-			hif_pm_runtime_put(hif_ctx, rtpm_dbgid);
-
-		if (ret && ret != -EINPROGRESS) {
-			rpm_ctx->pm_stats.runtime_get_err++;
-			hif_err("Runtime Get PM Error in pm_state:%d ret: %d",
-				qdf_atomic_read(&rpm_ctx->pm_state), ret);
-		}
-
-		return ret;
-	}
-
-	if (pm_state == HIF_PM_RUNTIME_STATE_SUSPENDED ||
-	    pm_state == HIF_PM_RUNTIME_STATE_SUSPENDING) {
-		/* Do not log in performance path */
-		if (!is_critical_ctx) {
-			hif_info_high("Runtime PM resume is requested by %ps",
-				      (void *)_RET_IP_);
-		}
-		ret = -EAGAIN;
-	} else {
-		ret = -EBUSY;
-	}
-
-	rpm_ctx->pm_stats.request_resume++;
-	rpm_ctx->pm_stats.last_resume_caller = (void *)_RET_IP_;
-	hif_pm_request_resume(dev);
-
-	return ret;
-}
-
-/**
- * hif_pm_runtime_put() - do a put operation on the device
- * @hif_ctx: pointer of HIF context
- * @rtpm_dbgid: dbgid to trace who use it
- *
- * A put operation will allow a runtime suspend after a corresponding
- * get was done.  This api should be used when sending data.
- *
- * This api will return a failure if runtime pm is stopped
- * This api will return failure if it would decrement the usage count below 0.
- *
- * return: QDF_STATUS_SUCCESS if the put is performed
- */
-int hif_pm_runtime_put(struct hif_opaque_softc *hif_ctx,
-		       wlan_rtpm_dbgid rtpm_dbgid)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-	struct device *dev;
-	int usage_count;
-	char *error = NULL;
-
-	if (!scn) {
-		hif_err("Could not do runtime put, scn is null");
-		return -EFAULT;
-	}
-
-	if (!hif_pci_pm_runtime_enabled(scn))
-		return 0;
-
-	dev = hif_bus_get_dev(scn);
-	usage_count = atomic_read(&dev->power.usage_count);
-	if (usage_count == 2 && !scn->hif_config.enable_runtime_pm)
-		error = "Unexpected PUT when runtime PM is disabled";
-	else if (usage_count == 0)
-		error = "PUT without a GET operation";
-
-	if (error) {
-		hif_pci_runtime_pm_warn(scn, error);
-		return -EINVAL;
-	}
-
-	hif_pm_stats_runtime_put_record(scn, rtpm_dbgid);
-
-	hif_pm_runtime_mark_last_busy(hif_ctx);
-	hif_pm_runtime_put_auto(dev);
-
-	return 0;
-}
-
-/**
- * hif_pm_runtime_put_noidle() - do a put operation with no idle
- * @hif_ctx: pointer of HIF context
- * @rtpm_dbgid: dbgid to trace who use it
- *
- * This API will do a runtime put no idle operation
- *
- * Return: 0 for success otherwise an error code
- */
-int hif_pm_runtime_put_noidle(struct hif_opaque_softc *hif_ctx,
-			      wlan_rtpm_dbgid rtpm_dbgid)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-	struct device *dev;
-	int usage_count;
-	char *err = NULL;
-
-	if (!scn)
-		return -EINVAL;
-
-	if (!hif_pci_pm_runtime_enabled(scn))
-		return 0;
-
-	dev = hif_bus_get_dev(scn);
-	usage_count = atomic_read(&dev->power.usage_count);
-	if (usage_count == 2 && !scn->hif_config.enable_runtime_pm)
-		err = "Unexpected PUT when runtime PM is disabled";
-	else if (usage_count == 0)
-		err = "PUT without a GET operation";
-
-	if (err) {
-		hif_pci_runtime_pm_warn(scn, err);
-		return -EINVAL;
-	}
-
-	hif_pm_stats_runtime_put_record(scn, rtpm_dbgid);
-	pm_runtime_put_noidle(dev);
-
-	return 0;
-}
-
-/**
- * __hif_pm_runtime_prevent_suspend() - prevent runtime suspend for a protocol
- *                                      reason
- * @scn: hif context
- * @lock: runtime_pm lock being acquired
- *
- * Return 0 if successful.
- */
-static int __hif_pm_runtime_prevent_suspend(struct hif_softc *scn,
-					    struct hif_pm_runtime_lock *lock)
-{
-	struct device *dev = hif_bus_get_dev(scn);
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-	int ret = 0;
-
-	/*
-	 * We shouldn't be setting context->timeout to zero here when
-	 * context is active as we will have a case where Timeout API's
-	 * for the same context called back to back.
-	 * eg: echo "1=T:10:T:20" > /d/cnss_runtime_pm
-	 * Set context->timeout to zero in hif_pm_runtime_prevent_suspend
-	 * API to ensure the timeout version is no more active and
-	 * list entry of this context will be deleted during allow suspend.
-	 */
-	if (lock->active)
-		return 0;
-
-	ret = __hif_pm_runtime_get(dev);
-	hif_debug("request runtime PM resume, rtpm_dbgid %s", lock->name);
-
-	/**
-	 * The ret can be -EINPROGRESS, if Runtime status is RPM_RESUMING or
-	 * RPM_SUSPENDING. Any other negative value is an error.
-	 * We shouldn't be do runtime_put here as in later point allow
-	 * suspend gets called with the the context and there the usage count
-	 * is decremented, so suspend will be prevented.
-	 */
-
-	if (ret < 0 && ret != -EINPROGRESS) {
-		rpm_ctx->pm_stats.runtime_get_err++;
-		hif_pci_runtime_pm_warn(scn,
-					"Prevent Suspend Runtime PM Error");
-	}
-
-	rpm_ctx->prevent_suspend_cnt++;
-
-	lock->active = true;
-
-	list_add_tail(&lock->list, &rpm_ctx->prevent_suspend_list);
-
-	qdf_atomic_inc(&rpm_ctx->pm_stats.prevent_suspend);
-
-	hif_debug("%s: in pm_state:%s ret: %d", __func__,
-		  hif_pm_runtime_state_to_string(
-			  qdf_atomic_read(&rpm_ctx->pm_state)),
-		  ret);
-
-	return ret;
-}
-
-/**
- * __hif_pm_runtime_allow_suspend() - Allow Runtime suspend
- * @scn: hif context
- * @lock: runtime pm lock
- *
- * This function will allow runtime suspend, by decrementing
- * device's usage count.
- *
- * Return: status
- */
-static int __hif_pm_runtime_allow_suspend(struct hif_softc *scn,
-					  struct hif_pm_runtime_lock *lock)
-{
-	struct device *dev = hif_bus_get_dev(scn);
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-	int ret = 0;
-	int usage_count;
-
-	if (rpm_ctx->prevent_suspend_cnt == 0)
-		return ret;
-
-	if (!lock->active)
-		return ret;
-
-	usage_count = atomic_read(&dev->power.usage_count);
-
-	/*
-	 * For runtime PM enabled case, the usage count should never be 0
-	 * at this point. For runtime PM disabled case, it should never be
-	 * 2 at this point. Catch unexpected PUT without GET here.
-	 */
-	if ((usage_count == 2 && !scn->hif_config.enable_runtime_pm) ||
-	    usage_count == 0) {
-		hif_pci_runtime_pm_warn(scn, "PUT without a GET Operation");
-		return -EINVAL;
-	}
-
-	list_del(&lock->list);
-
-	rpm_ctx->prevent_suspend_cnt--;
-
-	lock->active = false;
-	lock->timeout = 0;
-
-	hif_pm_runtime_mark_last_busy(GET_HIF_OPAQUE_HDL(scn));
-	ret = hif_pm_runtime_put_auto(dev);
-
-	hif_debug("%s: in pm_state:%s ret: %d", __func__,
-		  hif_pm_runtime_state_to_string(
-			  qdf_atomic_read(&rpm_ctx->pm_state)),
-		  ret);
-
-	qdf_atomic_inc(&rpm_ctx->pm_stats.allow_suspend);
-	return ret;
-}
-
-/**
- * hif_pm_runtime_lock_timeout_fn() - callback the runtime lock timeout
- * @data: calback data that is the pci context
- *
- * if runtime locks are acquired with a timeout, this function releases
- * the locks when the last runtime lock expires.
- *
- * dummy implementation until lock acquisition is implemented.
- */
-static void hif_pm_runtime_lock_timeout_fn(void *data)
-{
-	struct hif_softc *scn = data;
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-	unsigned long timer_expires;
-	struct hif_pm_runtime_lock *context, *temp;
-
-	spin_lock_bh(&rpm_ctx->runtime_lock);
-
-	timer_expires = rpm_ctx->runtime_timer_expires;
-
-	/* Make sure we are not called too early, this should take care of
-	 * following case
-	 *
-	 * CPU0                         CPU1 (timeout function)
-	 * ----                         ----------------------
-	 * spin_lock_irq
-	 *                              timeout function called
-	 *
-	 * mod_timer()
-	 *
-	 * spin_unlock_irq
-	 *                              spin_lock_irq
-	 */
-	if (timer_expires > 0 && !time_after(timer_expires, jiffies)) {
-		rpm_ctx->runtime_timer_expires = 0;
-		list_for_each_entry_safe(context, temp,
-					 &rpm_ctx->prevent_suspend_list, list) {
-			if (context->timeout) {
-				__hif_pm_runtime_allow_suspend(scn, context);
-				rpm_ctx->pm_stats.allow_suspend_timeout++;
-			}
-		}
-	}
-
-	spin_unlock_bh(&rpm_ctx->runtime_lock);
-}
-
-/**
- * hif_pm_runtime_prevent_suspend() - Prevent Runtime suspend
- * @scn: hif context
- * @data: runtime pm lock
- *
- * This function will prevent runtime suspend, by incrementing
- * device's usage count.
- *
- * Return: status
- */
-int hif_pm_runtime_prevent_suspend(struct hif_opaque_softc *ol_sc,
-				   struct hif_pm_runtime_lock *data)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(ol_sc);
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-	struct hif_pm_runtime_lock *context = data;
-
-	if (!scn->hif_config.enable_runtime_pm)
-		return 0;
-
-	if (!context)
-		return -EINVAL;
-
-	if (in_irq())
-		WARN_ON(1);
-
-	spin_lock_bh(&rpm_ctx->runtime_lock);
-	context->timeout = 0;
-	__hif_pm_runtime_prevent_suspend(scn, context);
-	spin_unlock_bh(&rpm_ctx->runtime_lock);
-
-	return 0;
-}
-
-/**
- * hif_pm_runtime_allow_suspend() - Allow Runtime suspend
- * @scn: hif context
- * @data: runtime pm lock
- *
- * This function will allow runtime suspend, by decrementing
- * device's usage count.
- *
- * Return: status
- */
-int hif_pm_runtime_allow_suspend(struct hif_opaque_softc *ol_sc,
-				 struct hif_pm_runtime_lock *data)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(ol_sc);
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-	struct hif_pm_runtime_lock *context = data;
-
-	if (!scn->hif_config.enable_runtime_pm)
-		return 0;
-
-	if (!context)
-		return -EINVAL;
-
-	if (in_irq())
-		WARN_ON(1);
-
-	spin_lock_bh(&rpm_ctx->runtime_lock);
-
-	__hif_pm_runtime_allow_suspend(scn, context);
-
-	/* The list can be empty as well in cases where
-	 * we have one context in the list and the allow
-	 * suspend came before the timer expires and we delete
-	 * context above from the list.
-	 * When list is empty prevent_suspend count will be zero.
-	 */
-	if (rpm_ctx->prevent_suspend_cnt == 0 &&
-	    rpm_ctx->runtime_timer_expires > 0) {
-		qdf_timer_free(&rpm_ctx->runtime_timer);
-		rpm_ctx->runtime_timer_expires = 0;
-	}
-
-	spin_unlock_bh(&rpm_ctx->runtime_lock);
-
-	return 0;
-}
-
-/**
- * hif_runtime_lock_init() - API to initialize Runtime PM context
- * @name: Context name
- *
- * This API initializes the Runtime PM context of the caller and
- * return the pointer.
- *
- * Return: None
- */
-int hif_runtime_lock_init(qdf_runtime_lock_t *lock, const char *name)
-{
-	struct hif_pm_runtime_lock *context;
-
-	hif_debug("Initializing Runtime PM wakelock %s", name);
-
-	context = qdf_mem_malloc(sizeof(*context));
-	if (!context)
-		return -ENOMEM;
-
-	context->name = name ? name : "Default";
-	lock->lock = context;
-
-	return 0;
-}
-
-/**
- * hif_runtime_lock_deinit() - This API frees the runtime pm ctx
- * @data: Runtime PM context
- *
- * Return: void
- */
-void hif_runtime_lock_deinit(struct hif_opaque_softc *hif_ctx,
-			     struct hif_pm_runtime_lock *data)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-	struct hif_runtime_pm_ctx *rpm_ctx;
-	struct hif_pm_runtime_lock *context = data;
-
-	if (!context) {
-		hif_err("Runtime PM wakelock context is NULL");
-		return;
-	}
-
-	hif_debug("Deinitializing Runtime PM wakelock %s", context->name);
-
-	/*
-	 * Ensure to delete the context list entry and reduce the usage count
-	 * before freeing the context if context is active.
-	 */
-	if (scn) {
-		rpm_ctx = hif_bus_get_rpm_ctx(scn);
-		spin_lock_bh(&rpm_ctx->runtime_lock);
-		__hif_pm_runtime_allow_suspend(scn, context);
-		spin_unlock_bh(&rpm_ctx->runtime_lock);
-	}
-
-	qdf_mem_free(context);
-}
-
-/**
- * hif_pm_runtime_is_suspended() - API to check if driver has runtime suspended
- * @hif_ctx: HIF context
- *
- * Return: true for runtime suspended, otherwise false
- */
-bool hif_pm_runtime_is_suspended(struct hif_opaque_softc *hif_ctx)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-
-	return qdf_atomic_read(&rpm_ctx->pm_state) ==
-					HIF_PM_RUNTIME_STATE_SUSPENDED;
-}
-
-/*
- * hif_pm_runtime_suspend_lock() - spin_lock on marking runtime suspend
- * @hif_ctx: HIF context
- *
- * Return: void
- */
-void hif_pm_runtime_suspend_lock(struct hif_opaque_softc *hif_ctx)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-
-	qdf_spin_lock_irqsave(&rpm_ctx->runtime_suspend_lock);
-}
-
-/*
- * hif_pm_runtime_suspend_unlock() - spin_unlock on marking runtime suspend
- * @hif_ctx: HIF context
- *
- * Return: void
- */
-void hif_pm_runtime_suspend_unlock(struct hif_opaque_softc *hif_ctx)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-
-	qdf_spin_unlock_irqrestore(&rpm_ctx->runtime_suspend_lock);
-}
-
-/**
- * hif_pm_runtime_get_monitor_wake_intr() - API to get monitor_wake_intr
- * @hif_ctx: HIF context
- *
- * monitor_wake_intr variable can be used to indicate if driver expects wake
- * MSI for runtime PM
- *
- * Return: monitor_wake_intr variable
- */
-int hif_pm_runtime_get_monitor_wake_intr(struct hif_opaque_softc *hif_ctx)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-
-	return qdf_atomic_read(&rpm_ctx->monitor_wake_intr);
-}
-
-/**
- * hif_pm_runtime_set_monitor_wake_intr() - API to set monitor_wake_intr
- * @hif_ctx: HIF context
- * @val: value to set
- *
- * monitor_wake_intr variable can be used to indicate if driver expects wake
- * MSI for runtime PM
- *
- * Return: void
- */
-void hif_pm_runtime_set_monitor_wake_intr(struct hif_opaque_softc *hif_ctx,
-					  int val)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-	struct hif_runtime_pm_ctx *rpm_ctx = hif_bus_get_rpm_ctx(scn);
-
-	qdf_atomic_set(&rpm_ctx->monitor_wake_intr, val);
-}
-
-/**
- * hif_pm_runtime_check_and_request_resume() - check if the device is runtime
- *					       suspended and request resume.
- * @hif_ctx: HIF context
- *
- * This function is to check if the device is runtime suspended and
- * request for runtime resume.
- *
- * Return: void
- */
-void hif_pm_runtime_check_and_request_resume(struct hif_opaque_softc *hif_ctx)
-{
-	hif_pm_runtime_suspend_lock(hif_ctx);
-	if (hif_pm_runtime_is_suspended(hif_ctx)) {
-		hif_pm_runtime_suspend_unlock(hif_ctx);
-		hif_pm_runtime_request_resume(hif_ctx);
-	} else {
-		hif_pm_runtime_suspend_unlock(hif_ctx);
-	}
-}
-
-/**
- * hif_pm_runtime_mark_dp_rx_busy() - Set last busy mark my data path
- * @hif_ctx: HIF context
- *
- * Return: void
- */
-void hif_pm_runtime_mark_dp_rx_busy(struct hif_opaque_softc *hif_ctx)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-	struct hif_runtime_pm_ctx *rpm_ctx;
-
-	if (!scn)
-		return;
-
-	rpm_ctx = hif_bus_get_rpm_ctx(scn);
-	qdf_atomic_set(&rpm_ctx->pm_dp_rx_busy, 1);
-	rpm_ctx->dp_last_busy_timestamp = qdf_get_log_timestamp_usecs();
-
-	hif_pm_runtime_mark_last_busy(hif_ctx);
-}
-
-/**
- * hif_pm_runtime_is_dp_rx_busy() - Check if last mark busy by dp rx
- * @hif_ctx: HIF context
- *
- * Return: dp rx busy set value
- */
-int hif_pm_runtime_is_dp_rx_busy(struct hif_opaque_softc *hif_ctx)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-	struct hif_runtime_pm_ctx *rpm_ctx;
-
-	if (!scn)
-		return 0;
-
-	rpm_ctx = hif_bus_get_rpm_ctx(scn);
-	return qdf_atomic_read(&rpm_ctx->pm_dp_rx_busy);
-}
-
-/**
- * hif_pm_runtime_get_dp_rx_busy_mark() - Get last busy by dp rx timestamp
- * @hif_ctx: HIF context
- *
- * Return: timestamp of last mark busy by dp rx
- */
-qdf_time_t hif_pm_runtime_get_dp_rx_busy_mark(struct hif_opaque_softc *hif_ctx)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-	struct hif_runtime_pm_ctx *rpm_ctx;
-
-	if (!scn)
-		return 0;
-
-	rpm_ctx = hif_bus_get_rpm_ctx(scn);
-	return rpm_ctx->dp_last_busy_timestamp;
-}
-
-void hif_pm_set_link_state(struct hif_opaque_softc *hif_handle, uint8_t val)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_handle);
-
-	qdf_atomic_set(&scn->pm_link_state, val);
-}
-
-uint8_t hif_pm_get_link_state(struct hif_opaque_softc *hif_handle)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_handle);
-
-	return qdf_atomic_read(&scn->pm_link_state);
-}
-
-/**
- * hif_pm_runtime_update_stats() - API to update RTPM stats for HTC layer
- * @scn: hif context
- * @rtpm_dbgid: RTPM dbg_id
- * @hif_pm_htc_stats: Stats category
- *
- * Return: void
- */
-void hif_pm_runtime_update_stats(struct hif_opaque_softc *hif_ctx,
-				 wlan_rtpm_dbgid rtpm_dbgid,
-				 enum hif_pm_htc_stats stats)
-{
-	struct hif_softc *scn = HIF_GET_SOFTC(hif_ctx);
-	struct hif_runtime_pm_ctx *rpm_ctx;
-
-	if (rtpm_dbgid != RTPM_ID_HTC)
-		return;
-
-	if (!scn)
-		return;
-
-	if (!hif_pci_pm_runtime_enabled(scn))
-		return;
-
-	rpm_ctx = hif_bus_get_rpm_ctx(scn);
-	if (!rpm_ctx)
-		return;
-
-	switch (stats) {
-	case HIF_PM_HTC_STATS_GET_HTT_RESPONSE:
-		rpm_ctx->pm_stats.pm_stats_htc.rtpm_get_htt_resp++;
-		break;
-	case HIF_PM_HTC_STATS_GET_HTT_NO_RESPONSE:
-		rpm_ctx->pm_stats.pm_stats_htc.rtpm_get_htt_no_resp++;
-		break;
-	case HIF_PM_HTC_STATS_PUT_HTT_RESPONSE:
-		rpm_ctx->pm_stats.pm_stats_htc.rtpm_put_htt_resp++;
-		break;
-	case HIF_PM_HTC_STATS_PUT_HTT_NO_RESPONSE:
-		rpm_ctx->pm_stats.pm_stats_htc.rtpm_put_htt_no_resp++;
-		break;
-	case HIF_PM_HTC_STATS_PUT_HTT_ERROR:
-		rpm_ctx->pm_stats.pm_stats_htc.rtpm_put_htt_error++;
-		break;
-	case HIF_PM_HTC_STATS_PUT_HTC_CLEANUP:
-		rpm_ctx->pm_stats.pm_stats_htc.rtpm_put_htc_cleanup++;
-		break;
-	case HIF_PM_HTC_STATS_GET_HTC_KICK_QUEUES:
-		rpm_ctx->pm_stats.pm_stats_htc.rtpm_get_htc_kick_queues++;
-		break;
-	case HIF_PM_HTC_STATS_PUT_HTC_KICK_QUEUES:
-		rpm_ctx->pm_stats.pm_stats_htc.rtpm_put_htc_kick_queues++;
-		break;
-	case HIF_PM_HTC_STATS_GET_HTT_FETCH_PKTS:
-		rpm_ctx->pm_stats.pm_stats_htc.rtpm_get_htt_fetch_pkts++;
-		break;
-	case HIF_PM_HTC_STATS_PUT_HTT_FETCH_PKTS:
-		rpm_ctx->pm_stats.pm_stats_htc.rtpm_put_htt_fetch_pkts++;
-		break;
-	default:
-		break;
-	}
-}
-
 #endif /* FEATURE_RUNTIME_PM */

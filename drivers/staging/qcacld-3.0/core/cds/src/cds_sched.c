@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2014-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2014-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -17,8 +18,6 @@
  */
 
 /**
- *  File: cds_sched.c
- *
  *  DOC: CDS Scheduler Implementation
  */
 
@@ -32,12 +31,26 @@
 #include "cds_sched.h"
 #include <wlan_hdd_power.h>
 #include "wma_types.h"
-#include <dp_txrx.h>
 #include <linux/spinlock.h>
 #include <linux/kthread.h>
 #include <linux/cpu.h>
 #ifdef RX_PERFORMANCE
 #include <linux/sched/types.h>
+#endif
+#include "wlan_dp_ucfg_api.h"
+
+/*
+ * The following commit was introduced in v5.17:
+ * cead18552660 ("exit: Rename complete_and_exit to kthread_complete_and_exit")
+ * Use the old name for kernels before 5.17
+ */
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 17, 0))
+/**
+ * kthread_complete_and_exit - completes the thread and exit
+ * @c: thread or task to be completed
+ * @s: exit code
+ */
+#define kthread_complete_and_exit(c, s) complete_and_exit(c, s)
 #endif
 
 static spinlock_t ssr_protect_lock;
@@ -57,7 +70,7 @@ enum notifier_state {
 
 static p_cds_sched_context gp_cds_sched_context;
 
-#ifdef QCA_CONFIG_SMP
+#ifdef WLAN_DP_LEGACY_OL_RX_THREAD
 static int cds_ol_rx_thread(void *arg);
 static uint32_t affine_cpu;
 static QDF_STATUS cds_alloc_ol_rx_pkt_freeq(p_cds_sched_context pSchedContext);
@@ -107,7 +120,7 @@ void cds_set_rx_thread_ul_cpu_mask(uint8_t cpu_affinity_mask)
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0))
 /**
- * cds_rx_thread_log_cpu_affinity_change - Log Rx thread affinity change
+ * cds_rx_thread_log_cpu_affinity_change() - Log Rx thread affinity change
  * @core_affine_cnt: Available cores
  * @tput_req: Throughput request
  * @old_mask: Old affinity mask
@@ -204,8 +217,8 @@ static int cds_sched_find_attach_cpu(p_cds_sched_context pSchedContext,
 		cds_cfg = cds_get_ini_config();
 		cpumask_copy(&pSchedContext->rx_thread_cpu_mask, &new_mask);
 		if (cds_cfg && cds_cfg->enable_dp_rx_threads)
-			dp_txrx_set_cpu_mask(cds_get_context(QDF_MODULE_ID_SOC),
-					     &new_mask);
+			ucfg_dp_txrx_set_cpu_mask(cds_get_context(QDF_MODULE_ID_SOC),
+						  &new_mask);
 		else
 			cds_set_cpus_allowed_ptr_with_mask(pSchedContext->ol_rx_thread,
 							   &new_mask);
@@ -216,15 +229,6 @@ err:
 	return 1;
 }
 
-/**
- * cds_sched_handle_cpu_hot_plug - cpu hotplug event handler
- *
- * cpu hotplug indication handler
- * will find online cores and will assign proper core based on perf requirement
- *
- * Return: 0 success
- *         1 fail
- */
 int cds_sched_handle_cpu_hot_plug(void)
 {
 	p_cds_sched_context pSchedContext = get_cds_sched_ctxt();
@@ -304,16 +308,6 @@ affine_thread:
 	mutex_unlock(&pschedcontext->affinity_lock);
 }
 
-/**
- * cds_sched_handle_throughput_req - cpu throughput requirement handler
- * @high_tput_required:	high throughput is required or not
- *
- * high or low throughput indication ahndler
- * will find online cores and will assign proper core based on perf requirement
- *
- * Return: 0 success
- *         1 fail
- */
 int cds_sched_handle_throughput_req(bool high_tput_required)
 {
 	p_cds_sched_context pSchedContext = get_cds_sched_ctxt();
@@ -424,7 +418,7 @@ static void __cds_cpu_hotplug_notify(uint32_t cpu, bool cpu_up)
 }
 
 /**
- * cds_cpu_hotplug_notify - cpu core up/down notification handler wrapper
+ * cds_cpu_hotplug_notify() - cpu core up/down notification handler wrapper
  * @cpu: CPU Id of the CPU generating the event
  * @cpu_up: true if the CPU is online
  *
@@ -451,27 +445,11 @@ static void cds_cpu_before_offline_cb(void *context, uint32_t cpu)
 {
 	cds_cpu_hotplug_notify(cpu, false);
 }
-#endif /* QCA_CONFIG_SMP */
+#endif /* WLAN_DP_LEGACY_OL_RX_THREAD */
 
-/**
- * cds_sched_open() - initialize the CDS Scheduler
- * @p_cds_context: Pointer to the global CDS Context
- * @pSchedContext: Pointer to a previously allocated buffer big
- *	enough to hold a scheduler context.
- * @SchedCtxSize: CDS scheduler context size
- *
- * This function initializes the CDS Scheduler
- * Upon successful initialization:
- *	- All the message queues are initialized
- *	- The Main Controller thread is created and ready to receive and
- *	dispatch messages.
- *
- *
- * Return: QDF status
- */
 QDF_STATUS cds_sched_open(void *p_cds_context,
-		p_cds_sched_context pSchedContext,
-		uint32_t SchedCtxSize)
+			  p_cds_sched_context pSchedContext,
+			  uint32_t SchedCtxSize)
 {
 	cds_debug("Opening the CDS Scheduler");
 	/* Sanity checks */
@@ -484,7 +462,7 @@ QDF_STATUS cds_sched_open(void *p_cds_context,
 		return QDF_STATUS_E_INVAL;
 	}
 	qdf_mem_zero(pSchedContext, sizeof(cds_sched_context));
-#ifdef QCA_CONFIG_SMP
+#ifdef WLAN_DP_LEGACY_OL_RX_THREAD
 	spin_lock_init(&pSchedContext->ol_rx_thread_lock);
 	init_waitqueue_head(&pSchedContext->ol_rx_wait_queue);
 	init_completion(&pSchedContext->ol_rx_start_event);
@@ -507,10 +485,11 @@ QDF_STATUS cds_sched_open(void *p_cds_context,
 	mutex_init(&pSchedContext->affinity_lock);
 	pSchedContext->high_throughput_required = false;
 	pSchedContext->rx_affinity_required = false;
+	pSchedContext->active_staid = OL_TXRX_INVALID_LOCAL_PEER_ID;
 #endif
 	gp_cds_sched_context = pSchedContext;
 
-#ifdef QCA_CONFIG_SMP
+#ifdef WLAN_DP_LEGACY_OL_RX_THREAD
 	pSchedContext->ol_rx_thread = kthread_create(cds_ol_rx_thread,
 						       pSchedContext,
 						       "cds_ol_rx_thread");
@@ -528,10 +507,8 @@ QDF_STATUS cds_sched_open(void *p_cds_context,
 	/* We're good now: Let's get the ball rolling!!! */
 	cds_debug("CDS Scheduler successfully Opened");
 	return QDF_STATUS_SUCCESS;
-#ifdef QCA_CONFIG_SMP
+#ifdef WLAN_DP_LEGACY_OL_RX_THREAD
 OL_RX_THREAD_START_FAILURE:
-#endif
-#ifdef QCA_CONFIG_SMP
 	qdf_cpuhp_unregister(&pSchedContext->cpuhp_event_handle);
 	cds_free_ol_rx_pkt_freeq(gp_cds_sched_context);
 pkt_freeqalloc_failure:
@@ -542,16 +519,7 @@ pkt_freeqalloc_failure:
 
 } /* cds_sched_open() */
 
-#ifdef QCA_CONFIG_SMP
-/**
- * cds_free_ol_rx_pkt_freeq() - free cds buffer free queue
- * @pSchedContext - pointer to the global CDS Sched Context
- *
- * This API does mem free of the buffers available in free cds buffer
- * queue which is used for Data rx processing.
- *
- * Return: none
- */
+#ifdef WLAN_DP_LEGACY_OL_RX_THREAD
 void cds_free_ol_rx_pkt_freeq(p_cds_sched_context pSchedContext)
 {
 	struct cds_ol_rx_pkt *pkt;
@@ -570,7 +538,7 @@ void cds_free_ol_rx_pkt_freeq(p_cds_sched_context pSchedContext)
 
 /**
  * cds_alloc_ol_rx_pkt_freeq() - Function to allocate free buffer queue
- * @pSchedContext - pointer to the global CDS Sched Context
+ * @pSchedContext: pointer to the global CDS Sched Context
  *
  * This API allocates CDS_MAX_OL_RX_PKT number of cds message buffers
  * which are used for Rx data processing.
@@ -608,14 +576,6 @@ free:
 	return QDF_STATUS_E_NOMEM;
 }
 
-/**
- * cds_free_ol_rx_pkt() - api to release cds message to the freeq
- * This api returns the cds message used for Rx data to the free queue
- * @pSchedContext: Pointer to the global CDS Sched Context
- * @pkt: CDS message buffer to be returned to free queue.
- *
- * Return: none
- */
 void
 cds_free_ol_rx_pkt(p_cds_sched_context pSchedContext,
 		    struct cds_ol_rx_pkt *pkt)
@@ -626,15 +586,6 @@ cds_free_ol_rx_pkt(p_cds_sched_context pSchedContext,
 	spin_unlock_bh(&pSchedContext->cds_ol_rx_pkt_freeq_lock);
 }
 
-/**
- * cds_alloc_ol_rx_pkt() - API to return next available cds message
- * @pSchedContext: Pointer to the global CDS Sched Context
- *
- * This api returns next available cds message buffer used for rx data
- * processing
- *
- * Return: Pointer to cds message buffer
- */
 struct cds_ol_rx_pkt *cds_alloc_ol_rx_pkt(p_cds_sched_context pSchedContext)
 {
 	struct cds_ol_rx_pkt *pkt;
@@ -651,16 +602,6 @@ struct cds_ol_rx_pkt *cds_alloc_ol_rx_pkt(p_cds_sched_context pSchedContext)
 	return pkt;
 }
 
-/**
- * cds_indicate_rxpkt() - indicate rx data packet
- * @Arg: Pointer to the global CDS Sched Context
- * @pkt: CDS data message buffer
- *
- * This api enqueues the rx packet into ol_rx_thread_queue and notifies
- * cds_ol_rx_thread()
- *
- * Return: none
- */
 void
 cds_indicate_rxpkt(p_cds_sched_context pSchedContext,
 		   struct cds_ol_rx_pkt *pkt)
@@ -672,13 +613,6 @@ cds_indicate_rxpkt(p_cds_sched_context pSchedContext,
 	wake_up_interruptible(&pSchedContext->ol_rx_wait_queue);
 }
 
-/**
- * cds_close_rx_thread() - close the Rx thread
- *
- * This api closes the Rx thread:
- *
- * Return: qdf status
- */
 QDF_STATUS cds_close_rx_thread(void)
 {
 	cds_debug("invoked");
@@ -704,21 +638,12 @@ QDF_STATUS cds_close_rx_thread(void)
 	return QDF_STATUS_SUCCESS;
 } /* cds_close_rx_thread */
 
-/**
- * cds_drop_rxpkt_by_staid() - api to drop pending rx packets for a sta
- * @pSchedContext: Pointer to the global CDS Sched Context
- * @staId: Station Id
- *
- * This api drops queued packets for a station, to drop all the pending
- * packets the caller has to send WLAN_MAX_STA_COUNT as staId.
- *
- * Return: none
- */
 void cds_drop_rxpkt_by_staid(p_cds_sched_context pSchedContext, uint16_t staId)
 {
 	struct list_head local_list;
 	struct cds_ol_rx_pkt *pkt, *tmp;
 	qdf_nbuf_t buf, next_buf;
+	uint32_t timeout = 0;
 
 	INIT_LIST_HEAD(&local_list);
 	spin_lock_bh(&pSchedContext->ol_rx_queue_lock);
@@ -743,6 +668,18 @@ void cds_drop_rxpkt_by_staid(p_cds_sched_context pSchedContext, uint16_t staId)
 		}
 		cds_free_ol_rx_pkt(pSchedContext, pkt);
 	}
+
+	while (pSchedContext->active_staid == staId &&
+	       timeout <= CDS_ACTIVE_STAID_CLEANUP_TIMEOUT) {
+		if (qdf_in_interrupt())
+			qdf_mdelay(CDS_ACTIVE_STAID_CLEANUP_DELAY);
+		else
+			qdf_sleep(CDS_ACTIVE_STAID_CLEANUP_DELAY);
+		timeout += CDS_ACTIVE_STAID_CLEANUP_DELAY;
+	}
+
+	if (pSchedContext->active_staid == staId)
+		cds_err("Failed to cleanup RX packets for staId:%u", staId);
 }
 
 /**
@@ -764,18 +701,20 @@ static void cds_rx_from_queue(p_cds_sched_context pSchedContext)
 		pkt = list_first_entry(&pSchedContext->ol_rx_thread_queue,
 				       struct cds_ol_rx_pkt, list);
 		list_del(&pkt->list);
+		pSchedContext->active_staid = pkt->staId;
 		spin_unlock_bh(&pSchedContext->ol_rx_queue_lock);
 		sta_id = pkt->staId;
 		pkt->callback(pkt->context, pkt->Rxpkt, sta_id);
 		cds_free_ol_rx_pkt(pSchedContext, pkt);
 		spin_lock_bh(&pSchedContext->ol_rx_queue_lock);
+		pSchedContext->active_staid = OL_TXRX_INVALID_LOCAL_PEER_ID;
 	}
 	spin_unlock_bh(&pSchedContext->ol_rx_queue_lock);
 }
 
 /**
  * cds_ol_rx_thread() - cds main tlshim rx thread
- * @Arg: pointer to the global CDS Sched Context
+ * @arg: pointer to the global CDS Sched Context
  *
  * This api is the thread handler for Tlshim Data packet processing.
  *
@@ -865,17 +804,6 @@ void cds_resume_rx_thread(void)
 }
 #endif
 
-/**
- * cds_sched_close() - close the cds scheduler
- *
- * This api closes the CDS Scheduler upon successful closing:
- *	- All the message queues are flushed
- *	- The Main Controller thread is closed
- *	- The Tx thread is closed
- *
- *
- * Return: qdf status
- */
 QDF_STATUS cds_sched_close(void)
 {
 	cds_debug("invoked");
@@ -891,11 +819,6 @@ QDF_STATUS cds_sched_close(void)
 	return QDF_STATUS_SUCCESS;
 } /* cds_sched_close() */
 
-/**
- * get_cds_sched_ctxt() - get cds scheduler context
- *
- * Return: none
- */
 p_cds_sched_context get_cds_sched_ctxt(void)
 {
 	/* Make sure that Vos Scheduler context has been initialized */
@@ -905,36 +828,12 @@ p_cds_sched_context get_cds_sched_ctxt(void)
 	return gp_cds_sched_context;
 }
 
-/**
- * cds_ssr_protect_init() - initialize ssr protection debug functionality
- *
- * Return:
- *        void
- */
 void cds_ssr_protect_init(void)
 {
 	spin_lock_init(&ssr_protect_lock);
 	INIT_LIST_HEAD(&shutdown_notifier_head);
 }
 
-/**
- * cds_shutdown_notifier_register() - Register for shutdown notification
- * @cb          : Call back to be called
- * @priv        : Private pointer to be passed back to call back
- *
- * During driver remove or shutdown (recovery), external threads might be stuck
- * waiting on some event from firmware at lower layers. Remove or shutdown can't
- * proceed till the thread completes to avoid any race condition. Call backs can
- * be registered here to get early notification of remove or shutdown so that
- * waiting thread can be unblocked and hence remove or shutdown can proceed
- * further as waiting there may not make sense when FW may already have been
- * down.
- *
- * This is intended for early notification of remove() or shutdown() only so
- * that lower layers can take care of stuffs like external waiting thread.
- *
- * Return: CDS status
- */
 QDF_STATUS cds_shutdown_notifier_register(void (*cb)(void *priv), void *priv)
 {
 	struct shutdown_notifier *notifier;
@@ -969,16 +868,6 @@ QDF_STATUS cds_shutdown_notifier_register(void (*cb)(void *priv), void *priv)
 	return 0;
 }
 
-/**
- * cds_shutdown_notifier_purge() - Purge all the notifiers
- *
- * Shutdown notifiers are added to provide the early notification of remove or
- * shutdown being initiated. Adding this API to purge all the registered call
- * backs as they are not useful any more while all the lower layers are being
- * shutdown.
- *
- * Return: None
- */
 void cds_shutdown_notifier_purge(void)
 {
 	struct shutdown_notifier *notifier, *temp;
@@ -998,12 +887,6 @@ void cds_shutdown_notifier_purge(void)
 	spin_unlock_irqrestore(&ssr_protect_lock, irq_flags);
 }
 
-/**
- * cds_shutdown_notifier_call() - Call shutdown notifier call back
- *
- * Call registered shutdown notifier call back to indicate about remove or
- * shutdown.
- */
 void cds_shutdown_notifier_call(void)
 {
 	struct shutdown_notifier *notifier;
@@ -1024,12 +907,6 @@ void cds_shutdown_notifier_call(void)
 	spin_unlock_irqrestore(&ssr_protect_lock, irq_flags);
 }
 
-/**
- * cds_get_gfp_flags(): get GFP flags
- *
- * Based on the scheduled context, return GFP flags
- * Return: gfp flags
- */
 int cds_get_gfp_flags(void)
 {
 	int flags = GFP_KERNEL;
@@ -1040,3 +917,34 @@ int cds_get_gfp_flags(void)
 	return flags;
 }
 
+/**
+ * cds_get_rx_thread_pending(): get rx thread status
+ * @soc: ol_txrx_soc_handle object
+ *
+ * Return: 1 if rx thread is not empty.
+ *	   0 if rx thread is empty
+ */
+#ifdef WLAN_DP_LEGACY_OL_RX_THREAD
+int cds_get_rx_thread_pending(ol_txrx_soc_handle soc)
+{
+	p_cds_sched_context cds_sched_context = get_cds_sched_ctxt();
+
+	if (!cds_sched_context) {
+		cds_err("cds_sched_context is NULL");
+		return 0;
+	}
+
+	spin_lock_bh(&cds_sched_context->ol_rx_queue_lock);
+
+	if (list_empty(&cds_sched_context->ol_rx_thread_queue)) {
+		spin_unlock_bh(&cds_sched_context->ol_rx_queue_lock);
+		return 0;
+	}
+
+	/* In helium there is no scope to get no of pending frames
+	 * in rx thread, Hence return 1 if frames are queued
+	 */
+	spin_unlock_bh(&cds_sched_context->ol_rx_queue_lock);
+	return 1;
+}
+#endif

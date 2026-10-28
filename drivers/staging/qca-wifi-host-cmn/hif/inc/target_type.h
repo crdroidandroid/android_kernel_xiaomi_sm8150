@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2013-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2013-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -66,8 +67,70 @@ extern "C" {
 #define TARGET_TYPE_QCA5018   29
 #endif
 
-#ifndef TARGET_TYPE_QCN9100
-#define TARGET_TYPE_QCN9100   30
+#ifndef TARGET_TYPE_QCN6122
+#define TARGET_TYPE_QCN6122   30
+#endif
+
+/* Hamilton */
+#ifndef TARGET_TYPE_KIWI
+#define TARGET_TYPE_KIWI 31
+#endif
+
+#ifndef TARGET_TYPE_QCN9224
+#define TARGET_TYPE_QCN9224      32
+#endif
+
+/* Alder */
+#ifndef TARGET_TYPE_QCA9574
+#define TARGET_TYPE_QCA9574      33
+#endif
+
+/* Yamuna */
+#ifndef TARGET_TYPE_MANGO
+#define TARGET_TYPE_MANGO 34
+#endif
+
+/* Miami */
+#ifndef TARGET_TYPE_QCA5332
+#define TARGET_TYPE_QCA5332   35
+#endif
+
+/* York */
+#ifndef TARGET_TYPE_QCN9160
+#define TARGET_TYPE_QCN9160    36
+#endif
+
+#ifndef TARGET_TYPE_PEACH
+#define TARGET_TYPE_PEACH    37
+#endif
+
+/* Evros */
+#ifndef TARGET_TYPE_WCN6450
+#define TARGET_TYPE_WCN6450 38
+#endif
+
+/* Pebble */
+#ifndef TARGET_TYPE_QCN6432
+#define TARGET_TYPE_QCN6432   39
+#endif
+
+/* Orne */
+#ifndef TARGET_TYPE_WCN7750
+#define TARGET_TYPE_WCN7750	40
+#endif
+
+/* Marina */
+#ifndef TARGET_TYPE_QCA5424
+#define TARGET_TYPE_QCA5424   41
+#endif
+
+/* Cologne */
+#ifndef TARGET_TYPE_QCC2072
+#define TARGET_TYPE_QCC2072 42
+#endif
+
+#ifndef TARGET_TYPE_FIG
+#define TARGET_TYPE_FIG    43
 #endif
 
 #ifdef __cplusplus

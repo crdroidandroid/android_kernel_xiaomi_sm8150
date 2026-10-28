@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2018-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2018-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -23,6 +24,12 @@
 #ifndef _VDEV_MLME_SM_H_
 #define _VDEV_MLME_SM_H_
 
+#ifdef WLAN_FEATURE_11BE_MLO
+#include <wlan_mlo_mgr_ap.h>
+#include <wlan_mlo_mgr_sta.h>
+#endif
+#include <wlan_dfs_utils_api.h>
+
 /**
  * mlme_vdev_sm_deliver_event() - Delivers event to VDEV MLME SM
  * @vdev_mlme: MLME VDEV comp object
@@ -40,27 +47,6 @@ QDF_STATUS mlme_vdev_sm_deliver_event(struct vdev_mlme_obj *vdev_mlme,
 				      uint16_t event_data_len,
 				      void *event_data);
 
-/**
- * mlme_vdev_sm_print_state_event() - Prints the state/substate, event
- * @vdev_mlme: MLME VDEV comp object
- * @event: MLME event
- *
- * API to print current state/substate, events in readable format
- *
- * Return: void
- */
-void mlme_vdev_sm_print_state_event(struct vdev_mlme_obj *vdev_mlme,
-				    enum wlan_vdev_sm_evt event);
-
-/**
- * mlme_vdev_sm_print_state() - Prints the state/substate
- * @vdev_mlme: MLME VDEV comp object
- *
- * API to print current state/substate
- *
- * Return: void
- */
-void mlme_vdev_sm_print_state(struct vdev_mlme_obj *vdev_mlme);
 #ifdef SM_ENG_HIST_ENABLE
 /**
  * mlme_vdev_sm_history_print() - Prints SM history
@@ -76,8 +62,8 @@ void mlme_vdev_sm_history_print(struct vdev_mlme_obj *vdev_mlme);
 #endif
 
 /**
- * mlme_vdev_sm_create - Invoke SME creation for VDEV
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_sm_create() - Invoke SME creation for VDEV
+ * @vdev_mlme:  VDEV MLME comp object
  *
  * API allocates VDEV MLME SM and initializes SM lock
  *
@@ -87,8 +73,8 @@ void mlme_vdev_sm_history_print(struct vdev_mlme_obj *vdev_mlme);
 QDF_STATUS mlme_vdev_sm_create(struct vdev_mlme_obj *vdev_mlme);
 
 /**
- * mlme_vdev_sm_destroy - Invoke SME destroy for VDEV
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_sm_destroy() - Invoke SME destroy for VDEV
+ * @vdev_mlme:  VDEV MLME comp object
  *
  * API frees VDEV MLME SM and destroys the SM lock
  *
@@ -98,8 +84,8 @@ QDF_STATUS mlme_vdev_sm_create(struct vdev_mlme_obj *vdev_mlme);
 QDF_STATUS mlme_vdev_sm_destroy(struct vdev_mlme_obj *vdev_mlme);
 
 /**
- * mlme_vdev_validate_basic_params - Validate basic params
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_validate_basic_params() - Validate basic params
+ * @vdev_mlme:  VDEV MLME comp object
  * @event_data_len: data size
  * @event_data: event data
  *
@@ -122,12 +108,12 @@ static inline QDF_STATUS mlme_vdev_validate_basic_params(
 }
 
 /**
- * mlme_vdev_reset_proto_params - Reset VDEV protocol params
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_reset_proto_params() - Reset VDEV protocol params
+ * @vdev_mlme:  VDEV MLME comp object
  * @event_data_len: data size
  * @event_data: event data
  *
- * API resets the protocol params fo vdev
+ * API resets the protocol params of vdev
  *
  * Return: SUCCESS on successful reset
  *         FAILURE, if it fails due to any
@@ -146,8 +132,8 @@ static inline QDF_STATUS mlme_vdev_reset_proto_params(
 }
 
 /**
- * mlme_vdev_start_send - Invokes VDEV start operation
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_start_send() - Invokes VDEV start operation
+ * @vdev_mlme:  VDEV MLME comp object
  * @event_data_len: data size
  * @event_data: event data
  *
@@ -170,8 +156,8 @@ static inline QDF_STATUS mlme_vdev_start_send(
 }
 
 /**
- * mlme_vdev_restart_send - Invokes VDEV restart operation
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_restart_send() - Invokes VDEV restart operation
+ * @vdev_mlme:  VDEV MLME comp object
  * @event_data_len: data size
  * @event_data: event data
  *
@@ -194,8 +180,8 @@ static inline QDF_STATUS mlme_vdev_restart_send(
 }
 
 /**
- * mlme_vdev_stop_start_send - Invoke block VDEV restart operation
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_stop_start_send() - Invoke block VDEV restart operation
+ * @vdev_mlme:  VDEV MLME comp object
  * @restart: restart req/start req
  * @event_data_len: data size
  * @event_data: event data
@@ -219,8 +205,8 @@ static inline QDF_STATUS mlme_vdev_stop_start_send(
 }
 
 /**
- * mlme_vdev_start_continue - VDEV start response handling
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_start_continue() - VDEV start response handling
+ * @vdev_mlme:  VDEV MLME comp object
  * @event_data_len: data size
  * @event_data: event data
  *
@@ -243,8 +229,8 @@ static inline QDF_STATUS mlme_vdev_start_continue(
 }
 
 /**
- * mlme_vdev_start_req_failed - Invoke Station VDEV connection, if it pause
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_start_req_failed() - Invoke Station VDEV connection, if it pause
+ * @vdev_mlme:  VDEV MLME comp object
  * @event_data_len: data size
  * @event_data: event data
  *
@@ -267,8 +253,8 @@ static inline QDF_STATUS mlme_vdev_start_req_failed(
 }
 
 /**
- * mlme_vdev_sta_conn_start - Invoke Station VDEV connection, if it pause
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_sta_conn_start() - Invoke Station VDEV connection, if it pause
+ * @vdev_mlme:  VDEV MLME comp object
  * @event_data_len: data size
  * @event_data: event data
  *
@@ -291,8 +277,32 @@ static inline QDF_STATUS mlme_vdev_sta_conn_start(
 }
 
 /**
- * mlme_vdev_up_send - VDEV up operation
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_sta_disconn_start() - Invoke Station VDEV disconnection
+ * @vdev_mlme:  VDEV MLME comp object
+ * @event_data_len: data size
+ * @event_data: event data
+ *
+ * API invokes connection SM to start station disconnection
+ *
+ * Return: SUCCESS on successful invocation of disconnection sm
+ *         FAILURE, if it fails due to any
+ */
+static inline QDF_STATUS mlme_vdev_sta_disconn_start(
+				struct vdev_mlme_obj *vdev_mlme,
+				uint16_t event_data_len, void *event_data)
+{
+	QDF_STATUS ret = QDF_STATUS_SUCCESS;
+
+	if ((vdev_mlme->ops) && vdev_mlme->ops->mlme_vdev_sta_disconn_start)
+		ret = vdev_mlme->ops->mlme_vdev_sta_disconn_start(
+					vdev_mlme, event_data_len, event_data);
+
+	return ret;
+}
+
+/**
+ * mlme_vdev_up_send() - VDEV up operation
+ * @vdev_mlme:  VDEV MLME comp object
  * @event_data_len: data size
  * @event_data: event data
  *
@@ -315,8 +325,8 @@ static inline QDF_STATUS mlme_vdev_up_send(
 }
 
 /**
- * mlme_vdev_notify_up_complete - VDEV up state transition notification
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_notify_up_complete() - VDEV up state transition notification
+ * @vdev_mlme:  VDEV MLME comp object
  * @event_data_len: data size
  * @event_data: event data
  *
@@ -340,8 +350,8 @@ QDF_STATUS mlme_vdev_notify_up_complete(struct vdev_mlme_obj *vdev_mlme,
 }
 
 /**
- * mlme_vdev_notify_roam_start - VDEV Roaming notification
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_notify_roam_start() - VDEV Roaming notification
+ * @vdev_mlme:  VDEV MLME comp object
  * @event_len: data size
  * @event_data: event data
  *
@@ -365,8 +375,8 @@ QDF_STATUS mlme_vdev_notify_roam_start(struct vdev_mlme_obj *vdev_mlme,
 }
 
 /**
- * mlme_vdev_update_beacon - Updates beacon
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_update_beacon() - Updates beacon
+ * @vdev_mlme:  VDEV MLME comp object
  * @op: beacon update type
  * @event_data_len: data size
  * @event_data: event data
@@ -391,10 +401,12 @@ QDF_STATUS mlme_vdev_update_beacon(struct vdev_mlme_obj *vdev_mlme,
 }
 
 /**
- * mlme_vdev_disconnect_peers - Disconnect peers
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_disconnect_peers() - Disconnect peers
+ * @vdev_mlme:  VDEV MLME comp object
  * @event_data_len: data size
  * @event_data: event data
+ * @discon_legacy_only: flag indicating that only legacy peer to be
+ * disconnected
  *
  * API trigger stations disconnection with AP VDEV or AP disconnection with STA
  * VDEV
@@ -404,20 +416,22 @@ QDF_STATUS mlme_vdev_update_beacon(struct vdev_mlme_obj *vdev_mlme,
  */
 static inline QDF_STATUS mlme_vdev_disconnect_peers(
 				struct vdev_mlme_obj *vdev_mlme,
-				uint16_t event_data_len, void *event_data)
+				uint16_t event_data_len, void *event_data,
+				bool discon_legacy_only)
 {
 	QDF_STATUS ret = QDF_STATUS_SUCCESS;
 
 	if ((vdev_mlme->ops) && vdev_mlme->ops->mlme_vdev_disconnect_peers)
 		ret = vdev_mlme->ops->mlme_vdev_disconnect_peers(
-					vdev_mlme, event_data_len, event_data);
+					vdev_mlme, event_data_len, event_data,
+					discon_legacy_only);
 
 	return ret;
 }
 
 /**
- * mlme_vdev_dfs_cac_timer_stop - Stop CAC timer
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_dfs_cac_timer_stop() - Stop CAC timer
+ * @vdev_mlme:  VDEV MLME comp object
  * @event_data_len: data size
  * @event_data: event data
  *
@@ -440,8 +454,8 @@ static inline QDF_STATUS mlme_vdev_dfs_cac_timer_stop(
 }
 
 /**
- * mlme_vdev_stop_send - Invokes VDEV stop operation
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_stop_send() - Invokes VDEV stop operation
+ * @vdev_mlme:  VDEV MLME comp object
  * @event_data_len: data size
  * @event_data: event data
  *
@@ -464,8 +478,8 @@ static inline QDF_STATUS mlme_vdev_stop_send(
 }
 
 /**
- * mlme_vdev_stop_continue - VDEV stop response handling
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_stop_continue() - VDEV stop response handling
+ * @vdev_mlme:  VDEV MLME comp object
  * @event_data_len: data size
  * @event_data: event data
  *
@@ -489,8 +503,8 @@ static inline QDF_STATUS mlme_vdev_stop_continue(
 }
 
 /**
- * mlme_vdev_down_send - VDEV down operation
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_down_send() - VDEV down operation
+ * @vdev_mlme:  VDEV MLME comp object
  * @event_data_len: data size
  * @event_data: event data
  *
@@ -513,8 +527,8 @@ static inline QDF_STATUS mlme_vdev_down_send(
 }
 
 /**
- * mlme_vdev_notify_down_complete - VDEV init state transition notification
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_notify_down_complete() - VDEV init state transition notification
+ * @vdev_mlme:  VDEV MLME comp object
  * @event_data_len: data size
  * @event_data: event data
  *
@@ -537,8 +551,8 @@ static inline QDF_STATUS mlme_vdev_notify_down_complete(
 }
 
 /**
- * mlme_vdev_notify_start_state_exit - VDEV SM start state exit notification
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_notify_start_state_exit() - VDEV SM start state exit notification
+ * @vdev_mlme:  VDEV MLME comp object
  *
  * API notifies on start state exit
  *
@@ -559,8 +573,8 @@ static inline QDF_STATUS mlme_vdev_notify_start_state_exit(
 }
 
 /**
- * mlme_vdev_is_newchan_no_cac - Checks new channel requires CAC
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_is_newchan_no_cac() - Checks new channel requires CAC
+ * @vdev_mlme:  VDEV MLME comp object
  *
  * API checks whether Channel needs CAC period,
  * if yes, it moves to SUSPEND_RESTART to disconnect stations before
@@ -580,10 +594,188 @@ static inline QDF_STATUS mlme_vdev_is_newchan_no_cac(
 	return ret;
 }
 
+/**
+ * mlme_vdev_dfs_cac_wait_notify() - Notifies DFS CAC wait state
+ * @vdev_mlme:  VDEV MLME comp object
+ *
+ * Return: NO_SUPPORT if the callback is not supported.
+ *         SUCCESS if DFS CAC Wait notification handled by caller
+ */
+static inline QDF_STATUS mlme_vdev_dfs_cac_wait_notify(
+				struct vdev_mlme_obj *vdev_mlme)
+{
+	QDF_STATUS ret = QDF_STATUS_E_NOSUPPORT;
+
+	if ((vdev_mlme->ops) && vdev_mlme->ops->mlme_vdev_dfs_cac_wait_notify)
+		ret = vdev_mlme->ops->mlme_vdev_dfs_cac_wait_notify(vdev_mlme);
+
+	return ret;
+}
+
+/**
+ * mlme_vdev_chan_switch_disable_notify_dfs() - Notifies DFS when channel
+ * switch is disabled
+ * @vdev_mlme: VDEV MLME comp object
+ *
+ * Return: QDF_STATUS.
+ */
+static inline QDF_STATUS mlme_vdev_chan_switch_disable_notify_dfs(
+					struct vdev_mlme_obj *vdev_mlme)
+{
+	return utils_dfs_radar_enable(wlan_vdev_get_pdev(vdev_mlme->vdev));
+}
+
+/*
+ * mlme_vdev_init_down() - Notifies Event down received on INIT state
+ * @vdev_mlme: VDEV MLME comp object
+ *
+ * Return: None
+ */
+static inline void mlme_vdev_init_down(struct vdev_mlme_obj *vdev_mlme)
+{
+	if (vdev_mlme->ops && vdev_mlme->ops->mlme_vdev_init_down)
+		vdev_mlme->ops->mlme_vdev_init_down(vdev_mlme);
+}
+
+#ifdef WLAN_FEATURE_11BE_MLO
+/**
+ * mlme_vdev_up_notify_mlo_mgr() - notify mlo link is ready to up
+ * @vdev_mlme:  VDEV MLME comp object
+ *
+ * Return: true if MLO_SYNC_COMPLETE is posted, else false
+ */
+static inline bool mlme_vdev_up_notify_mlo_mgr(struct vdev_mlme_obj *vdev_mlme)
+{
+	if (wlan_vdev_mlme_is_mlo_ap(vdev_mlme->vdev))
+		return mlo_ap_link_sync_wait_notify(vdev_mlme->vdev);
+
+	return true;
+}
+
+/**
+ * mlme_vdev_start_rsp_notify_mlo_mgr() - notify mlo link is started
+ * @vdev_mlme:  VDEV MLME comp object
+ *
+ * Return: VOID.
+ */
+static inline void mlme_vdev_start_rsp_notify_mlo_mgr(
+					struct vdev_mlme_obj *vdev_mlme)
+{
+	if (wlan_vdev_mlme_is_mlo_ap(vdev_mlme->vdev))
+		mlo_ap_link_start_rsp_notify(vdev_mlme->vdev);
+}
+
+/**
+ * mlme_vdev_down_cmpl_notify_mlo_mgr() - notify mlo link is down complete
+ * @vdev_mlme:  VDEV MLME comp object
+ *
+ * Return: VOID.
+ */
+static inline void mlme_vdev_down_cmpl_notify_mlo_mgr(
+					struct vdev_mlme_obj *vdev_mlme)
+{
+	if (wlan_vdev_mlme_is_mlo_ap(vdev_mlme->vdev))
+		mlo_ap_link_down_cmpl_notify(vdev_mlme->vdev);
+}
+
+/**
+ * mlme_vdev_up_active_notify_mlo_mgr() - notify mlo link is up active
+ * @vdev_mlme:  VDEV MLME comp object
+ *
+ * Return: VOID.
+ */
+static inline void mlme_vdev_up_active_notify_mlo_mgr(
+					struct vdev_mlme_obj *vdev_mlme)
+{
+	if ((wlan_vdev_mlme_get_opmode(vdev_mlme->vdev) == QDF_STA_MODE) &&
+	    wlan_vdev_mlme_is_mlo_vdev(vdev_mlme->vdev))
+		mlo_sta_up_active_notify(vdev_mlme->vdev);
+}
+
+/**
+ * mlme_vdev_notify_mlo_sync_wait_entry() - Notifies mlo sync wait state
+ * @vdev_mlme:  VDEV MLME comp object
+ *
+ * Return: NO_SUPPORT if the callback is not supported.
+ *         SUCCESS if notification is handled by caller
+ */
+static inline QDF_STATUS mlme_vdev_notify_mlo_sync_wait_entry(
+				struct vdev_mlme_obj *vdev_mlme)
+{
+	QDF_STATUS ret = QDF_STATUS_E_NOSUPPORT;
+
+	if (vdev_mlme->ops &&
+	    vdev_mlme->ops->mlme_vdev_notify_mlo_sync_wait_entry)
+		ret = vdev_mlme->ops->mlme_vdev_notify_mlo_sync_wait_entry(
+				vdev_mlme);
+	return ret;
+}
+#else
+static inline bool mlme_vdev_up_notify_mlo_mgr(struct vdev_mlme_obj *vdev_mlme)
+{
+	return true;
+}
+
+static inline void mlme_vdev_start_rsp_notify_mlo_mgr(
+					struct vdev_mlme_obj *vdev_mlme)
+{
+}
+
+static inline void mlme_vdev_down_cmpl_notify_mlo_mgr(
+					struct vdev_mlme_obj *vdev_mlme)
+{
+}
+
+static inline void mlme_vdev_up_active_notify_mlo_mgr(
+					struct vdev_mlme_obj *vdev_mlme)
+{
+}
+
+static inline QDF_STATUS mlme_vdev_notify_mlo_sync_wait_entry(
+				struct vdev_mlme_obj *vdev_mlme)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
+#ifdef WLAN_FEATURE_MLO_SAP_LINK_REMOVAL
+/**
+ * mlme_vdev_link_reconfig_remove() - Send link removal request in SS_UP_REMOVE
+ * @vdev_mlme:  VDEV MLME comp object
+ * @event_data_len: data size
+ * @event_data: event data
+ *
+ * after vdev state change to SS_UP_REMOVE, send link reconfig remove to FW
+ *
+ * Return: QDF_STATUS
+ */
+static inline
+QDF_STATUS mlme_vdev_link_reconfig_remove(struct vdev_mlme_obj *vdev_mlme,
+					  uint16_t event_data_len,
+					  void *event_data)
+{
+	QDF_STATUS ret = QDF_STATUS_SUCCESS;
+
+	if (vdev_mlme->ops && vdev_mlme->ops->mlme_vdev_link_reconfig_remove)
+		ret = vdev_mlme->ops->mlme_vdev_link_reconfig_remove(
+				vdev_mlme, event_data_len, event_data);
+
+	return ret;
+}
+#else
+static inline
+QDF_STATUS mlme_vdev_link_reconfig_remove(struct vdev_mlme_obj *vdev_mlme,
+					  uint16_t event_data_len,
+					  void *event_data)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
 #ifdef VDEV_SM_LOCK_SUPPORT
 /**
- * mlme_vdev_sm_spinlock_create - Create VDEV MLME spinlock
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_sm_spinlock_create() - Create VDEV MLME spinlock
+ * @vdev_mlme:  VDEV MLME comp object
  *
  * Creates VDEV MLME spinlock
  *
@@ -595,8 +787,8 @@ static inline void mlme_vdev_sm_spinlock_create(struct vdev_mlme_obj *vdev_mlme)
 }
 
 /**
- * mlme_vdev_sm_spinlock_destroy - Destroy VDEV MLME spinlock
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_sm_spinlock_destroy() - Destroy VDEV MLME spinlock
+ * @vdev_mlme:  VDEV MLME comp object
  *
  * Destroy VDEV MLME spinlock
  *
@@ -609,8 +801,8 @@ static inline void mlme_vdev_sm_spinlock_destroy(
 }
 
 /**
- * mlme_vdev_sm_spin_lock - acquire spinlock
- * @vdev_mlme_obj:  vdev mlme comp object
+ * mlme_vdev_sm_spin_lock() - acquire spinlock
+ * @vdev_mlme:  vdev mlme comp object
  *
  * acquire vdev mlme spinlock
  *
@@ -622,8 +814,8 @@ static inline void mlme_vdev_sm_spin_lock(struct vdev_mlme_obj *vdev_mlme)
 }
 
 /**
- * mlme_vdev_sm_spin_unlock - release spinlock
- * @vdev_mlme_obj:  vdev mlme comp object
+ * mlme_vdev_sm_spin_unlock() - release spinlock
+ * @vdev_mlme:  vdev mlme comp object
  *
  * release vdev mlme spinlock
  *
@@ -635,8 +827,8 @@ static inline void mlme_vdev_sm_spin_unlock(struct vdev_mlme_obj *vdev_mlme)
 }
 
 /**
- * mlme_vdev_cmd_mutex_create - Create VDEV MLME cmd mutex
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_cmd_mutex_create() - Create VDEV MLME cmd mutex
+ * @vdev_mlme:  VDEV MLME comp object
  *
  * Creates VDEV MLME cmd mutex
  *
@@ -649,8 +841,8 @@ mlme_vdev_cmd_mutex_create(struct vdev_mlme_obj *vdev_mlme)
 }
 
 /**
- * mlme_vdev_cmd_mutex_destroy - Destroy VDEV MLME cmd mutex
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * mlme_vdev_cmd_mutex_destroy() - Destroy VDEV MLME cmd mutex
+ * @vdev_mlme:  VDEV MLME comp object
  *
  * Destroy VDEV MLME cmd mutex
  *
@@ -663,8 +855,8 @@ mlme_vdev_cmd_mutex_destroy(struct vdev_mlme_obj *vdev_mlme)
 }
 
 /**
- * mlme_vdev_cmd_mutex_acquire - acquire mutex
- * @vdev_mlme_obj:  vdev mlme comp object
+ * mlme_vdev_cmd_mutex_acquire() - acquire mutex
+ * @vdev_mlme:  vdev mlme comp object
  *
  * acquire vdev mlme cmd mutex
  *
@@ -676,8 +868,8 @@ static inline void mlme_vdev_cmd_mutex_acquire(struct vdev_mlme_obj *vdev_mlme)
 }
 
 /**
- * mlme_vdev_cmd_mutex_release - release mutex
- * @vdev_mlme_obj:  vdev mlme comp object
+ * mlme_vdev_cmd_mutex_release() - release mutex
+ * @vdev_mlme:  vdev mlme comp object
  *
  * release vdev mlme cmd mutex
  *

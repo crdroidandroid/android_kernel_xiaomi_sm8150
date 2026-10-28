@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2016-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021,2023 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -21,7 +22,8 @@
 #include "wmi_unified_param.h"
 #include "wmi_unified_cp_stats_api.h"
 
-#ifdef WLAN_SUPPORT_INFRA_CTRL_PATH_STATS
+#if defined(WLAN_SUPPORT_INFRA_CTRL_PATH_STATS) || \
+	defined(WLAN_CONFIG_TELEMETRY_AGENT)
 QDF_STATUS
 wmi_unified_infra_cp_stats_request_send(wmi_unified_t wmi_handle,
 					struct infra_cp_stats_cmd_info *param)
@@ -130,3 +132,16 @@ wmi_extract_peer_extd_stats(wmi_unified_t wmi_handle, void *evt_buf,
 
 	return QDF_STATUS_E_FAILURE;
 }
+
+#ifdef WLAN_FEATURE_SON
+QDF_STATUS
+wmi_extract_inst_rssi_stats_resp(wmi_unified_t wmi_handle, void *evt_buf,
+			struct wmi_host_inst_rssi_stats_resp *inst_rssi_resp)
+{
+	if (wmi_handle->ops->extract_inst_rssi_stats_resp)
+		return wmi_handle->ops->extract_inst_rssi_stats_resp(
+				wmi_handle, evt_buf, inst_rssi_resp);
+
+	return QDF_STATUS_E_FAILURE;
+}
+#endif

@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2011-2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022,2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2011-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -37,46 +37,15 @@
 #define CAPABILITY_INFO_IMMEDIATE_BA_BIT 15
 
 /* / 11h MAC defaults */
-#define SIR_11A_CHANNEL_BEGIN           34
 #define SIR_11A_CHANNEL_END             165
 #define SIR_11B_CHANNEL_BEGIN           1
 #define SIR_11B_CHANNEL_END             14
 #define SIR_11A_FREQUENCY_OFFSET        4
 #define SIR_11B_FREQUENCY_OFFSET        1
 #define SIR_11P_CHANNEL_BEGIN           170
-#define SIR_11P_CHANNEL_END             184
 
 /* / Current version of 802.11 */
 #define SIR_MAC_PROTOCOL_VERSION 0
-
-/* Frame Type definitions */
-
-#define SIR_MAC_MGMT_FRAME    0x0
-#define SIR_MAC_CTRL_FRAME    0x1
-#define SIR_MAC_DATA_FRAME    0x2
-
-/* Data frame subtype definitions */
-#define SIR_MAC_DATA_DATA                 0
-#define SIR_MAC_DATA_DATA_ACK             1
-#define SIR_MAC_DATA_DATA_POLL            2
-#define SIR_MAC_DATA_DATA_ACK_POLL        3
-#define SIR_MAC_DATA_NULL                 4
-#define SIR_MAC_DATA_NULL_ACK             5
-#define SIR_MAC_DATA_NULL_POLL            6
-#define SIR_MAC_DATA_NULL_ACK_POLL        7
-#define SIR_MAC_DATA_QOS_DATA             8
-#define SIR_MAC_DATA_QOS_DATA_ACK         9
-#define SIR_MAC_DATA_QOS_DATA_POLL        10
-#define SIR_MAC_DATA_QOS_DATA_ACK_POLL    11
-#define SIR_MAC_DATA_QOS_NULL             12
-#define SIR_MAC_DATA_QOS_NULL_ACK         13
-#define SIR_MAC_DATA_QOS_NULL_POLL        14
-#define SIR_MAC_DATA_QOS_NULL_ACK_POLL    15
-
-#define SIR_MAC_DATA_QOS_MASK             8
-#define SIR_MAC_DATA_NULL_MASK            4
-#define SIR_MAC_DATA_POLL_MASK            2
-#define SIR_MAC_DATA_ACK_MASK             1
 
 /* Management frame subtype definitions */
 
@@ -96,12 +65,12 @@
 #define SIR_MAC_MGMT_RESERVED15   0xF
 
 #define SIR_MAC_ACTION_TX             1
-#define SIR_MAC_ACTION_RX             2
 
 #define SIR_MAC_BA_POLICY_IMMEDIATE     1
 #define SIR_MAC_BA_DEFAULT_BUFF_SIZE    64
 
 #define MAX_BA_BUFF_SIZE    256
+#define MAX_EHT_BA_BUFF_SIZE 1024
 
 #ifdef ANI_SUPPORT_11H
 #define SIR_MAC_BASIC_MEASUREMENT_TYPE         0
@@ -111,7 +80,6 @@
 
 /* RRM related. */
 /* Refer IEEE Std 802.11k-2008, Section 7.3.2.21, table 7.29 */
-
 #define SIR_MAC_RRM_CHANNEL_LOAD_TYPE          3
 #define SIR_MAC_RRM_NOISE_HISTOGRAM_BEACON     4
 #define SIR_MAC_RRM_BEACON_TYPE                5
@@ -122,37 +90,9 @@
 #define SIR_MAC_RRM_LOCATION_CIVIC_TYPE        11
 #define SIR_MAC_RRM_FINE_TIME_MEAS_TYPE        16
 
-/* VHT Action Field */
-#define SIR_MAC_VHT_GID_NOTIFICATION           1
-#define SIR_MAC_VHT_OPMODE_NOTIFICATION        2
-
 #define SIR_MAC_VHT_OPMODE_SIZE                3
 
 #define NUM_OF_SOUNDING_DIMENSIONS	1 /*Nss - 1, (Nss = 2 for 2x2)*/
-/* HT Action Field Codes */
-#define SIR_MAC_SM_POWER_SAVE       1
-
-/* block acknowledgment action frame types */
-#define SIR_MAC_ACTION_VENDOR_SPECIFIC 9
-#define SIR_MAC_ACTION_VENDOR_SPECIFIC_CATEGORY     0x7F
-#define SIR_MAC_PROT_ACTION_VENDOR_SPECIFIC_CATEGORY 0x7E
-#define SIR_MAC_ACTION_P2P_SUBTYPE_PRESENCE_RSP     2
-
-/* Public Action for 20/40 BSS Coexistence */
-#define SIR_MAC_ACTION_2040_BSS_COEXISTENCE     0
-#define SIR_MAC_ACTION_EXT_CHANNEL_SWITCH_ID    4
-
-/* Public Action frames for GAS */
-#define SIR_MAC_ACTION_GAS_INITIAL_REQUEST      0x0A
-#define SIR_MAC_ACTION_GAS_INITIAL_RESPONSE     0x0B
-#define SIR_MAC_ACTION_GAS_COMEBACK_REQUEST     0x0C
-#define SIR_MAC_ACTION_GAS_COMEBACK_RESPONSE    0x0D
-
-/* Protected Dual of Public Action(PDPA) frames Action field */
-#define SIR_MAC_PDPA_GAS_INIT_REQ      10
-#define SIR_MAC_PDPA_GAS_INIT_RSP      11
-#define SIR_MAC_PDPA_GAS_COMEBACK_REQ  12
-#define SIR_MAC_PDPA_GAS_COMEBACK_RSP  13
 
 /* ----------------------------------------------------------------------------- */
 /* EID (Element ID) definitions */
@@ -165,15 +105,26 @@
 
 #define SIR_MAC_MAX_SUPPORTED_MCS_SET    16
 
-#define VHT_RX_HIGHEST_SUPPORTED_DATA_RATE_1_1       390
-#define VHT_TX_HIGHEST_SUPPORTED_DATA_RATE_1_1       390
-#define VHT_RX_HIGHEST_SUPPORTED_DATA_RATE_2_2       780
-#define VHT_TX_HIGHEST_SUPPORTED_DATA_RATE_2_2       780
+static const uint32_t vht_supported_datarate_bw80_gi400ns[] = {
+	[NSS_1x1_MODE - 1] = 390,
+	[NSS_2x2_MODE - 1] = 780,
+	[NSS_3x3_MODE - 1] = 1170,
+	[NSS_4x4_MODE - 1] = 1560,
+};
 
-#define VHT_RX_HIGHEST_SUPPORTED_DATA_RATE_1_1_SGI80 433
-#define VHT_TX_HIGHEST_SUPPORTED_DATA_RATE_1_1_SGI80 433
-#define VHT_RX_HIGHEST_SUPPORTED_DATA_RATE_2_2_SGI80 866
-#define VHT_TX_HIGHEST_SUPPORTED_DATA_RATE_2_2_SGI80 866
+static const uint32_t vht_supported_datarate_bw80_gi800ns[] = {
+	[NSS_1x1_MODE - 1] = 433,
+	[NSS_2x2_MODE - 1] = 866,
+	[NSS_3x3_MODE - 1] = 1300,
+	[NSS_4x4_MODE - 1] = 1733,
+};
+
+#define VHT_GET_DATARATE_FOR_NSS_AND_GI(_nss, _is_gi400ns) \
+	(_is_gi400ns) ? \
+	vht_supported_datarate_bw80_gi400ns[QDF_MIN(WLAN_MAX_VDEV_NSS, \
+						    (_nss)) - 1] : \
+	vht_supported_datarate_bw80_gi800ns[QDF_MIN(WLAN_MAX_VDEV_NSS, \
+						    (_nss)) - 1]
 
 #define VHT_CAP_NO_160M_SUPP 0
 #define VHT_CAP_160_SUPP 1
@@ -217,11 +168,6 @@
 
 #define SIR_MAC_OUI_VERSION_1         1
 
-/* OWE DH Parameter element https://tools.ietf.org/html/rfc8110 */
-#define SIR_DH_PARAMETER_ELEMENT_EXT_EID 32
-
-#define SIR_MSCS_ELEMENT_EXT_EID 88
-
 /* OUI and type definition for WPA IE in network byte order */
 #define SIR_MAC_WPA_OUI             0x01F25000
 #define SIR_MAC_WSC_OUI             "\x00\x50\xf2\x04"
@@ -246,6 +192,19 @@
 /* min size of wme oui header: oui(3) + type + subtype + version */
 #define SIR_MAC_OUI_WME_HDR_MIN       6
 
+/* Multi-AP OUI definitions */
+#define SIR_MAC_MULTI_AP_OUI "\x50\x6f\x9a\x1b"
+#define SIR_MAC_MULTI_AP_OUI_SIZE 4
+#define SIR_MULTI_AP_ELEM_OFFSET  (2 + SIR_MAC_MULTI_AP_OUI_SIZE)
+
+#define SIR_MULTI_AP_EXT_SUB_TYPE   0x06
+#define SIR_MULTI_AP_FRONTHAUL_BSS  0x20
+#define SIR_MULTI_AP_BACKHAUL_STA   0x80
+#define SIR_MULTI_AP_OUI_R1_LEN     7
+#define SIR_MULTI_AP_EXT_SUB_LEN    1
+
+#define SIR_MAP_CAPABILITY_VAP_TYPE 2
+
 /* ----------------------------------------------------------------------------- */
 
 /* OFFSET definitions for fixed fields in Management frames */
@@ -269,7 +228,6 @@
 
 /* / Protocol defined MAX definitions */
 #define SIR_MAC_MAX_NUMBER_OF_RATES          12
-#define SIR_MAC_MAX_NUM_OF_DEFAULT_KEYS      4
 #define SIR_MAC_KEY_LENGTH                   13 /* WEP Maximum key length size */
 #define SIR_MAC_AUTH_CHALLENGE_LENGTH        253
 #define SIR_MAC_SAP_AUTH_CHALLENGE_LENGTH    128
@@ -286,50 +244,14 @@
 /* / MAX key length when ULA is used */
 #define SIR_MAC_MAX_KEY_LENGTH               32
 
-/* / Macro definitions for get/set on FC fields */
-#define SIR_MAC_GET_PROT_VERSION(x)      ((((uint16_t) x) & 0x0300) >> 8)
-#define SIR_MAC_GET_FRAME_TYPE(x)        ((((uint16_t) x) & 0x0C00) >> 8)
-#define SIR_MAC_GET_FRAME_SUB_TYPE(x)    ((((uint16_t) x) & 0xF000) >> 12)
-#define SIR_MAC_GET_WEP_BIT_IN_FC(x)     (((uint16_t) x) & 0x0040)
-#define SIR_MAC_SET_PROT_VERSION(x)      ((uint16_t) x)
-#define SIR_MAC_SET_FRAME_TYPE(x)        (((uint16_t) x) << 2)
-#define SIR_MAC_SET_FRAME_SUB_TYPE(x)    (((uint16_t) x) << 4)
-#define SIR_MAC_SET_WEP_BIT_IN_FC(x)     (((uint16_t) x) << 14)
-
 /* / Macro definitions for get/set on capabilityInfo bits */
 #define SIR_MAC_GET_ESS(x)               (((uint16_t) x) & 0x0001)
-#define SIR_MAC_GET_IBSS(x)              ((((uint16_t) x) & 0x0002) >> 1)
-#define SIR_MAC_GET_CF_POLLABLE(x)       ((((uint16_t) x) & 0x0004) >> 2)
-#define SIR_MAC_GET_CF_POLL_REQ(x)       ((((uint16_t) x) & 0x0008) >> 3)
 #define SIR_MAC_GET_PRIVACY(x)           ((((uint16_t) x) & 0x0010) >> 4)
-#define SIR_MAC_GET_SHORT_PREAMBLE(x)    ((((uint16_t) x) & 0x0020) >> 5)
-#define SIR_MAC_GET_SPECTRUM_MGMT(x)     ((((uint16_t) x) & 0x0100) >> 8)
 #define SIR_MAC_GET_QOS(x)               ((((uint16_t) x) & 0x0200) >> 9)
 #define SIR_MAC_GET_SHORT_SLOT_TIME(x)   ((((uint16_t) x) & 0x0400) >> 10)
-#define SIR_MAC_GET_APSD(x)              ((((uint16_t) x) & 0x0800) >> 11)
 #define SIR_MAC_GET_RRM(x)               ((((uint16_t) x) & 0x1000) >> 12)
-#define SIR_MAC_GET_BLOCK_ACK(x)         ((((uint16_t) x) & 0xc000) >> CAPABILITY_INFO_DELAYED_BA_BIT)
-#define SIR_MAC_SET_ESS(x)               (((uint16_t) x) | 0x0001)
-#define SIR_MAC_SET_IBSS(x)              (((uint16_t) x) | 0x0002)
-#define SIR_MAC_SET_CF_POLLABLE(x)       (((uint16_t) x) | 0x0004)
-#define SIR_MAC_SET_CF_POLL_REQ(x)       (((uint16_t) x) | 0x0008)
-#define SIR_MAC_SET_PRIVACY(x)           (((uint16_t) x) | 0x0010)
-#define SIR_MAC_SET_SHORT_PREAMBLE(x)    (((uint16_t) x) | 0x0020)
-#define SIR_MAC_SET_SPECTRUM_MGMT(x)     (((uint16_t) x) | 0x0100)
-#define SIR_MAC_SET_QOS(x)               (((uint16_t) x) | 0x0200)
-#define SIR_MAC_SET_SHORT_SLOT_TIME(x)   (((uint16_t) x) | 0x0400)
-#define SIR_MAC_SET_APSD(x)              (((uint16_t) x) | 0x0800)
-#define SIR_MAC_SET_RRM(x)               (((uint16_t) x) | 0x1000)
-#define SIR_MAC_SET_GROUP_ACK(x)         (((uint16_t) x) | 0x4000)
 
 #define SIR_MAC_GET_VHT_MAX_AMPDU_EXPO(x) ((((uint32_t) x) & 0x03800000) >> 23)
-
-/* bitname must be one of the above, eg ESS, CF_POLLABLE, etc. */
-#define SIR_MAC_CLEAR_CAPABILITY(u16value, bitname) \
-	((u16value) &= (~(SIR_MAC_SET_ ## bitname(0))))
-
-#define IS_WES_MODE_ENABLED(x) \
-	((x)->mlme_cfg->lfr.wes_mode_enabled)
 
 #define SIR_MAC_VENDOR_AP_1_OUI             "\x00\x0C\x43"
 #define SIR_MAC_VENDOR_AP_1_OUI_LEN         3
@@ -439,13 +361,6 @@ typedef struct sSirMacQosCtl {
 typedef uint8_t tSirMacAddr[ETH_ALEN];
 
 /* / 3 address MAC data header format (24/26 bytes) */
-typedef struct sSirMacDot3Hdr {
-	tSirMacAddr da;
-	tSirMacAddr sa;
-	uint16_t length;
-} qdf_packed tSirMacDot3Hdr, *tpSirMacDot3Hdr;
-
-/* / 3 address MAC data header format (24/26 bytes) */
 typedef struct sSirMacDataHdr3a {
 	tSirMacFrameCtl fc;
 	uint8_t durationLo;
@@ -495,7 +410,7 @@ typedef struct sSirMacCapabilityInfo {
 	uint16_t qos:1;
 	uint16_t spectrumMgt:1;
 	uint16_t channelAgility:1;
-	uint16_t pbcc:1;
+	uint16_t criticalUpdateFlag:1;
 	uint16_t shortPreamble:1;
 	uint16_t privacy:1;
 	uint16_t cfPollReq:1;
@@ -509,7 +424,7 @@ typedef struct sSirMacCapabilityInfo {
 	uint16_t cfPollReq:1;
 	uint16_t privacy:1;
 	uint16_t shortPreamble:1;
-	uint16_t pbcc:1;
+	uint16_t criticalUpdateFlag:1;
 	uint16_t channelAgility:1;
 	uint16_t spectrumMgt:1;
 	uint16_t qos:1;
@@ -542,17 +457,8 @@ typedef struct sSirMacTim {
 /* The parser assume this to be at least 12 */
 typedef struct sSirMacRateSet {
 	uint8_t numRates;
-	uint8_t rate[WLAN_SUPPORTED_RATES_IE_MAX_LEN];
+	uint8_t rate[SIR_MAC_MAX_NUMBER_OF_RATES];
 } qdf_packed tSirMacRateSet;
-
-/** struct merged_mac_rate_set - merged mac rate set
- * @num_rates: num of rates
- * @rate: rate list
- */
-struct merged_mac_rate_set {
-	uint8_t num_rates;
-	uint8_t rate[2 * WLAN_SUPPORTED_RATES_IE_MAX_LEN];
-};
 
 /* Reserve 1 byte for NULL character in the SSID name field to print in %s */
 typedef struct sSirMacSSid {
@@ -866,12 +772,6 @@ typedef struct sSirMacCfParamSetIE {
 	tSirMacCfParamSet cfParams;
 } qdf_packed tSirMacCfParamSetIE;
 
-typedef struct sSirMacChanInfo {
-	uint32_t first_freq;
-	uint8_t numChannels;
-	int8_t maxTxPower;
-} qdf_packed tSirMacChanInfo;
-
 typedef struct sSirMacNonErpPresentIE {
 	uint8_t type;
 	uint8_t length;
@@ -996,22 +896,8 @@ typedef struct sSirVhtMcsInfo {
 } tSirVhtMcsInfo;
 
 /**
- * struct sSirVHtCap - VHT capabilities
- *
- * This structure is the "VHT capabilities element" as
- * described in 802.11ac D3.0 8.4.2.160
- * @vht_cap_info: VHT capability info
- * @supp_mcs: VHT MCS supported rates
+ * Determines the current operating mode of the 802.11n STA
  */
-typedef struct sSirVHtCap {
-	uint32_t vhtCapInfo;
-	tSirVhtMcsInfo suppMcs;
-} tSirVHTCap;
-
-/* */
-/* Determines the current operating mode of the 802.11n STA */
-/* */
-
 typedef enum eSirMacHTOperatingMode {
 	eSIR_HT_OP_MODE_PURE,   /* No Protection */
 	eSIR_HT_OP_MODE_OVERLAP_LEGACY, /* Overlap Legacy device present, protection is optional */
@@ -1033,6 +919,7 @@ typedef enum eSirMacHTChannelWidth {
 	eHT_CHANNEL_WIDTH_80MHZ = 2,
 	eHT_CHANNEL_WIDTH_160MHZ = 3,
 	eHT_CHANNEL_WIDTH_80P80MHZ = 4,
+	eHT_CHANNEL_WIDTH_320MHZ = 5,
 	eHT_MAX_CHANNEL_WIDTH
 } tSirMacHTChannelWidth;
 
@@ -1100,6 +987,8 @@ typedef struct sHtCaps {
 #define SIZE_OF_BASIC_MCS_SET                              16
 #define VALID_MCS_SIZE                                     77   /* 0-76 */
 #define MCS_RX_HIGHEST_SUPPORTED_RATE_BYTE_OFFSET          10
+#define WLAN_HT_CAP_TX_MCS_SET_DEFINED_POS                 96
+#define WLAN_HT_CAP_TX_MAX_NSS_POS                         98
 #define VALID_MAX_MCS_INDEX                                8
 
 /* */
@@ -1266,6 +1155,8 @@ typedef struct sSirMacAuthFrameBody {
 	uint8_t wrapped_data[SIR_FILS_WRAPPED_DATA_MAX_SIZE];
 	uint8_t nonce[SIR_FILS_NONCE_LENGTH];
 #endif
+	bool is_mlo_ie_present;
+	struct qdf_mac_addr peer_mld;
 } qdf_packed tSirMacAuthFrameBody, *tpSirMacAuthFrameBody;
 
 /* / Common header for all action frames */
@@ -1380,6 +1271,152 @@ typedef struct sSirMacBeaconReport {
 
 } tSirMacBeaconReport, *tpSirMacBeaconReport;
 
+/**
+ * struct sir_mac_bw_ind_element - Contains info for Bandwidth Indication IE
+ * present in channel load request received from AP
+ * @is_wide_bw_chan_switch: to check Bandwidth Indication optional IE present
+ * @channel_width: channel width
+ * @center_chan_freq0: center freq segment 0 for 320 MHz request
+ * @center_chan_freq1: center freq segment 1 for 320 MHz request
+ */
+struct sir_mac_bw_ind_element {
+	bool is_bw_ind_element;
+	uint8_t channel_width;
+	uint8_t center_freq_seg0;
+	uint8_t center_freq_seg1;
+};
+
+/**
+ * struct sir_mac_wide_bw_chan_switch - Contains info for Wide Bandwidth Channel
+ * Switch IE present in channel load request received from AP
+ * @is_wide_bw_chan_switch: to check Bandwidth Indication optional IE present
+ * @channel_width: channel width
+ * @center_chan_freq0: center freq segment 0 for till 160 MHz request
+ * @center_chan_freq1: center freq segment 1 for till 160 MHz request
+ */
+struct sir_mac_wide_bw_chan_switch {
+	uint8_t is_wide_bw_chan_switch;
+	uint8_t channel_width;
+	uint8_t center_chan_freq0;
+	uint8_t center_chan_freq1;
+};
+
+/**
+ * struct chan_load_report - channel load Report Structure
+ * @op_class: Regulatory Class
+ * @channel: Channel for which the current report is being sent
+ * @rrm_scan_tsf: RRM scan start time for this report
+ * @meas_duration: Scan duration for the current channel
+ * @chan_load: channel utilization measurement
+ * @bw_ind: Contains info for Bandwidth Indication IE
+ * @wide_bw: Contains info for Wide Bandwidth Channel IE
+ */
+struct chan_load_report {
+	uint8_t op_class;
+	uint8_t channel;
+	qdf_time_t rrm_scan_tsf;
+	uint16_t meas_duration;
+	uint8_t chan_load;
+	struct sir_mac_bw_ind_element bw_ind;
+	struct sir_mac_wide_bw_chan_switch wide_bw;
+};
+
+/**
+ * sta_statistics_group_id - RRM STA STATISTICS TYPE related Refer IEEE
+ * P802.11-REVme/D2.1, January 2023, Table 9-144
+ * @STA_STAT_GROUP_ID_COUNTER_STATS: group id for counter stats
+ * @STA_STAT_GROUP_ID_MAC_STATS: group id for mac stats
+ * @STA_STAT_GROUP_ID_QOS_STATS: group id for qos stats
+ * @STA_STAT_GROUP_ID_DELAY_STATS: group id delay stats
+ */
+enum sta_statistics_group_id {
+	STA_STAT_GROUP_ID_COUNTER_STATS = 0,
+	STA_STAT_GROUP_ID_MAC_STATS = 1,
+	STA_STAT_GROUP_ID_QOS_STATS = 2,
+	STA_STAT_GROUP_ID_DELAY_STATS = 10,
+};
+
+/**
+ * counter_stats - structure to hold stats of group id 0
+ * @transmitted_fragment_count: transmitted fragment count
+ * @group_transmitted_frame_count: group transmitted frame count
+ * @failed_count: failed count
+ * @group_received_frame_count: group received frame count
+ * @fcs_error_count: face error count
+ * @transmitted_frame_count: transmitted frame count
+ * @received_fragment_count: received fragment count
+ */
+struct counter_stats {
+	uint32_t transmitted_fragment_count;
+	uint32_t group_transmitted_frame_count;
+	uint32_t failed_count;
+	uint32_t group_received_frame_count;
+	uint32_t fcs_error_count;
+	uint32_t transmitted_frame_count;
+	uint32_t received_fragment_count;
+};
+
+/**
+ * mac_stats - struct to hold group id 1 stats
+ * @retry_count: retry count
+ * @multiple_retry_count: multiple retry count
+ * @frame_duplicate_count: frame duplicate count
+ * @rts_success_count: rts success count
+ * @rts_failure_count: rts failure count
+ * @ack_failure_count: ack failure count
+ */
+struct mac_stats {
+	uint32_t retry_count;
+	uint32_t multiple_retry_count;
+	uint32_t frame_duplicate_count;
+	uint32_t rts_success_count;
+	uint32_t rts_failure_count;
+	uint32_t ack_failure_count;
+};
+
+/**
+ * struct access_delay_stats - struct for group id 10 stats
+ * @ap_average_access_delay: ap average access delay
+ * @average_access_delay_besteffort: access delay best effort
+ * @average_access_delay_background: average access delay background
+ * @average_access_delay_video: average access delay video
+ * @average_access_delay_voice: average access delay voice
+ * station_count: station count
+ * channel_utilization: channel utilization
+ */
+struct access_delay_stats {
+	uint8_t ap_average_access_delay;
+	uint8_t average_access_delay_besteffort;
+	uint8_t average_access_delay_background;
+	uint8_t average_access_delay_video;
+	uint8_t average_access_delay_voice;
+	uint16_t station_count;
+	uint8_t channel_utilization;
+};
+
+/**
+ * union stats_group_data - stats data for provided group id
+ * @counter stats - stats for group id 0
+ * @mac_stats - stats for group id 1
+ */
+union stats_group_data {
+	struct counter_stats counter_stats;
+	struct mac_stats mac_stats;
+	struct access_delay_stats access_delay_stats;
+};
+
+/**
+ * struct statistics_report - To store sta statistics report
+ * @meas_duration: measurement duration
+ * @group id: stats group id
+ * @group stats: stats data
+ */
+struct statistics_report {
+	uint16_t meas_duration;
+	uint8_t group_id;
+	union stats_group_data group_stats;
+};
+
 typedef struct sSirMacRadioMeasureReport {
 	uint8_t token;
 	uint8_t refused;
@@ -1387,6 +1424,8 @@ typedef struct sSirMacRadioMeasureReport {
 	uint8_t type;
 	union {
 		tSirMacBeaconReport beaconReport;
+		struct chan_load_report channel_load_report;
+		struct statistics_report statistics_report;
 	} report;
 
 } tSirMacRadioMeasureReport, *tpSirMacRadioMeasureReport;
@@ -1750,20 +1789,16 @@ struct he_6ghz_capability_info {
 #define HE_CAP_80P80_MCS_MAP_LEN     4
 #define HE_CAP_OUI_LEN               3
 
-/* QOS action frame definitions */
-
 /* max number of possible tclas elements in any frame */
 #define SIR_MAC_TCLASIE_MAXNUM  2
 
 /* 11b rate encoding in MAC format */
-
 #define SIR_MAC_RATE_1   0x02
 #define SIR_MAC_RATE_2   0x04
 #define SIR_MAC_RATE_5_5 0x0B
 #define SIR_MAC_RATE_11  0x16
 
 /* 11a/g rate encoding in MAC format */
-
 #define SIR_MAC_RATE_6   0x0C
 #define SIR_MAC_RATE_9   0x12
 #define SIR_MAC_RATE_12  0x18
@@ -1869,9 +1904,10 @@ struct he_6ghz_capability_info {
 #define SIR_MAC_HT_CAP_INTOLERANT40_S             14
 #define SIR_MAC_HT_CAP_LSIGTXOPPROT_S             15
 
-#define SIR_MAC_TXSTBC                             1
-#define SIR_MAC_RXSTBC                             1
-
 #define SIR_MAC_RSNX_CAP_MIN_LEN                   1
 #define SIR_MAC_RSNX_CAP_MAX_LEN                  16
+
+#define SIR_MAC_IE_TYPE_OFFSET                     0
+#define SIR_MAC_IE_LEN_OFFSET                      1
+#define SIR_MAC_IE_TYPE_LEN_SIZE                   2
 #endif /* __MAC_PROT_DEFS_H */

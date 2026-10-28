@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2016-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -21,11 +22,21 @@
 #include <linux/list.h>
 #include <linux/slab.h>
 
+#ifdef CONFIG_CNSS_OUT_OF_TREE
+#ifdef CONFIG_PLD_SNOC_ICNSS
+#ifdef CONFIG_PLD_SNOC_ICNSS2
+#include "icnss2.h"
+#else
+#include "icnss.h"
+#endif
+#endif
+#else
 #ifdef CONFIG_PLD_SNOC_ICNSS
 #ifdef CONFIG_PLD_SNOC_ICNSS2
 #include <soc/qcom/icnss2.h>
 #else
 #include <soc/qcom/icnss.h>
+#endif
 #endif
 #endif
 
@@ -34,9 +45,12 @@
 #include "osif_psoc_sync.h"
 
 #ifdef CONFIG_PLD_SNOC_ICNSS
+
+#define ADRASTEA_DEVICE_ID 0xabcd
+
 /**
  * pld_snoc_idle_restart_cb() - Perform idle restart
- * @pdev: platform device
+ * @dev: platform device
  *
  * This function will be called if there is an idle restart request
  *
@@ -55,8 +69,7 @@ static int pld_snoc_idle_restart_cb(struct device *dev)
 
 /**
  * pld_snoc_idle_shutdown_cb() - Perform idle shutdown
- * @pdev: PCIE device
- * @id: PCIE device ID
+ * @dev: PCIE device
  *
  * This function will be called if there is an idle shutdown request
  *
@@ -217,7 +230,7 @@ static int pld_snoc_pm_suspend(struct device *dev)
 
 /**
  * pld_snoc_pm_resume() - PM resume callback function for power management
- * @pdev: device
+ * @dev: device
  *
  * This function is to resume the platform device when power management
  * is enabled.
@@ -259,7 +272,7 @@ static int pld_snoc_suspend_noirq(struct device *dev)
 
 /**
  * pld_snoc_resume_noirq() - Prepare for the execution of resume()
- * @pdev: device
+ * @dev: device
  *
  * Prepare for the execution of resume() by carrying out any
  * operations required for resuming the device that might be racing with
@@ -384,8 +397,18 @@ out:
 #define PLD_SNOC_OPS_NAME "pld_snoc"
 #endif
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0))
+static struct device_info pld_snoc_dev_info[] = {
+	{ "ADRASTEA", ADRASTEA_DEVICE_ID },
+	{ 0 }
+};
+#endif
+
 struct icnss_driver_ops pld_snoc_ops = {
 	.name       = PLD_SNOC_OPS_NAME,
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0))
+	.dev_info   = pld_snoc_dev_info,
+#endif
 	.probe      = pld_snoc_probe,
 	.remove     = pld_snoc_remove,
 	.shutdown   = pld_snoc_shutdown,
@@ -400,39 +423,15 @@ struct icnss_driver_ops pld_snoc_ops = {
 	.idle_shutdown = pld_snoc_idle_shutdown_cb,
 };
 
-/**
- * pld_snoc_register_driver() - Register platform device callback functions
- *
- * Return: int
- */
 int pld_snoc_register_driver(void)
 {
 	return icnss_register_driver(&pld_snoc_ops);
 }
 
-/**
- * pld_snoc_unregister_driver() - Unregister platform device callback functions
- *
- * Return: void
- */
 void pld_snoc_unregister_driver(void)
 {
 	icnss_unregister_driver(&pld_snoc_ops);
 }
-
-/**
- * pld_snoc_wlan_enable() - Enable WLAN
- * @dev: device
- * @config: WLAN configuration data
- * @mode: WLAN mode
- * @host_version: host software version
- *
- * This function enables WLAN FW. It passed WLAN configuration data,
- * WLAN mode and host software version to FW.
- *
- * Return: 0 for success
- *         Non zero failure code for errors
- */
 
 int pld_snoc_wlan_enable(struct device *dev, struct pld_wlan_enable_cfg *config,
 			 enum pld_driver_mode mode, const char *host_version)
@@ -468,16 +467,6 @@ int pld_snoc_wlan_enable(struct device *dev, struct pld_wlan_enable_cfg *config,
 	return icnss_wlan_enable(dev, &cfg, icnss_mode, host_version);
 }
 
-/**
- * pld_snoc_wlan_disable() - Disable WLAN
- * @dev: device
- * @mode: WLAN mode
- *
- * This function disables WLAN FW. It passes WLAN mode to FW.
- *
- * Return: 0 for success
- *         Non zero failure code for errors
- */
 int pld_snoc_wlan_disable(struct device *dev, enum pld_driver_mode mode)
 {
 	if (!dev)
@@ -486,16 +475,6 @@ int pld_snoc_wlan_disable(struct device *dev, enum pld_driver_mode mode)
 	return icnss_wlan_disable(dev, ICNSS_OFF);
 }
 
-/**
- * pld_snoc_get_soc_info() - Get SOC information
- * @dev: device
- * @info: buffer to SOC information
- *
- * Return SOC info to the buffer.
- *
- * Return: 0 for success
- *         Non zero failure code for errors
- */
 int pld_snoc_get_soc_info(struct device *dev, struct pld_soc_info *info)
 {
 	int errno;

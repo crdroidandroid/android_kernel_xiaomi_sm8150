@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2020-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -26,7 +27,6 @@
 #include "wlan_cfg.h"
 #include "dp_internal.h"
 #include "dp_rx.h"
-#include "dp_rx_mon.h"
 
 #ifdef WLAN_FEATURE_RX_PREALLOC_BUFFER_POOL
 /**
@@ -116,7 +116,7 @@ static inline void dp_rx_schedule_refill_thread(struct dp_soc *soc)
 	if (tail > head)
 		num_refill = (tail - head - 1);
 	else
-		num_refill = (DP_RX_REFILL_BUFF_POOL_SIZE - head + tail - 1);
+		num_refill = (buff_pool->max_bufq_len - head + tail - 1);
 
 	if (soc->cdp_soc.ol_ops->dp_rx_sched_refill_thread &&
 	    num_refill >= DP_RX_REFILL_THRD_THRESHOLD)
@@ -214,12 +214,169 @@ dp_rx_buffer_pool_nbuf_map(struct dp_soc *soc,
 			   struct dp_rx_nbuf_frag_info *nbuf_frag_info_t)
 {
 	return qdf_nbuf_map_nbytes_single(soc->osdev,
-					 (nbuf_frag_info_t->virt_addr).nbuf,
-					 QDF_DMA_FROM_DEVICE,
-					 rx_desc_pool->buf_size);
+					  (nbuf_frag_info_t->virt_addr).nbuf,
+					  QDF_DMA_FROM_DEVICE,
+					  rx_desc_pool->buf_size);
 }
 
 static inline void dp_rx_schedule_refill_thread(struct dp_soc *soc) { }
 
 #endif /* WLAN_FEATURE_RX_PREALLOC_BUFFER_POOL */
+
+#ifdef DP_FEATURE_RX_BUFFER_RECYCLE
+/**
+ * dp_rx_page_pool_resize() - Resize page pool dynamically
+ *
+ * @soc: SoC handle
+ * @pool_id: page pool id
+ * @new_size: new size of the page pool
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS dp_rx_page_pool_resize(struct dp_soc *soc, uint32_t pool_id,
+				  size_t new_size);
+
+/**
+ * dp_rx_page_pool_nbuf_alloc_and_map() - Allocate and map NBUF from page pool
+ *
+ * @soc: SoC handle
+ * @nbuf_frag_info: NBUF frag info reference
+ * @mac_id: Pool ID
+ * @is_replenish: Flag specifying if the buffer should be mapped/unmapped
+ *		  to the IPA IOMMU domain
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+dp_rx_page_pool_nbuf_alloc_and_map(struct dp_soc *soc,
+				   struct dp_rx_nbuf_frag_info *nbuf_frag_info,
+				   uint32_t mac_id, bool is_replenish);
+/**
+ * dp_rx_page_pool_deinit() - Deinit page pool parameters for @pool_id
+ * @soc: SoC handle
+ * @pool_id: Pool ID representing the RX desc pool
+ *
+ * Return: void
+ */
+void dp_rx_page_pool_deinit(struct dp_soc *soc, uint32_t pool_id);
+
+/**
+ * dp_rx_page_pool_init() - Init page pool parameters for @pool_id
+ * @soc: SoC handle
+ * @pool_id: Pool ID representing the RX desc pool
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS dp_rx_page_pool_init(struct dp_soc *soc, uint32_t pool_id);
+
+/**
+ * dp_rx_page_pool_free() - Free RX Page Pools
+ *
+ * @soc: SoC handle
+ * @pool_id: Pool ID representing the RX desc pool
+ *
+ * Return: void
+ */
+void dp_rx_page_pool_free(struct dp_soc *soc, uint32_t pool_id);
+
+/**
+ * dp_rx_page_pool_alloc() - Allocate Page Pools for RX buffers
+ *
+ * @soc: SoC handle
+ * @pool_id: Pool ID representing the RX desc pool
+ * @pool_size: Size of the buffer pool, not to be confused with page pool size
+ *
+ * Return: QDF_STATUS_SUCCESS for successful page pool creation
+ *	   QDF_STATUS_E_FAILURE for failed page pool creation
+ */
+QDF_STATUS dp_rx_page_pool_alloc(struct dp_soc *soc, uint32_t pool_id,
+				 uint32_t pool_size);
+#else
+/**
+ * dp_rx_page_pool_resize() - Resize page pool dynamically
+ *
+ * @soc: SoC handle
+ * @pool_id: page pool id
+ * @new_size: new size of the page pool
+ *
+ * Return: QDF_STATUS
+ */
+static inline QDF_STATUS
+dp_rx_page_pool_resize(struct dp_soc *soc, uint32_t pool_id,
+		       size_t new_size)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+/**
+ * dp_rx_page_pool_nbuf_alloc_and_map() - Allocate and map NBUF from page pool
+ *
+ * @soc: SoC handle
+ * @nbuf_frag_info: NBUF frag info reference
+ * @mac_id: Pool ID
+ * @is_replenish: Flag specifying if the buffer should be mapped/unmapped
+ *		  to the IPA IOMMU domain
+ *
+ * Return: QDF_STATUS
+ */
+static inline QDF_STATUS
+dp_rx_page_pool_nbuf_alloc_and_map(struct dp_soc *soc,
+				   struct dp_rx_nbuf_frag_info *nbuf_frag_info,
+				   uint8_t mac_id, bool is_replenish)
+{
+	return QDF_STATUS_E_FAILURE;
+}
+
+/**
+ * dp_rx_page_pool_deinit() - Deinit page pool parameters for @pool_id
+ * @soc: SoC handle
+ * @pool_id: Pool ID representing the RX desc pool
+ *
+ * Return: void
+ */
+static inline void dp_rx_page_pool_deinit(struct dp_soc *soc, uint32_t pool_id)
+{
+}
+
+/**
+ * dp_rx_page_pool_init() - Init page pool parameters for @pool_id
+ * @soc: SoC handle
+ * @pool_id: Pool ID representing the RX desc pool
+ *
+ * Return: QDF_STATUS
+ */
+static inline QDF_STATUS
+dp_rx_page_pool_init(struct dp_soc *soc, uint32_t pool_id)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * dp_rx_page_pool_free() - Free RX Page Pools
+ *
+ * @soc: SoC handle
+ * @pool_id: Pool ID representing the RX desc pool
+ *
+ * Return: void
+ */
+static inline void dp_rx_page_pool_free(struct dp_soc *soc, uint32_t pool_id)
+{
+}
+
+/**
+ * dp_rx_page_pool_alloc() - Allocate Page Pools for RX buffers
+ *
+ * @soc: SoC handle
+ * @pool_id: Pool ID representing the RX desc pool
+ * @pool_size: Size of the buffer pool, not to be confused with page pool size
+ *
+ * Return: QDF_STATUS_SUCCESS for successful page pool creation
+ *	   QDF_STATUS_E_FAILURE for failed page pool creation
+ */
+static inline QDF_STATUS
+dp_rx_page_pool_alloc(struct dp_soc *soc, uint32_t pool_id, uint32_t pool_size)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* DP_FEATURE_RX_BUFFER_RECYCLE */
 #endif /* _DP_RX_BUFFER_POOL_H_ */

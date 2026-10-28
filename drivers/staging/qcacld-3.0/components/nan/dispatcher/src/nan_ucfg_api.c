@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -36,93 +36,21 @@
 #include "wlan_mlme_api.h"
 #include "cfg_nan_api.h"
 #include "wlan_tdls_ucfg_api.h"
+#include "wlan_nan_api_i.h"
+#include "wlan_nan_cfg.h"
 
 struct wlan_objmgr_psoc;
 struct wlan_objmgr_vdev;
 
-#ifdef WLAN_FEATURE_NAN
-/**
- * nan_cfg_init() - Initialize NAN config params
- * @psoc: Pointer to PSOC Object
- * @nan_obj: Pointer to NAN private object
- *
- * This function initialize NAN config params
- */
-static void nan_cfg_init(struct wlan_objmgr_psoc *psoc,
-			 struct nan_psoc_priv_obj *nan_obj)
-{
-	nan_obj->cfg_param.enable = cfg_get(psoc, CFG_NAN_ENABLE);
-	nan_obj->cfg_param.support_mp0_discovery =
-					cfg_get(psoc,
-						CFG_SUPPORT_MP0_DISCOVERY);
-	nan_obj->cfg_param.ndp_keep_alive_period =
-					cfg_get(psoc,
-						CFG_NDP_KEEP_ALIVE_PERIOD);
-	nan_obj->cfg_param.max_ndp_sessions = cfg_get(psoc,
-						      CFG_NDP_MAX_SESSIONS);
-	nan_obj->cfg_param.max_ndi = cfg_get(psoc, CFG_NDI_MAX_SUPPORT);
-	nan_obj->cfg_param.nan_feature_config =
-					cfg_get(psoc, CFG_NAN_FEATURE_CONFIG);
-	nan_obj->cfg_param.disable_6g_nan = cfg_get(psoc, CFG_DISABLE_6G_NAN);
-}
-
-/**
- * nan_cfg_dp_init() - Initialize NAN Datapath config params
- * @psoc: Pointer to PSOC Object
- * @nan_obj: Pointer to NAN private object
- *
- * This function initialize NAN config params
- */
-static void nan_cfg_dp_init(struct wlan_objmgr_psoc *psoc,
-			    struct nan_psoc_priv_obj *nan_obj)
-{
-	nan_obj->cfg_param.dp_enable = cfg_get(psoc,
-					       CFG_NAN_DATAPATH_ENABLE);
-	nan_obj->cfg_param.ndi_mac_randomize =
-				cfg_get(psoc, CFG_NAN_RANDOMIZE_NDI_MAC);
-	nan_obj->cfg_param.ndp_inactivity_timeout =
-				cfg_get(psoc, CFG_NAN_NDP_INACTIVITY_TIMEOUT);
-	nan_obj->cfg_param.nan_separate_iface_support =
-				cfg_get(psoc, CFG_NAN_SEPARATE_IFACE_SUPP);
-
-}
-#else
-static void nan_cfg_init(struct wlan_objmgr_psoc *psoc,
-			 struct nan_psoc_priv_obj *nan_obj)
-{
-}
-
-static void nan_cfg_dp_init(struct wlan_objmgr_psoc *psoc,
-			    struct nan_psoc_priv_obj *nan_obj)
-{
-}
-#endif
-
 bool ucfg_get_disable_6g_nan(struct wlan_objmgr_psoc *psoc)
 {
-	struct nan_psoc_priv_obj *nan_obj = nan_get_psoc_priv_obj(psoc);
+	return wlan_get_disable_6g_nan(psoc);
 
-	if (!nan_obj) {
-		nan_err("nan psoc priv object is NULL");
-		return cfg_default(CFG_DISABLE_6G_NAN);
-	}
-
-	return nan_obj->cfg_param.disable_6g_nan;
 }
 
 QDF_STATUS ucfg_nan_psoc_open(struct wlan_objmgr_psoc *psoc)
 {
-	struct nan_psoc_priv_obj *nan_obj = nan_get_psoc_priv_obj(psoc);
-
-	if (!nan_obj) {
-		nan_err("nan psoc priv object is NULL");
-		return QDF_STATUS_E_NULL_VALUE;
-	}
-
-	nan_cfg_init(psoc, nan_obj);
-	nan_cfg_dp_init(psoc, nan_obj);
-
-	return QDF_STATUS_SUCCESS;
+	return nan_cfg_psoc_open(psoc);
 }
 
 void ucfg_nan_psoc_close(struct wlan_objmgr_psoc *psoc)
@@ -154,19 +82,7 @@ inline QDF_STATUS __ucfg_nan_set_ndi_state(struct wlan_objmgr_vdev *vdev,
 inline enum nan_datapath_state ucfg_nan_get_ndi_state(
 					struct wlan_objmgr_vdev *vdev)
 {
-	enum nan_datapath_state val;
-	struct nan_vdev_priv_obj *priv_obj = nan_get_vdev_priv_obj(vdev);
-
-	if (!priv_obj) {
-		nan_err("priv_obj is null");
-		return NAN_DATA_INVALID_STATE;
-	}
-
-	qdf_spin_lock_bh(&priv_obj->lock);
-	val = priv_obj->state;
-	qdf_spin_unlock_bh(&priv_obj->lock);
-
-	return val;
+	return wlan_nan_get_ndi_state(vdev);
 }
 
 inline QDF_STATUS ucfg_nan_set_active_peers(struct wlan_objmgr_vdev *vdev,
@@ -501,6 +417,10 @@ static QDF_STATUS ucfg_nan_sch_msg_flush_cb(struct scheduler_msg *msg)
 	case NDP_END_ALL:
 		vdev = ((struct nan_datapath_end_all_ndps *)msg->bodyptr)->vdev;
 		break;
+	case NDP_UPDATE_CONFIG:
+		vdev = ((struct nan_datapath_update_config *)msg->bodyptr)
+			->vdev;
+		break;
 	default:
 		nan_err("Invalid NAN msg type during sch flush");
 		return QDF_STATUS_E_INVAL;
@@ -556,6 +476,9 @@ QDF_STATUS ucfg_nan_req_processor(struct wlan_objmgr_vdev *vdev,
 		break;
 	case NDP_END_ALL:
 		len = sizeof(struct nan_datapath_end_all_ndps);
+		break;
+	case NDP_UPDATE_CONFIG:
+		len = sizeof(struct nan_datapath_update_config);
 		break;
 	default:
 		nan_err("in correct message req type: %d", req_type);
@@ -629,6 +552,36 @@ static void ucfg_nan_request_process_cb(void *cookie)
 	}
 }
 
+#ifdef WLAN_FEATURE_SR
+static void
+nan_register_sr_concurrency_callback(struct nan_psoc_priv_obj *psoc_obj,
+				     struct nan_callbacks *cb_obj)
+{
+	psoc_obj->cb_obj.nan_sr_concurrency_update =
+				cb_obj->nan_sr_concurrency_update;
+}
+#else
+static inline void
+nan_register_sr_concurrency_callback(struct nan_psoc_priv_obj *psoc_obj,
+				     struct nan_callbacks *cb_obj)
+{}
+#endif
+
+#ifdef NDP_TX_BW_FLOW_CTRL
+static inline
+void nan_regiser_ndp_update_peer_bw_cb(struct nan_psoc_priv_obj *psoc_obj,
+				       struct nan_callbacks *cb_obj)
+{
+	psoc_obj->cb_obj.ndp_update_peer_bw = cb_obj->ndp_update_peer_bw;
+}
+#else
+static inline
+void nan_regiser_ndp_update_peer_bw_cb(struct nan_psoc_priv_obj *psoc_obj,
+				       struct nan_callbacks *cb_obj)
+{
+}
+#endif
+
 int ucfg_nan_register_hdd_callbacks(struct wlan_objmgr_psoc *psoc,
 				    struct nan_callbacks *cb_obj)
 {
@@ -640,6 +593,7 @@ int ucfg_nan_register_hdd_callbacks(struct wlan_objmgr_psoc *psoc,
 	}
 
 	psoc_obj->cb_obj.ndi_open = cb_obj->ndi_open;
+	psoc_obj->cb_obj.ndi_set_mode = cb_obj->ndi_set_mode;
 	psoc_obj->cb_obj.ndi_start = cb_obj->ndi_start;
 	psoc_obj->cb_obj.ndi_delete = cb_obj->ndi_delete;
 	psoc_obj->cb_obj.ndi_close = cb_obj->ndi_close;
@@ -659,6 +613,9 @@ int ucfg_nan_register_hdd_callbacks(struct wlan_objmgr_psoc *psoc,
 	psoc_obj->cb_obj.nan_concurrency_update =
 				cb_obj->nan_concurrency_update;
 	psoc_obj->cb_obj.set_mc_list = cb_obj->set_mc_list;
+
+	nan_register_sr_concurrency_callback(psoc_obj, cb_obj);
+	nan_regiser_ndp_update_peer_bw_cb(psoc_obj, cb_obj);
 
 	return 0;
 }
@@ -691,6 +648,14 @@ int ucfg_nan_register_wma_callbacks(struct wlan_objmgr_psoc *psoc,
 	}
 
 	psoc_obj->cb_obj.update_ndi_conn = cb_obj->update_ndi_conn;
+	psoc_obj->cb_obj.pasn_peer_ops.nan_pasn_peer_create_cb =
+			cb_obj->pasn_peer_ops.nan_pasn_peer_create_cb;
+	psoc_obj->cb_obj.pasn_peer_ops.nan_pasn_peer_delete_cb =
+			cb_obj->pasn_peer_ops.nan_pasn_peer_delete_cb;
+	psoc_obj->cb_obj.pasn_peer_ops.nan_pasn_peer_delete_all_cb =
+			cb_obj->pasn_peer_ops.nan_pasn_peer_delete_all_cb;
+	psoc_obj->cb_obj.pasn_peer_ops.nan_pasn_peer_delete_all_complete_cb =
+		cb_obj->pasn_peer_ops.nan_pasn_peer_delete_all_complete_cb;
 
 	return 0;
 }
@@ -748,9 +713,9 @@ bool ucfg_is_ndi_dbs_supported(struct wlan_objmgr_psoc *psoc)
 }
 
 bool ucfg_is_nan_enable_allowed(struct wlan_objmgr_psoc *psoc,
-				uint32_t nan_ch_freq)
+				uint32_t nan_ch_freq, uint8_t vdev_id)
 {
-	return nan_is_enable_allowed(psoc, nan_ch_freq);
+	return nan_is_enable_allowed(psoc, nan_ch_freq, vdev_id);
 }
 
 bool ucfg_is_nan_disc_active(struct wlan_objmgr_psoc *psoc)
@@ -770,7 +735,8 @@ QDF_STATUS ucfg_nan_discovery_req(void *in_req, uint32_t req_type)
 		.priv_size = 0,
 		.timeout_ms = 4000,
 	};
-	int err;
+	int err = 0;
+	bool recovery;
 
 	if (!in_req) {
 		nan_alert("NAN Discovery req is null");
@@ -802,7 +768,7 @@ QDF_STATUS ucfg_nan_discovery_req(void *in_req, uint32_t req_type)
 				return status;
 			}
 
-			status = nan_discovery_pre_enable(psoc,
+			status = nan_discovery_pre_enable(req->pdev,
 						  req->social_chan_2g_freq);
 			if (QDF_IS_STATUS_SUCCESS(status)) {
 				len = sizeof(struct nan_enable_req) +
@@ -905,16 +871,19 @@ post_msg:
 	}
 
 	if (req_type != NAN_GENERIC_REQ) {
-		err = osif_request_wait_for_response(request);
-		if (err) {
-			nan_debug("NAN request: %u timed out: %d",
-				  req_type, err);
+		recovery = cds_is_driver_recovering();
+		if (!recovery)
+			err = osif_request_wait_for_response(request);
+		if (recovery || err) {
+			nan_debug("NAN request: %u recovery %d or timed out %d",
+				  req_type, recovery, err);
 
 			if (req_type == NAN_ENABLE_REQ) {
 				nan_set_discovery_state(psoc,
 							NAN_DISC_DISABLED);
 				if (ucfg_is_nan_dbs_supported(psoc))
 					policy_mgr_check_n_start_opportunistic_timer(psoc);
+				nan_handle_emlsr_concurrency(psoc, false);
 
 				/*
 				 * If FW respond with NAN enable failure, then
@@ -970,6 +939,13 @@ void ucfg_nan_disable_concurrency(struct wlan_objmgr_psoc *psoc)
 	nan_req.disable_2g_discovery = true;
 	nan_req.disable_5g_discovery = true;
 
+	status = ucfg_nan_cache_disable_req_info(psoc,
+						 NAN_DISABLE_REQ_INTERNAL);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		nan_err("Unable to set disable req flag");
+		return;
+	}
+
 	status = ucfg_nan_discovery_req(&nan_req, NAN_DISABLE_REQ);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		nan_err("Unable to disable NAN Discovery");
@@ -983,20 +959,16 @@ QDF_STATUS
 ucfg_nan_disable_ndi(struct wlan_objmgr_psoc *psoc, uint32_t ndi_vdev_id)
 {
 	enum nan_datapath_state curr_ndi_state;
-	struct nan_datapath_host_event *event;
 	struct nan_vdev_priv_obj *ndi_vdev_priv;
 	struct nan_datapath_end_all_ndps req = {0};
 	struct wlan_objmgr_vdev *ndi_vdev;
-	struct osif_request *request;
-	QDF_STATUS status;
+	struct osif_request *request = NULL;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
 	int err;
 	static const struct osif_request_params params = {
-		.priv_size = sizeof(struct nan_datapath_host_event),
-		.timeout_ms = 1000,
+		.priv_size = 0,
+		.timeout_ms = 2000,
 	};
-
-	if (!ucfg_is_ndi_dbs_supported(psoc))
-		return QDF_STATUS_SUCCESS;
 
 	ndi_vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc, ndi_vdev_id,
 							WLAN_NAN_ID);
@@ -1024,6 +996,12 @@ ucfg_nan_disable_ndi(struct wlan_objmgr_psoc *psoc, uint32_t ndi_vdev_id)
 	}
 	ucfg_nan_set_ndi_state(ndi_vdev, NAN_DATA_END_STATE);
 
+	if (cds_is_driver_recovering()) {
+		nan_clean_up_all_ndp_peers(psoc, ndi_vdev_id);
+		wlan_objmgr_vdev_release_ref(ndi_vdev, WLAN_NAN_ID);
+		goto cleanup;
+	}
+
 	request = osif_request_alloc(&params);
 	if (!request) {
 		nan_err("Request allocation failure");
@@ -1047,28 +1025,16 @@ ucfg_nan_disable_ndi(struct wlan_objmgr_psoc *psoc, uint32_t ndi_vdev_id)
 	if (err) {
 		nan_err("Disabling NDP's timed out waiting for confirmation");
 		status = QDF_STATUS_E_TIMEOUT;
-		goto cleanup;
-	}
-
-	event = osif_request_priv(request);
-	if (!event->ndp_termination_in_progress) {
-		nan_err("Failed to terminate NDP's on NDI");
-		status = QDF_STATUS_E_FAILURE;
-	} else {
-		/*
-		 * Host can assume NDP delete is successful and
-		 * remove policy mgr entry
-		 */
-		policy_mgr_decr_session_set_pcl(psoc, QDF_NDI_MODE,
-						ndi_vdev_id);
 	}
 
 cleanup:
-	/* Restore original NDI state in case of failure */
-	if (QDF_IS_STATUS_SUCCESS(status))
-		ucfg_nan_set_ndi_state(ndi_vdev, NAN_DATA_DISCONNECTED_STATE);
-	else
-		ucfg_nan_set_ndi_state(ndi_vdev, curr_ndi_state);
+	/*
+	 * Host can assume NDP delete is successful and
+	 * remove policy mgr entry
+	 */
+	policy_mgr_decr_session_set_pcl(psoc, QDF_NDI_MODE, ndi_vdev_id);
+
+	ucfg_nan_set_ndi_state(ndi_vdev, NAN_DATA_DISCONNECTED_STATE);
 
 	if (request)
 		osif_request_put(request);
@@ -1087,9 +1053,6 @@ ucfg_nan_check_and_disable_unsupported_ndi(struct wlan_objmgr_psoc *psoc,
 		nan_err("psoc object is NULL, no action will be taken");
 		return QDF_STATUS_E_INVAL;
 	}
-
-	if (!ucfg_is_ndi_dbs_supported(psoc))
-		return QDF_STATUS_SUCCESS;
 
 	ndi_count = policy_mgr_mode_specific_connection_count(psoc, PM_NDI_MODE,
 							      NULL);
@@ -1202,16 +1165,9 @@ bool ucfg_nan_is_sta_ndp_concurrency_allowed(struct wlan_objmgr_psoc *psoc,
 {
 	uint8_t vdev_id_list[MAX_NUMBER_OF_CONC_CONNECTIONS];
 	uint32_t freq_list[MAX_NUMBER_OF_CONC_CONNECTIONS];
-	uint32_t ndi_cnt, sta_cnt, id;
+	uint32_t ndi_cnt, id, conc_ext_flags;
 
-	sta_cnt = policy_mgr_mode_specific_connection_count(psoc,
-							    PM_STA_MODE, NULL);
-	/* Allow if STA is not in connected state */
-	if (!sta_cnt)
-		return true;
-
-	/* Reject if STA+STA is present */
-	if (sta_cnt > 1) {
+	if (nan_is_sta_sta_concurrency_present(psoc)) {
 		nan_err("STA+STA+NDP concurrency is not allowed");
 		return false;
 	}
@@ -1223,6 +1179,13 @@ bool ucfg_nan_is_sta_ndp_concurrency_allowed(struct wlan_objmgr_psoc *psoc,
 	 */
 	if (is_sap_ndp_concurrency_allowed())
 		return true;
+
+	/* ML STA + NAN + NDP concurrency is allowed only if firmware
+	 * support is present
+	 */
+	if (policy_mgr_is_mlo_sta_present(psoc) &&
+	    !wlan_is_mlo_sta_nan_ndi_allowed(psoc))
+		return false;
 
 	ndi_cnt = policy_mgr_get_mode_specific_conn_info(psoc,
 							 freq_list,
@@ -1246,9 +1209,12 @@ bool ucfg_nan_is_sta_ndp_concurrency_allowed(struct wlan_objmgr_psoc *psoc,
 	if (!ucfg_nan_is_sta_nan_ndi_4_port_allowed(psoc))
 		return false;
 
+	conc_ext_flags = policy_mgr_get_conc_ext_flags(vdev, false);
+
 	/* The final freq would be provided by FW, it is not known now */
 	return policy_mgr_allow_concurrency(psoc, PM_NDI_MODE, 0,
-					    HW_MODE_20_MHZ);
+					    HW_MODE_20_MHZ, conc_ext_flags,
+					    wlan_vdev_get_id(vdev));
 }
 
 bool
@@ -1278,10 +1244,24 @@ bool ucfg_nan_is_beamforming_supported(struct wlan_objmgr_psoc *psoc)
 	return psoc_nan_obj->nan_caps.ndi_txbf_supported;
 }
 
-static inline bool
-ucfg_is_nan_enabled(struct nan_psoc_priv_obj *psoc_nan_obj)
+bool ucfg_nan_is_sta_sap_ndp_supported(struct wlan_objmgr_psoc *psoc)
 {
-	return psoc_nan_obj->cfg_param.enable;
+	struct nan_psoc_priv_obj *psoc_nan_obj;
+
+	psoc_nan_obj = nan_get_psoc_priv_obj(psoc);
+	if (!psoc_nan_obj) {
+		nan_err("psoc_nan_obj is null");
+		return false;
+	}
+
+	return psoc_nan_obj->cfg_param.support_sta_sap_ndp &&
+		       psoc_nan_obj->nan_caps.sta_sap_ndp_support;
+}
+
+inline bool
+ucfg_nan_is_sta_p2p_ndp_supported(struct wlan_objmgr_psoc *psoc)
+{
+	return wlan_nan_is_sta_p2p_ndp_supported(psoc);
 }
 
 static inline bool
@@ -1312,17 +1292,137 @@ static void ucfg_nan_cleanup_all_ndps(struct wlan_objmgr_psoc *psoc)
 	}
 }
 
+#define NAN_PASN_PEER_DELETE_ALL_TIMEOUT_MS 4000
+/**
+ * ucfg_nan_pasn_peer_delete_all() - This API post NAN peer delete all
+ * message to the scheduler and wait for NAN peer delete response.
+ * @psoc: pointer to PSOC object
+ *
+ * Return: status of operation
+ */
+static QDF_STATUS ucfg_nan_pasn_peer_delete_all(struct wlan_objmgr_psoc *psoc)
+{
+	struct wlan_objmgr_vdev *vdev;
+	uint8_t vdev_id;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	struct scheduler_msg msg = {0};
+	struct nan_pasn_peer_req *req;
+	struct nan_vdev_priv_obj *nan_vdev_obj;
+	int err;
+	struct osif_request *request = NULL;
+	struct nan_psoc_priv_obj *psoc_priv;
+	static const struct osif_request_params params = {
+		.priv_size = 0,
+		.timeout_ms = NAN_PASN_PEER_DELETE_ALL_TIMEOUT_MS,
+	};
+
+	if (!nan_is_pairing_allowed(psoc)) {
+		nan_debug("NAN pairing is not allowed");
+		return QDF_STATUS_SUCCESS;
+	}
+
+	vdev = wlan_objmgr_get_vdev_by_opmode_from_psoc(psoc, QDF_NAN_DISC_MODE,
+							WLAN_NAN_ID);
+	if (!vdev) {
+		mlme_err("Vdev is not found");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	vdev_id = wlan_vdev_get_id(vdev);
+
+	nan_vdev_obj = nan_get_vdev_priv_obj(vdev);
+	if (!nan_vdev_obj) {
+		nan_err("NAN vdev priv obj is null");
+		status = QDF_STATUS_E_NULL_VALUE;
+		goto error;
+	}
+
+	if (!nan_vdev_obj->num_pasn_peers ||
+	    nan_vdev_obj->is_delete_all_pasn_peer_in_progress) {
+		nan_debug("num pasn peer %d peer_deletion %d",
+			  nan_vdev_obj->num_pasn_peers,
+			  nan_vdev_obj->is_delete_all_pasn_peer_in_progress);
+		goto ref_rel;
+	}
+
+	nan_vdev_obj->is_delete_all_pasn_peer_in_progress = true;
+
+	request = osif_request_alloc(&params);
+	if (!request) {
+		nan_err("Request allocation failure");
+		status = QDF_STATUS_E_NOMEM;
+		goto ref_rel;
+	}
+
+	psoc_priv = nan_get_psoc_priv_obj(psoc);
+	if (!psoc_priv) {
+		nan_err("psoc_nan_obj is null");
+		status = QDF_STATUS_E_INVAL;
+		goto ref_rel;
+	}
+
+	psoc_priv->nan_delete_all_peer_ctx = osif_request_cookie(request);
+
+	req = qdf_mem_malloc(sizeof(*req));
+	if (!req) {
+		status = QDF_STATUS_E_NOMEM;
+		goto ref_rel;
+	}
+
+	req->vdev_id = vdev_id;
+	req->psoc = psoc;
+
+	msg.type = NAN_PASN_PEER_DELETE_ALL_REQ;
+	msg.bodyptr = req;
+	msg.callback = nan_pasn_scheduled_handler;
+	msg.flush_callback = nan_pasn_flush_callback;
+
+	status = scheduler_post_message(QDF_MODULE_ID_NAN,
+					QDF_MODULE_ID_NAN,
+					QDF_MODULE_ID_OS_IF, &msg);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		nan_err("failed to post msg to NAN component, status: %d",
+			status);
+		nan_pasn_flush_callback(&msg);
+		goto ref_rel;
+	}
+
+	err = osif_request_wait_for_response(request);
+	if (err) {
+		nan_err("NAN Delete all peer timed out waiting for confirmation");
+		status = QDF_STATUS_E_TIMEOUT;
+	}
+
+ref_rel:
+	nan_vdev_obj->is_delete_all_pasn_peer_in_progress = false;
+error:
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_NAN_ID);
+
+	if (request)
+		osif_request_put(request);
+
+	return status;
+}
+
 QDF_STATUS ucfg_disable_nan_discovery(struct wlan_objmgr_psoc *psoc,
-				      uint8_t *data, uint32_t data_len)
+				      uint8_t *data, uint32_t data_len,
+				      uint8_t vdev_id)
 {
 	struct nan_disable_req *nan_req;
 	QDF_STATUS status;
 
 	ucfg_nan_cleanup_all_ndps(psoc);
 
+	status = nan_wait_for_peer_migration_complete(psoc, vdev_id);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		nan_err("Failed waiting for peer migration : %u", status);
+		return status;
+	}
+
 	nan_req = qdf_mem_malloc(sizeof(*nan_req) + data_len);
 	if (!nan_req)
 		return -ENOMEM;
+	qdf_mem_zero(nan_req, sizeof(*nan_req) + data_len);
 
 	nan_req->psoc = psoc;
 	nan_req->disable_2g_discovery = true;
@@ -1332,6 +1432,18 @@ QDF_STATUS ucfg_disable_nan_discovery(struct wlan_objmgr_psoc *psoc,
 		qdf_mem_copy(nan_req->params.request_data, data, data_len);
 	}
 
+	if (cds_is_driver_recovering()) {
+		/* only delete the object manager peer */
+		nan_cleanup_pasn_peers(psoc);
+	} else {
+		/* send peer delete all command to target */
+		status = ucfg_nan_pasn_peer_delete_all(psoc);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			nan_err("Unable to delete all NAN Peer : %u", status);
+			goto end;
+		}
+	}
+
 	status = ucfg_nan_discovery_req(nan_req, NAN_DISABLE_REQ);
 
 	if (QDF_IS_STATUS_SUCCESS(status))
@@ -1339,6 +1451,7 @@ QDF_STATUS ucfg_disable_nan_discovery(struct wlan_objmgr_psoc *psoc,
 	else
 		nan_debug("Unable to send NAN Disable request: %u", status);
 
+end:
 	qdf_mem_free(nan_req);
 	return status;
 }
@@ -1354,7 +1467,7 @@ bool ucfg_nan_is_vdev_creation_allowed(struct wlan_objmgr_psoc *psoc)
 		return false;
 	}
 
-	if (!ucfg_is_nan_enabled(psoc_nan_obj)) {
+	if (!nan_is_allowed(psoc)) {
 		nan_debug("NAN is not enabled");
 		return false;
 	}
@@ -1443,4 +1556,246 @@ QDF_STATUS ucfg_nan_disable_ind_to_userspace(struct wlan_objmgr_psoc *psoc)
 bool ucfg_is_nan_allowed_on_freq(struct wlan_objmgr_pdev *pdev, uint32_t freq)
 {
 	return wlan_is_nan_allowed_on_freq(pdev, freq);
+}
+
+bool ucfg_is_mlo_sta_nan_ndi_allowed(struct wlan_objmgr_psoc *psoc)
+{
+	return wlan_is_mlo_sta_nan_ndi_allowed(psoc);
+}
+
+#define NAN_PASN_PEER_CREATE_TIMEOUT_MS 4000
+QDF_STATUS ucfg_nan_send_pasn_peer_create_cmd(struct wlan_objmgr_psoc *psoc,
+					      struct wlan_objmgr_vdev *vdev,
+					      struct qdf_mac_addr peer_mac_addr)
+{
+	struct nan_psoc_priv_obj *psoc_priv;
+	struct osif_request *request = NULL;
+	uint8_t vdev_id;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	struct scheduler_msg msg = {0};
+	uint32_t len;
+	struct nan_pasn_peer_req params;
+	static const struct osif_request_params req_params = {
+		.priv_size = 0,
+		.timeout_ms = NAN_PASN_PEER_CREATE_TIMEOUT_MS,
+	};
+
+	vdev_id = wlan_vdev_get_id(vdev);
+
+	if (!nan_is_pairing_allowed(psoc)) {
+		nan_debug("NAN Pairing is not supported");
+		return QDF_STATUS_SUCCESS;
+	}
+
+	if (nan_is_peer_exist_for_opmode(psoc, &peer_mac_addr, QDF_NDI_MODE)) {
+		nan_debug("NDI peer exist with same mac address" QDF_MAC_ADDR_FMT,
+			  QDF_MAC_ADDR_REF(peer_mac_addr.bytes));
+		return QDF_STATUS_SUCCESS;
+	}
+
+	if (nan_is_peer_exist_for_opmode(psoc, &peer_mac_addr,
+					 QDF_NAN_DISC_MODE)) {
+		struct wlan_objmgr_peer *peer;
+
+		nan_debug("NAN peer exist with same mac address" QDF_MAC_ADDR_FMT,
+			  QDF_MAC_ADDR_REF(peer_mac_addr.bytes));
+
+		peer = wlan_objmgr_get_peer_by_mac(psoc, peer_mac_addr.bytes,
+						   WLAN_NAN_ID);
+		if (!peer) {
+			nan_err("peer is null");
+			return QDF_STATUS_E_NULL_VALUE;
+		}
+
+		status = wlan_mlme_clear_peer_private_object_data(peer);
+		wlan_objmgr_peer_release_ref(peer, WLAN_NAN_ID);
+		return status;
+	}
+
+	len = sizeof(params);
+	params.psoc = psoc;
+	params.peer_addr = peer_mac_addr;
+	params.vdev_id = vdev_id;
+	msg.bodyptr = qdf_mem_malloc(len);
+	if (!msg.bodyptr)
+		return QDF_STATUS_E_NOMEM;
+
+	qdf_mem_copy(msg.bodyptr, &params, len);
+
+	msg.type = NAN_PASN_PEER_CREATE_REQ;
+	msg.callback = nan_pasn_scheduled_handler;
+	msg.flush_callback = nan_pasn_flush_callback;
+
+	request = osif_request_alloc(&req_params);
+	if (!request) {
+		nan_err("Request allocation failure");
+		nan_pasn_flush_callback(&msg);
+		return QDF_STATUS_E_NOMEM;
+	}
+
+	psoc_priv = nan_get_psoc_priv_obj(psoc);
+	if (!psoc_priv) {
+		nan_err("psoc_nan_obj is null");
+		nan_pasn_flush_callback(&msg);
+		status = QDF_STATUS_E_NULL_VALUE;
+		goto end;
+	}
+
+	psoc_priv->nan_pairing_create_ctx = osif_request_cookie(request);
+
+	status = scheduler_post_message(QDF_MODULE_ID_NAN,
+					QDF_MODULE_ID_NAN,
+					QDF_MODULE_ID_OS_IF, &msg);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		nan_err("failed to post msg to NAN component, status: %d",
+			status);
+		nan_pasn_flush_callback(&msg);
+		goto end;
+	}
+
+	status = osif_request_wait_for_response(request);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		nan_err("NAN request timed out %d", status);
+		goto end;
+	}
+
+	nan_update_pasn_peer_count(vdev, true);
+
+	nan_debug("peer created successfully");
+
+end:
+	if (request)
+		osif_request_put(request);
+
+	return status;
+}
+
+#define NAN_PASN_PEER_DELETE_TIMEOUT_MS 4000
+QDF_STATUS ucfg_nan_send_delete_pasn_peer(struct wlan_objmgr_psoc *psoc,
+					  uint8_t vdev_id,
+					  struct qdf_mac_addr *peer_mac_addr)
+{
+	struct nan_psoc_priv_obj *psoc_priv;
+	struct osif_request *request = NULL;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	struct scheduler_msg msg = {0};
+	uint32_t len;
+	struct nan_pasn_peer_req params;
+	struct wlan_objmgr_vdev *vdev;
+	static const struct osif_request_params req_params = {
+		.priv_size = 0,
+		.timeout_ms = NAN_PASN_PEER_DELETE_TIMEOUT_MS,
+	};
+
+	if (!nan_is_pairing_allowed(psoc)) {
+		nan_debug(" NAN pairing is not allowed");
+		return QDF_STATUS_SUCCESS;
+	}
+
+	if (!nan_is_peer_exist_for_opmode(psoc, peer_mac_addr,
+					  QDF_NAN_DISC_MODE)) {
+		nan_debug(" NAN peer does not exist");
+		return QDF_STATUS_SUCCESS;
+	}
+
+	len = sizeof(params);
+	params.psoc = psoc;
+	params.peer_addr = *peer_mac_addr;
+	params.vdev_id = vdev_id;
+	msg.bodyptr = qdf_mem_malloc(len);
+	if (!msg.bodyptr)
+		return QDF_STATUS_E_NOMEM;
+
+	qdf_mem_copy(msg.bodyptr, &params, len);
+
+	msg.type = NAN_PASN_PEER_DELETE_REQ;
+	msg.callback = nan_pasn_scheduled_handler;
+	msg.flush_callback = nan_pasn_flush_callback;
+
+	request = osif_request_alloc(&req_params);
+	if (!request) {
+		nan_err("Request allocation failure");
+		nan_pasn_flush_callback(&msg);
+		return QDF_STATUS_E_NOMEM;
+	}
+
+	psoc_priv = nan_get_psoc_priv_obj(psoc);
+	if (!psoc_priv) {
+		nan_err("psoc_nan_obj is null");
+		nan_pasn_flush_callback(&msg);
+		status = QDF_STATUS_E_NULL_VALUE;
+		goto end;
+	}
+
+	psoc_priv->nan_pairing_delete_ctx = osif_request_cookie(request);
+
+	status = scheduler_post_message(QDF_MODULE_ID_NAN,
+					QDF_MODULE_ID_NAN,
+					QDF_MODULE_ID_OS_IF, &msg);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		nan_err("failed to post msg to NAN component, status: %d",
+			status);
+		nan_pasn_flush_callback(&msg);
+		goto end;
+	}
+
+	status = osif_request_wait_for_response(request);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		nan_err("NAN PASN peer delete request fails");
+		goto end;
+	}
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc, vdev_id,
+						    WLAN_NAN_ID);
+	nan_debug("peer deleted successfully");
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_NAN_ID);
+
+end:
+	if (request)
+		osif_request_put(request);
+
+	return status;
+}
+
+bool ucfg_nan_get_prefer_nan_chan_for_p2p(struct wlan_objmgr_psoc *psoc)
+{
+	return cfg_nan_get_prefer_nan_chan_for_p2p(psoc);
+}
+
+struct qdf_mac_addr *ucfg_nan_get_fw_addr(struct wlan_objmgr_psoc *psoc)
+{
+	return nan_get_fw_addr(psoc);
+}
+
+QDF_STATUS ucfg_nan_cache_ndp_peer_mac_addr(struct wlan_objmgr_psoc *psoc,
+					    struct qdf_mac_addr *peer_mac_addr)
+{
+	return nan_cache_ndp_peer_mac_addr(psoc, peer_mac_addr);
+}
+
+QDF_STATUS ucfg_nan_remove_ndp_peer_mac_addr(struct wlan_objmgr_psoc *psoc,
+					     struct qdf_mac_addr *peer_mac_addr)
+{
+	return nan_remove_ndp_peer_mac_addr(psoc, peer_mac_addr);
+}
+
+bool ucfg_nan_is_allowed(struct wlan_objmgr_psoc *psoc)
+{
+	return nan_is_allowed(psoc);
+}
+
+#ifdef NDP_TX_BW_FLOW_CTRL
+QDF_STATUS ucfg_nan_get_peer_ndi_addr_by_id(struct wlan_objmgr_vdev *vdev,
+					    uint32_t ndp_instance_id,
+					    struct qdf_mac_addr *peer_ndi_addr)
+{
+	return nan_get_peer_ndi_addr_by_id(vdev, ndp_instance_id,
+					   peer_ndi_addr);
+}
+#endif
+
+QDF_STATUS
+ucfg_nan_cache_disable_req_info(struct wlan_objmgr_psoc *psoc, uint8_t value)
+{
+	return nan_cache_disable_req_info(psoc, value);
 }

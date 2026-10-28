@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2011-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2011-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -366,7 +367,7 @@ static void htt_mon_rx_get_phy_info(struct htt_host_rx_desc_base *rx_desc,
 		break;
 	case 8:
 		is_stbc = ((VHT_SIG_A_2(rx_desc) >> 4) & 3);
-		/* fallthrough */
+		fallthrough;
 	case 9:
 		ht_flags = 1;
 		sgi = (VHT_SIG_A_2(rx_desc) >> 7) & 0x01;
@@ -379,7 +380,7 @@ static void htt_mon_rx_get_phy_info(struct htt_host_rx_desc_base *rx_desc,
 	case 0x0c:
 		is_stbc = (VHT_SIG_A_2(rx_desc) >> 3) & 1;
 		ldpc = (VHT_SIG_A_2(rx_desc) >> 2) & 1;
-		/* fallthrough */
+		fallthrough;
 	case 0x0d:
 	{
 		uint8_t gid_in_sig = ((VHT_SIG_A_1(rx_desc) >> 4) & 0x3f);
@@ -409,7 +410,7 @@ static void htt_mon_rx_get_phy_info(struct htt_host_rx_desc_base *rx_desc,
 		}
 		beamformed = (VHT_SIG_A_2(rx_desc) >> 8) & 0x1;
 	}
-		/* fallthrough */
+		fallthrough;
 	default:
 		break;
 	}
@@ -722,7 +723,8 @@ next_pop:
 
 #if defined(FEATURE_MONITOR_MODE_SUPPORT)
 #if !defined(QCA6290_HEADERS_DEF) && !defined(QCA6390_HEADERS_DEF) && \
-    !defined(QCA6490_HEADERS_DEF) && !defined(QCA6750_HEADERS_DEF)
+    !defined(QCA6490_HEADERS_DEF) && !defined(QCA6750_HEADERS_DEF) && \
+    !defined(KIWI_HEADERS_DEF)
 static void
 htt_rx_parse_ppdu_start_status(struct htt_host_rx_desc_base *rx_desc,
 			       struct ieee80211_rx_status *rs)
@@ -777,7 +779,7 @@ static qdf_nbuf_t htt_rx_qdf_noclone_buf(qdf_nbuf_t buf)
 	return buf;
 }
 
-/* This function is used by montior mode code to restitch an MSDU list
+/* This function is used by monitor mode code to restitch an MSDU list
  * corresponding to an MPDU back into an MPDU by linking up the skbs.
  */
 qdf_nbuf_t
@@ -929,7 +931,7 @@ htt_rx_restitch_mpdu_from_msdus(htt_pdev_handle pdev,
 
 	/* Allocate a new nbuf for holding the 802.11 header retrieved from the
 	 * status of the now decapped first msdu. Leave enough headroom for
-	 * accomodating any radio-tap /prism like PHY header
+	 * accommodating any radio-tap /prism like PHY header
 	 */
 #define HTT_MAX_MONITOR_HEADER (512)
 	mpdu_buf = qdf_nbuf_alloc(pdev->osdev,

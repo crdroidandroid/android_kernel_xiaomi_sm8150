@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2012 - 2019, 2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -67,10 +68,13 @@
 
 /*
  * <ini>
- * gSetMaxTxPowerForBTC - Set Max WLAN Tx power in COEX scenario
+ * gSetMaxTxPowerForBTC - Set Max Tx power in COEX scenario
+ * byte0 - WLAN Max Tx power.
+ * byte1 - BT Max Tx power.
+ * It is 0.5dbm every unit. E.g. 0x64, it means 50dbm.
  * @Min: 0
- * @Max: 100
- * @Default: 100
+ * @Max: 0xffff
+ * @Default: 0x0a0a
  *
  * Usage: External
  *
@@ -79,8 +83,8 @@
 #define CFG_MAX_TX_POWER_FOR_BTC CFG_INI_UINT( \
 			"gSetMaxTxPowerForBTC", \
 			0, \
-			100, \
-			100, \
+			0xffff, \
+			0x0a0a, \
 			CFG_VALUE_OR_DEFAULT, \
 			"Max Tx Power for BTC")
 
@@ -108,7 +112,7 @@
  * gSetBtLowRssiThreshold - Set BT low RSSI threshold for BTC mode switching
  * @Min: -100
  * @Max: 0
- * @Default: -80
+ * @Default: -65
  *
  * Usage: External
  *
@@ -118,7 +122,7 @@
 			"gSetBtLowRssiThreshold", \
 			-100, \
 			0, \
-			-80, \
+			-65, \
 			CFG_VALUE_OR_DEFAULT, \
 			"BT Low RSSI Threshold")
 
@@ -336,6 +340,70 @@
 #define THREE_WAY_COEX_CONFIG_LEGACY_CFG
 #endif
 
+#ifdef FEATURE_BTC_CHAIN_MODE
+/*
+ * <ini>
+ * gSetInitChainModeForBTC - Used to set init chain mode for BTC
+ * @Min: 0
+ * @Max: 0xFF
+ * @Default: 0xFF
+ *
+ * This ini is used to set init chain mode for BTC, default value
+ * should be set to the same as macro WLAN_COEX_BTC_CHAIN_MODE_UNSETTLED(0xFF),
+ * only below values can be set:
+ * 0 - init WLAN 2.4G to support 2x2.
+ *     It means chains of BT and WLAN 2.4G are shared, or BT is OFF.
+ * 1 - init WLAN 2.4G as 1x1, chains of BT and WLAN 2.4G are separated,
+ *     fixed FDD.
+ * 2 - init WLAN 2.4G as 1x1, chains of BT and WLAN 2.4G are separated,
+ *     hybrid mode
+ * 0xFF - no need to send init chain mode for BTC to firmware.
+ *
+ * Supported Feature: init chain mode for BTC
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_SET_INIT_CHAIN_MODE_FOR_BTC CFG_INI_UINT( \
+		"gSetInitChainModeForBTC", \
+		0, \
+		0xFF, \
+		0xFF, \
+		CFG_VALUE_OR_DEFAULT, \
+		"Init Chain Mode For BTC")
+
+#define SET_INIT_CHAIN_MODE_FOR_BTC_CFG CFG(CFG_SET_INIT_CHAIN_MODE_FOR_BTC)
+#else
+#define SET_INIT_CHAIN_MODE_FOR_BTC_CFG
+#endif
+
+#ifdef FEATURE_COEX_TPUT_SHAPING_CONFIG
+/*
+ * <ini>
+ * coex_tput_shaping_enable - Ini to enable wifi configure traffic shaping
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * 0 - traffic shaping is disable
+ * 1 - traffic shaping is enable
+ *
+ * This ini is used to enable and disable wifi traffic shaping
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_TPUT_SHAPING_ENABLE CFG_INI_BOOL( \
+		"coex_tput_shaping_enable", \
+		0, \
+		"coex_tput_shaping_enable")
+#define TPUT_SHAPING_ENABLE_CFG CFG(CFG_TPUT_SHAPING_ENABLE)
+#else
+#define TPUT_SHAPING_ENABLE_CFG
+#endif
+
 #define CFG_COEX_ALL \
 	CFG(CFG_BTC_MODE) \
 	CFG(CFG_ANTENNA_ISOLATION) \
@@ -351,5 +419,7 @@
 	COEX_MPTA_HELPER_CFG \
 	CFG(CFG_BT_SCO_ALLOW_WLAN_2G_SCAN) \
 	THREE_WAY_COEX_CONFIG_LEGACY_CFG \
-	CFG(CFG_BLE_SCAN_COEX_POLICY)
+	SET_INIT_CHAIN_MODE_FOR_BTC_CFG \
+	CFG(CFG_BLE_SCAN_COEX_POLICY) \
+	TPUT_SHAPING_ENABLE_CFG
 #endif

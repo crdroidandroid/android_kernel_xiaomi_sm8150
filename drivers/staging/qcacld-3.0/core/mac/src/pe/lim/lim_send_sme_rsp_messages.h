@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2012-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -33,6 +34,7 @@
 #include "sir_common.h"
 #include "sir_api.h"
 #include "sir_mac_prot_def.h"
+#include <../../core/src/wlan_cm_vdev_api.h>
 
 /* Functions for sending responses up the stack */
 
@@ -57,7 +59,6 @@ void lim_send_sme_rsp(struct mac_context *mac_ctx, uint16_t msg_type,
 /**
  * lim_send_sme_start_bss_rsp() - Send Start BSS response
  * @mac: Pointer to Global MAC structure
- * @msgType: Indicates message type
  * @resultCode: Indicates the result of previously issued request
  * @pe_session: PE session associated with the BSS
  * @smesessionId: ID of the SME session associated with the BSS
@@ -66,7 +67,6 @@ void lim_send_sme_rsp(struct mac_context *mac_ctx, uint16_t msg_type,
  * message to applications above MAC Software.
  */
 void lim_send_sme_start_bss_rsp(struct mac_context *mac,
-				uint16_t msgType,
 				tSirResultCodes resultCode,
 				struct pe_session *pe_session,
 				uint8_t smesessionId);
@@ -74,24 +74,43 @@ void lim_send_sme_start_bss_rsp(struct mac_context *mac,
 /**
  * lim_send_sme_join_reassoc_rsp() - Send Response to Upper Layers
  * @mac_ctx: Pointer to Global MAC structure
- * @msg_type: Indicates message type
+ * @is_reassoc: Indicates if its assoc or reassoc rsp
  * @result_code: Indicates the result of previously issued request
  * @prot_status_code: Protocol Status Code
  * @session_entry: PE Session Info
  * @vdev_id: vdev_id
  *
  * This function is called by lim_process_sme_req_messages() to send
- * eWNI_SME_JOIN_RSP or eWNI_SME_REASSOC_RSP messages to applications
- * above MAC Software.
+ * join or reassoc rsp to applications above MAC Software.
  *
  * Return: None
  */
 void lim_send_sme_join_reassoc_rsp(struct mac_context *mac_ctx,
-				   uint16_t msg_type,
+				   bool is_reassoc,
 				   tSirResultCodes result_code,
 				   uint16_t prot_status_code,
 				   struct pe_session *session_entry,
 				   uint8_t vdev_id);
+
+/**
+ * lim_cm_send_connect_rsp() - Send Response to Upper Layers
+ * @mac_ctx: Pointer to Global MAC structure
+ * @pe_session: PE Session Info
+ * @req: connect req if pe session is NULL
+ * @reason: reason of failure, valid only if status is failure
+ * @connect_status: Indicates the status of the req
+ * @status_code: Protocol Status Code
+ * @is_reassoc: if reassoc resp
+ *
+ * Return: None
+ */
+void lim_cm_send_connect_rsp(struct mac_context *mac_ctx,
+			     struct pe_session *pe_session,
+			     struct cm_vdev_join_req *req,
+			     enum wlan_cm_connect_fail_reason reason,
+			     QDF_STATUS connect_status,
+			     enum wlan_status_code status_code,
+			     bool is_reassoc);
 
 /**
  * lim_prepare_disconnect_done_ind() - Prepares the disconnect done ind message
@@ -114,6 +133,7 @@ QDF_STATUS lim_prepare_disconnect_done_ind(struct mac_context *mac_ctx,
  * lim_send_sme_disassoc_ntf() - Send disassoc notification to upper layer
  * @mac: Global MAC context
  * @peerMacAddr: The peer MAC addr to which disassociate was initiated
+ * @peerMldAddr: Peer MLD mac
  * @reasonCode: The reason for Disassociation
  * @disassocTrigger: The trigger for Disassociation
  * @aid: The STAID. This parameter is present only on AP
@@ -128,6 +148,7 @@ QDF_STATUS lim_prepare_disconnect_done_ind(struct mac_context *mac_ctx,
  */
 void lim_send_sme_disassoc_ntf(struct mac_context *mac,
 			       tSirMacAddr peerMacAddr,
+			       tSirMacAddr peerMldAddr,
 			       tSirResultCodes reasonCode,
 			       uint16_t disassocTrigger,
 			       uint16_t aid,
@@ -155,9 +176,6 @@ void lim_send_sme_deauth_ntf(struct mac_context *mac, tSirMacAddr peerMacAddr,
 void lim_send_sme_disassoc_ind(struct mac_context *, tpDphHashNode, struct pe_session *);
 void lim_send_sme_deauth_ind(struct mac_context *, tpDphHashNode,
 			     struct pe_session *pe_session);
-void lim_send_sme_wm_status_change_ntf(struct mac_context *, tSirSmeStatusChangeCode,
-				       uint32_t *, uint16_t, uint8_t);
-
 /**
  * lim_send_sme_set_context_rsp() - Send set context response to upper layer
  * @mac: Pointer to Global MAC structure
@@ -189,6 +207,13 @@ void lim_send_sme_set_context_rsp(struct mac_context *mac,
 void lim_handle_delete_bss_rsp(struct mac_context *mac,
 				struct del_bss_resp *del_bss_rsp);
 
+/**
+ * lim_handle_csa_offload_msg() - Handle CSA offload message
+ * @mac_ctx:         pointer to global adapter context
+ * @msg:             Message pointer.
+ *
+ * Return: None
+ */
 void lim_handle_csa_offload_msg(struct mac_context *mac_ctx,
 				struct scheduler_msg *msg);
 
@@ -234,7 +259,7 @@ void lim_send_sme_ap_channel_switch_resp(struct mac_context *mac,
 					 struct vdev_start_response *rsp);
 /*
  * lim_process_beacon_tx_success_ind() - handle successful beacon transmission
- * indication from the FW This is a generic event generated by the FW afer the
+ * indication from the FW This is a generic event generated by the FW after the
  * first beacon is sent out after the beacon template update by the host.
  *
  * @mac_ctx: Global mac_ctx
@@ -244,11 +269,50 @@ void
 lim_process_beacon_tx_success_ind(struct mac_context *mac, uint16_t msgType,
 				  void *event);
 
-typedef enum {
-	lim_csa_ie_present = 0x00000001,
-	lim_xcsa_ie_present = 0x00000002,
-	lim_wbw_ie_present = 0x00000004,
-	lim_cswarp_ie_present = 0x00000008,
-} lim_csa_event_ies_present_flag;
+/**
+ * lim_handle_sta_csa_param() - Handle CSA offload param
+ * @mac_ctx: pointer to global adapter context
+ * @csa_params: csa parameters.
+ * @send_status: Flag to send CSA status to fw in case of failure
+ *
+ * Return: None
+ */
+void lim_handle_sta_csa_param(struct mac_context *mac_ctx,
+			      struct csa_offload_params *csa_params,
+			      bool send_status);
 
+#ifdef WLAN_FEATURE_11BE_MLO
+/**
+ * lim_handle_mlo_sta_csa_param() - handle mlo sta csa parameters
+ * @vdev: vdev
+ * @csa_params: csa parameters
+ *
+ * Return: None
+ */
+void lim_handle_mlo_sta_csa_param(struct wlan_objmgr_vdev *vdev,
+				  struct csa_offload_params *csa_params);
+#endif /* WLAN_FEATURE_11BE_MLO */
+
+/** lim_send_stop_bss_response() - Send stop bss response to CSR
+ *
+ * @mac_ctx : Global mac ctx
+ * @vdev_id : vdev_id
+ * @result_code: result
+ *
+ * Return: None
+ */
+void lim_send_stop_bss_response(struct mac_context *mac_ctx, uint8_t vdev_id,
+				tSirResultCodes result_code);
+
+/**
+ * lim_nss_or_ch_width_update_rsp() - send NSS/ch_width update response to SME
+ * @mac_ctx Pointer to Global MAC structure
+ * @status: nss/ch_width update status
+ * @reason: Indicates whether it's from NSS update or ch_width update
+ *
+ * Return: None
+ */
+void lim_nss_or_ch_width_update_rsp(struct mac_context *mac_ctx,
+				    uint8_t vdev_id, QDF_STATUS status,
+				    enum sir_bcn_update_reason reason);
 #endif /* __LIM_SEND_SME_RSP_H */

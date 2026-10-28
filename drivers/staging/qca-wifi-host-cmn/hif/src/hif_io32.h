@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2015-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2015-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -23,6 +24,32 @@
 #include "hif.h"
 #include "hif_main.h"
 #include "pld_common.h"
+/* Device memory is 32MB but bar size is only 1MB.
+ * Register remapping logic is used to access 32MB device memory.
+ * 0-512KB : Fixed address, 512KB-1MB : remapped address.
+ * Use PCIE_REMAP_1M_BAR_CTRL register to set window
+ * for pcie based wifi chipsets.
+ */
+#define MAX_UNWINDOWED_ADDRESS 0x80000
+#if defined(QCA_WIFI_QCA6390) || defined(QCA_WIFI_QCA6490) || \
+	defined(QCA_WIFI_QCN9000) || defined(QCA_WIFI_QCA6750) || \
+	defined(QCA_WIFI_QCN6432) || \
+	defined(QCA_WIFI_QCN9224) || defined(QCA_WIFI_KIWI) || \
+	defined(QCA_WIFI_WCN7750) || defined(QCA_WIFI_QCC2072)
+#define WINDOW_ENABLE_BIT 0x40000000
+#else
+#define WINDOW_ENABLE_BIT 0x80000000
+#endif
+#if defined(QCA_WIFI_PEACH) || defined(QCA_WIFI_WCN7750) || \
+	defined(QCA_WIFI_QCC2072)
+#define WINDOW_REG_ADDRESS 0x3278
+#else
+#define WINDOW_REG_ADDRESS 0x310C
+#endif
+#define WINDOW_SHIFT 19
+#define WINDOW_VALUE_MASK 0x3F
+#define WINDOW_START MAX_UNWINDOWED_ADDRESS
+#define WINDOW_RANGE_MASK 0x7FFFF
 
 #if defined(HIF_REG_WINDOW_SUPPORT) && defined(HIF_PCI)
 
@@ -99,6 +126,8 @@ uint32_t hif_read32_mb_reg_window(void *sc,
 #include "hif_io32_ipci.h"
 #endif
 
+extern bool g_target_access_allowed;
+
 #ifdef HIF_IPCI
 /**
  * hif_target_access_allowed(): Check if target access is allowed
@@ -112,37 +141,72 @@ bool hif_target_access_allowed(struct hif_softc *scn)
 {
 	return !(scn->recovery);
 }
+#else
+static inline
+bool hif_target_access_allowed(struct hif_softc *scn)
+{
+	return g_target_access_allowed;
+}
+#endif
 
 #define TARGET_ACCESS_ALLOWED(scn) \
 	hif_target_access_allowed(scn)
-#else
-#define TARGET_ACCESS_ALLOWED(scn) (1)
-#endif
 
 #if defined(HIF_REG_WINDOW_SUPPORT) && defined(HIF_PCI)
 
 #include "qdf_lock.h"
 #include "qdf_util.h"
 
-/* Device memory is 32MB but bar size is only 1MB.
- * Register remapping logic is used to access 32MB device memory.
- * 0-512KB : Fixed address, 512KB-1MB : remapped address.
- * Use PCIE_REMAP_1M_BAR_CTRL register to set window.
- * Offset: 0x310C
- * Bits  : Field Name
- * 31      FUNCTION_ENABLE_V
- * 5:0     ADDR_24_19_V
+/**
+ * hif_reg_write_result_check() - check register writing result
+ * @sc: hif pcie context
+ * @offset: register offset to read
+ * @exp_val: the expected value of register
+ *
+ * Return: none
  */
+static inline void hif_reg_write_result_check(struct hif_pci_softc *sc,
+					      uint32_t offset,
+					      uint32_t exp_val)
+{
+	uint32_t value;
 
-#define MAX_UNWINDOWED_ADDRESS 0x80000 /* 512KB */
-#define WINDOW_ENABLE_BIT 0x80000000 /* 31st bit to enable window */
-#define WINDOW_REG_ADDRESS 0x310C /* PCIE_REMAP_1M_BAR_CTRL Reg offset */
-#define WINDOW_SHIFT 19
-#define WINDOW_VALUE_MASK 0x3F
-#define WINDOW_START MAX_UNWINDOWED_ADDRESS
-#define WINDOW_RANGE_MASK 0x7FFFF
+	value = qdf_ioread32(sc->mem + offset);
+	if (exp_val != value) {
+		hif_err("Reg write failed. write val 0x%x read val 0x%x offset 0x%x",
+			exp_val,
+			value,
+			offset);
+	}
+}
 
-static inline void hif_select_window(struct hif_pci_softc *sc, uint32_t offset)
+#ifdef PCIE_REG_WINDOW_LOCAL_NO_CACHE
+/**
+ * hif_select_window_confirm(): Update the register window
+ * @sc: HIF pci handle
+ * @offset: reg offset to read from or write to
+ *
+ * Calculate the window using the offset provided and update
+ * the window reg value accordingly for windowed read/write reg
+ * access.
+ * Read back to make sure the window is written to the register.
+ * Return: None
+ */
+static inline
+void hif_select_window_confirm(struct hif_pci_softc *sc, uint32_t offset)
+{
+	uint32_t window = (offset >> WINDOW_SHIFT) & WINDOW_VALUE_MASK;
+
+	qdf_iowrite32(sc->mem + WINDOW_REG_ADDRESS,
+		      WINDOW_ENABLE_BIT | window);
+	sc->register_window = window;
+	hif_reg_write_result_check(sc, WINDOW_REG_ADDRESS,
+				   WINDOW_ENABLE_BIT | window);
+}
+#else /* PCIE_REG_WINDOW_LOCAL_NO_CACHE */
+
+static inline
+void hif_select_window_confirm(struct hif_pci_softc *sc, uint32_t offset)
 {
 	uint32_t window = (offset >> WINDOW_SHIFT) & WINDOW_VALUE_MASK;
 
@@ -150,10 +214,57 @@ static inline void hif_select_window(struct hif_pci_softc *sc, uint32_t offset)
 		qdf_iowrite32(sc->mem + WINDOW_REG_ADDRESS,
 			      WINDOW_ENABLE_BIT | window);
 		sc->register_window = window;
+		hif_reg_write_result_check(sc, WINDOW_REG_ADDRESS,
+					   WINDOW_ENABLE_BIT | window);
 	}
+}
+#endif /* PCIE_REG_WINDOW_LOCAL_NO_CACHE */
+
+#ifdef WINDOW_REG_PLD_LOCK_ENABLE
+/**
+ * hif_lock_reg_access() - Lock window register access spinlock
+ * @sc: HIF handle
+ * @flags: variable pointer to save CPU states
+ *
+ * Lock register window spinlock
+ *
+ * Return: void
+ */
+static inline void hif_lock_reg_access(struct hif_pci_softc *sc,
+				       unsigned long *flags)
+{
+	pld_lock_reg_window(sc->dev, flags);
 }
 
 /**
+ * hif_unlock_reg_access() - Unlock window register access spinlock
+ * @sc: HIF handle
+ * @flags: variable pointer to save CPU states
+ *
+ * Unlock register window spinlock
+ *
+ * Return: void
+ */
+static inline void hif_unlock_reg_access(struct hif_pci_softc *sc,
+					 unsigned long *flags)
+{
+	pld_unlock_reg_window(sc->dev, flags);
+}
+#else
+static inline void hif_lock_reg_access(struct hif_pci_softc *sc,
+				       unsigned long *flags)
+{
+	qdf_spin_lock_irqsave(&sc->register_access_lock);
+}
+
+static inline void hif_unlock_reg_access(struct hif_pci_softc *sc,
+					 unsigned long *flags)
+{
+	qdf_spin_unlock_irqrestore(&sc->register_access_lock);
+}
+#endif
+
+/*
  * note1: WINDOW_RANGE_MASK = (1 << WINDOW_SHIFT) -1
  * note2: 1 << WINDOW_SHIFT = MAX_UNWINDOWED_ADDRESS
  * note3: WINDOW_VALUE_MASK = big enough that trying to write past that window
@@ -164,16 +275,17 @@ static inline void hif_write32_mb_reg_window(void *scn,
 {
 	struct hif_pci_softc *sc = HIF_GET_PCI_SOFTC(scn);
 	uint32_t offset = addr - sc->mem;
+	unsigned long flags;
 
 	if (!sc->use_register_windowing ||
 	    offset < MAX_UNWINDOWED_ADDRESS) {
 		qdf_iowrite32(addr, value);
 	} else {
-		qdf_spin_lock_irqsave(&sc->register_access_lock);
-		hif_select_window(sc, offset);
+		hif_lock_reg_access(sc, &flags);
+		hif_select_window_confirm(sc, offset);
 		qdf_iowrite32(sc->mem + WINDOW_START +
 			  (offset & WINDOW_RANGE_MASK), value);
-		qdf_spin_unlock_irqrestore(&sc->register_access_lock);
+		hif_unlock_reg_access(sc, &flags);
 	}
 }
 
@@ -182,23 +294,28 @@ static inline uint32_t hif_read32_mb_reg_window(void *scn, void __iomem *addr)
 	struct hif_pci_softc *sc = HIF_GET_PCI_SOFTC(scn);
 	uint32_t ret;
 	uint32_t offset = addr - sc->mem;
+	unsigned long flags;
 
 	if (!sc->use_register_windowing ||
 	    offset < MAX_UNWINDOWED_ADDRESS) {
 		return qdf_ioread32(addr);
 	}
-
-	qdf_spin_lock_irqsave(&sc->register_access_lock);
-	hif_select_window(sc, offset);
+	hif_lock_reg_access(sc, &flags);
+	hif_select_window_confirm(sc, offset);
 	ret = qdf_ioread32(sc->mem + WINDOW_START +
 		       (offset & WINDOW_RANGE_MASK));
-	qdf_spin_unlock_irqrestore(&sc->register_access_lock);
+	hif_unlock_reg_access(sc, &flags);
 
 	return ret;
 }
 #endif
 
-#ifdef CONFIG_IO_MEM_ACCESS_DEBUG
+#if defined(HIF_HAL_REG_ACCESS_SUPPORT)
+#define A_TARGET_READ(scn, offset) \
+	hif_reg_window_read(scn, offset)
+#define A_TARGET_WRITE(scn, offset, value) \
+	hif_reg_window_write(scn, offset, value)
+#elif defined(CONFIG_IO_MEM_ACCESS_DEBUG)
 uint32_t hif_target_read_checked(struct hif_softc *scn,
 					uint32_t offset);
 void hif_target_write_checked(struct hif_softc *scn, uint32_t offset,
@@ -213,6 +330,11 @@ void hif_target_write_checked(struct hif_softc *scn, uint32_t offset,
 	hif_read32_mb(scn, scn->mem + (offset))
 #define A_TARGET_WRITE(scn, offset, value) \
 	hif_write32_mb(scn, (scn->mem) + (offset), value)
+#endif
+
+#ifdef FEATURE_HIF_DELAYED_REG_WRITE
+#define A_TARGET_DELAYED_REG_WRITE(scn, ctrl_addr, val) \
+	hif_delayed_reg_write(scn, ctrl_addr, val)
 #endif
 
 void hif_irq_enable(struct hif_softc *scn, int irq_id);

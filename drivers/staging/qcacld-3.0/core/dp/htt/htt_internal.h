@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2011, 2014-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -209,7 +210,7 @@ struct htt_host_rx_desc_base {
  *    Both of these events are stored on the same entry
  *    @paddr : physical address posted on the ring
  *    @nbuf  : virtual address of nbuf containing data
- *    @ndata : virual address of data (corresponds to physical address)
+ *    @ndata : virtual address of data (corresponds to physical address)
  *    @posted: time-stamp when the buffer is posted to the ring
  *    @recved: time-stamp when the buffer is received (rx_in_order_ind)
  *           : or 0, if the buffer has not been received yet
@@ -223,7 +224,7 @@ struct htt_host_rx_desc_base {
  *    @paddr : = 0
  *    @nbuf  : = 0
  *    @ndata : msdu_cnt
- *    @posted: time-stamp when HTT message is recived
+ *    @posted: time-stamp when HTT message is received
  *    @recvd : 0x48545452584D5367 ('HTTRXMSG')
  */
 #ifdef CONFIG_SLUB_DEBUG_ON
@@ -235,7 +236,7 @@ struct rx_buf_debug {
 	qdf_dma_addr_t paddr;
 	qdf_nbuf_t     nbuf;
 	void          *nbuf_data;
-	uint64_t       posted; /* timetamp */
+	uint64_t       posted; /* timestamp */
 	uint64_t       recved; /* timestamp */
 	int            cpu;
 
@@ -573,11 +574,12 @@ int htt_htc_attach(struct htt_pdev_t *pdev, uint16_t service_id);
 void htt_t2h_msg_handler(void *context, HTC_PACKET *pkt);
 #ifdef WLAN_FEATURE_FASTPATH
 void htt_t2h_msg_handler_fast(void *htt_pdev, qdf_nbuf_t *cmpl_msdus,
-			      uint32_t num_cmpls);
+			      uint32_t num_cmpls, unsigned int ce_id);
 #else
 static inline void htt_t2h_msg_handler_fast(void *htt_pdev,
 					   qdf_nbuf_t *cmpl_msdus,
-					   uint32_t num_cmpls)
+					   uint32_t num_cmpls,
+					   unsigned int ce_id)
 {
 }
 #endif
@@ -888,7 +890,7 @@ void htt_rx_dbg_rxbuf_indupd(struct htt_pdev_t *pdev, int alloc_index)
 	}
 }
 /**
- * htt_rx_dbg_rxbuf_httrxind() - add a record for recipt of htt rx_ind msg
+ * htt_rx_dbg_rxbuf_httrxind() - add a record for receipt of htt rx_ind msg
  * @pdev: pdev handle
  *
  * Return: none
@@ -971,6 +973,10 @@ void htt_rx_dbg_rxbuf_deinit(struct htt_pdev_t *pdev)
 
 #ifndef HTT_RX_RING_SIZE_MAX
 #define HTT_RX_RING_SIZE_MAX 2048       /* ~20 ms @ 1 Gbps of 1500B MSDUs */
+#endif
+
+#ifndef HTT_RX_RING_SIZE_1x1
+#define HTT_RX_RING_SIZE_1x1 1024      /* ~20 ms @ 400 Mbps of 1500B MSDUs */
 #endif
 
 #ifndef HTT_RX_AVG_FRM_BYTES

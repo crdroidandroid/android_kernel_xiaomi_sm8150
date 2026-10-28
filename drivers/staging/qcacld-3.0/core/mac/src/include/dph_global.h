@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2011-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2011-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -44,12 +45,10 @@
 /* DPH Hash Index for BSS(STA's Peer) on station. */
 #define DPH_STA_HASH_INDEX_PEER   1
 
-#ifdef WLAN_FEATURE_11W
 /* DPH PMF SA Query state for station */
 #define DPH_SA_QUERY_NOT_IN_PROGRESS      1
 #define DPH_SA_QUERY_IN_PROGRESS          2
 #define DPH_SA_QUERY_TIMED_OUT            3
-#endif
 
 typedef struct sDphQosParams {
 	uint8_t addtsPresent;
@@ -66,6 +65,9 @@ typedef struct sDphQosParams {
  * @ht_operation: HT operation IE
  * @vht_operation: VHT operation IE
  * @hs20vendor_ie: HS2.0 vendor IE
+ * @he_operation: HE operation IE
+ * @srp_ie: Spatial Reuse Parameter IE
+ * @eht_operation: EHT IE
  *
  * This structure holds the parsed IE of connected BSS
  * and this is not the intersection of BSS and STA
@@ -81,6 +83,12 @@ struct parsed_ies {
 	tDot11fIEhs20vendor_ie hs20vendor_ie;
 #ifdef WLAN_FEATURE_11AX
 	tDot11fIEhe_op he_operation;
+#endif
+#ifdef WLAN_FEATURE_SR
+	tDot11fIEspatial_reuse srp_ie;
+#endif
+#ifdef WLAN_FEATURE_11BE
+	tDot11fIEeht_op eht_operation;
 #endif
 };
 
@@ -105,6 +113,7 @@ typedef struct sDphHashNode {
 	uint8_t fAniCount:1;
 	uint8_t rmfEnabled:1;
 	uint8_t ocv_enabled:1;
+	uint8_t post_csa_sa_query:1;
 	/* LIM state */
 	struct lim_sta_context mlmStaContext;
 	/* qos parameter info */
@@ -160,13 +169,11 @@ typedef struct sDphHashNode {
 	uint8_t vht_160mhz_nss;
 	uint8_t vht_80p80mhz_nss;
 	uint8_t vht_extended_nss_bw_cap;
-#ifdef WLAN_FEATURE_11W
 	TX_TIMER pmfSaQueryTimer;
 	uint16_t pmfSaQueryCurrentTransId;
 	uint16_t pmfSaQueryStartTransId;
 	uint8_t pmfSaQueryState;
 	uint8_t pmfSaQueryRetryCount;
-#endif
 	uint8_t htLdpcCapable;
 	uint8_t vhtLdpcCapable;
 #ifdef FEATURE_WLAN_TDLS
@@ -184,12 +191,19 @@ typedef struct sDphHashNode {
 	/* Flag indicating connected STA doesn't support ECSA */
 	uint8_t non_ecsa_capable;
 	struct parsed_ies parsed_ies;
+	uint32_t last_ocv_done_freq;
 
 #ifdef WLAN_FEATURE_11AX
 	tDot11fIEhe_cap he_config;
 	uint16_t he_mcs_12_13_map;
 	tDot11fIEhe_6ghz_band_cap he_6g_band_cap;
 #endif
+
+#ifdef WLAN_FEATURE_11BE
+	tDot11fIEeht_cap eht_config;
+	tDot11fIEeht_op eht_op;
+#endif
+
 	/* Peer operation class, extracted from ASSOC request frame*/
 	tDot11fIESuppOperatingClasses supp_operating_classes;
 	/*
@@ -199,6 +213,15 @@ typedef struct sDphHashNode {
 	 * end of the structure.
 	 */
 	struct sDphHashNode *next;
+	uint8_t mld_addr[QDF_MAC_ADDR_SIZE];
+#ifdef WLAN_FEATURE_11BE_MLO
+	bool recv_assoc_frm;
+	struct mlo_partner_info mlo_info;
+	struct wlan_mlo_eml_cap eml_info;
+	struct wlan_mlo_mld_cap mld_info;
+#endif
+	uint8_t peer_cck_rx_support_5ghz: 1,
+		peer_cck_tx_support_5ghz: 1;
 } tDphHashNode, *tpDphHashNode;
 
 #include "dph_hash_table.h"

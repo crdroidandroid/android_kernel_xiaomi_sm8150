@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2016-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -21,7 +22,63 @@
 #include "target_if_cp_stats.h"
 #include <wlan_cp_stats_public_structs.h>
 
-#ifdef WLAN_SUPPORT_INFRA_CTRL_PATH_STATS
+#if defined(WLAN_SUPPORT_INFRA_CTRL_PATH_STATS) || \
+	defined(WLAN_CONFIG_TELEMETRY_AGENT)
+/**
+ * get_infra_cp_stats_id() - convert from to wmi_ctrl_path_stats_id
+ * @type: type from enum infra_cp_stats_id
+ *
+ * Return: wmi_ctrl_path_stats_id code for success or -EINVAL
+ * for failure
+ */
+static uint32_t get_infra_cp_stats_id(enum infra_cp_stats_id type)
+{
+	switch (type) {
+	case TYPE_REQ_CTRL_PATH_PDEV_TX_STAT:
+		return WMI_REQUEST_CTRL_PATH_PDEV_TX_STAT;
+	case TYPE_REQ_CTRL_PATH_VDEV_EXTD_STAT:
+		return WMI_REQUEST_CTRL_PATH_VDEV_EXTD_STAT;
+	case TYPE_REQ_CTRL_PATH_MEM_STAT:
+		return WMI_REQUEST_CTRL_PATH_MEM_STAT;
+	case TYPE_REQ_CTRL_PATH_TWT_STAT:
+		return WMI_REQUEST_CTRL_PATH_TWT_STAT;
+	case TYPE_REQ_CTRL_PATH_BMISS_STAT:
+		return WMI_REQUEST_CTRL_PATH_BMISS_STAT;
+	case TYPE_REQ_CTRL_PATH_PMLO_STAT:
+		return WMI_REQUEST_CTRL_PATH_PMLO_STAT;
+	case TYPE_REQ_CTRL_PATH_RRM_STA_STAT:
+		return WMI_REQUEST_CTRL_STA_RRM_STAT;
+	default:
+		return -EINVAL;
+	}
+}
+
+/**
+ * get_infra_cp_stats_action() - convert action codes from
+ * enum infra_cp_stats_action to wmi_ctrl_path_stats_action
+ * @action: action code from enum infra_cp_stats_action
+ *
+ * Return: wmi_ctrl_path_stats_action code for success or -EINVAL
+ * for failure
+ */
+static uint32_t get_infra_cp_stats_action(enum infra_cp_stats_action action)
+{
+	switch (action) {
+	case ACTION_REQ_CTRL_PATH_STAT_GET:
+		return WMI_REQUEST_CTRL_PATH_STAT_GET;
+	case ACTION_REQ_CTRL_PATH_STAT_RESET:
+		return WMI_REQUEST_CTRL_PATH_STAT_RESET;
+	case ACTION_REQ_CTRL_PATH_STAT_START:
+		return WMI_REQUEST_CTRL_PATH_STAT_START;
+	case ACTION_REQ_CTRL_PATH_STAT_STOP:
+		return WMI_REQUEST_CTRL_PATH_STAT_STOP;
+	case ACTION_REQ_CTRL_PATH_STAT_PERIODIC_PUBLISH:
+		return WMI_REQUEST_CTRL_PATH_STAT_PERIODIC_PUBLISH;
+	default:
+		return -EINVAL;
+	}
+}
+
 #ifdef WLAN_SUPPORT_TWT
 static uint32_t
 get_stats_req_twt_dialog_id(struct infra_cp_stats_cmd_info *req)
@@ -61,6 +118,8 @@ void wmi_extract_ctrl_path_twt_stats_tlv(void *tag_buf,
 	param->rx_mpdu_per_sp = wmi_stats_buf->rx_mpdu_per_sp;
 	param->tx_bytes_per_sp = wmi_stats_buf->tx_bytes_per_sp;
 	param->rx_bytes_per_sp = wmi_stats_buf->rx_bytes_per_sp;
+	param->avg_eosp_sp_dur_us = wmi_stats_buf->avg_eosp_sp_dur_us;
+	param->eosp_sp_count = wmi_stats_buf->eosp_sp_count;
 
 	wmi_debug("dialog_id = %u status = %u", wmi_stats_buf->dialog_id,
 		  wmi_stats_buf->status);
@@ -69,10 +128,13 @@ void wmi_extract_ctrl_path_twt_stats_tlv(void *tag_buf,
 		  wmi_stats_buf->num_sp_cycles, wmi_stats_buf->avg_sp_dur_us,
 		  wmi_stats_buf->min_sp_dur_us, wmi_stats_buf->max_sp_dur_us);
 	wmi_debug("tx_mpdu_per_sp 0x%x, rx_mpdu_per_sp = 0x%x, \
-		  tx_bytes_per_sp = 0x%x, rx_bytes_per_sp = 0x%x",
+		  tx_bytes_per_sp = 0x%x, rx_bytes_per_sp = 0x%x, \
+		  avg_eosp_sp_dur_us = 0x%x, eosp_sp_count = 0x%x",
 		  wmi_stats_buf->tx_mpdu_per_sp, wmi_stats_buf->rx_mpdu_per_sp,
 		  wmi_stats_buf->tx_bytes_per_sp,
-		  wmi_stats_buf->rx_bytes_per_sp);
+		  wmi_stats_buf->rx_bytes_per_sp,
+		  wmi_stats_buf->avg_eosp_sp_dur_us,
+		  wmi_stats_buf->eosp_sp_count);
 }
 
 static void wmi_twt_extract_stats_struct(void *tag_buf,
@@ -102,15 +164,245 @@ static void wmi_twt_extract_stats_struct(void *tag_buf,
 }
 #endif /* WLAN_SUPPORT_TWT */
 
-/*
+#ifdef WLAN_SUPPORT_INFRA_CTRL_PATH_STATS
+static void
+wmi_extract_ctrl_path_rrm_sta_stats_tlv(void *tag_buf,
+					struct cp_sta_stats *param)
+{
+	wmi_ctrl_path_sta_rrm_stats_struct *wmi_stats_buf =
+			(wmi_ctrl_path_sta_rrm_stats_struct *)tag_buf;
+	param->group.counter_stats.group_transmitted_frame_count =
+		wmi_stats_buf->dot11GroupTransmittedFrameCount;
+	param->group.counter_stats.group_received_frame_count =
+		wmi_stats_buf->dot11GroupReceivedFrameCount;
+	param->group.counter_stats.transmitted_frame_count =
+		wmi_stats_buf->dot11TransmittedFrameCount;
+	param->group.mac_stats.ack_failure_count =
+		wmi_stats_buf->dot11AckFailureCount;
+	param->group.counter_stats.failed_count =
+		wmi_stats_buf->dot11FailedCount;
+	param->group.counter_stats.fcs_error_count =
+		wmi_stats_buf->dot11FCSErrorCount;
+	param->group.mac_stats.rts_success_count =
+		wmi_stats_buf->dot11RTSSuccessCount;
+	param->group.mac_stats.rts_failure_count =
+		wmi_stats_buf->dot11RTSFailureCount;
+}
+
+static void
+wmi_rrm_extract_sta_stats_struct(void *tag_buf,
+				 struct infra_cp_stats_event *params)
+{
+	struct cp_sta_stats *rrm_sta_stats;
+
+	rrm_sta_stats = params->sta_stats;
+	wmi_extract_ctrl_path_rrm_sta_stats_tlv(tag_buf, rrm_sta_stats);
+}
+#else
+static inline void
+wmi_rrm_extract_sta_stats_struct(void *tag_buf,
+				 struct infra_cp_stats_event *params)
+{}
+#endif
+
+#ifdef CONFIG_WLAN_BMISS
+static void
+wmi_extract_ctrl_path_bmiss_stats_tlv(void *tag_buf,
+				      struct bmiss_infra_cp_stats_event *param)
+{
+	int idx = 0;
+
+	wmi_ctrl_path_bmiss_stats_struct *wmi_stats_buf =
+			(wmi_ctrl_path_bmiss_stats_struct *)tag_buf;
+	param->num_pre_bmiss = wmi_stats_buf->num_pre_bmiss;
+	for (idx = 0; idx < BMISS_STATS_RSSI_SAMPLES_MAX; idx++) {
+		param->rssi_samples[idx].rssi =
+				wmi_stats_buf->rssi_samples[idx].rssi;
+		param->rssi_samples[idx].sample_time =
+				wmi_stats_buf->rssi_samples[idx].sample_time;
+	}
+	param->rssi_sample_curr_index = wmi_stats_buf->rssi_sample_curr_index;
+	param->num_first_bmiss = wmi_stats_buf->num_first_bmiss;
+	param->num_final_bmiss = wmi_stats_buf->num_final_bmiss;
+	param->num_null_sent_in_first_bmiss =
+	wmi_stats_buf->num_null_sent_in_first_bmiss;
+	param->num_null_failed_in_first_bmiss =
+	wmi_stats_buf->num_null_failed_in_first_bmiss;
+	param->num_null_failed_in_final_bmiss =
+	wmi_stats_buf->num_null_failed_in_final_bmiss;
+	param->cons_bmiss_stats.num_of_bmiss_sequences =
+	wmi_stats_buf->cons_bmiss_stats.num_of_bmiss_sequences;
+	param->cons_bmiss_stats.num_bitmask_wraparound =
+	wmi_stats_buf->cons_bmiss_stats.num_bitmask_wraparound;
+	param->cons_bmiss_stats.num_bcn_hist_lost =
+	wmi_stats_buf->cons_bmiss_stats.num_bcn_hist_lost;
+	wmi_debug("num_pre_bmiss = %u", wmi_stats_buf->num_pre_bmiss);
+	wmi_debug("num_first_bmiss = %u num_final_bmiss = %u, num_null_sent_in_first_bmiss = %u, num_null_failed_in_first_bmiss = %u",
+		  wmi_stats_buf->num_first_bmiss,
+		  wmi_stats_buf->num_final_bmiss,
+		  wmi_stats_buf->num_null_sent_in_first_bmiss,
+		  wmi_stats_buf->num_null_failed_in_first_bmiss);
+	wmi_debug("num_null_sent_in_final_bmiss %u null_fail_cnt_final_bmiss = %u rssi_sample_curr_index = %u",
+		  wmi_stats_buf->num_null_sent_in_final_bmiss,
+		  wmi_stats_buf->num_null_failed_in_final_bmiss,
+		  wmi_stats_buf->rssi_sample_curr_index);
+	for (idx = 0; idx < BMISS_STATS_RSSI_SAMPLES_MAX; idx++) {
+		wmi_debug("rssi_sample-%u: rssi=%u", idx,
+			  wmi_stats_buf->rssi_samples[idx].rssi);
+		wmi_debug("rssi_sample-%u: sampletime=%u", idx,
+			  wmi_stats_buf->rssi_samples[idx].sample_time);
+	}
+	wmi_debug("num_of_bmiss_sequences %u num_bitmask_wraparound = %u num_bcn_hist_lost = %u",
+		  wmi_stats_buf->cons_bmiss_stats.num_of_bmiss_sequences,
+		  wmi_stats_buf->cons_bmiss_stats.num_bitmask_wraparound,
+		  wmi_stats_buf->cons_bmiss_stats.num_bcn_hist_lost);
+}
+
+static void wmi_bmiss_extract_stats_struct(void *tag_buf,
+					   struct infra_cp_stats_event *params)
+{
+	struct bmiss_infra_cp_stats_event *bmiss_params;
+
+	bmiss_params = params->bmiss_infra_cp_stats;
+	wmi_debug("BMISS stats struct found");
+	wmi_extract_ctrl_path_bmiss_stats_tlv(tag_buf, bmiss_params);
+}
+
+#else /* CONFIG_WLAN_BMISS */
+static inline
+void wmi_bmiss_extract_stats_struct(void *tag_buf,
+				    struct infra_cp_stats_event *params)
+
+{
+}
+
+#endif/* CONFIG_WLAN_BMISS */
+
+#ifdef WLAN_CONFIG_TELEMETRY_AGENT
+static void
+wmi_extract_ctrl_path_pmlo_stats_tlv(wmi_unified_t wmi_handle, void *tag_buf,
+				     struct ctrl_path_pmlo_telemetry_stats_struct *param)
+{
+	int idx = 0;
+	wmi_ctrl_path_pmlo_stats_struct *wmi_stats_buf = tag_buf;
+
+	param->pdev_id =
+	     wmi_handle->ops->convert_target_pdev_id_to_host(wmi_handle,
+							wmi_stats_buf->pdev_id);
+	param->dl_inbss_airtime_ac_be =
+		WMI_PMLO_UL_DL_INBSS_AT_GET_BE(wmi_stats_buf->dl_inbss_airtime_per_ac);
+	param->dl_inbss_airtime_ac_bk =
+		WMI_PMLO_UL_DL_INBSS_AT_GET_BK(wmi_stats_buf->dl_inbss_airtime_per_ac);
+	param->dl_inbss_airtime_ac_vi =
+		WMI_PMLO_UL_DL_INBSS_AT_GET_VI(wmi_stats_buf->dl_inbss_airtime_per_ac);
+	param->dl_inbss_airtime_ac_vo =
+		WMI_PMLO_UL_DL_INBSS_AT_GET_VO(wmi_stats_buf->dl_inbss_airtime_per_ac);
+	param->ul_inbss_airtime_ac_be =
+		WMI_PMLO_UL_DL_INBSS_AT_GET_BE(wmi_stats_buf->ul_inbss_airtime_per_ac);
+	param->ul_inbss_airtime_ac_bk =
+		WMI_PMLO_UL_DL_INBSS_AT_GET_BK(wmi_stats_buf->ul_inbss_airtime_per_ac);
+	param->ul_inbss_airtime_ac_vi =
+		WMI_PMLO_UL_DL_INBSS_AT_GET_VI(wmi_stats_buf->ul_inbss_airtime_per_ac);
+	param->ul_inbss_airtime_ac_vo =
+		WMI_PMLO_UL_DL_INBSS_AT_GET_VO(wmi_stats_buf->ul_inbss_airtime_per_ac);
+	param->estimated_air_time_ac_be =
+		WMI_PMLO_UL_DL_INBSS_AT_GET_BE(wmi_stats_buf->estimated_air_time_per_ac);
+	param->estimated_air_time_ac_bk =
+		WMI_PMLO_UL_DL_INBSS_AT_GET_BK(wmi_stats_buf->estimated_air_time_per_ac);
+	param->estimated_air_time_ac_vi =
+		WMI_PMLO_UL_DL_INBSS_AT_GET_VI(wmi_stats_buf->estimated_air_time_per_ac);
+	param->estimated_air_time_ac_vo =
+		WMI_PMLO_UL_DL_INBSS_AT_GET_VO(wmi_stats_buf->estimated_air_time_per_ac);
+	param->link_obss_airtime =
+		WMI_PMLO_LINK_OBSS_AT_GET(wmi_stats_buf->ul_dl_obss_free_aa_word32);
+	param->link_idle_airtime =
+		WMI_PMLO_LINK_AA_GET(wmi_stats_buf->ul_dl_obss_free_aa_word32);
+	param->ul_inbss_airtime_non_ac =
+		WMI_PMLO_UL_AIRTIME_NON_AC_GET(wmi_stats_buf->ul_dl_obss_free_aa_word32);
+	param->dl_inbss_airtime_non_ac =
+		WMI_PMLO_DL_AIRTIME_NON_AC_GET(wmi_stats_buf->ul_dl_obss_free_aa_word32);
+	param->payload_ratio_dl_ac_be =
+		WMI_PMLO_UL_DL_PAYLOAD_RATIO_GET_BE(wmi_stats_buf->payload_ratio_dl_per_ac);
+	param->payload_ratio_dl_ac_bk =
+		WMI_PMLO_UL_DL_PAYLOAD_RATIO_GET_BK(wmi_stats_buf->payload_ratio_dl_per_ac);
+	param->payload_ratio_dl_ac_vi =
+		WMI_PMLO_UL_DL_PAYLOAD_RATIO_GET_VI(wmi_stats_buf->payload_ratio_dl_per_ac);
+	param->payload_ratio_dl_ac_vo =
+		WMI_PMLO_UL_DL_PAYLOAD_RATIO_GET_VO(wmi_stats_buf->payload_ratio_dl_per_ac);
+	param->payload_ratio_ul_ac_be =
+		WMI_PMLO_UL_DL_PAYLOAD_RATIO_GET_BE(wmi_stats_buf->payload_ratio_ul_per_ac);
+	param->payload_ratio_ul_ac_bk =
+		WMI_PMLO_UL_DL_PAYLOAD_RATIO_GET_BK(wmi_stats_buf->payload_ratio_ul_per_ac);
+	param->payload_ratio_ul_ac_vi =
+		WMI_PMLO_UL_DL_PAYLOAD_RATIO_GET_VI(wmi_stats_buf->payload_ratio_ul_per_ac);
+	param->payload_ratio_ul_ac_vo =
+		WMI_PMLO_UL_DL_PAYLOAD_RATIO_GET_VO(wmi_stats_buf->payload_ratio_ul_per_ac);
+	for (idx = 0; idx < WMI_AC_MAX; idx++) {
+		param->avg_chan_lat_per_ac[idx] =
+				wmi_stats_buf->avg_chan_lat_per_ac[idx];
+		param->traffic_condition_used_per_ac[idx] =
+				wmi_stats_buf->traffic_condition_used_per_ac[idx];
+		param->error_margin_per_ac[idx] =
+				wmi_stats_buf->error_margin_per_ac[idx];
+		param->num_of_dl_asymmetric_clients_per_ac[idx] =
+				wmi_stats_buf->num_of_dl_asymmetric_clients_per_ac[idx];
+		param->num_of_ul_asymmetric_clients_per_ac[idx] =
+				wmi_stats_buf->num_of_ul_asymmetric_clients_per_ac[idx];
+
+	}
+
+	wmi_debug("pdev_id = %u", wmi_stats_buf->pdev_id);
+	wmi_debug("dl_inbss_airtime_per_ac = %u, ul_inbss_airtime_per_ac = %u, estimated_air_time_per_ac = %u, ul_dl_obss_free_aa_word32 = %u",
+		  wmi_stats_buf->dl_inbss_airtime_per_ac,
+		  wmi_stats_buf->ul_inbss_airtime_per_ac,
+		  wmi_stats_buf->estimated_air_time_per_ac,
+		  wmi_stats_buf->ul_dl_obss_free_aa_word32);
+	wmi_debug("payload_ratio_dl_per_ac = %u, payload_ratio_ul_per_ac = %u",
+		  wmi_stats_buf->payload_ratio_dl_per_ac,
+		  wmi_stats_buf->payload_ratio_ul_per_ac);
+	for (idx = 0; idx < WMI_AC_MAX; idx++) {
+		wmi_debug("per_ac_sample-%u: avg_chan_lat_per_ac=%u, "
+			  "traffic_condition_used_per_ac=%u, "
+			  "error_margin_per_ac=%u, "
+			  "num_of_dl_asymmetric_clients_per_ac=%u, "
+			  "num_of_ul_asymmetric_clients_per_ac=%u, ",
+			  idx,
+			  wmi_stats_buf->avg_chan_lat_per_ac[idx],
+			  wmi_stats_buf->traffic_condition_used_per_ac[idx],
+			  wmi_stats_buf->error_margin_per_ac[idx],
+			  wmi_stats_buf->num_of_dl_asymmetric_clients_per_ac[idx],
+			  wmi_stats_buf->num_of_ul_asymmetric_clients_per_ac[idx]);
+	}
+}
+
+static void wmi_pmlo_extract_stats_struct(wmi_unified_t wmi_handle,
+					  void *tag_buf,
+					  struct infra_cp_stats_event *params)
+{
+	struct ctrl_path_pmlo_telemetry_stats_struct *pmlo_params;
+
+	pmlo_params = params->telemetry_stats;
+	wmi_debug("PMLO TELEMETRY stats struct found");
+	wmi_extract_ctrl_path_pmlo_stats_tlv(wmi_handle, tag_buf, pmlo_params);
+}
+#else
+static void wmi_pmlo_extract_stats_struct(wmi_unified_t wmi_handle,
+					  void *tag_buf,
+					  struct infra_cp_stats_event *params)
+{ }
+#endif
+
+/**
  * wmi_stats_extract_tag_struct: function to extract tag structs
+ * @wmi_handle: wmi handle
  * @tag_type: tag type that is to be printed
  * @tag_buf: pointer to the tag structure
  * @params: buffer to hold parameters extracted from response event
  *
  * Return: None
  */
-static void wmi_stats_extract_tag_struct(uint32_t tag_type, void *tag_buf,
+static void wmi_stats_extract_tag_struct(wmi_unified_t wmi_handle,
+					 uint32_t tag_type, void *tag_buf,
 					 struct infra_cp_stats_event *params)
 {
 	wmi_debug("tag_type %d", tag_type);
@@ -126,20 +418,24 @@ static void wmi_stats_extract_tag_struct(uint32_t tag_type, void *tag_buf,
 		wmi_twt_extract_stats_struct(tag_buf, params);
 		break;
 
+	case WMITLV_TAG_STRUC_wmi_ctrl_path_bmiss_stats_struct:
+		wmi_bmiss_extract_stats_struct(tag_buf, params);
+		break;
+
+	case WMITLV_TAG_STRUC_wmi_ctrl_path_pmlo_stats_struct:
+		wmi_pmlo_extract_stats_struct(wmi_handle, tag_buf, params);
+		break;
+
+	case WMITLV_TAG_STRUC_wmi_ctrl_path_sta_rrm_stats_struct:
+		wmi_rrm_extract_sta_stats_struct(tag_buf, params);
+		break;
+
 	default:
 		break;
 	}
 }
 
-/*
- * wmi_stats_handler: parse the wmi event and fill the stats values
- * @buff: Buffer containing wmi event
- * @len: length of event buffer
- * @params: buffer to hold parameters extracted from response event
- *
- * Return: QDF_STATUS_SUCCESS on success, else other qdf error values
- */
-QDF_STATUS wmi_stats_handler(void *buff, int32_t len,
+QDF_STATUS wmi_stats_handler(wmi_unified_t wmi_handle, void *buff, int32_t len,
 			     struct infra_cp_stats_event *params)
 {
 	WMI_CTRL_PATH_STATS_EVENTID_param_tlvs *param_buf;
@@ -186,6 +482,12 @@ QDF_STATUS wmi_stats_handler(void *buff, int32_t len,
 		curr_tlv_tag = WMITLV_GET_TLVTAG(WMITLV_GET_HDR(buf_ptr));
 		curr_tlv_len = WMITLV_GET_TLVLEN(WMITLV_GET_HDR(buf_ptr));
 
+		if (curr_tlv_len > len) {
+			wmi_debug("Invalid TLV len %d exceeds buf len %d",
+				  curr_tlv_len, len);
+			break;
+		}
+
 		wmi_debug("curr_tlv_len %d curr_tlv_tag %d rem_len %d",
 			  len, curr_tlv_len, curr_tlv_tag);
 		if (curr_tlv_len) {
@@ -193,14 +495,13 @@ QDF_STATUS wmi_stats_handler(void *buff, int32_t len,
 			tag_start_ptr = buf_ptr + WMI_TLV_HDR_SIZE;
 			curr_tlv_tag = WMITLV_GET_TLVTAG(
 						WMITLV_GET_HDR(tag_start_ptr));
-			wmi_stats_extract_tag_struct(curr_tlv_tag,
+			wmi_stats_extract_tag_struct(wmi_handle, curr_tlv_tag,
 						     (void *)tag_start_ptr,
 						     params);
+			/* Move to next tag */
+			buf_ptr += curr_tlv_len + WMI_TLV_HDR_SIZE;
+			len -= (curr_tlv_len + WMI_TLV_HDR_SIZE);
 		}
-		/* Move to next tag */
-		buf_ptr += curr_tlv_len + WMI_TLV_HDR_SIZE;
-		len -= (curr_tlv_len + WMI_TLV_HDR_SIZE);
-
 		if (len <= 0)
 			break;
 	}
@@ -223,12 +524,12 @@ extract_infra_cp_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 			   uint32_t evt_buf_len,
 			   struct infra_cp_stats_event *params)
 {
-	wmi_stats_handler(evt_buf, evt_buf_len, params);
+	wmi_stats_handler(wmi_handle, evt_buf, evt_buf_len, params);
 	return QDF_STATUS_SUCCESS;
 }
 
 /**
- * prepare_infra_cp_stats_buf() - Allocate and prepate wmi cmd request buffer
+ * prepare_infra_cp_stats_buf() - Allocate and prepare wmi cmd request buffer
  * @wmi_handle: wmi handle
  * @stats_req: Request parameters to be filled in wmi cmd request buffer
  * @req_buf_len: length of the output wmi cmd buffer allocated
@@ -277,8 +578,9 @@ prepare_infra_cp_stats_buf(wmi_unified_t wmi_handle,
 	index = get_infra_cp_stats_id(stats_req->stats_id);
 	cmd_fixed_param->stats_id_mask = (1 << index);
 
-	cmd_fixed_param->request_id = stats_req->action;
+	cmd_fixed_param->request_id = stats_req->request_id;
 	cmd_fixed_param->action = get_infra_cp_stats_action(stats_req->action);
+	cmd_fixed_param->stat_periodicity = stats_req->stat_periodicity;
 
 	buf_ptr = (uint8_t *)cmd_fixed_param;
 	/* Setting tlv header for pdev id arrays*/
@@ -308,13 +610,18 @@ prepare_infra_cp_stats_buf(wmi_unified_t wmi_handle,
 	WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_UINT32,
 		       sizeof(A_UINT32) * num_dialog_ids);
 
-	for (index = 0; index < num_pdev_ids; index++)
-		pdev_id_array[index] = stats_req->pdev_id[index];
+	for (index = 0; index < num_pdev_ids; index++) {
+		pdev_id_array[index] =
+			wmi_handle->ops->convert_pdev_id_host_to_target(
+					wmi_handle,
+					stats_req->pdev_id[index]);
+	}
 
 	for (index = 0; index < num_vdev_ids; index++)
 		vdev_id_array[index] = stats_req->vdev_id[index];
 
-	for (index = 0; index < num_mac_addr_list; index++) {
+	for (index = 0; index < num_mac_addr_list &&
+	     index < CTRL_PATH_STATS_MAX_MAC_ADDR; index++) {
 		qdf_mem_copy(mac_addr_array, stats_req->peer_mac_addr[index],
 			     QDF_MAC_ADDR_SIZE);
 		mac_addr_array += QDF_MAC_ADDR_SIZE;
@@ -375,14 +682,23 @@ send_infra_cp_stats_request_cmd_tlv(wmi_unified_t wmi_handle,
 }
 #endif
 
+#ifdef QCA_WIFI_EMULATION
 /**
  * send_stats_request_cmd_tlv() - WMI request stats function
- * @param wmi_handle: handle to WMI.
- * @param macaddr: MAC address
- * @param param: pointer to hold stats request parameter
+ * @wmi_handle: handle to WMI.
+ * @macaddr: MAC address
+ * @param: pointer to hold stats request parameter
  *
- * Return: 0  on success and -ve on failure.
+ * Return: QDF_STATUS on success, else failure.
  */
+static QDF_STATUS
+send_stats_request_cmd_tlv(wmi_unified_t wmi_handle,
+			   uint8_t macaddr[QDF_MAC_ADDR_SIZE],
+			   struct stats_request_params *param)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#else
 static QDF_STATUS
 send_stats_request_cmd_tlv(wmi_unified_t wmi_handle,
 			   uint8_t macaddr[QDF_MAC_ADDR_SIZE],
@@ -428,12 +744,13 @@ send_stats_request_cmd_tlv(wmi_unified_t wmi_handle,
 
 	return qdf_status_from_os_return(ret);
 }
+#endif
 
 #ifdef WLAN_FEATURE_BIG_DATA_STATS
 /**
  * send_big_data_stats_request_cmd_tlv () - send big data stats cmd
  * @wmi_handle: wmi handle
- * @param : pointer to command request param
+ * @param: pointer to command request param
  *
  * Return: QDF_STATUS_SUCCESS for success or error code
  */
@@ -476,9 +793,9 @@ send_big_data_stats_request_cmd_tlv(wmi_unified_t wmi_handle,
 
 /**
  * extract_all_stats_counts_tlv() - extract all stats count from event
- * @param wmi_handle: wmi handle
- * @param evt_buf: pointer to event buffer
- * @param stats_param: Pointer to hold stats count
+ * @wmi_handle: wmi handle
+ * @evt_buf: pointer to event buffer
+ * @stats_param: Pointer to hold stats count
  *
  * Return: QDF_STATUS_SUCCESS for success or error code
  */
@@ -506,7 +823,7 @@ extract_all_stats_counts_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 		return QDF_STATUS_E_FAULT;
 	}
 
-	for (i = 1; i <= WMI_REQUEST_VDEV_EXTD_STAT; i = i << 1) {
+	for (i = 1; i <= WMI_REQUEST_VDEV_RECV_BCN_STAT; i = i << 1) {
 		switch (ev->stats_id & i) {
 		case WMI_REQUEST_PEER_STAT:
 			stats_param->stats_id |= WMI_HOST_REQUEST_PEER_STAT;
@@ -554,6 +871,20 @@ extract_all_stats_counts_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 			stats_param->stats_id |=
 				WMI_HOST_REQUEST_VDEV_PRB_FILS_STAT;
 			break;
+
+		case WMI_REQUEST_PDEV_EXTD_STAT:
+			stats_param->stats_id |=
+				WMI_HOST_REQUEST_PDEV_EXTD_STAT;
+			break;
+
+		case WMI_REQUEST_PDEV_TELEMETRY_STAT:
+			stats_param->stats_id |=
+				WMI_HOST_REQUEST_PDEV_TELEMETRY_STAT;
+			break;
+		case WMI_REQUEST_VDEV_RECV_BCN_STAT:
+			stats_param->stats_id |=
+				WMI_HOST_REQUEST_VDEV_RECV_BCN_STAT;
+			break;
 		}
 	}
 
@@ -574,14 +905,14 @@ extract_all_stats_counts_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 		(((uint64_t)ev->num_mib_extd_stats) *
 		 sizeof(wmi_mib_extd_stats));
 	if (param_buf->num_data != min_data_len) {
-		wmi_err("data len: %u isn't same as calculated: %llu",
-			 param_buf->num_data, min_data_len);
+		wmi_err_rl("data len: %u isn't same as calculated: %llu",
+			   param_buf->num_data, min_data_len);
 		return QDF_STATUS_E_FAULT;
 	}
 
 	stats_param->last_event = ev->last_event;
 	stats_param->num_pdev_stats = ev->num_pdev_stats;
-	stats_param->num_pdev_ext_stats = 0;
+	stats_param->num_pdev_ext_stats = param_buf->num_pdev_extd_stats;
 	stats_param->num_vdev_stats = ev->num_vdev_stats;
 	stats_param->num_peer_stats = ev->num_peer_stats;
 	stats_param->num_peer_extd_stats = ev->num_peer_extd_stats;
@@ -590,6 +921,7 @@ extract_all_stats_counts_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 	stats_param->num_mib_stats = ev->num_mib_stats;
 	stats_param->num_mib_extd_stats = ev->num_mib_extd_stats;
 	stats_param->num_bcn_stats = ev->num_bcn_stats;
+	stats_param->num_recv_bcn_stats = param_buf->num_recv_bcn_stats;
 	stats_param->pdev_id = wmi_handle->ops->convert_pdev_id_target_to_host(
 							wmi_handle,
 							ev->pdev_id);
@@ -628,6 +960,8 @@ extract_all_stats_counts_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 
 /**
  * extract_pdev_tx_stats() - extract pdev tx stats from event
+ * @tx: destination
+ * @tx_stats: source event data
  */
 static void extract_pdev_tx_stats(wmi_host_dbg_tx_stats *tx,
 				  struct wlan_dbg_tx_stats *tx_stats)
@@ -662,6 +996,8 @@ static void extract_pdev_tx_stats(wmi_host_dbg_tx_stats *tx,
 
 /**
  * extract_pdev_rx_stats() - extract pdev rx stats from event
+ * @rx: destination
+ * @rx_stats: source event data
  */
 static void extract_pdev_rx_stats(wmi_host_dbg_rx_stats *rx,
 				  struct wlan_dbg_rx_stats *rx_stats)
@@ -688,10 +1024,10 @@ static void extract_pdev_rx_stats(wmi_host_dbg_rx_stats *rx,
 
 /**
  * extract_pdev_stats_tlv() - extract pdev stats from event
- * @param wmi_handle: wmi handle
- * @param evt_buf: pointer to event buffer
- * @param index: Index into pdev stats
- * @param pdev_stats: Pointer to hold pdev stats
+ * @wmi_handle: wmi handle
+ * @evt_buf: pointer to event buffer
+ * @index: Index into pdev stats
+ * @pdev_stats: Pointer to hold pdev stats
  *
  * Return: QDF_STATUS_SUCCESS for success or error code
  */
@@ -705,6 +1041,9 @@ extract_pdev_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf, uint32_t index,
 
 	param_buf = (WMI_UPDATE_STATS_EVENTID_param_tlvs *) evt_buf;
 	ev_param = (wmi_stats_event_fixed_param *) param_buf->fixed_param;
+	pdev_stats->pdev_id =
+	     wmi_handle->ops->convert_target_pdev_id_to_host(wmi_handle,
+							     ev_param->pdev_id);
 
 	data = param_buf->data;
 
@@ -731,10 +1070,10 @@ extract_pdev_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf, uint32_t index,
 
 /**
  * extract_vdev_stats_tlv() - extract vdev stats from event
- * @param wmi_handle: wmi handle
- * @param evt_buf: pointer to event buffer
- * @param index: Index into vdev stats
- * @param vdev_stats: Pointer to hold vdev stats
+ * @wmi_handle: wmi handle
+ * @evt_buf: pointer to event buffer
+ * @index: Index into vdev stats
+ * @vdev_stats: Pointer to hold vdev stats
  *
  * Return: QDF_STATUS_SUCCESS for success or error code
  */
@@ -784,10 +1123,10 @@ static QDF_STATUS extract_vdev_stats_tlv(wmi_unified_t wmi_handle,
 
 /**
  * extract_peer_stats_tlv() - extract peer stats from event
- * @param wmi_handle: wmi handle
- * @param evt_buf: pointer to event buffer
- * @param index: Index into peer stats
- * @param peer_stats: Pointer to hold peer stats
+ * @wmi_handle: wmi handle
+ * @evt_buf: pointer to event buffer
+ * @index: Index into peer stats
+ * @peer_stats: Pointer to hold peer stats
  *
  * Return: QDF_STATUS_SUCCESS for success or error code
  */
@@ -824,10 +1163,10 @@ extract_peer_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf, uint32_t index,
 
 /**
  * extract_peer_extd_stats_tlv() - extract extended peer stats from event
- * @param wmi_handle: wmi handle
- * @param evt_buf: pointer to event buffer
- * @param index: Index into extended peer stats
- * @param peer_extd_stats: Pointer to hold extended peer stats
+ * @wmi_handle: wmi handle
+ * @evt_buf: pointer to event buffer
+ * @index: Index into extended peer stats
+ * @peer_extd_stats: Pointer to hold extended peer stats
  *
  * Return: QDF_STATUS_SUCCESS for success or error code
  */
@@ -906,7 +1245,8 @@ extract_pmf_bcn_protect_stats_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 	return QDF_STATUS_SUCCESS;
 }
 
-#ifdef WLAN_SUPPORT_INFRA_CTRL_PATH_STATS
+#if defined(WLAN_SUPPORT_INFRA_CTRL_PATH_STATS) || \
+	defined(WLAN_CONFIG_TELEMETRY_AGENT)
 static void wmi_infra_cp_stats_ops_attach_tlv(struct wmi_ops *ops)
 {
 	ops->send_infra_cp_stats_request_cmd =
@@ -917,6 +1257,45 @@ static void wmi_infra_cp_stats_ops_attach_tlv(struct wmi_ops *ops)
 {
 }
 #endif /* WLAN_SUPPORT_INFRA_CTRL_PATH_STATS */
+
+#ifdef WLAN_FEATURE_SON
+/**
+ * extract_inst_rssi_stats_resp_tlv() - extract inst rssi stats from event
+ * @wmi_handle: wmi handle
+ * @evt_buf: pointer to event buffer
+ * @inst_rssi_resp: Pointer to hold inst rssi response
+ *
+ * Return: QDF_STATUS_SUCCESS for success or error code
+ */
+static QDF_STATUS
+extract_inst_rssi_stats_resp_tlv(wmi_unified_t wmi_handle, void *evt_buf,
+			struct wmi_host_inst_rssi_stats_resp *inst_rssi_resp)
+{
+	WMI_INST_RSSI_STATS_EVENTID_param_tlvs *param_buf;
+	wmi_inst_rssi_stats_resp_fixed_param *event;
+
+	param_buf = (WMI_INST_RSSI_STATS_EVENTID_param_tlvs *)evt_buf;
+	event = (wmi_inst_rssi_stats_resp_fixed_param *)param_buf->fixed_param;
+
+	inst_rssi_resp->inst_rssi = event->iRSSI;
+	WMI_CHAR_ARRAY_TO_MAC_ADDR(inst_rssi_resp->peer_macaddr.bytes,
+				   &event->peer_macaddr);
+	inst_rssi_resp->vdev_id = event->vdev_id;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+static void
+wmi_inst_rssi_stats_ops_attach_tlv(struct wmi_ops *ops)
+{
+	ops->extract_inst_rssi_stats_resp = extract_inst_rssi_stats_resp_tlv;
+}
+#else
+static void
+wmi_inst_rssi_stats_ops_attach_tlv(struct wmi_ops *ops)
+{
+}
+#endif
 
 void wmi_cp_stats_attach_tlv(wmi_unified_t wmi_handle)
 {
@@ -934,6 +1313,7 @@ void wmi_cp_stats_attach_tlv(wmi_unified_t wmi_handle)
 	ops->extract_peer_extd_stats = extract_peer_extd_stats_tlv;
 	wmi_infra_cp_stats_ops_attach_tlv(ops);
 	ops->extract_pmf_bcn_protect_stats = extract_pmf_bcn_protect_stats_tlv,
+	wmi_inst_rssi_stats_ops_attach_tlv(ops);
 
 	wmi_mc_cp_stats_attach_tlv(wmi_handle);
 }

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2013-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -83,7 +84,7 @@ static QDF_STATUS send_set_sta_sa_query_param_cmd_tlv(wmi_unified_t wmi_handle,
  *
  * This function sets keep alive related parameters in fw.
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static QDF_STATUS
 send_set_sta_keep_alive_cmd_tlv(wmi_unified_t wmi_handle,
@@ -130,6 +131,8 @@ send_set_sta_keep_alive_cmd_tlv(wmi_unified_t wmi_handle,
 			     QDF_IPV4_ADDR_SIZE);
 		WMI_CHAR_ARRAY_TO_MAC_ADDR(params->destmac,
 					   &arp_rsp->dest_mac_addr);
+	} else if (WMI_KEEP_ALIVE_MGMT_FRAME == params->method) {
+		cmd->method = WMI_STA_KEEPALIVE_METHOD_MGMT_VENDOR_ACTION;
 	} else {
 		cmd->method = WMI_STA_KEEPALIVE_METHOD_NULL_FRAME;
 	}
@@ -251,9 +254,9 @@ static QDF_STATUS send_process_dhcp_ind_cmd_tlv(wmi_unified_t wmi_handle,
 /**
  * send_get_link_speed_cmd_tlv() -send command to get linkspeed
  * @wmi_handle: wmi handle
- * @pLinkSpeed: link speed info
+ * @peer_macaddr: peer address
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static QDF_STATUS send_get_link_speed_cmd_tlv(wmi_unified_t wmi_handle,
 					      wmi_mac_addr peer_macaddr)
@@ -293,7 +296,7 @@ static QDF_STATUS send_get_link_speed_cmd_tlv(wmi_unified_t wmi_handle,
 
 /**
  * send_fw_profiling_cmd_tlv() - send FW profiling cmd to WLAN FW
- * @wmi_handl: wmi handle
+ * @wmi_handle: wmi handle
  * @cmd: Profiling command index
  * @value1: parameter1 value
  * @value2: parameter2 value
@@ -462,6 +465,29 @@ static QDF_STATUS send_nat_keepalive_en_cmd_tlv(wmi_unified_t wmi_handle, uint8_
 	return 0;
 }
 
+#ifdef MULTI_CLIENT_LL_SUPPORT
+/**
+ * fill_multi_client_ll_info - Fill multi client low latency info to wlm cmd
+ * @cmd: wlm config command
+ * @params: wlm params
+ *
+ * Return: none
+ */
+static void fill_multi_client_ll_info(wmi_wlm_config_cmd_fixed_param *cmd,
+				      struct wlm_latency_level_param *params)
+{
+		cmd->client_id_bitmask = params->client_id_bitmask;
+		WLM_FLAGS_SET_FORCE_DEFAULT_LATENCY(cmd->flags_ext,
+						    params->force_reset);
+}
+#else
+static inline void
+fill_multi_client_ll_info(wmi_wlm_config_cmd_fixed_param *cmd,
+			  struct wlm_latency_level_param *params)
+{
+}
+#endif
+
 static QDF_STATUS send_wlm_latency_level_cmd_tlv(wmi_unified_t wmi_handle,
 				struct wlm_latency_level_param *params)
 {
@@ -484,6 +510,8 @@ static QDF_STATUS send_wlm_latency_level_cmd_tlv(wmi_unified_t wmi_handle,
 	cmd->ul_latency = ll[params->wlm_latency_level];
 	cmd->dl_latency = ll[params->wlm_latency_level];
 	cmd->flags = params->wlm_latency_flags;
+	fill_multi_client_ll_info(cmd, params);
+
 	wmi_mtrace(WMI_WLM_CONFIG_CMDID, cmd->vdev_id, 0);
 	if (wmi_unified_cmd_send(wmi_handle, buf, len,
 				 WMI_WLM_CONFIG_CMDID)) {
@@ -516,7 +544,9 @@ static uint8_t tdls_get_wmi_offchannel_mode(uint8_t tdls_sw_mode)
 	case DISABLE_CHANSWITCH:
 		off_chan_mode = WMI_TDLS_DISABLE_OFFCHANNEL;
 		break;
-
+	case DISABLE_ACTIVE_CHANSWITCH:
+		off_chan_mode = WMI_TDLS_ACTIVE_DISABLE_OFFCHANNEL;
+		break;
 	default:
 		wmi_debug("unknown tdls_sw_mode: %d", tdls_sw_mode);
 		off_chan_mode = WMI_TDLS_DISABLE_OFFCHANNEL;
@@ -526,7 +556,7 @@ static uint8_t tdls_get_wmi_offchannel_mode(uint8_t tdls_sw_mode)
 
 /**
  * tdls_get_wmi_offchannel_bw - Get WMI tdls off channel Bandwidth
- * @tdls_sw_mode: tdls_sw_mode
+ * @tdls_off_ch_bw_offset: bandwidth offset
  *
  * This function returns wmi tdls offchannel bandwidth
  *
@@ -572,12 +602,21 @@ static QDF_STATUS send_set_tdls_offchan_mode_cmd_tlv(wmi_unified_t wmi_handle,
 {
 	wmi_tdls_set_offchan_mode_cmd_fixed_param *cmd;
 	wmi_buf_t wmi_buf;
+	uint8_t *buf_ptr;
+	struct tdls_ch_params *src_chan_info;
+	wmi_channel *chan_info;
+	uint16_t i;
 	u_int16_t len = sizeof(wmi_tdls_set_offchan_mode_cmd_fixed_param);
+
+	len += WMI_TLV_HDR_SIZE +
+	       sizeof(wmi_channel) * chan_switch_params->num_off_channels;
 
 	wmi_buf = wmi_buf_alloc(wmi_handle, len);
 	if (!wmi_buf) {
 		return QDF_STATUS_E_FAILURE;
 	}
+
+	buf_ptr = (uint8_t *)wmi_buf_data(wmi_buf);
 	cmd = (wmi_tdls_set_offchan_mode_cmd_fixed_param *)
 		wmi_buf_data(wmi_buf);
 	WMITLV_SET_HDR(&cmd->tlv_header,
@@ -613,6 +652,38 @@ static QDF_STATUS send_set_tdls_offchan_mode_cmd_tlv(wmi_unified_t wmi_handle,
 		 cmd->is_peer_responder,
 		 cmd->offchan_oper_class);
 
+	buf_ptr += sizeof(*cmd);
+	WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_STRUC,
+		       sizeof(wmi_channel) *
+		       chan_switch_params->num_off_channels);
+	chan_info = (wmi_channel *)(buf_ptr + WMI_TLV_HDR_SIZE);
+	for (i = 0; i < chan_switch_params->num_off_channels; i++) {
+		WMITLV_SET_HDR(&chan_info->tlv_header,
+			       WMITLV_TAG_STRUC_wmi_channel,
+			       WMITLV_GET_STRUCT_TLVLEN(wmi_channel));
+
+		src_chan_info = &chan_switch_params->allowed_off_channels[i];
+
+		chan_info->mhz = src_chan_info->ch_freq;
+		chan_info->band_center_freq1 = chan_info->mhz;
+		chan_info->band_center_freq2 = 0;
+		if (WLAN_REG_IS_24GHZ_CH_FREQ(chan_info->mhz))
+			WMI_SET_CHANNEL_MODE(chan_info, MODE_11G);
+		else
+			WMI_SET_CHANNEL_MODE(chan_info, MODE_11A);
+
+		if (src_chan_info->dfs_set)
+			WMI_SET_CHANNEL_FLAG(chan_info, WMI_CHAN_FLAG_PASSIVE);
+
+		WMI_SET_CHANNEL_MAX_TX_POWER(chan_info, src_chan_info->pwr);
+		WMI_SET_CHANNEL_REG_POWER(chan_info, src_chan_info->pwr);
+		wmi_debug("chan[%d] = %u TX power:%d DFS[%d]", i,
+			  chan_info->mhz, src_chan_info->pwr,
+			  src_chan_info->dfs_set);
+
+		chan_info++;
+	}
+
 	wmi_mtrace(WMI_TDLS_SET_OFFCHAN_MODE_CMDID, cmd->vdev_id, 0);
 	if (wmi_unified_cmd_send(wmi_handle, wmi_buf, len,
 		WMI_TDLS_SET_OFFCHAN_MODE_CMDID)) {
@@ -627,7 +698,8 @@ static QDF_STATUS send_set_tdls_offchan_mode_cmd_tlv(wmi_unified_t wmi_handle,
 /**
  * send_update_fw_tdls_state_cmd_tlv() - send enable/disable tdls for a vdev
  * @wmi_handle: wmi handle
- * @pwmaTdlsparams: TDLS params
+ * @tdls_param: TDLS params
+ * @tdls_state: TDLS state
  *
  * Return: 0 for success or error code
  */
@@ -719,6 +791,7 @@ send_update_fw_tdls_state_cmd_tlv(wmi_unified_t wmi_handle,
  * send_update_tdls_peer_state_cmd_tlv() - update TDLS peer state
  * @wmi_handle: wmi handle
  * @peer_state: TDLS peer state params
+ * @ch_mhz: peer channels
  *
  * Return: QDF_STATUS_SUCCESS for success or error code
  */
@@ -844,9 +917,9 @@ send_update_tdls_peer_state_cmd_tlv(wmi_unified_t wmi_handle,
 
 		if (in_chan_info->dfs_set) {
 			WMI_SET_CHANNEL_FLAG(chan_info, WMI_CHAN_FLAG_PASSIVE);
-			wmi_debug("chan[%d] DFS[%d]",
-				 in_chan_info->chan_id,
-				 in_chan_info->dfs_set);
+			wmi_debug("chan_freq[%d] DFS[%d]",
+				  in_chan_info->ch_freq,
+				  in_chan_info->dfs_set);
 		}
 
 		if (chan_info->mhz < WMI_2_4_GHZ_MAX_FREQ)
@@ -877,8 +950,8 @@ send_update_tdls_peer_state_cmd_tlv(wmi_unified_t wmi_handle,
 /**
  * extract_vdev_tdls_ev_param_tlv() - extract vdev tdls param from event
  * @wmi_handle: wmi handle
- * @param evt_buf: pointer to event buffer
- * @param param: Pointer to hold vdev tdls param
+ * @evt_buf: pointer to event buffer
+ * @param: Pointer to hold vdev tdls param
  *
  * Return: QDF_STATUS_SUCCESS for success or error code
  */
@@ -1095,19 +1168,19 @@ static QDF_STATUS send_set_base_macaddr_indicate_cmd_tlv(wmi_unified_t wmi_handl
 	return 0;
 }
 
-#if defined(WLAN_FEATURE_ROAM_OFFLOAD) && defined(FEATURE_BLACKLIST_MGR)
+#if defined(WLAN_FEATURE_ROAM_OFFLOAD) && defined(FEATURE_DENYLIST_MGR)
 
 static WMI_BSSID_DISALLOW_LIST_TYPE
-wmi_get_wmi_reject_ap_type(enum blm_reject_ap_type reject_ap_type)
+wmi_get_wmi_reject_ap_type(enum dlm_reject_ap_type reject_ap_type)
 {
 	switch (reject_ap_type) {
 	case USERSPACE_AVOID_TYPE:
 		return WMI_BSSID_DISALLOW_USER_SPACE_AVOID_LIST;
 	case DRIVER_AVOID_TYPE:
 		return WMI_BSSID_DISALLOW_DRIVER_AVOID_LIST;
-	case USERSPACE_BLACKLIST_TYPE:
+	case USERSPACE_DENYLIST_TYPE:
 		return WMI_BSSID_DISALLOW_USER_SPACE_BLACK_LIST;
-	case DRIVER_BLACKLIST_TYPE:
+	case DRIVER_DENYLIST_TYPE:
 		return WMI_BSSID_DISALLOW_DRIVER_BLACK_LIST;
 	case DRIVER_RSSI_REJECT_TYPE:
 		return WMI_BSSID_DISALLOW_RSSI_REJECT_LIST;
@@ -1117,7 +1190,7 @@ wmi_get_wmi_reject_ap_type(enum blm_reject_ap_type reject_ap_type)
 }
 
 static WMI_BLACKLIST_REASON_ID
-wmi_get_reject_reason(enum blm_reject_ap_reason reject_reason)
+wmi_get_reject_reason(enum dlm_reject_ap_reason reject_reason)
 {
 	switch(reject_reason) {
 	case REASON_NUD_FAILURE:
@@ -1144,10 +1217,40 @@ wmi_get_reject_reason(enum blm_reject_ap_reason reject_reason)
 		return WMI_BL_REASON_REASSOC_RSSI_REJECT;
 	case REASON_REASSOC_NO_MORE_STAS:
 		return WMI_BL_REASON_REASSOC_NO_MORE_STAS;
+	case REASON_BASIC_RATES_MISMATCH:
+		return  WMI_BL_REASON_BASIC_RATES_MIS_MATCH;
+	case REASON_OTHER:
+		return WMI_BL_REASON_DENIED_OTHER_REASON;
+	case REASON_STA_AFFILIATED_WITH_MLD_WITH_EXISTING_MLD_ASSOCIATION:
+		return WMI_BL_REASON_EXISTING_MLD_ASSOCIATION;
+	case REASON_EHT_NOT_SUPPORTED:
+		return WMI_BL_REASON_EHT_NOT_SUPPORTED;
+	case REASON_TX_LINK_NOT_ACCEPTED:
+		return WMI_BL_REASON_LINK_TRANSMITTED_NOT_ACCEPTED;
 	default:
 		return 0;
 	}
 }
+
+#ifdef WLAN_FEATURE_11BE_MLO
+static void
+wmi_update_mlo_info(wmi_pdev_bssid_disallow_list_config_param *chan_list,
+		    struct reject_ap_config_params *reject_list)
+{
+	WMI_CHAR_ARRAY_TO_MAC_ADDR(reject_list->reject_mlo_ap_config_param.mld_addr.bytes,
+				   &chan_list->mld);
+	chan_list->ml_failed_link_combo_count =
+		reject_list->reject_mlo_ap_config_param.tried_link_count;
+	qdf_mem_copy(&chan_list->ml_failed_links_combo_bitmap,
+		     reject_list->reject_mlo_ap_config_param.tried_links,
+		     chan_list->ml_failed_link_combo_count * sizeof(uint16_t));
+}
+#else
+static inline void
+wmi_update_mlo_info(wmi_pdev_bssid_disallow_list_config_param *chan_list,
+		    struct reject_ap_config_params *reject_list)
+{}
+#endif
 
 static QDF_STATUS
 send_reject_ap_list_cmd_tlv(wmi_unified_t wmi_handle,
@@ -1162,6 +1265,13 @@ send_reject_ap_list_cmd_tlv(wmi_unified_t wmi_handle,
 	wmi_pdev_bssid_disallow_list_config_param *chan_list;
 	struct reject_ap_config_params *reject_list = reject_params->bssid_list;
 	uint8_t num_of_reject_bssid = reject_params->num_of_reject_bssid;
+	uint32_t max_tlvs_len, num_entries_in_single_evt;
+
+	max_tlvs_len = wmi_get_max_msg_len(wmi_handle) - sizeof(*chan_list_fp) -
+		       WMI_TLV_HDR_SIZE;
+	num_entries_in_single_evt = max_tlvs_len / sizeof(*chan_list);
+	if (num_of_reject_bssid > num_entries_in_single_evt)
+		num_of_reject_bssid = num_entries_in_single_evt;
 
 	list_tlv_len = sizeof(*chan_list) * num_of_reject_bssid;
 
@@ -1202,6 +1312,7 @@ send_reject_ap_list_cmd_tlv(wmi_unified_t wmi_handle,
 		chan_list->original_timeout = reject_list[i].original_timeout;
 		chan_list->timestamp = reject_list[i].received_time;
 		chan_list->source = reject_list[i].source;
+		wmi_update_mlo_info(chan_list, &reject_list[i]);
 		chan_list++;
 	}
 
@@ -1220,7 +1331,7 @@ error:
 	return status;
 }
 
-void wmi_blacklist_mgr_attach_tlv(struct wmi_unified *wmi_handle)
+void wmi_denylist_mgr_attach_tlv(struct wmi_unified *wmi_handle)
 {
 	struct wmi_ops *ops = wmi_handle->ops;
 
@@ -1229,9 +1340,85 @@ void wmi_blacklist_mgr_attach_tlv(struct wmi_unified *wmi_handle)
 #endif
 
 /**
+ * send_tx_power_per_mcs_cmd_tlv() - send tx power per mcs cmd to fw
+ * @wmi_handle: wmi handle
+ * @txpower_adjust_params: send tx power per mcs cmd params
+ *
+ * Return: QDF_STATUS_SUCCESS for success or error code
+ */
+static QDF_STATUS send_tx_power_per_mcs_cmd_tlv(
+			wmi_unified_t wmi_handle,
+			struct tx_power_per_mcs_rate *txpower_adjust_params)
+{
+	wmi_buf_t buf;
+	QDF_STATUS qdf_status;
+	wmi_pdev_set_custom_tx_power_per_mcs_cmd_fixed_param *cmd;
+	int i, len_aligned;
+	uint8_t *buf_ptr, *txpower_array;
+	uint32_t len = sizeof(*cmd) + WMI_TLV_HDR_SIZE;
+
+	len_aligned = roundup(txpower_adjust_params->txpower_array_len,
+			      sizeof(uint32_t));
+	len += len_aligned;
+
+	buf = wmi_buf_alloc(wmi_handle, len);
+	if (!buf) {
+		qdf_status = QDF_STATUS_E_NOMEM;
+		return qdf_status;
+	}
+
+	buf_ptr = (uint8_t *)wmi_buf_data(buf);
+	cmd = (wmi_pdev_set_custom_tx_power_per_mcs_cmd_fixed_param *)buf_ptr;
+	WMITLV_SET_HDR(&cmd->tlv_header,
+	WMITLV_TAG_STRUC_wmi_pdev_set_custom_tx_power_per_mcs_cmd_fixed_param,
+	WMITLV_GET_STRUCT_TLVLEN
+			(wmi_pdev_set_custom_tx_power_per_mcs_cmd_fixed_param));
+
+	cmd->pdev_id = txpower_adjust_params->pdev_id;
+	for (i = 0; i < WMI_PDEV_SET_CUSTOM_TX_PWR_MAX_2G_CHAIN_NUM; i++) {
+		cmd->bitmap_of_2GHz_band[i] =
+				txpower_adjust_params->bitmap_of_2G_band[i];
+		wmi_nofl_debug("2G_band[chain%d]: %d",
+			       i, cmd->bitmap_of_2GHz_band[i]);
+	}
+	for (i = 0; i < WMI_PDEV_SET_CUSTOM_TX_PWR_MAX_5G_6G_CHAIN_NUM; i++) {
+		cmd->bitmap_of_5GHz_band[i] =
+				txpower_adjust_params->bitmap_of_5G_band[i];
+		cmd->bitmap_of_6GHz_band[i] =
+				txpower_adjust_params->bitmap_of_6G_band[i];
+		wmi_nofl_debug("5G_band[chain%d]: %d 6G_band[chain%d]: %d",
+			       i, cmd->bitmap_of_5GHz_band[i],
+			       i, cmd->bitmap_of_6GHz_band[i]);
+	}
+	cmd->txpower_array_len = txpower_adjust_params->txpower_array_len;
+
+	buf_ptr += sizeof(*cmd);
+	WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_BYTE, len_aligned);
+
+	txpower_array = buf_ptr + WMI_TLV_HDR_SIZE;
+	for (i = 0; i < cmd->txpower_array_len; i++)
+		txpower_array[i] = txpower_adjust_params->txpower_array[i];
+
+	wmi_debug("txpower array:");
+	QDF_TRACE_HEX_DUMP(QDF_MODULE_ID_WMI, QDF_TRACE_LEVEL_DEBUG,
+			   txpower_array,
+			   txpower_adjust_params->txpower_array_len);
+
+	wmi_mtrace(WMI_PDEV_SET_CUSTOM_TX_POWER_PER_MCS_CMDID, NO_SESSION, 0);
+	qdf_status = wmi_unified_cmd_send(
+				   wmi_handle, buf, len,
+				   WMI_PDEV_SET_CUSTOM_TX_POWER_PER_MCS_CMDID);
+
+	if (QDF_IS_STATUS_ERROR(qdf_status))
+		wmi_buf_free(buf);
+
+	return qdf_status;
+}
+
+/**
  * send_sar_limit_cmd_tlv() - send sar limit cmd to fw
  * @wmi_handle: wmi handle
- * @params: sar limit params
+ * @sar_limit_params: sar limit params
  *
  * Return: QDF_STATUS_SUCCESS for success or error code
  */
@@ -1469,7 +1656,6 @@ static QDF_STATUS extract_sar_limit_event_tlv(wmi_unified_t wmi_handle,
  * send_set_del_pmkid_cache_cmd_tlv() - send wmi cmd of set del pmkid
  * @wmi_handle: wmi handler
  * @pmk_info: pointer to PMK cache entry
- * @vdev_id: vdev id
  *
  * Return: 0 for success and non zero for failure
  */
@@ -1550,9 +1736,10 @@ send_cmd:
 /**
  * send_del_ts_cmd_tlv() - send DELTS request to fw
  * @wmi_handle: wmi handle
- * @msg: delts params
+ * @vdev_id: vdev identifier
+ * @ac: access category
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static QDF_STATUS send_del_ts_cmd_tlv(wmi_unified_t wmi_handle, uint8_t vdev_id,
 				uint8_t ac)
@@ -1588,13 +1775,13 @@ static QDF_STATUS send_del_ts_cmd_tlv(wmi_unified_t wmi_handle, uint8_t vdev_id,
 /**
  * send_aggr_qos_cmd_tlv() - send aggr qos request to fw
  * @wmi_handle: handle to wmi
- * @aggr_qos_rsp_msg - combined struct for all ADD_TS requests.
+ * @aggr_qos_rsp_msg: combined struct for all ADD_TS requests.
  *
  * A function to handle WMI_AGGR_QOS_REQ. This will send out
  * ADD_TS requests to firmware in loop for all the ACs with
  * active flow.
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static QDF_STATUS send_aggr_qos_cmd_tlv(wmi_unified_t wmi_handle,
 		      struct aggr_add_ts_param *aggr_qos_rsp_msg)
@@ -1655,7 +1842,7 @@ static QDF_STATUS send_aggr_qos_cmd_tlv(wmi_unified_t wmi_handle,
  * @wmi_handle: wmi handle
  * @msg: ADDTS params
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static QDF_STATUS send_add_ts_cmd_tlv(wmi_unified_t wmi_handle,
 		 struct add_ts_param *msg)
@@ -1810,7 +1997,7 @@ static QDF_STATUS send_process_del_periodic_tx_ptrn_cmd_tlv(
  * @wmi_handle: wmi handle
  * @timer_val: auto shutdown timer value
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static QDF_STATUS send_set_auto_shutdown_timer_cmd_tlv(wmi_unified_t wmi_handle,
 						  uint32_t timer_val)
@@ -1855,7 +2042,7 @@ static QDF_STATUS send_set_auto_shutdown_timer_cmd_tlv(wmi_unified_t wmi_handle,
  * @wmi_handle: wmi handle
  * @flashing: flashing request
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static QDF_STATUS send_set_led_flashing_cmd_tlv(wmi_unified_t wmi_handle,
 				struct flashing_req_params *flashing)
@@ -1895,9 +2082,8 @@ static QDF_STATUS send_set_led_flashing_cmd_tlv(wmi_unified_t wmi_handle,
 /**
  * send_process_ch_avoid_update_cmd_tlv() - handles channel avoid update request
  * @wmi_handle: wmi handle
- * @ch_avoid_update_req: channel avoid update params
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static QDF_STATUS send_process_ch_avoid_update_cmd_tlv(wmi_unified_t wmi_handle)
 {
@@ -1996,7 +2182,6 @@ static QDF_STATUS send_pdev_set_pcl_cmd_tlv(wmi_unified_t wmi_handle,
 	return QDF_STATUS_SUCCESS;
 }
 
-#ifdef WLAN_POLICY_MGR_ENABLE
 /**
  * send_pdev_set_dual_mac_config_cmd_tlv() - Set dual mac config to FW
  * @wmi_handle: wmi handle
@@ -2052,12 +2237,11 @@ void wmi_policy_mgr_attach_tlv(struct wmi_unified *wmi_handle)
 	ops->send_pdev_set_dual_mac_config_cmd =
 		send_pdev_set_dual_mac_config_cmd_tlv;
 }
-#endif /* WLAN_POLICY_MGR_ENABLE */
 
 /**
  * send_adapt_dwelltime_params_cmd_tlv() - send wmi cmd of adaptive dwelltime
  * configuration params
- * @wma_handle:  wma handler
+ * @wmi_handle:  wmi handler
  * @dwelltime_params: pointer to dwelltime_params
  *
  * Return: QDF_STATUS_SUCCESS on success and QDF failure reason code for failure
@@ -2413,6 +2597,7 @@ void wmi_sta_attach_tlv(wmi_unified_t wmi_handle)
 	ops->send_process_set_ie_info_cmd = send_process_set_ie_info_cmd_tlv;
 	ops->send_set_base_macaddr_indicate_cmd =
 		 send_set_base_macaddr_indicate_cmd_tlv;
+	ops->send_tx_power_per_mcs_cmd = send_tx_power_per_mcs_cmd_tlv;
 	ops->send_sar_limit_cmd = send_sar_limit_cmd_tlv;
 	ops->get_sar_limit_cmd = get_sar_limit_cmd_tlv;
 	ops->extract_sar_limit_event = extract_sar_limit_event_tlv;
@@ -2441,6 +2626,6 @@ void wmi_sta_attach_tlv(wmi_unified_t wmi_handle)
 
 	wmi_tdls_attach_tlv(wmi_handle);
 	wmi_policy_mgr_attach_tlv(wmi_handle);
-	wmi_blacklist_mgr_attach_tlv(wmi_handle);
+	wmi_denylist_mgr_attach_tlv(wmi_handle);
 }
 

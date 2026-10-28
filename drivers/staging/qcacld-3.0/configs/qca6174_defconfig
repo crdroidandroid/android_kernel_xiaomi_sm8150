@@ -1,3 +1,7 @@
+CONFIG_TX_AGGREGATION_SIZE_ENABLE := y
+CONFIG_RX_PERFORMANCE := y
+
+CONFIG_AR6320_SUPPORT := y
 ifeq ($(CONFIG_CLD_HL_SDIO_CORE), y)
 	CONFIG_QCA_WIFI_SDIO := y
 ifndef CONFIG_SDIO_TRANSFER
@@ -63,7 +67,7 @@ ifeq ($(CONFIG_ARCH_SDX20), y)
 CONFIG_MOBILE_ROUTER := y
 endif
 
-ifeq ($(CONFIG_ARCH_SDXPRAIRIE), y)
+ifeq (y, $(filter y, $(CONFIG_ARCH_SDXPRAIRIE) $(CONFIG_ARCH_SA515) $(CONFIG_ARCH_SDXPOORWILLS) $(CONFIG_ARCH_SA515M)))
 CONFIG_MOBILE_ROUTER := y
 endif
 
@@ -137,8 +141,6 @@ CONFIG_WLAN_FEATURE_ACTION_OUI := y
 CONFIG_WLAN_FEATURE_FILS := y
 ifneq ($(CONFIG_QCA_CLD_WLAN),)
 	ifeq (y,$(findstring y,$(CONFIG_CNSS) $(CONFIG_CNSS2) $(CONFIG_ICNSS)))
-	#Flag to enable Protected Management Frames (11w) feature
-	CONFIG_WLAN_FEATURE_11W := y
 	#Flag to enable LTE CoEx feature
 	CONFIG_QCOM_LTE_COEX := y
 		ifneq ($(CONFIG_MOBILE_ROUTER), y)
@@ -148,8 +150,6 @@ ifneq ($(CONFIG_QCA_CLD_WLAN),)
 	endif
 
 	ifeq (m,$(findstring m,$(CONFIG_CNSS2)))
-	#Flag to enable Protected Management Frames (11w) feature
-	CONFIG_WLAN_FEATURE_11W := y
 	#Flag to enable LTE CoEx feature
 	CONFIG_QCOM_LTE_COEX := y
 		ifneq ($(CONFIG_MOBILE_ROUTER), y)
@@ -159,14 +159,6 @@ ifneq ($(CONFIG_QCA_CLD_WLAN),)
 	endif
 endif
 
-#Flag to enable Protected Management Frames (11w) feature
-ifeq ($(CONFIG_ROME_IF),usb)
-	CONFIG_WLAN_FEATURE_11W := y
-endif
-ifeq ($(CONFIG_ROME_IF),sdio)
-	CONFIG_WLAN_FEATURE_11W := y
-endif
-
 #Flag to enable the tx desc sanity check
 ifeq ($(CONFIG_ROME_IF),usb)
 	CONFIG_QCA_TXDESC_SANITY_CHECKS := y
@@ -174,12 +166,6 @@ endif
 
 #Flag to disable NAN
 CONFIG_QCACLD_FEATURE_NAN := n
-
-ifneq ($(CONFIG_MOBILE_ROUTER), y)
-	#Flag to enable NAN Data path
-	CONFIG_WLAN_FEATURE_NAN_DATAPATH := y
-	CONFIG_NAN_CONVERGENCE := y
-endif
 
 #Flag to enable Linux QCMBR feature as default feature
 ifeq ($(CONFIG_ROME_IF),usb)
@@ -193,10 +179,9 @@ CONFIG_FEATURE_EPPING := y
 CONFIG_WLAN_OFFLOAD_PACKETS := y
 
 #enable TSF get feature
-CONFIG_WLAN_SYNC_TSF := y
-#Enable DSRC feature
 ifeq ($(CONFIG_QCA_WIFI_SDIO), y)
-CONFIG_WLAN_FEATURE_DSRC := y
+	#Enable DSRC feature
+	CONFIG_WLAN_FEATURE_DSRC := y
 endif
 
 ifneq ($(CONFIG_ROME_IF),usb)
@@ -239,7 +224,6 @@ CONFIG_MCC_TO_SCC_SWITCH := y
 ifeq ($(CONFIG_SLUB_DEBUG), y)
 	# Enable Obj Mgr Degug services if slub build
 	CONFIG_WLAN_OBJMGR_DEBUG:= y
-	CONFIG_MPC_UT_FRAMEWORK := y
 	CONFIG_LOCK_STATS_ON:= y
 endif
 
@@ -343,13 +327,11 @@ ifeq ($(CONFIG_DEBUG_FS), y)
        CONFIG_WLAN_POWER_DEBUGFS := y
 endif
 
-# Feature flags which are not (currently) configurable via Kconfig
-
 #Whether to build debug version
-BUILD_DEBUG_VERSION := y
+CONFIG_WLAN_DEBUG_VERSION := y
 
 #Enable this flag to build driver in diag version
-BUILD_DIAG_VERSION := y
+CONFIG_WLAN_DIAG_VERSION := y
 
 ifeq ($(CONFIG_SLUB_DEBUG), y)
 	PANIC_ON_BUG := y
@@ -584,6 +566,8 @@ endif
 
 CONFIG_CP_STATS := y
 
+CONFIG_QCA_TARGET_IF_MLME := y
+
 CONFIG_FEATURE_WLAN_WAPI := y
 
 CONFIG_AGEIE_ON_SCAN_RESULTS := y
@@ -604,7 +588,6 @@ CONFIG_WLAN_FEATURE_LINK_LAYER_STATS := y
 CONFIG_FEATURE_WLAN_EXTSCAN := n
 CONFIG_WMI_BCN_OFFLOAD := y
 CONFIG_160MHZ_SUPPORT := y
-CONFIG_MCL := y
 CONFIG_REG_CLIENT := y
 CONFIG_WLAN_PMO_ENABLE := y
 CONFIG_CONVERGED_P2P_ENABLE := y
@@ -616,7 +599,6 @@ CONFIG_WLAN_SPECTRAL_ENABLE := y
 CONFIG_WMI_CMD_STRINGS := y
 CONFIG_FEATURE_MONITOR_MODE_SUPPORT := y
 CONFIG_WLAN_ALLOCATE_GLOBAL_BUFFERS_DYNAMICALLY := n
-CONFIG_WLAN_FEATURE_TWT := y
 CONFIG_WLAN_FEATURE_BMI := y
 
 #Flags to enable/disable vendor commands
@@ -639,6 +621,9 @@ CONFIG_WMI_STA_SUPPORT := y
 #Flag to enable LTE COEX feature
 CONFIG_LTE_COEX := y
 
+#Flag to enable delayed peer obj free
+CONFIG_FEATURE_DELAYED_PEER_OBJ_DESTROY := y
+
 #Flag to enable/disable TARGET 11d scan
 CONFIG_TARGET_11D_SCAN := y
 
@@ -657,7 +642,9 @@ ifeq ($(CONFIG_SLUB_DEBUG_ON), y)
 	CONFIG_DESC_TIMESTAMP_DEBUG_INFO := y
 	CONFIG_FEATURE_UNIT_TEST_SUSPEND := y
 	CONFIG_LEAK_DETECTION := y
+ifndef CONFIG_MAX_LOGS_PER_SEC
 	CONFIG_MAX_LOGS_PER_SEC := 500
+endif
 	CONFIG_SCHED_HISTORY_SIZE := 256
 	CONFIG_TALLOC_DEBUG := y
 	CONFIG_UNIT_TEST := y
@@ -736,6 +723,8 @@ CONFIG_SM_ENG_HIST := n
 #Enable Beacon Reception Stats
 ifeq ($(CONFIG_WLAN_SYSFS), y)
 CONFIG_FEATURE_BECN_STATS := y
+CONFIG_WLAN_WOWL_ADD_PTRN := y
+CONFIG_WLAN_WOWL_DEL_PTRN := y
 endif
 
 ifeq (y,$(findstring y,$(CONFIG_ARCH_MSM) $(CONFIG_ARCH_QCOM)))
@@ -749,3 +738,23 @@ CONFIG_WLAN_FW_OFFLOAD := y
 
 CONFIG_FEATURE_SG := y
 
+CONFIG_WLAN_SYSFS_MEM_STATS := y
+
+#Enable PCI low power interrupt register mask configuration
+CONFIG_PCI_LOW_POWER_INT_REG := y
+
+#Enable Usable channel feature
+CONFIG_WLAN_FEATURE_GET_USABLE_CHAN_LIST := y
+
+ifeq ($(CONFIG_CNSS_GENL), m)
+CONFIG_CNSS_GENL_MODULE := y
+endif
+
+ifeq ($(CONFIG_CNSS_UTILS), m)
+CONFIG_CNSS_UTILS_MODULE := y
+endif
+
+#Enable thermal throttle
+CONFIG_FW_THERMAL_THROTTLE := y
+
+CONFIG_ALLOC_CONTIGUOUS_MULTI_PAGE := y

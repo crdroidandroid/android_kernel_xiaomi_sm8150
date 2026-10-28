@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2017-2019 The Linux Foundation. All rights reserved.
- * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2017-2019, 2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -17,7 +17,7 @@
  * PERFORMANCE OF THIS SOFTWARE.
  */
 
- /**
+/**
  * DOC: Public APIs for crypto service
  */
 /* include files */
@@ -57,15 +57,6 @@ cipher2cap(int cipher)
 	return 0;
 }
 
-/**
- * wlan_crypto_set_authmode - called by ucfg to configure authmode for vdev
- * @vdev: vdev
- * @authmode: authmode
- *
- * This function gets called from ucfg to configure authmode for vdev.
- *
- * Return: QDF_STATUS_SUCCESS - in case of success
- */
 QDF_STATUS wlan_crypto_set_authmode(struct wlan_crypto_params *crypto_params,
 					uint32_t authmode)
 {
@@ -73,28 +64,11 @@ QDF_STATUS wlan_crypto_set_authmode(struct wlan_crypto_params *crypto_params,
 	return QDF_STATUS_SUCCESS;
 }
 
-/**
- * wlan_crypto_get_authmode - called by ucfg to get authmode of particular vdev
- * @vdev: vdev
- *
- * This function gets called from ucfg to get authmode of particular vdev
- *
- * Return: authmode
- */
 int32_t wlan_crypto_get_authmode(struct wlan_crypto_params *crypto_params)
 {
 	return crypto_params->authmodeset;
 }
 
-/**
- * wlan_crypto_set_mcastcipher - called by ucfg to configure mcastcipher in vdev
- * @vdev: vdev
- * @wlan_crypto_cipher_type: mcast cipher value.
- *
- * This function gets called from ucfg to configure mcastcipher in vdev
- *
- * Return: QDF_STATUS_SUCCESS - in case of success
- */
 QDF_STATUS wlan_crypto_set_mcastcipher(struct wlan_crypto_params *crypto_params,
 					wlan_crypto_cipher_type cipher)
 {
@@ -116,29 +90,12 @@ QDF_STATUS wlan_crypto_set_mcastcipher(struct wlan_crypto_params *crypto_params,
 	}
 	return status;
 }
-/**
- * wlan_crypto_get_mcastcipher - called by ucfg to get mcastcipher from vdev
- * @vdev: vdev
- *
- * This function gets called from ucfg to get mcastcipher of particular vdev
- *
- * Return: mcast cipher
- */
+
 int32_t wlan_crypto_get_mcastcipher(struct wlan_crypto_params *crypto_params)
 {
 	return crypto_params->mcastcipherset;
 }
 
-/**
- * wlan_crypto_set_ucastciphers - called by ucfg to configure
- *                                        unicast ciphers in vdev
- * @vdev: vdev
- * @ciphers: bitmap value of all supported unicast ciphers
- *
- * This function gets called from ucfg to configure unicast ciphers in vdev
- *
- * Return: QDF_STATUS_SUCCESS - in case of success
- */
 QDF_STATUS wlan_crypto_set_ucastciphers(
 				struct wlan_crypto_params *crypto_params,
 				uint32_t cipher)
@@ -163,60 +120,32 @@ QDF_STATUS wlan_crypto_set_ucastciphers(
 	return status;
 }
 
-/**
- * wlan_crypto_get_ucastciphers - called by ucfg to get ucastcipher from vdev
- * @vdev: vdev
- *
- * This function gets called from ucfg to get supported unicast ciphers
- *
- * Return: bitmap value of all supported unicast ciphers
- */
 int32_t wlan_crypto_get_ucastciphers(struct wlan_crypto_params *crypto_params)
 {
 	return crypto_params->ucastcipherset;
 }
 
-/**
- * wlan_crypto_set_mgmtcipher - called by ucfg to configure
- *                                        mgmt ciphers in vdev
- * @vdev: vdev
- * @ciphers: bitmap value of all supported unicast ciphers
- *
- * This function gets called from ucfg to configure unicast ciphers in vdev
- *
- * Return: QDF_STATUS_SUCCESS - in case of success
- */
 QDF_STATUS wlan_crypto_set_mgmtcipher(
 				struct wlan_crypto_params *crypto_params,
-				uint32_t value)
+				uint32_t ciphers)
 {
-	SET_MGMT_CIPHER(crypto_params, value);
+	uint16_t i;
+
+	RESET_MGMT_CIPHERS(crypto_params);
+
+	for (i = 0; i < WLAN_CRYPTO_CIPHER_MAX ; i++) {
+		if (HAS_PARAM(ciphers, i) && IS_MGMT_CIPHER(i))
+			SET_MGMT_CIPHER(crypto_params, i);
+	}
+
 	return QDF_STATUS_SUCCESS;
 }
 
-/**
- * wlan_crypto_get_mgmtciphers - called by ucfg to get mgmtcipher from vdev
- * @vdev: vdev
- *
- * This function gets called from ucfg to get supported unicast ciphers
- *
- * Return: bitmap value of all supported unicast ciphers
- */
 int32_t wlan_crypto_get_mgmtciphers(struct wlan_crypto_params *crypto_params)
 {
 	return crypto_params->mgmtcipherset;
 }
 
-/**
- * wlan_crypto_set_cipher_cap - called by ucfg to configure
- *                                        cipher cap in vdev
- * @vdev: vdev
- * @ciphers: bitmap value of all supported unicast ciphers
- *
- * This function gets called from ucfg to configure unicast ciphers in vdev
- *
- * Return: QDF_STATUS_SUCCESS - in case of success
- */
 QDF_STATUS wlan_crypto_set_cipher_cap(
 				struct wlan_crypto_params *crypto_params,
 				uint32_t value)
@@ -226,29 +155,11 @@ QDF_STATUS wlan_crypto_set_cipher_cap(
 	return QDF_STATUS_SUCCESS;
 }
 
-/**
- * wlan_crypto_get_cipher_cap - called by ucfg to get cipher caps from vdev
- * @vdev: vdev
- *
- * This function gets called from ucfg to get supported unicast ciphers
- *
- * Return: bitmap value of all supported unicast ciphers
- */
 int32_t wlan_crypto_get_cipher_cap(struct wlan_crypto_params *crypto_params)
 {
 	return crypto_params->cipher_caps;
 }
 
-/**
- * wlan_crypto_set_rsn_cap - called by ucfg to configure
- *                                        cipher cap in vdev
- * @vdev: vdev
- * @ciphers: bitmap value of all supported unicast ciphers
- *
- * This function gets called from ucfg to configure unicast ciphers in vdev
- *
- * Return: QDF_STATUS_SUCCESS - in case of success
- */
 QDF_STATUS wlan_crypto_set_rsn_cap(
 				struct wlan_crypto_params *crypto_params,
 				uint32_t value)
@@ -258,30 +169,20 @@ QDF_STATUS wlan_crypto_set_rsn_cap(
 	return QDF_STATUS_SUCCESS;
 }
 
-/**
- * wlan_crypto_get_rsn_cap - called by ucfg to get rsn caps from vdev
- * @vdev: vdev
- *
- * This function gets called from ucfg to get supported unicast ciphers
- *
- * Return: bitmap value of all supported unicast ciphers
- */
+QDF_STATUS wlan_crypto_set_rsnx_cap(
+				struct wlan_crypto_params *crypto_params,
+				uint32_t value)
+{
+	crypto_params->rsnx_caps = value;
+
+	return QDF_STATUS_SUCCESS;
+}
+
 int32_t wlan_crypto_get_rsn_cap(struct wlan_crypto_params *crypto_params)
 {
 	return crypto_params->rsn_caps;
 }
 
-
-/**
- * wlan_crypto_set_key_mgmt - called by ucfg to configure
- *                                        key_mgmt in vdev
- * @vdev: vdev
- * @ciphers: bitmap value of all supported unicast ciphers
- *
- * This function gets called from ucfg to configure unicast ciphers in vdev
- *
- * Return: QDF_STATUS_SUCCESS - in case of success
- */
 QDF_STATUS wlan_crypto_set_key_mgmt(
 				struct wlan_crypto_params *crypto_params,
 				uint32_t value)
@@ -291,149 +192,21 @@ QDF_STATUS wlan_crypto_set_key_mgmt(
 	return QDF_STATUS_SUCCESS;
 }
 
-/**
- * wlan_crypto_get_key_mgmt - called by ucfg to get key mgmt from vdev
- * @vdev: vdev
- *
- * This function gets called from ucfg to get supported unicast ciphers
- *
- * Return: bitmap value of all supported unicast ciphers
- */
 int32_t wlan_crypto_get_key_mgmt(struct wlan_crypto_params *crypto_params)
 {
 	return crypto_params->key_mgmt;
 }
 
-/**
- * wlan_crypto_set_orig_ucastcipher - called by ucfg to configure connection
- *                                    request unicast ciphers in vdev
- * @crypto_params: pointer to crypto params structure
- * @value: bitmap value of all supported unicast ciphers
- *
- * This function gets called from ucfg to configure unicast ciphers in vdev
- *
- * Return: QDF_STATUS_SUCCESS - in case of success
- */
-QDF_STATUS
-wlan_crypto_set_orig_ucastcipher(struct wlan_crypto_params *crypto_params,
-				 uint32_t value)
+QDF_STATUS wlan_crypto_set_random_pmkid(
+				struct wlan_crypto_params *crypto_params,
+				uint32_t value)
 {
-	crypto_params->orig_ucastcipher = value;
+	crypto_params->random_pmkid_cnt = value;
 
 	return QDF_STATUS_SUCCESS;
 }
 
-/**
- * wlan_crypto_get_orig_ucastcipher - called by ucfg to get connection request
- *                                    ucastcipher value from vdev
- * @crypto_params: pointer to crypto params structure
- *
- * This function gets called from ucfg to get supported unicast ciphers
- *
- * Return: bitmap value of all supported unicast ciphers
- */
-int32_t
-wlan_crypto_get_orig_ucastcipher(struct wlan_crypto_params *crypto_params)
+int32_t wlan_crypto_get_random_pmkid(struct wlan_crypto_params *crypto_params)
 {
-	return crypto_params->orig_ucastcipher;
-}
-
-/**
- * wlan_crypto_set_orig_mcastcipher - called by ucfg to configure connection
- *                                    request mcastcipher in vdev
- * @crypto_params: pointer to crypto params structure
- * @value: mcast cipher value.
- *
- * This function gets called from ucfg to configure mcastcipher in vdev
- *
- * Return: QDF_STATUS_SUCCESS - in case of success
- */
-QDF_STATUS
-wlan_crypto_set_orig_mcastcipher(struct wlan_crypto_params *crypto_params,
-				 wlan_crypto_cipher_type value)
-{
-	crypto_params->orig_mcastcipher = value;
-
-	return QDF_STATUS_SUCCESS;
-}
-
-/**
- * wlan_crypto_get_orig_mcastcipher - called by ucfg to get connection request
- *                                    mcastcipher value from vdev
- * @crypto_params: pointer to crypto params structure
- *
- * This function gets called from ucfg to get mcastcipher of particular vdev
- *
- * Return: mcast cipher
- */
-int32_t
-wlan_crypto_get_orig_mcastcipher(struct wlan_crypto_params *crypto_params)
-{
-	return crypto_params->orig_mcastcipher;
-}
-
-/**
- * wlan_crypto_set_orig_key_mgmt - called by ucfg to configure connection
- *                                 request key_mgmt in vdev
- * @crypto_params: pointer to crypto params structure
- * @value: bitmap value of all supported AKMs
- *
- * This function gets called from ucfg to configure AKMs in vdev
- *
- * Return: QDF_STATUS_SUCCESS - in case of success
- */
-QDF_STATUS
-wlan_crypto_set_orig_key_mgmt(struct wlan_crypto_params *crypto_params,
-			      uint32_t value)
-{
-	crypto_params->orig_key_mgmt = value;
-
-	return QDF_STATUS_SUCCESS;
-}
-
-/**
- * wlan_crypto_get_orig_key_mgmt - called by ucfg to get connection request
- *                                 key mgmt value from vdev
- * @crypto_params: pointer to crypto params structure
- *
- * This function gets called from ucfg to get supported AKMs
- *
- * Return: bitmap value of all supported AKMs
- */
-int32_t wlan_crypto_get_orig_key_mgmt(struct wlan_crypto_params *crypto_params)
-{
-	return crypto_params->orig_key_mgmt;
-}
-
-/**
- * wlan_crypto_set_orig_rsn_cap - called by ucfg to configure connection
- *                                request RSN capabilities in vdev
- * @crypto_params: pointer to crypto params structure
- * @value: bitmap value of all supported RSN capabilities
- *
- * This function gets called from ucfg to configure RSN caps in vdev
- *
- * Return: QDF_STATUS_SUCCESS - in case of success
- */
-QDF_STATUS
-wlan_crypto_set_orig_rsn_cap(struct wlan_crypto_params *crypto_params,
-			     uint32_t value)
-{
-	crypto_params->orig_rsn_caps = value;
-
-	return QDF_STATUS_SUCCESS;
-}
-
-/**
- * wlan_crypto_get_orig_rsn_cap - called by ucfg to get connection request
- *                                RSN capabilities from vdev
- * @crypto_params: pointer to crypto params structure
- *
- * This function gets called from ucfg to get supported RSN capabilities
- *
- * Return: bitmap value of all supported RSN caps
- */
-int32_t wlan_crypto_get_orig_rsn_cap(struct wlan_crypto_params *crypto_params)
-{
-	return crypto_params->orig_rsn_caps;
+	return crypto_params->random_pmkid_cnt;
 }

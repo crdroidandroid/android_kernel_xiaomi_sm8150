@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2011,2017-2020 The Linux Foundation. All rights reserved.
- *
+ * Copyright (c) 2011,2017-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -24,6 +24,7 @@
 #include <wlan_objmgr_psoc_obj.h>
 #include <wlan_objmgr_pdev_obj.h>
 #include <wlan_objmgr_vdev_obj.h>
+#include <wlan_reg_services_api.h>
 #include <qdf_lock.h>
 #include <wlan_spectral_public_structs.h>
 #include <reg_services_public_struct.h>
@@ -41,10 +42,12 @@
 
 #include <spectral_defs_i.h>
 #include <wmi_unified_param.h>
+#include <qdf_hrtimer.h>
 
 #define FREQ_OFFSET_10MHZ (10)
 #define FREQ_OFFSET_40MHZ (40)
 #define FREQ_OFFSET_80MHZ (80)
+#define FREQ_OFFSET_85MHZ (85)
 #ifndef SPECTRAL_USE_NL_BCAST
 #define SPECTRAL_USE_NL_BCAST  (0)
 #endif
@@ -83,14 +86,31 @@
 #define OFFSET_CH_WIDTH_80	56
 #define OFFSET_CH_WIDTH_160	50
 
+/* Update SPECTRAL_MAX_FFT_SIZE/SPECTRAL_MIN_FFT_SIZE when target_if
+ * definitions are modified
+ */
+
 /* Min and max for relevant Spectral params */
 #define SPECTRAL_PARAM_FFT_SIZE_MIN_GEN2          (1)
 #define SPECTRAL_PARAM_FFT_SIZE_MAX_GEN2          (9)
 #define SPECTRAL_PARAM_FFT_SIZE_MIN_GEN3          (5)
 #define SPECTRAL_PARAM_FFT_SIZE_MAX_GEN3_DEFAULT  (9)
 #define SPECTRAL_PARAM_FFT_SIZE_MAX_GEN3_QCN9000  (10)
+#define SPECTRAL_PARAM_FFT_SIZE_MIN_GEN3_BE       (5)
+#define SPECTRAL_PARAM_FFT_SIZE_MAX_GEN3_BE       (11)
+#define SPECTRAL_PARAM_FFT_SIZE_MAX_GEN3_BE_20MHZ (9)
+#define SPECTRAL_PARAM_FFT_SIZE_MAX_GEN3_BE_40MHZ (10)
+#define INVALID_FFT_SIZE                          (0xFFFF)
 #define SPECTRAL_PARAM_RPT_MODE_MIN               (0)
 #define SPECTRAL_PARAM_RPT_MODE_MAX               (3)
+#define SPECTRAL_PARAM_SCAN_COUNT_MAX_GEN3        (4095)
+#define SPECTRAL_PARAM_SCAN_COUNT_MAX_GEN3_BE     (4095)
+#define SPECTRAL_DWORD_SIZE                       (4)
+
+#define MAX_FFTBIN_VALUE_LINEAR_MODE              (U8_MAX)
+#define MAX_FFTBIN_VALUE_DBM_MODE                 (S8_MAX)
+#define MIN_FFTBIN_VALUE_DBM_MODE                 (S8_MIN)
+#define MAX_FFTBIN_VALUE                          (255)
 
 /* DBR ring debug size for Spectral */
 #define SPECTRAL_DBR_RING_DEBUG_SIZE 512
@@ -126,6 +146,25 @@
 #define TLV_TAG_ADC_REPORT_GEN2                  0xFA
 #define TLV_TAG_SEARCH_FFT_REPORT_GEN2           0xFB
 
+/*
+ * The Maximum number of detector information to be filled in the SAMP msg
+ * is 3, only for 165MHz case. For all other cases this value will be 1.
+ */
+#define MAX_NUM_DEST_DETECTOR_INFO    (3)
+#define MAX_DETECTORS_PER_PDEV        (3)
+#define FFT_BIN_SIZE_1BYTE            (1)
+
+#ifdef OPTIMIZED_SAMP_MESSAGE
+/**
+ * enum spectral_160mhz_report_delivery_state - 160 MHz state machine states
+ * @SPECTRAL_REPORT_WAIT_PRIMARY80:   Wait for primary80 report
+ * @SPECTRAL_REPORT_WAIT_SECONDARY80: Wait for secondory 80 report
+ */
+enum spectral_160mhz_report_delivery_state {
+	SPECTRAL_REPORT_WAIT_PRIMARY80,
+	SPECTRAL_REPORT_WAIT_SECONDARY80,
+};
+#else
 /**
  * enum spectral_160mhz_report_delivery_state - 160 MHz state machine states
  * @SPECTRAL_REPORT_WAIT_PRIMARY80:   Wait for primary80 report
@@ -138,6 +177,19 @@ enum spectral_160mhz_report_delivery_state {
 	SPECTRAL_REPORT_RX_PRIMARY80,
 	SPECTRAL_REPORT_WAIT_SECONDARY80,
 	SPECTRAL_REPORT_RX_SECONDARY80,
+};
+#endif /* OPTIMIZED_SAMP_MESSAGE */
+
+/**
+ * enum spectral_freq_span_id - Spectral frequency span id
+ * @SPECTRAL_FREQ_SPAN_ID_0: Frequency span 0
+ * @SPECTRAL_FREQ_SPAN_ID_1: Frequency span 1
+ * @SPECTRAL_FREQ_SPAN_ID_2: Frequency span 2
+ */
+enum spectral_freq_span_id {
+	SPECTRAL_FREQ_SPAN_ID_0,
+	SPECTRAL_FREQ_SPAN_ID_1,
+	SPECTRAL_FREQ_SPAN_ID_2,
 };
 
 /**
@@ -238,8 +290,28 @@ typedef uint32_t SPECTRAL_SEGID_INFO;
  * @buf: fft report
  */
 struct spectral_phyerr_fft_gen2 {
-	uint8_t buf[0];
+	__QDF_DECLARE_FLEX_ARRAY(uint8_t, buf);
 };
+
+/**
+ * struct spectral_process_phyerr_info_gen2 - Processed phyerr info structures
+ * needed to fill SAMP params for gen2
+ * @p_rfqual: Pointer to RF quality info
+ * @p_sfft: Pointer to Search fft report info
+ * @pfft: Pointer to FFT info in Phyerr event
+ * @acs_stats: Pointer to ACS stats struct
+ * @tsf64: 64 bit TSF value
+ * @seg_id: Segment ID
+ */
+struct spectral_process_phyerr_info_gen2 {
+	struct target_if_spectral_rfqual_info *p_rfqual;
+	struct spectral_search_fft_info_gen2 *p_sfft;
+	struct spectral_phyerr_fft_gen2 *pfft;
+	struct target_if_spectral_acs_stats *acs_stats;
+	uint64_t tsf64;
+	uint8_t seg_id;
+};
+
 /* END of spectral GEN II HW specific details */
 
 /* START of spectral GEN III HW specific details */
@@ -262,6 +334,45 @@ struct spectral_phyerr_fft_gen2 {
 #define SSCAN_SUMMARY_REPORT_HDR_B_GAINCHANGE_SIZE_GEN3_V1      (1)
 #define SSCAN_SUMMARY_REPORT_HDR_C_GAINCHANGE_POS_GEN3_V2       (16)
 #define SSCAN_SUMMARY_REPORT_HDR_C_GAINCHANGE_SIZE_GEN3_V2      (1)
+#define SSCAN_SUMMARY_REPORT_PAD_HDR_A_BLANKING_TAG_GEN3_V2     (0xc0debeaf)
+#define SPECTRAL_REPORT_LTS_HDR_LENGTH_POS_GEN3                 (0)
+#define SPECTRAL_REPORT_LTS_HDR_LENGTH_SIZE_GEN3                (16)
+#define SPECTRAL_REPORT_LTS_TAG_POS_GEN3                        (16)
+#define SPECTRAL_REPORT_LTS_TAG_SIZE_GEN3                       (8)
+#define SPECTRAL_REPORT_LTS_SIGNATURE_POS_GEN3                  (24)
+#define SPECTRAL_REPORT_LTS_SIGNATURE_SIZE_GEN3                 (8)
+#define FFT_REPORT_HDR_A_DETECTOR_ID_POS_GEN3                   (0)
+#define FFT_REPORT_HDR_A_DETECTOR_ID_SIZE_GEN3                  (2)
+#define FFT_REPORT_HDR_A_FFT_NUM_POS_GEN3                       (2)
+#define FFT_REPORT_HDR_A_FFT_NUM_SIZE_GEN3                      (3)
+#define FFT_REPORT_HDR_A_RADAR_CHECK_POS_GEN3_V1                (5)
+#define FFT_REPORT_HDR_A_RADAR_CHECK_SIZE_GEN3_V1               (12)
+#define FFT_REPORT_HDR_A_RADAR_CHECK_POS_GEN3_V2                (5)
+#define FFT_REPORT_HDR_A_RADAR_CHECK_SIZE_GEN3_V2               (14)
+#define FFT_REPORT_HDR_A_PEAK_INDEX_POS_GEN3_V1                 (17)
+#define FFT_REPORT_HDR_A_PEAK_INDEX_SIZE_GEN3_V1                (11)
+#define FFT_REPORT_HDR_A_PEAK_INDEX_POS_GEN3_V2                 (19)
+#define FFT_REPORT_HDR_A_PEAK_INDEX_SIZE_GEN3_V2                (11)
+#define FFT_REPORT_HDR_A_CHAIN_INDEX_POS_GEN3_V1                (28)
+#define FFT_REPORT_HDR_A_CHAIN_INDEX_SIZE_GEN3_V1               (3)
+#define FFT_REPORT_HDR_B_CHAIN_INDEX_POS_GEN3_V2                (0)
+#define FFT_REPORT_HDR_B_CHAIN_INDEX_SIZE_GEN3_V2               (3)
+#define FFT_REPORT_HDR_B_BASE_PWR_POS_GEN3_V1                   (0)
+#define FFT_REPORT_HDR_B_BASE_PWR_SIZE_GEN3_V1                  (9)
+#define FFT_REPORT_HDR_B_BASE_PWR_POS_GEN3_V2                   (3)
+#define FFT_REPORT_HDR_B_BASE_PWR_SIZE_GEN3_V2                  (9)
+#define FFT_REPORT_HDR_B_TOTAL_GAIN_POS_GEN3_V1                 (9)
+#define FFT_REPORT_HDR_B_TOTAL_GAIN_SIZE_GEN3_V1                (8)
+#define FFT_REPORT_HDR_B_TOTAL_GAIN_POS_GEN3_V2                 (12)
+#define FFT_REPORT_HDR_B_TOTAL_GAIN_SIZE_GEN3_V2                (8)
+#define FFT_REPORT_HDR_C_NUM_STRONG_BINS_POS_GEN3               (0)
+#define FFT_REPORT_HDR_C_NUM_STRONG_BINS_SIZE_GEN3              (8)
+#define FFT_REPORT_HDR_C_PEAK_MAGNITUDE_POS_GEN3                (8)
+#define FFT_REPORT_HDR_C_PEAK_MAGNITUDE_SIZE_GEN3               (10)
+#define FFT_REPORT_HDR_C_AVG_PWR_POS_GEN3                       (18)
+#define FFT_REPORT_HDR_C_AVG_PWR_SIZE_GEN3                      (7)
+#define FFT_REPORT_HDR_C_RELATIVE_PWR_POS_GEN3                  (25)
+#define FFT_REPORT_HDR_C_RELATIVE_PWR_SIZE_GEN3                 (7)
 
 #define SPECTRAL_PHYERR_SIGNATURE_GEN3                          (0xFA)
 #define TLV_TAG_SPECTRAL_SUMMARY_REPORT_GEN3                    (0x02)
@@ -275,17 +386,15 @@ struct spectral_phyerr_fft_gen2 {
 #define NUM_PADDING_BYTES_SSCAN_SUMARY_REPORT_GEN3_V1      (0)
 #define NUM_PADDING_BYTES_SSCAN_SUMARY_REPORT_GEN3_V2      (16)
 
-#define PHYERR_HDR_SIG_POS    \
-	(offsetof(struct spectral_phyerr_fft_report_gen3, fft_hdr_sig))
-#define PHYERR_HDR_TAG_POS    \
-	(offsetof(struct spectral_phyerr_fft_report_gen3, fft_hdr_tag))
+#define SPECTRAL_PHYERR_HDR_LTS_POS \
+	(offsetof(struct spectral_phyerr_fft_report_gen3, fft_hdr_lts))
 #define SPECTRAL_FFT_BINS_POS \
 	(offsetof(struct spectral_phyerr_fft_report_gen3, buf))
 
 /**
  * struct phyerr_info - spectral search fft report for gen3
  * @data:       handle to phyerror buffer
- * @datalen:    length of phyerror bufer
+ * @datalen:    length of phyerror buffer
  * @p_rfqual:   rf quality matrices
  * @p_chaninfo: pointer to chaninfo
  * @tsf64:      64 bit TSF
@@ -303,6 +412,8 @@ struct phyerr_info {
 /**
  * struct spectral_search_fft_info_gen3 - spectral search fft report for gen3
  * @timestamp:           Timestamp at which fft report was generated
+ * @last_raw_timestamp:  Previous FFT report's raw timestamp
+ * @adjusted_timestamp:  Adjusted timestamp to account for target reset
  * @fft_detector_id:     Which radio generated this report
  * @fft_num:             The FFT count number. Set to 0 for short FFT.
  * @fft_radar_check:     NA for spectral
@@ -314,9 +425,14 @@ struct phyerr_info {
  * @fft_peak_mag:        Peak magnitude
  * @fft_avgpwr_db:       Average power in dB
  * @fft_relpwr_db:       Relative power in dB
+ * @fft_bin_count:       Number of FFT bins in the FFT report
+ * @fft_bin_size:        Size of one FFT bin in bytes
+ * @bin_pwr_data:        Contains FFT bins extracted from the report
  */
 struct spectral_search_fft_info_gen3 {
 	uint32_t timestamp;
+	uint32_t last_raw_timestamp;
+	uint32_t adjusted_timestamp;
 	uint32_t fft_detector_id;
 	uint32_t fft_num;
 	uint32_t fft_radar_check;
@@ -328,14 +444,15 @@ struct spectral_search_fft_info_gen3 {
 	int32_t  fft_peak_mag;
 	uint32_t fft_avgpwr_db;
 	uint32_t fft_relpwr_db;
+	uint32_t fft_bin_count;
+	uint8_t  fft_bin_size;
+	uint8_t  *bin_pwr_data;
 };
 
 /**
- * struct spectral_phyerr_sfftreport_gen3 - fft info in phyerr event
+ * struct spectral_phyerr_fft_report_gen3 - fft info in phyerr event
  * @fft_timestamp:  Timestamp at which fft report was generated
- * @fft_hdr_sig:    signature
- * @fft_hdr_tag:    tag
- * @fft_hdr_length: length
+ * @fft_hdr_lts:    length, tag, signature fields
  * @hdr_a:          Header[0:31]
  * @hdr_b:          Header[32:63]
  * @hdr_c:          Header[64:95]
@@ -344,20 +461,12 @@ struct spectral_search_fft_info_gen3 {
  */
 struct spectral_phyerr_fft_report_gen3 {
 	uint32_t fft_timestamp;
-#ifdef BIG_ENDIAN_HOST
-	uint8_t  fft_hdr_sig;
-	uint8_t  fft_hdr_tag;
-	uint16_t fft_hdr_length;
-#else
-	uint16_t fft_hdr_length;
-	uint8_t  fft_hdr_tag;
-	uint8_t  fft_hdr_sig;
-#endif /* BIG_ENDIAN_HOST */
+	uint32_t fft_hdr_lts;
 	uint32_t hdr_a;
 	uint32_t hdr_b;
 	uint32_t hdr_c;
 	uint32_t resv;
-	uint8_t buf[0];
+	uint8_t buf[];
 } __ATTRIB_PACK;
 
 /**
@@ -371,46 +480,58 @@ struct spectral_phyerr_fft_report_gen3 {
  *                 performed on the pri80 segment. Software may choose to
  *                 disregard the FFT sample if this is set to 1 but detector ID
  *                 does not correspond to the ID for the pri80 segment.
+ * @sscan_detector_id: Detector ID in Spectral scan report
+ * @blanking_status: Indicates whether scan blanking was enabled during this
+ * spectral report capture. This field is applicable only when scan blanking
+ * feature is enabled. When scan blanking feature is disabled, this field
+ * will be set to zero.
  */
 struct sscan_report_fields_gen3 {
 	uint8_t sscan_agc_total_gain;
 	int16_t inband_pwr_db;
 	uint8_t sscan_gainchange;
 	uint8_t sscan_pri80;
+	uint8_t sscan_detector_id;
+	uint8_t blanking_status;
 };
 
 /**
  * struct spectral_sscan_summary_report_gen3 - Spectral summary report
  * event
  * @sscan_timestamp:  Timestamp at which fft report was generated
- * @sscan_hdr_sig:    signature
- * @sscan_hdr_tag:    tag
- * @sscan_hdr_length: length
+ * @sscan_hdr_lts:    length, tag, signature fields
  * @hdr_a:          Header[0:31]
- * @resv:           Header[32:63]
+ * @res1:           Header[32:63]
  * @hdr_b:          Header[64:95]
  * @hdr_c:          Header[96:127]
  */
 struct spectral_sscan_summary_report_gen3 {
 	u_int32_t sscan_timestamp;
-#ifdef BIG_ENDIAN_HOST
-	u_int8_t  sscan_hdr_sig;
-	u_int8_t  sscan_hdr_tag;
-	u_int16_t sscan_hdr_length;
-#else
-	u_int16_t sscan_hdr_length;
-	u_int8_t  sscan_hdr_tag;
-	u_int8_t  sscan_hdr_sig;
-#endif /* BIG_ENDIAN_HOST */
+	u_int32_t sscan_hdr_lts;
 	u_int32_t hdr_a;
 	u_int32_t res1;
 	u_int32_t hdr_b;
 	u_int32_t hdr_c;
 } __ATTRIB_PACK;
 
+/**
+ * struct spectral_sscan_summary_report_padding_gen3_v2 - Spectral summary
+ * report padding region
+ * @hdr_a: Header[0:31]
+ * @hdr_b: Header[32:63]
+ * @hdr_c: Header[64:95]
+ * @hdr_d: Header[96:127]
+ */
+struct spectral_sscan_summary_report_padding_gen3_v2 {
+	u_int32_t hdr_a;
+	u_int32_t hdr_b;
+	u_int32_t hdr_c;
+	u_int32_t hdr_d;
+} __ATTRIB_PACK;
+
 #ifdef DIRECT_BUF_RX_ENABLE
 /**
- * struct Spectral_report - spectral report
+ * struct spectral_report - spectral report
  * @data: Report buffer
  * @noisefloor: Noise floor values
  * @reset_delay: Time taken for warm reset in us
@@ -445,13 +566,13 @@ enum spectral_gen {
 
 /**
  * enum spectral_fftbin_size_war - spectral fft bin size war
- * @SPECTRAL_FFTBIN_SIZE_NO_WAR : No WAR applicable for Spectral FFT bin size
- * @SPECTRAL_FFTBIN_SIZE_2BYTE_TO_1BYTE : Spectral FFT bin size: Retain only
- *                                        least significant byte from 2 byte
- *                                        FFT bin transferred by HW
- * @SPECTRAL_FFTBIN_SIZE_4BYTE_TO_1BYTE : Spectral FFT bin size: Retain only
- *                                        least significant byte from 4 byte
- *                                        FFT bin transferred by HW
+ * @SPECTRAL_FFTBIN_SIZE_NO_WAR: No WAR applicable for Spectral FFT bin size
+ * @SPECTRAL_FFTBIN_SIZE_WAR_2BYTE_TO_1BYTE: Spectral FFT bin size: Retain only
+ *                                           least significant byte from 2 byte
+ *                                           FFT bin transferred by HW
+ * @SPECTRAL_FFTBIN_SIZE_WAR_4BYTE_TO_1BYTE: Spectral FFT bin size: Retain only
+ *                                           least significant byte from 4 byte
+ *                                           FFT bin transferred by HW
  */
 enum spectral_fftbin_size_war {
 	SPECTRAL_FFTBIN_SIZE_NO_WAR = 0,
@@ -508,42 +629,44 @@ struct spectral_fft_bin_len_adj_swar {
  * report.
  * @version: This represents the report format version number within each
  * Spectral generation.
- * @ssumaary_padding_bytes: Number of bytes of padding after Spectral summary
+ * @ssummary_padding_bytes: Number of bytes of padding after Spectral summary
  * report
  * @fft_report_hdr_len: Number of bytes in the header of the FFT report. This
  * has to be subtracted from the length field of FFT report to find the length
  * of FFT bins.
  * @fragmentation_160: This indicates whether Spectral reports in 160/80p80 is
  * fragmented.
- * @max_agile_ch_width: Maximum agile BW supported by the target
  * @detid_mode_table: Detector ID to Spectral scan mode table
  * @num_spectral_detectors: Total number of Spectral detectors
  * @marker: Describes the boundaries of pri80, 5 MHz and sec80 bins
+ * @hw_fft_bin_width: FFT bin width reported by the HW
  */
 struct spectral_report_params {
 	enum spectral_report_format_version version;
-	uint8_t ssumaary_padding_bytes;
+	uint8_t ssummary_padding_bytes;
 	uint8_t fft_report_hdr_len;
 	bool fragmentation_160[SPECTRAL_SCAN_MODE_MAX];
-	enum phy_ch_width max_agile_ch_width;
 	enum spectral_scan_mode detid_mode_table[SPECTRAL_DETECTOR_ID_MAX];
 	uint8_t num_spectral_detectors;
 	struct spectral_fft_bin_markers_160_165mhz
 				marker[SPECTRAL_SCAN_MODE_MAX];
+	uint8_t hw_fft_bin_width;
 };
 
 /**
  * struct spectral_param_min_max - Spectral parameter minimum and maximum values
  * @fft_size_min: Minimum value of fft_size
  * @fft_size_max: Maximum value of fft_size for each BW
+ * @scan_count_max: Maximum value of scan count
  */
 struct spectral_param_min_max {
 	uint16_t fft_size_min;
 	uint16_t fft_size_max[CH_WIDTH_MAX];
+	uint16_t scan_count_max;
 };
 
 /**
- * struct spectral_timestamp_swar - Spectral time stamp WAR related parameters
+ * struct spectral_timestamp_war - Spectral time stamp WAR related parameters
  * @timestamp_war_offset: Offset to be added to correct timestamp
  * @target_reset_count: Number of times target exercised the reset routine
  * @last_fft_timestamp: last fft report timestamp
@@ -653,6 +776,8 @@ struct target_if_spectral_rfqual_info {
  * @get_chain_noise_floor:   Get Channel noise floor
  * @spectral_process_phyerr: Process phyerr event
  * @process_spectral_report: Process spectral report
+ * @byte_swap_headers:       Apply byte-swap on report headers
+ * @byte_swap_fft_bins:      Apply byte-swap on FFT bins
  */
 struct target_if_spectral_ops {
 	uint64_t (*get_tsf64)(void *arg);
@@ -695,6 +820,12 @@ struct target_if_spectral_ops {
 			struct target_if_spectral_acs_stats *acs_stats);
 	int (*process_spectral_report)(struct wlan_objmgr_pdev *pdev,
 				       void *payload);
+	QDF_STATUS (*byte_swap_headers)(
+		struct target_if_spectral *spectral,
+		void *data);
+	QDF_STATUS (*byte_swap_fft_bins)(
+		const struct spectral_report_params *rparams,
+		void *bin_pwr_data, size_t num_fftbins);
 };
 
 /**
@@ -708,7 +839,7 @@ struct target_if_spectral_ops {
  * @early_ext_phy_errors: Early secondary channel phyerrors
  * @bwinfo_errors:        Bandwidth info errors
  * @datalen_discards:     Invalid data length errors, seen in gen1 chipsets
- * @rssi_discards bw:     Indicates reports dropped due to RSSI threshold
+ * @rssi_discards:        Indicates reports dropped due to RSSI threshold
  * @last_reset_tstamp:    Last reset time stamp
  */
 struct target_if_spectral_stats {
@@ -836,6 +967,17 @@ struct vdev_spectral_enable_params;
  * bin indices from start scan response event
  * @wmi_unified_register_event_handler: Register WMI event handler
  * @wmi_unified_unregister_event_handler: Unregister WMI event handler
+ * @wmi_service_enabled: API to check whether a given WMI service is enabled
+ * @extract_pdev_spectral_session_chan_info: Extract Spectral scan session
+ * channel information
+ * @extract_pdev_spectral_session_detector_info: Extract Spectral scan session
+ * detector information
+ * @extract_spectral_caps_fixed_param: Extract fixed parameters from Spectral
+ * capabilities event
+ * @extract_spectral_scan_bw_caps: Extract bandwidth capabilities from Spectral
+ * capabilities event
+ * @extract_spectral_fft_size_caps: Extract fft size capabilities from Spectral
+ * capabilities event
  */
 struct spectral_wmi_ops {
 	QDF_STATUS (*wmi_spectral_configure_cmd_send)(
@@ -860,6 +1002,24 @@ struct spectral_wmi_ops {
 	QDF_STATUS (*wmi_unified_unregister_event_handler)(
 				wmi_unified_t wmi_handle,
 				wmi_conv_event_id event_id);
+	bool (*wmi_service_enabled)(wmi_unified_t wmi_handle,
+				    uint32_t service_id);
+	QDF_STATUS (*extract_pdev_spectral_session_chan_info)(
+			wmi_unified_t wmi_handle, void *event,
+			struct spectral_session_chan_info *chan_info);
+	QDF_STATUS (*extract_pdev_spectral_session_detector_info)(
+		wmi_unified_t wmi_handle, void *event,
+		struct spectral_session_det_info *det_info,
+		uint8_t det_info_idx);
+	QDF_STATUS (*extract_spectral_caps_fixed_param)(
+		wmi_unified_t wmi_handle, void *event,
+		struct spectral_capabilities_event_params *param);
+	QDF_STATUS (*extract_spectral_scan_bw_caps)(
+		wmi_unified_t wmi_handle, void *event,
+		struct spectral_scan_bw_capabilities *bw_caps);
+	QDF_STATUS (*extract_spectral_fft_size_caps)(
+		wmi_unified_t wmi_handle, void *event,
+		struct spectral_fft_size_capabilities *fft_size_caps);
 };
 
 /**
@@ -888,15 +1048,167 @@ struct spectral_param_properties {
  * @finite_spectral_scan: Indicates the Spectrl scan is finite/infinite
  * @num_reports_expected: Number of Spectral reports expected from target for a
  * finite Spectral scan
+ * @num_reports_requested: Number of Spectral reports requested from target
+ * for a finite Spectral scan
+ * @is_scan_complete: Indicates if spectral scan is completed or not
  */
 struct target_if_finite_spectral_scan_params {
 	bool finite_spectral_scan;
 	uint32_t num_reports_expected;
+	uint32_t num_reports_requested;
+	bool is_scan_complete;
+};
+
+/**
+ * struct per_session_dest_det_info - Per-session Detector information to be
+ * filled to samp_detector_info
+ * @freq_span_id: Contiguous frequency span ID within the SAMP message
+ * @is_sec80: Indicates pri80/sec80 segment for 160/80p80 BW
+ * @det_id: Detector ID within samp_freq_span_info corresponding to
+ * freq_span_id
+ * @dest_start_bin_idx: Start index of FFT bins within SAMP msg's bin_pwr array
+ * @dest_end_bin_idx: End index of FFT bins within SAMP msg's bin_pwr array
+ * @lb_extrabins_start_idx: Left band edge extra bins start index
+ * @lb_extrabins_num: Number of left band edge extra bins
+ * @rb_extrabins_start_idx: Right band edge extra bins start index
+ * @rb_extrabins_num: Number of right band edge extra bins
+ * @start_freq: Indicates start frequency per-detector (in MHz)
+ * @end_freq: Indicates last frequency per-detector (in MHz)
+ * @src_start_bin_idx: Start index within the Spectral report's bin_pwr array,
+ * where the FFT bins corresponding to this dest_det_id start
+ */
+struct per_session_dest_det_info {
+	uint8_t freq_span_id;
+	bool is_sec80;
+	uint8_t det_id;
+	uint16_t dest_start_bin_idx;
+	uint16_t dest_end_bin_idx;
+	uint16_t lb_extrabins_start_idx;
+	uint16_t lb_extrabins_num;
+	uint16_t rb_extrabins_start_idx;
+	uint16_t rb_extrabins_num;
+	uint32_t start_freq;
+	uint32_t end_freq;
+	uint16_t src_start_bin_idx;
+};
+
+/**
+ * struct per_session_det_map - A map of per-session detector information,
+ * keyed by the detector id obtained from the Spectral FFT report, mapping to
+ * destination detector info in SAMP message.
+ * @dest_det_info: Struct containing per-session detector information
+ * @num_dest_det_info: Number of destination detectors to which information
+ * of this detector is to be filled
+ * @buf_type: Spectral message buffer type
+ * @send_to_upper_layers: Indicates whether to send SAMP msg to upper layers
+ * @det_map_valid: Indicates whether detector map is valid or not
+ */
+struct per_session_det_map {
+	struct per_session_dest_det_info
+			dest_det_info[MAX_NUM_DEST_DETECTOR_INFO];
+	uint8_t num_dest_det_info;
+	enum spectral_msg_buf_type buf_type;
+	bool send_to_upper_layers;
+	bool det_map_valid[SPECTRAL_SCAN_MODE_MAX];
+};
+
+/**
+ * struct per_session_report_info - Consists of per-session Spectral report
+ * information to be filled at report level in SAMP message.
+ * @pri20_freq: Primary 20MHz operating frequency in MHz
+ * @cfreq1: Centre frequency of the frequency span for 20/40/80 MHz BW.
+ * Segment 1 centre frequency in MHz for 80p80/160 BW.
+ * @cfreq2: For 80p80, indicates segment 2 centre frequency in MHz. For 160MHz,
+ * indicates the center frequency of 160MHz span.
+ * @operating_bw: Device's operating bandwidth.Valid values = enum phy_ch_width
+ * @sscan_cfreq1: Normal/Agile scan Centre frequency of the frequency span for
+ * 20/40/80 MHz BW. Center frequency of Primary Segment in MHz for 80p80/160 BW
+ * Based on Spectral scan mode.
+ * @sscan_cfreq2: For 80p80, Normal/Agile scan Center frequency for Sec80
+ * segment. For 160MHz, indicates the center frequency of 160MHz span. Based on
+ * spectral scan mode
+ * @sscan_bw: Normal/Agile Scan BW based on Spectral scan mode.
+ * Valid values = enum phy_ch_width
+ * @num_spans: Number of frequency spans
+ * @valid: Indicated whether report info is valid
+ */
+struct per_session_report_info {
+	uint32_t pri20_freq;
+	uint32_t cfreq1;
+	uint32_t cfreq2;
+	enum phy_ch_width operating_bw;
+	uint32_t sscan_cfreq1;
+	uint32_t sscan_cfreq2;
+	enum phy_ch_width sscan_bw;
+	int8_t num_spans;
+	bool valid;
+};
+
+/**
+ * struct sscan_detector_list - Spectral scan Detector list, for given Spectral
+ * scan mode and operating BW
+ * @detectors: List of detectors
+ * @num_detectors: Number of detectors for given spectral scan mode, BW
+ *                 and target type
+ */
+struct sscan_detector_list {
+	uint8_t detectors[SPECTRAL_DETECTOR_ID_MAX];
+	uint8_t num_detectors;
+};
+
+/**
+ * struct spectral_supported_bws - Supported sscan bandwidths
+ * @supports_sscan_bw_5: 5 MHz bandwidth supported
+ * @supports_sscan_bw_10: 10 MHz bandwidth supported
+ * @supports_sscan_bw_20: 20 MHz bandwidth supported
+ * @supports_sscan_bw_40: 40 MHz bandwidth supported
+ * @supports_sscan_bw_80: 80 MHz bandwidth supported
+ * @supports_sscan_bw_160: 160 MHz bandwidth supported
+ * @supports_sscan_bw_80_80: 80+80 MHz bandwidth supported
+ * @supports_sscan_bw_320: 320 MHz bandwidth supported
+ * @reserved: reserved for future use
+ * @bandwidths: bitmap of supported sscan bandwidths. Make sure to maintain this
+ * bitmap in the increasing order of bandwidths.
+ */
+struct spectral_supported_bws {
+	union {
+		struct {
+			uint32_t supports_sscan_bw_5:1,
+				 supports_sscan_bw_10:1,
+				 supports_sscan_bw_20:1,
+				 supports_sscan_bw_40:1,
+				 supports_sscan_bw_80:1,
+				 supports_sscan_bw_160:1,
+				 supports_sscan_bw_80_80:1,
+				 supports_sscan_bw_320:1,
+				 reserved:24;
+		};
+		uint32_t bandwidths;
+	};
+};
+
+/**
+ * get_supported_sscan_bw_pos() - Get the position of a given sscan_bw inside
+ * the supported sscan bandwidths bitmap
+ * @sscan_bw: Spectral scan bandwidth
+ *
+ * Return: bit position for a valid sscan bandwidth, else -1
+ */
+int get_supported_sscan_bw_pos(enum phy_ch_width sscan_bw);
+
+/**
+ * struct target_if_spectral_scan_timer - spectral wrapper timer object
+ * @smode: spectral scan mode
+ * @scan_completion_timer: HR timer obj for scan completion timeout
+ */
+struct target_if_spectral_scan_timer {
+	enum spectral_scan_mode smode;
+	qdf_hrtimer_data_t scan_completion_timer;
 };
 
 /**
  * struct target_if_spectral - main spectral structure
- * @pdev: Pointer to pdev
+ * @pdev_obj: Pointer to pdev
  * @spectral_ops: Target if internal Spectral low level operations table
  * @capability: Spectral capabilities structure
  * @properties: Spectral parameter properties per mode
@@ -931,8 +1243,12 @@ struct target_if_finite_spectral_scan_params {
  * @spectral_dc_index: At which index DC is present
  * @send_single_packet: Deprecated
  * @spectral_sent_msg: Indicates whether we send report to upper layers
+ * @classify_scan:
+ * @classify_timer:
  * @params: Spectral parameters
- * @last_capture_time: Indicates timestamp of previouse report
+ * @params_valid:
+ * @classifier_params:
+ * @last_capture_time: Indicates timestamp of previous report
  * @num_spectral_data: Number of Spectral samples received in current session
  * @total_spectral_data: Total number of Spectral samples received
  * @max_rssi: Maximum RSSI
@@ -953,10 +1269,10 @@ struct target_if_finite_spectral_scan_params {
  * @noise_pwr_reports_lock: Lock used for Noise power report processing
  * @noise_pwr_chain_ctl: Noise power report - control channel
  * @noise_pwr_chain_ext: Noise power report - extension channel
- * @chaninfo: Channel statistics
  * @tsf64: Latest TSF Value
  * @param_info: Offload architecture Spectral parameter cache information
  * @ch_width: Indicates Channel Width 20/40/80/160 MHz for each Spectral mode
+ * @sscan_width_configured: Whether user has configured sscan bandwidth
  * @diag_stats: Diagnostic statistics
  * @is_160_format:  Indicates whether information provided by HW is in altered
  * format for 802.11ac 160/80+80 MHz support (QCA9984 onwards)
@@ -976,11 +1292,13 @@ struct target_if_finite_spectral_scan_params {
  * header, for the given hardware generation
  * @tlvhdr_size: Expected PHYERR TLV header size, for the given hardware
  * generation
- * @nl_cb: Netlink callbacks
- * @use_nl_bcast: Whether to use Netlink broadcast/unicast
+ * @spectral_buf_cb: Spectral buffer callbacks
+ * @use_bcast: Inidication to use broadcast/unicast while
+ *             sending messages to the application layer
  * @send_phy_data: Send data to the application layer for a particular msg type
  * @len_adj_swar: Spectral fft bin length adjustment SWAR related info
  * @timestamp_war: Spectral time stamp WAR related info
+ * @state_160mhz_delivery: Delivery state for each spectral scan mode
  * @dbr_ring_debug: Whether Spectral DBR ring debug is enabled
  * @dbr_buff_debug: Whether Spectral DBR buffer debug is enabled
  * @direct_dma_support: Whether Direct-DMA is supported on the current radio
@@ -989,6 +1307,19 @@ struct target_if_finite_spectral_scan_params {
  * @rparams: Parameters related to Spectral report structure
  * @param_min_max: Spectral parameter's minimum and maximum values
  * @finite_scan: Parameters for finite Spectral scan
+ * @detector_list: Detector list for a given Spectral scan mode and channel
+ * width, based on the target type.
+ * @detector_list_lock: Lock to synchronize accesses to detector list
+ * @det_map: Map of per-session detector information keyed by the Spectral HW
+ * detector id.
+ * @session_det_map_lock: Lock to synchronize accesses to session detector map
+ * @report_info: Per session info to be filled at report level in SAMP message
+ * @session_report_info_lock: Lock to synchronize access to session report info
+ * @supported_bws: Supported sscan bandwidths for all sscan modes and
+ * operating widths
+ * @supported_sscan_bw_list: List of supported sscan widths for all sscan modes
+ * @data_stats: stats in Spectral data path
+ * @spectral_timer: spectral timer obj wrapper
  */
 struct target_if_spectral {
 	struct wlan_objmgr_pdev *pdev_obj;
@@ -1077,6 +1408,7 @@ struct target_if_spectral {
 					param_info[SPECTRAL_SCAN_MODE_MAX];
 #endif
 	enum phy_ch_width ch_width[SPECTRAL_SCAN_MODE_MAX];
+	bool sscan_width_configured[SPECTRAL_SCAN_MODE_MAX];
 	struct spectral_diag_stats              diag_stats;
 	bool                                    is_160_format;
 	bool                                    is_lb_edge_extrabins_format;
@@ -1090,8 +1422,8 @@ struct target_if_spectral {
 	uint8_t                                tag_sscan_summary_exp;
 	uint8_t                                tag_sscan_fft_exp;
 	uint8_t                                tlvhdr_size;
-	struct spectral_nl_cb nl_cb;
-	bool use_nl_bcast;
+	struct spectral_buffer_cb spectral_buf_cb;
+	bool use_bcast;
 	int (*send_phy_data)(struct wlan_objmgr_pdev *pdev,
 			     enum spectral_msg_type smsg_type);
 	struct spectral_fft_bin_len_adj_swar len_adj_swar;
@@ -1101,11 +1433,29 @@ struct target_if_spectral {
 	bool dbr_ring_debug;
 	bool dbr_buff_debug;
 	bool direct_dma_support;
+#ifdef OPTIMIZED_SAMP_MESSAGE
+	uint32_t prev_tstamp[MAX_DETECTORS_PER_PDEV];
+#else
 	uint32_t prev_tstamp;
+#endif
 	struct spectral_report_params rparams;
 	struct spectral_param_min_max param_min_max;
 	struct target_if_finite_spectral_scan_params
 					finite_scan[SPECTRAL_SCAN_MODE_MAX];
+	struct sscan_detector_list
+			detector_list[SPECTRAL_SCAN_MODE_MAX][CH_WIDTH_MAX];
+	qdf_spinlock_t detector_list_lock;
+	struct per_session_det_map det_map[MAX_DETECTORS_PER_PDEV];
+	qdf_spinlock_t session_det_map_lock;
+	struct per_session_report_info report_info[SPECTRAL_SCAN_MODE_MAX];
+	qdf_spinlock_t session_report_info_lock;
+	struct spectral_supported_bws
+		supported_bws[SPECTRAL_SCAN_MODE_MAX][CH_WIDTH_MAX];
+	/* Whether a given sscan BW is supported on a given smode */
+	bool supported_sscan_bw_list[SPECTRAL_SCAN_MODE_MAX][CH_WIDTH_MAX];
+	struct spectral_data_stats data_stats;
+	struct target_if_spectral_scan_timer
+				spectral_timer[SPECTRAL_SCAN_MODE_MAX];
 };
 
 /**
@@ -1118,6 +1468,57 @@ struct target_if_psoc_spectral {
 	struct spectral_wmi_ops wmi_ops;
 };
 
+#ifdef OPTIMIZED_SAMP_MESSAGE
+/**
+ * struct target_if_samp_msg_params - Spectral Analysis Messaging Protocol
+ * data format
+ * @hw_detector_id: Spectral HW detector ID
+ * @rssi: Spectral RSSI
+ * @lower_rssi: RSSI of lower band
+ * @upper_rssi: RSSI of upper band
+ * @chain_ctl_rssi: RSSI for control channel, for all antennas
+ * @chain_ext_rssi: RSSI for extension channel, for all antennas
+ * @last_raw_timestamp: Previous FFT report's raw timestamp.
+ * @raw_timestamp: FFT timestamp reported by HW on primary segment.
+ * @timestamp: timestamp
+ * @reset_delay: Time gap between the last spectral report before reset and the
+ *               end of reset.
+ * @max_mag: maximum magnitude
+ * @max_index: index of max magnitude
+ * @noise_floor: current noise floor
+ * @agc_total_gain: AGC total gain on primary channel
+ * @gainchange: Indicates a gainchange occurred during the spectral scan
+ * @pri80ind: Indication from hardware that the sample was received on the
+ *            primary 80 MHz segment. If this is set when smode =
+ *            SPECTRAL_SCAN_MODE_AGILE, it indicates that Spectral was carried
+ *            out on pri80 instead of the Agile frequency due to a channel
+ *            switch - Software may choose to ignore the sample in this case.
+ * @blanking_status: Indicates whether scan blanking was enabled during this
+ * spectral report capture.
+ * @bin_pwr_data: Contains FFT magnitudes
+ */
+struct target_if_samp_msg_params {
+	uint8_t hw_detector_id;
+	int8_t rssi;
+	int8_t lower_rssi;
+	int8_t upper_rssi;
+	int8_t chain_ctl_rssi[HOST_MAX_ANTENNA];
+	int8_t chain_ext_rssi[HOST_MAX_ANTENNA];
+	uint32_t last_raw_timestamp;
+	uint32_t raw_timestamp;
+	uint32_t timestamp;
+	uint32_t reset_delay;
+	uint16_t max_mag;
+	uint16_t max_index;
+	int16_t noise_floor;
+	uint8_t agc_total_gain;
+	uint8_t gainchange;
+	uint8_t pri80ind;
+	uint8_t blanking_status;
+	uint8_t *bin_pwr_data;
+};
+
+#else
 /**
  * struct target_if_samp_msg_params - Spectral Analysis Messaging Protocol
  * data format
@@ -1128,8 +1529,8 @@ struct target_if_psoc_spectral {
  * @chain_ctl_rssi: RSSI for control channel, for all antennas
  * @chain_ext_rssi: RSSI for extension channel, for all antennas
  * @bwinfo:  bandwidth info
- * @data_len:  length of FFT data (except for secondary 80 segment)
- * @data_len_sec80:  length of FFT data for secondary 80 segment
+ * @datalen:  length of FFT data (except for secondary 80 segment)
+ * @datalen_sec80:  length of FFT data for secondary 80 segment
  * @tstamp:  timestamp
  * @last_tstamp:  last time stamp
  * @max_mag:  maximum magnitude (except for secondary 80 segment)
@@ -1163,9 +1564,15 @@ struct target_if_psoc_spectral {
  * @freq_loading: spectral control duty cycles
  * @noise_floor:  current noise floor (except for secondary 80 segment)
  * @noise_floor_sec80:  current noise floor for secondary 80 segment
- * @interf_list: List of interfernce sources
+ * @interf_list: List of interference sources
  * @classifier_params:  classifier parameters
  * @sc:  classifier parameters
+ * @agc_total_gain: AGC total gain on primary channel
+ * @agc_total_gain_sec80: AGC total gain on secondary channel
+ * @gainchange: Indicates a gainchange occurred during the spectral scan
+ * @gainchange_sec80: Indicates a gainchange occurred in the secondary
+ * channel during the spectral scan
+ * @smode: spectral scan mode
  * @pri80ind: Indication from hardware that the sample was received on the
  * primary 80 MHz segment. If this is set when smode =
  * SPECTRAL_SCAN_MODE_AGILE, it indicates that Spectral was carried out on
@@ -1242,6 +1649,22 @@ struct target_if_samp_msg_params {
 	uint32_t reset_delay;
 	uint32_t target_reset_count;
 };
+#endif
+
+/**
+ * struct target_if_spectral_agile_mode_cap - Structure to hold agile
+ * Spetcral scan capability
+ * @agile_spectral_cap: agile Spectral scan capability for 20/40/80 MHz
+ * @agile_spectral_cap_160: agile Spectral scan capability for 160 MHz
+ * @agile_spectral_cap_80p80: agile Spectral scan capability for 80+80 MHz
+ * @agile_spectral_cap_320: agile Spectral scan capability for 320 MHz
+ */
+struct target_if_spectral_agile_mode_cap {
+	bool agile_spectral_cap;
+	bool agile_spectral_cap_160;
+	bool agile_spectral_cap_80p80;
+	bool agile_spectral_cap_320;
+};
 
 #ifdef WLAN_CONV_SPECTRAL_ENABLE
 /**
@@ -1278,6 +1701,7 @@ uint32_t target_if_get_offset_swar_sec80(uint32_t channel_width);
  */
 void target_if_sptrl_register_tx_ops(struct wlan_lmac_if_tx_ops *tx_ops);
 
+#ifndef OPTIMIZED_SAMP_MESSAGE
 /**
  * target_if_spectral_create_samp_msg() - Create the spectral samp message
  * @spectral : Pointer to spectral internal structure
@@ -1290,19 +1714,34 @@ void target_if_sptrl_register_tx_ops(struct wlan_lmac_if_tx_ops *tx_ops);
 void target_if_spectral_create_samp_msg(
 	struct target_if_spectral *spectral,
 	struct target_if_samp_msg_params *params);
+#endif
+
+#ifdef OPTIMIZED_SAMP_MESSAGE
+/**
+ * target_if_spectral_fill_samp_msg() - Fill the Spectral SAMP message
+ * @spectral : Pointer to spectral internal structure
+ * @params: Spectral SAMP message fields
+ *
+ * Fill the spectral SAMP message fields using params and detector map.
+ *
+ * Return: Success/Failure
+ */
+QDF_STATUS target_if_spectral_fill_samp_msg(
+			struct target_if_spectral *spectral,
+			struct target_if_samp_msg_params *params);
+#endif
 
 /**
- * target_if_spectral_process_phyerr_gen3() - Process phyerror event for gen3
+ * target_if_spectral_process_report_gen3() - Process spectral report for gen3
  * @pdev:    Pointer to pdev object
- * @payload: Pointer to spectral report
+ * @buf: Pointer to spectral report
  *
  * Process phyerror event for gen3
  *
  * Return: Success/Failure
  */
-int target_if_spectral_process_report_gen3(
-	struct wlan_objmgr_pdev *pdev,
-	void *buf);
+int target_if_spectral_process_report_gen3(struct wlan_objmgr_pdev *pdev,
+					   void *buf);
 
 /**
  * target_if_process_phyerr_gen2() - Process PHY Error for gen2
@@ -1429,7 +1868,7 @@ int target_if_spectral_dump_phyerr_data_gen2(
 
 /**
  * target_if_dbg_print_samp_msg() - Print contents of SAMP Message
- * @p: Pointer to SAMP message
+ * @pmsg: Pointer to SAMP message
  *
  * Print contents of SAMP Message
  *
@@ -1445,36 +1884,8 @@ void target_if_dbg_print_samp_msg(struct spectral_samp_msg *pmsg);
  * Return: Handle to target_if internal Spectral data on success, NULL on
  * failure
  */
-static inline
 struct target_if_spectral *get_target_if_spectral_handle_from_pdev(
-	struct wlan_objmgr_pdev *pdev)
-{
-	struct target_if_spectral *spectral;
-	struct wlan_objmgr_psoc *psoc;
-	struct wlan_lmac_if_rx_ops *rx_ops;
-
-	if (!pdev) {
-		spectral_err("pdev is null");
-		return NULL;
-	}
-
-	psoc = wlan_pdev_get_psoc(pdev);
-	if (!psoc) {
-		spectral_err("psoc is null");
-		return NULL;
-	}
-
-	rx_ops = wlan_psoc_get_lmac_if_rxops(psoc);
-	if (!rx_ops) {
-		spectral_err("rx_ops is null");
-		return NULL;
-	}
-
-	spectral = (struct target_if_spectral *)
-		rx_ops->sptrl_rx_ops.sptrlro_get_pdev_target_handle(pdev);
-
-	return spectral;
-}
+	struct wlan_objmgr_pdev *pdev);
 
 /**
  * get_target_if_spectral_handle_from_psoc() - Get handle to psoc target_if
@@ -1509,13 +1920,12 @@ struct target_if_psoc_spectral *get_target_if_spectral_handle_from_psoc(
 }
 
 /**
- * target_if_vdev_get_chan_freq() - Get the operating channel frequency of a
- * given vdev
- * @pdev: Pointer to vdev
+ * target_if_vdev_get_chan_freq() - Get vdev operating channel frequency
+ * @vdev: Pointer to vdev
  *
  * Get the operating channel frequency of a given vdev
  *
- * Return: Operating channel frequency of a vdev
+ * Return: Operating channel frequency of a vdev in MHz
  */
 static inline
 int16_t target_if_vdev_get_chan_freq(struct wlan_objmgr_vdev *vdev)
@@ -1569,9 +1979,8 @@ int16_t target_if_vdev_get_chan_freq_seg2(struct wlan_objmgr_vdev *vdev)
 }
 
 /**
- * target_if_vdev_get_ch_width() - Get the operating channel bandwidth of a
- * given vdev
- * @pdev: Pointer to vdev
+ * target_if_vdev_get_ch_width() - Get vdev operating channel bandwidth
+ * @vdev: Pointer to vdev
  *
  * Get the operating channel bandwidth of a given vdev
  *
@@ -1618,11 +2027,12 @@ enum phy_ch_width target_if_vdev_get_ch_width(struct wlan_objmgr_vdev *vdev)
 /**
  * target_if_vdev_get_sec20chan_freq_mhz() - Get the frequency of secondary
  * 20 MHz channel for a given vdev
- * @pdev: Pointer to vdev
+ * @vdev: Pointer to vdev
+ * @sec20chan_freq: Location to return secondary 20 MHz channel
  *
- * Get the frequency of secondary 20Mhz channel for a given vdev
+ * Get the frequency of secondary 20 MHz channel for a given vdev
  *
- * Return: Frequency of secondary 20Mhz channel for a given vdev
+ * Return: 0 if 20 MHz channel was returned, negative errno otherwise
  */
 static inline
 int target_if_vdev_get_sec20chan_freq_mhz(
@@ -1646,6 +2056,75 @@ int target_if_vdev_get_sec20chan_freq_mhz(
 
 	return rx_ops->sptrl_rx_ops.
 		sptrlro_vdev_get_sec20chan_freq_mhz(vdev, sec20chan_freq);
+}
+
+/**
+ * target_if_spectral_is_feature_disabled_psoc() - Check if Spectral feature is
+ * disabled for a given psoc
+ * @psoc: Pointer to psoc
+ *
+ * Return: true or false
+ */
+static inline
+bool target_if_spectral_is_feature_disabled_psoc(struct wlan_objmgr_psoc *psoc)
+{
+	struct wlan_lmac_if_rx_ops *rx_ops;
+
+	if (!psoc) {
+		spectral_err("psoc is NULL");
+		return true;
+	}
+
+	rx_ops = wlan_psoc_get_lmac_if_rxops(psoc);
+	if (!rx_ops) {
+		spectral_err("rx_ops is null");
+		return true;
+	}
+
+	if (rx_ops->sptrl_rx_ops.
+	    sptrlro_spectral_is_feature_disabled_psoc)
+		return rx_ops->sptrl_rx_ops.
+		       sptrlro_spectral_is_feature_disabled_psoc(psoc);
+
+	return true;
+}
+
+/**
+ * target_if_spectral_is_feature_disabled_pdev() - Check if Spectral feature is
+ * disabled for a given pdev
+ * @pdev: Pointer to pdev
+ *
+ * Return: true or false
+ */
+static inline
+bool target_if_spectral_is_feature_disabled_pdev(struct wlan_objmgr_pdev *pdev)
+{
+	struct wlan_lmac_if_rx_ops *rx_ops;
+	struct wlan_objmgr_psoc *psoc;
+
+	if (!pdev) {
+		spectral_err("pdev is NULL");
+		return true;
+	}
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc) {
+		spectral_err("psoc is NULL");
+		return true;
+	}
+
+	rx_ops = wlan_psoc_get_lmac_if_rxops(psoc);
+	if (!rx_ops) {
+		spectral_err("rx_ops is null");
+		return true;
+	}
+
+	if (rx_ops->sptrl_rx_ops.
+	    sptrlro_spectral_is_feature_disabled_pdev)
+		return rx_ops->sptrl_rx_ops.
+		       sptrlro_spectral_is_feature_disabled_pdev(pdev);
+
+	return true;
 }
 
 /**
@@ -1682,8 +2161,8 @@ void target_if_spectral_set_rxchainmask(struct wlan_objmgr_pdev *pdev,
 	}
 
 	if (rx_ops->sptrl_rx_ops.
-	    sptrlro_spectral_is_feature_disabled(psoc)) {
-		spectral_info("Spectral is disabled");
+	    sptrlro_spectral_is_feature_disabled_pdev(pdev)) {
+		spectral_info("Spectral feature is disabled");
 		return;
 	}
 
@@ -1705,7 +2184,7 @@ void target_if_spectral_set_rxchainmask(struct wlan_objmgr_pdev *pdev,
  * @datalen: Length of data
  * @p_rfqual: Pointer to RF Quality information
  * @p_chaninfo: Pointer to channel information
- * @tsf: TSF time instance at which the Spectral sample was received
+ * @tsf64: TSF time instance at which the Spectral sample was received
  * @acs_stats: ACS stats
  *
  * Process Spectral PHY error by extracting necessary information from the data
@@ -1769,6 +2248,38 @@ is_ch_width_160_or_80p80(enum phy_ch_width ch_width)
 }
 
 /**
+ * free_samp_msg_skb() - Free SAMP message skb
+ * @spectral: Pointer to Spectral
+ * @smode: Spectral Scan mode
+ *
+ * Free SAMP message skb, if error in report processing
+ *
+ * Return: void
+ */
+static inline void
+free_samp_msg_skb(struct target_if_spectral *spectral,
+		  enum spectral_scan_mode smode)
+{
+	enum spectral_msg_type smsg_type;
+	QDF_STATUS ret;
+
+	if (smode >= SPECTRAL_SCAN_MODE_MAX) {
+		spectral_err_rl("Invalid Spectral mode %d", smode);
+		return;
+	}
+
+	if (is_ch_width_160_or_80p80(spectral->ch_width[smode])) {
+		ret = target_if_get_spectral_msg_type(smode, &smsg_type);
+		if (QDF_IS_STATUS_ERROR(ret)) {
+			spectral_err("Failed to get spectral message type");
+			return;
+		}
+		spectral->spectral_buf_cb.free_sbuff(spectral->pdev_obj,
+						     smsg_type);
+	}
+}
+
+/**
  * init_160mhz_delivery_state_machine() - Initialize 160MHz Spectral
  *                                        state machine
  * @spectral: Pointer to Spectral
@@ -1791,6 +2302,7 @@ init_160mhz_delivery_state_machine(struct target_if_spectral *spectral)
 /**
  * reset_160mhz_delivery_state_machine() - Reset 160MHz Spectral state machine
  * @spectral: Pointer to Spectral
+ * @smode: Spectral scan mode
  *
  * Reset 160MHz Spectral state machine
  *
@@ -1800,26 +2312,16 @@ static inline void
 reset_160mhz_delivery_state_machine(struct target_if_spectral *spectral,
 				    enum spectral_scan_mode smode)
 {
-	enum spectral_msg_type smsg_type;
-	QDF_STATUS ret;
-
 	if (smode >= SPECTRAL_SCAN_MODE_MAX) {
 		spectral_err_rl("Invalid Spectral mode %d", smode);
 		return;
 	}
 
+	free_samp_msg_skb(spectral, smode);
+
 	if (is_ch_width_160_or_80p80(spectral->ch_width[smode])) {
 		spectral->state_160mhz_delivery[smode] =
 			SPECTRAL_REPORT_WAIT_PRIMARY80;
-
-		ret = target_if_get_spectral_msg_type(smode, &smsg_type);
-		if (QDF_IS_STATUS_ERROR(ret)) {
-			spectral_err("Failed to get spectral message type");
-			return;
-		}
-
-		spectral->nl_cb.free_sbuff(spectral->pdev_obj,
-					   smsg_type);
 	}
 }
 
@@ -1864,6 +2366,7 @@ bool is_primaryseg_expected(struct target_if_spectral *spectral,
 	  SPECTRAL_REPORT_WAIT_PRIMARY80));
 }
 
+#ifndef OPTIMIZED_SAMP_MESSAGE
 /**
  * is_primaryseg_rx_inprog() - Is primary 80 report processing is in progress
  * @spectral: Pointer to Spectral
@@ -1906,6 +2409,54 @@ bool is_secondaryseg_rx_inprog(struct target_if_spectral *spectral,
 	   (!spectral->rparams.fragmentation_160[smode] ||
 	    spectral->state_160mhz_delivery[smode] ==
 	    SPECTRAL_REPORT_RX_SECONDARY80))));
+}
+#endif
+
+/**
+ * clamp_fft_bin_value() - Clamp the FFT bin value between min and max
+ * @fft_bin_value: FFT bin value as reported by HW
+ * @pwr_format: FFT bin format (linear or dBm format)
+ *
+ * Each FFT bin value is represented as an 8 bit integer in SAMP message. But
+ * depending on the configuration, the FFT bin value reported by HW might
+ * exceed 8 bits. Clamp the FFT bin value between the min and max value
+ * which can be represented by 8 bits. For linear mode, min and max FFT bin
+ * value which can be represented by 8 bit is 0 and U8_MAX respectively. For
+ * dBm mode,  min and max FFT bin value which can be represented by 8 bit is
+ * S8_MIN and S8_MAX respectively.
+ *
+ * Return: Clamped FFT bin value
+ */
+static inline uint8_t
+clamp_fft_bin_value(uint16_t fft_bin_value, uint16_t pwr_format)
+{
+	uint8_t clamped_fft_bin_value = 0;
+
+	switch (pwr_format) {
+	case SPECTRAL_PWR_FORMAT_LINEAR:
+		if (qdf_unlikely(fft_bin_value > MAX_FFTBIN_VALUE_LINEAR_MODE))
+			clamped_fft_bin_value = MAX_FFTBIN_VALUE_LINEAR_MODE;
+		else
+			clamped_fft_bin_value = fft_bin_value;
+		break;
+
+	case SPECTRAL_PWR_FORMAT_DBM:
+		if (qdf_unlikely((int16_t)fft_bin_value >
+		    MAX_FFTBIN_VALUE_DBM_MODE))
+			clamped_fft_bin_value = MAX_FFTBIN_VALUE_DBM_MODE;
+		else if (qdf_unlikely((int16_t)fft_bin_value <
+			 MIN_FFTBIN_VALUE_DBM_MODE))
+			clamped_fft_bin_value = MIN_FFTBIN_VALUE_DBM_MODE;
+		else
+			clamped_fft_bin_value = fft_bin_value;
+		break;
+
+	default:
+		spectral_err_rl("Invalid pwr format: %d.", pwr_format);
+		return 0;
+	}
+
+	return clamped_fft_bin_value;
 }
 
 /**
@@ -2271,9 +2822,87 @@ QDF_STATUS
 target_if_160mhz_delivery_state_change(struct target_if_spectral *spectral,
 				       enum spectral_scan_mode smode,
 				       uint8_t detector_id);
+
+/**
+ * target_if_spectral_get_num_fft_bins() - Get number of FFT bins from FFT size
+ * according to the Spectral report mode.
+ * @fft_size: FFT length
+ * @report_mode: Spectral report mode
+ *
+ * Get number of FFT bins from FFT size according to the Spectral
+ * report mode.
+ *
+ * Return: Number of FFT bins
+ */
+static inline int
+target_if_spectral_get_num_fft_bins(uint32_t fft_size,
+				    enum spectral_report_mode report_mode)
+{
+	switch (report_mode) {
+	case SPECTRAL_REPORT_MODE_0:
+	case SPECTRAL_REPORT_MODE_1:
+		return 0;
+	case SPECTRAL_REPORT_MODE_2:
+		return (1 << (fft_size - 1));
+	case SPECTRAL_REPORT_MODE_3:
+		return (1 << fft_size);
+	default:
+		return -EINVAL;
+	}
+}
+
+#ifdef OPTIMIZED_SAMP_MESSAGE
+/**
+ * target_if_get_detector_chwidth() - Get per-detector bandwidth
+ * based on channel width and fragmentation.
+ * @ch_width: Spectral scan channel width
+ * @fragmentation_160: Target type has fragmentation or not
+ *
+ * Get per-detector BW.
+ *
+ * Return: detector BW
+ */
+static inline
+enum phy_ch_width target_if_get_detector_chwidth(enum phy_ch_width ch_width,
+						 bool fragmentation_160)
+{
+	return ((ch_width == CH_WIDTH_160MHZ && fragmentation_160) ?
+		CH_WIDTH_80MHZ : ((ch_width == CH_WIDTH_80P80MHZ) ?
+		CH_WIDTH_80MHZ : ch_width));
+}
+
+/**
+ * target_if_spectral_set_start_end_freq() - Set start and end frequencies for
+ * a given center frequency
+ * @cfreq: Center frequency for which start and end freq need to be set
+ * @ch_width: Spectral scan Channel width
+ * @fragmentation_160: Target type has fragmentation or not
+ * @start_end_freq: Array containing start and end frequency of detector
+ *
+ * Set the start and end frequencies for given center frequency in destination
+ * detector info struct
+ *
+ * Return: void
+ */
+static inline
+void target_if_spectral_set_start_end_freq(uint32_t cfreq,
+					   enum phy_ch_width ch_width,
+					   bool fragmentation_160,
+					   uint32_t *start_end_freq)
+{
+	enum phy_ch_width det_ch_width;
+
+	det_ch_width = target_if_get_detector_chwidth(ch_width,
+						      fragmentation_160);
+
+	start_end_freq[0] = cfreq - (wlan_reg_get_bw_value(det_ch_width) >> 1);
+	start_end_freq[1] = cfreq + (wlan_reg_get_bw_value(det_ch_width) >> 1);
+}
+#endif /* OPTIMIZED_SAMP_MESSAGE */
+
 #ifdef DIRECT_BUF_RX_ENABLE
 /**
- * target_if_consume_sfft_report_gen3() -  Process fft report for gen3
+ * target_if_consume_spectral_report_gen3() -  Process fft report for gen3
  * @spectral: Pointer to spectral object
  * @report: Pointer to spectral report
  *
@@ -2315,6 +2944,7 @@ target_if_spectral_finite_scan_update(struct target_if_spectral *spectral,
  * target_if_spectral_is_finite_scan() - Check Spectral scan is finite/infinite
  * @spectral: Pointer to Spectral target_if internal private data
  * @smode: Spectral scan mode
+ * @finite_spectral_scan: location to store result
  *
  * API to check whether Spectral scan is finite/infinite for the give mode.
  * A non zero scan count indicates that scan is finite. Scan count of 0
@@ -2327,6 +2957,114 @@ target_if_spectral_is_finite_scan(struct target_if_spectral *spectral,
 				  enum spectral_scan_mode smode,
 				  bool *finite_spectral_scan);
 
+/**
+ * target_if_spectral_scan_complete_event() - API to trigger spectral
+ * scan completion event
+ * @spectral: Pointer to spectral object
+ * @sptrl_event: Pointer to spectral scan event
+ *
+ * Triggers spectral scan completion event to userspace application.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, QDF_STATUS_E_FAILURE on failure
+ */
+QDF_STATUS
+target_if_spectral_scan_complete_event(
+		struct target_if_spectral *spectral,
+		struct spectral_scan_event *sptrl_event);
+
+/**
+ * target_if_spectral_is_scan_complete() - API to check if spectral
+ * scan completed
+ * @spectral: Pointer to Spectral target_if internal private data
+ * @smode: Spectral scan mode
+ * @is_scan_complete: location to store result
+ *
+ * API to check whether spectral scan is completed in case of a finite
+ * scan.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, QDF_STATUS_E_FAILURE on failure
+ */
+QDF_STATUS
+target_if_spectral_is_scan_complete(struct target_if_spectral *spectral,
+				    enum spectral_scan_mode smode,
+				    bool *is_scan_complete);
+
+#ifdef BIG_ENDIAN_HOST
+/**
+ * target_if_byte_swap_spectral_headers_gen3() - Apply byte-swap on headers
+ * @spectral: Pointer to Spectral target_if internal private data
+ * @data: Pointer to the start of Spectral Scan Summary report
+ *
+ * This API is only required for Big-endian Host platforms.
+ * It applies 32-bit byte-swap on Spectral Scan Summary and Search FFT reports
+ * and copies them back to the source location.
+ * Padding bytes that lie between the reports won't be touched.
+ *
+ * Return: QDF_STATUS_SUCCESS in case of success, else QDF_STATUS_E_FAILURE
+ */
+QDF_STATUS target_if_byte_swap_spectral_headers_gen3(
+	 struct target_if_spectral *spectral,
+	 void *data);
+
+/**
+ * target_if_byte_swap_spectral_fft_bins_gen3() - Apply byte-swap on FFT bins
+ * @rparams: Pointer to Spectral report parameters
+ * @bin_pwr_data: Pointer to the start of FFT bins
+ * @num_fftbins: Number of FFT bins
+ *
+ * This API is only required for Big-endian Host platforms.
+ * It applies pack-mode-aware byte-swap on the FFT bins as below:
+ *   1. pack-mode 0 (i.e., 1 FFT bin per DWORD):
+ *        Reads the least significant 2 bytes of each DWORD, applies 16-bit
+ *        byte-swap on that value, and copies it back to the source location.
+ *   2. pack-mode 1 (i.e., 2 FFT bins per DWORD):
+ *        Reads each FFT bin, applies 16-bit byte-swap on that value,
+ *        and copies it back to the source location.
+ *   3. pack-mode 2 (4 FFT bins per DWORD):
+ *        Nothing
+ *
+ * Return: QDF_STATUS_SUCCESS in case of success, else QDF_STATUS_E_FAILURE
+ */
+QDF_STATUS target_if_byte_swap_spectral_fft_bins_gen3(
+	const struct spectral_report_params *rparams,
+	void *bin_pwr_data, size_t num_fftbins);
+#endif /* BIG_ENDIAN_HOST */
+
+#ifdef OPTIMIZED_SAMP_MESSAGE
+/**
+ * target_if_populate_fft_bins_info() - Populate the start and end bin
+ * indices, on per-detector level.
+ * @spectral: Pointer to target_if spectral internal structure
+ * @smode: Spectral scan mode
+ *
+ * Populate the start and end bin indices, on per-detector level.
+ *
+ * Return: Success/Failure
+ */
+QDF_STATUS
+target_if_populate_fft_bins_info(struct target_if_spectral *spectral,
+				 enum spectral_scan_mode smode);
+#else
+static inline QDF_STATUS
+target_if_populate_fft_bins_info(struct target_if_spectral *spectral,
+				 enum spectral_scan_mode smode)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
+/**
+ * spectral_is_session_info_expected_from_target() - Check if spectral scan
+ * session is expected from target
+ * @pdev: pdev pointer
+ * @is_session_info_expected: Pointer to caller variable
+ *
+ * Return: QDF_STATUS of operation
+ */
+QDF_STATUS
+spectral_is_session_info_expected_from_target(struct wlan_objmgr_pdev *pdev,
+					      bool *is_session_info_expected);
+
 #ifdef WIN32
 #pragma pack(pop, target_if_spectral)
 #endif
@@ -2334,5 +3072,80 @@ target_if_spectral_is_finite_scan(struct target_if_spectral *spectral,
 #undef __ATTRIB_PACK
 #endif
 
+/**
+ * target_if_spectral_copy_fft_bins() - Copy FFT bins from source buffer to
+ * destination buffer
+ * @spectral: Pointer to Spectral LMAC object
+ * @src_fft_buf: Pointer to source FFT buffer
+ * @dest_fft_buf: Pointer to destination FFT buffer
+ * @fft_bin_count: Number of FFT bins to copy
+ * @bytes_copied: Number of bytes copied by this API
+ * @pwr_format: Spectral FFT bin format (linear/dBm mode)
+ *
+ * Different targets supports different FFT bin widths. This API encapsulates
+ * all those details and copies 8-bit FFT value into the destination buffer.
+ * Also, this API takes care of handling big-endian mode.
+ * In essence, it does the following.
+ *   - Read DWORDs one by one
+ *   - Extract individual FFT bins out of it
+ *   - Copy the FFT bin to destination buffer
+ *
+ * Return: QDF_STATUS_SUCCESS in case of success, else QDF_STATUS_E_FAILURE
+ */
+QDF_STATUS
+target_if_spectral_copy_fft_bins(struct target_if_spectral *spectral,
+				 const void *src_fft_buf,
+				 void *dest_fft_buf,
+				 uint32_t fft_bin_count,
+				 uint32_t *bytes_copied,
+				 uint16_t pwr_format);
 #endif /* WLAN_CONV_SPECTRAL_ENABLE */
+
+struct spectral_capabilities_event_params;
+/**
+ * target_if_wmi_extract_spectral_caps_fixed_param() - Wrapper function to
+ * extract fixed params from Spectral capabilities WMI event
+ * @psoc: Pointer to psoc object
+ * @evt_buf: Event buffer
+ * @param: Spectral capabilities event parameters data structure to be filled
+ * by this API
+ *
+ * Return: QDF_STATUS of operation
+ */
+QDF_STATUS target_if_wmi_extract_spectral_caps_fixed_param(
+			struct wlan_objmgr_psoc *psoc,
+			uint8_t *evt_buf,
+			struct spectral_capabilities_event_params *param);
+
+struct spectral_scan_bw_capabilities;
+/**
+ * target_if_wmi_extract_spectral_scan_bw_caps() - Wrapper function to
+ * extract bandwidth capabilities from Spectral capabilities WMI event
+ * @psoc: Pointer to psoc object
+ * @evt_buf: Event buffer
+ * @bw_caps: Data structure to be filled by this API after extraction
+ *
+ * Return: QDF_STATUS of operation
+ */
+QDF_STATUS
+target_if_wmi_extract_spectral_scan_bw_caps(
+			struct wlan_objmgr_psoc *psoc,
+			uint8_t *evt_buf,
+			struct spectral_scan_bw_capabilities *bw_caps);
+
+struct spectral_fft_size_capabilities;
+/**
+ * target_if_wmi_extract_spectral_fft_size_caps() - Wrapper function to
+ * extract fft size capabilities from Spectral capabilities WMI event
+ * @psoc: Pointer to psoc object
+ * @evt_buf: Event buffer
+ * @fft_size_caps: Data structure to be filled by this API after extraction
+ *
+ * Return: QDF_STATUS of operation
+ */
+QDF_STATUS
+target_if_wmi_extract_spectral_fft_size_caps(
+			struct wlan_objmgr_psoc *psoc,
+			uint8_t *evt_buf,
+			struct spectral_fft_size_capabilities *fft_size_caps);
 #endif /* _TARGET_IF_SPECTRAL_H_ */

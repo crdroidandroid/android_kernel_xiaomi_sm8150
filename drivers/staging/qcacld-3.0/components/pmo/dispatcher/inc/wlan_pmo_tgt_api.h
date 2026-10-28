@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -92,6 +93,20 @@ QDF_STATUS pmo_tgt_enable_arp_offload_req(struct wlan_objmgr_vdev *vdev,
 QDF_STATUS pmo_tgt_disable_arp_offload_req(struct wlan_objmgr_vdev *vdev,
 		uint8_t vdev_id);
 
+/**
+ * pmo_tgt_set_apf_mode_req() - Set APF mode
+ * @psoc: pointer to psoc object
+ * @apf_mode: apf mode
+ * @vdev_id: vdev id
+ *
+ * API to set APF mode
+ *
+ * Return: QDF_STATUS_SUCCESS in case of success else return error
+ */
+QDF_STATUS pmo_tgt_set_apf_mode_req(struct wlan_objmgr_psoc *psoc,
+				    uint32_t apf_mode,
+				    uint32_t vdev_id);
+
 #ifdef WLAN_NS_OFFLOAD
 /**
  * pmo_tgt_enable_ns_offload_req() -  Send ns offload req to targe
@@ -159,7 +174,7 @@ QDF_STATUS pmo_tgt_del_wow_pattern(
 /**
  * pmo_tgt_set_mc_filter_req() - Set mcast filter command to fw
  * @vdev: objmgr vdev
- * @multicastAddr: mcast address
+ * @multicast_addr: mcast address
  *
  * Return: QDF_STATUS_SUCCESS for success or error code
  */
@@ -169,7 +184,7 @@ QDF_STATUS pmo_tgt_set_mc_filter_req(struct wlan_objmgr_vdev *vdev,
 /**
  * pmo_tgt_clear_mc_filter_req() - Clear mcast filter command to fw
  * @vdev: objmgr vdev
- * @multicastAddr: mcast address
+ * @multicast_addr: mcast address
  *
  * Return: QDF_STATUS_SUCCESS for success or error code
  */
@@ -256,7 +271,7 @@ QDF_STATUS pmo_tgt_get_gtk_rsp(struct wlan_objmgr_vdev *vdev);
 /**
  * pmo_tgt_gtk_rsp_evt() - receive gtk rsp event from fwr
  * @psoc: objmgr psoc
- * @gtk_rsp_param: gtk response parameters
+ * @rsp_param: gtk response parameters
  *
  * Return: QDF status
  */
@@ -367,7 +382,8 @@ pmo_tgt_send_igmp_offload_req(struct wlan_objmgr_vdev *vdev,
 #endif
 
 /**
- * pmo_tgt_update_wow_bus_suspend_state() - update wow bus suspend state flag
+ * pmo_tgt_psoc_update_wow_bus_suspend_state() - update wow bus suspend state
+ *                                               flag
  * @psoc: objmgr psoc
  * @val: true for setting wow suspend flag to set else false
  *
@@ -377,7 +393,7 @@ void pmo_tgt_psoc_update_wow_bus_suspend_state(struct wlan_objmgr_psoc *psoc,
 		uint8_t val);
 
 /**
- * pmo_tgt_get_host_credits() - Get host credits
+ * pmo_tgt_psoc_get_host_credits() - Get host credits
  * @psoc: objmgr psoc
  *
  * Return: Pending WMI commands on success else EAGAIN on error
@@ -385,7 +401,7 @@ void pmo_tgt_psoc_update_wow_bus_suspend_state(struct wlan_objmgr_psoc *psoc,
 int pmo_tgt_psoc_get_host_credits(struct wlan_objmgr_psoc *psoc);
 
 /**
- * pmo_tgt_get_pending_cmnds() - Get pending commands
+ * pmo_tgt_psoc_get_pending_cmnds() - Get pending commands
  * @psoc: objmgr psoc
  *
  * Return: Pending WMI commands on success else EAGAIN on error
@@ -452,12 +468,12 @@ QDF_STATUS pmo_tgt_psoc_set_runtime_pm_inprogress(struct wlan_objmgr_psoc *psoc,
 						  bool value);
 
 /**
- * pmo_tgt_psoc_get_runtime_pm_in_progress() -get runtime status
+ * pmo_tgt_psoc_get_runtime_pm_inprogress() -get runtime status
  * @psoc: objmgr psoc
  *
  * Return: true if runtime pm is in progress else false
  */
-bool pmo_tgt_psoc_get_runtime_pm_in_progress(struct wlan_objmgr_psoc *psoc);
+bool pmo_tgt_psoc_get_runtime_pm_inprogress(struct wlan_objmgr_psoc *psoc);
 
 /**
  * pmo_tgt_psoc_send_host_wakeup_ind() -Send host wake up indication to fwr
@@ -485,5 +501,27 @@ QDF_STATUS pmo_tgt_psoc_send_target_resume_req(struct wlan_objmgr_psoc *psoc);
  */
 QDF_STATUS pmo_tgt_psoc_send_idle_roam_monitor(struct wlan_objmgr_psoc *psoc,
 					       uint8_t val);
+
+#ifdef WLAN_FEATURE_ICMP_OFFLOAD
+/**
+ * pmo_tgt_config_icmp_offload_req() - Configure icmp offload req to target
+ * @psoc: objmgr psoc
+ * @pmo_icmp_req: ICMP offload parameters
+ *
+ * Return: QDF status
+ */
+QDF_STATUS
+pmo_tgt_config_icmp_offload_req(struct wlan_objmgr_psoc *psoc,
+				struct pmo_icmp_offload *pmo_icmp_req);
+#endif
+
+/**
+ * pmo_tgt_psoc_set_wow_enable_ack_failed() -set wow enable ack failure status
+ * @psoc: objmgr psoc
+ *
+ * Return: none
+ */
+QDF_STATUS
+pmo_tgt_psoc_set_wow_enable_ack_failed(struct wlan_objmgr_psoc *psoc);
 
 #endif /* end  of _WLAN_PMO_TGT_API_H_ */

@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2012-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -57,7 +58,7 @@ static bool logger_initialized;
  *
  * The cnss_logger_device_register() use to register the driver with the
  * wiphy structure and the module name (debug purpose) and then return the
- * radio_index depending on the availibility.
+ * radio_index depending on the availability.
  *
  * Return: radio index for success and -EINVAL for failure
  */
@@ -258,14 +259,18 @@ qdf_export_symbol(nl_srv_is_initialized);
  * If MULTI_IF_NAME is not defined, then this is the primary instance of the
  * driver and the diagnostics netlink socket will be available. If
  * MULTI_IF_NAME is defined then this is not the primary instance of the driver
- * and the diagnotics netlink socket will not be available since this
+ * and the diagnostics netlink socket will not be available since this
  * diagnostics netlink socket can only be exposed by one instance of the driver.
  */
 #elif defined(CNSS_GENL)
 #include <qdf_mem.h>
 #include <wlan_nlink_common.h>
 #include <net/genetlink.h>
+#ifdef CONFIG_CNSS_OUT_OF_TREE
+#include "cnss_nl.h"
+#else
 #include <net/cnss_nl.h>
+#endif
 
 void cld80211_oem_send_reply(struct sk_buff *msg, void *hdr,
 				    struct nlattr *nest, int flags)
@@ -339,6 +344,14 @@ int nl_srv_register(tWlanNlModTypes msg_type, nl_srv_msg_callback msg_handler)
 int nl_srv_unregister(tWlanNlModTypes msg_type, nl_srv_msg_callback msg_handler)
 {
 	return 0;
+}
+
+void *nl80211hdr_put(struct sk_buff *skb, uint32_t portid,
+		     uint32_t seq, int flags, uint8_t cmd)
+{
+	struct genl_family *cld80211_fam = cld80211_get_genl_family();
+
+	return genlmsg_put(skb, portid, seq, cld80211_fam, flags, cmd);
 }
 
 /**
@@ -437,9 +450,8 @@ static int send_msg_to_cld80211(int mcgroup_id, int pid, int app_id,
 		return -EPERM;
 	}
 
-	genlmsg_multicast_netns(cld80211_fam, &init_net, msg, 0,
-						mcgroup_id, flags);
-	return 0;
+	return genlmsg_multicast_netns(cld80211_fam, &init_net, msg, 0,
+				       mcgroup_id, flags);
 }
 
 /**
@@ -462,10 +474,11 @@ int nl_srv_bcast(struct sk_buff *skb, int mcgroup_id, int app_id)
 
 	status = send_msg_to_cld80211(mcgroup_id, 0, app_id, msg, msg_len);
 	if (status) {
-		QDF_TRACE(QDF_MODULE_ID_HDD, QDF_TRACE_LEVEL_ERROR,
+		QDF_TRACE_ERROR_RL(
+			QDF_MODULE_ID_HDD,
 			"send msg to cld80211 fails for app id %d", app_id);
 		dev_kfree_skb(skb);
-		return -EPERM;
+		return status;
 	}
 
 	dev_kfree_skb(skb);
@@ -552,10 +565,12 @@ int nl_srv_init(void *wiphy, int proto)
  */
 void nl_srv_exit(void)
 {
+	mutex_lock(&nl_srv_sem);
 	if (nl_srv_is_initialized() == 0)
 		netlink_kernel_release(nl_srv_sock);
 
 	nl_srv_sock = NULL;
+	mutex_unlock(&nl_srv_sem);
 }
 
 /*
@@ -708,9 +723,9 @@ static void nl_srv_rcv_msg(struct sk_buff *skb, struct nlmsghdr *nlh)
 
 	/* Only requests are handled by kernel now */
 	if (!(nlh->nlmsg_flags & NLM_F_REQUEST)) {
-		QDF_TRACE(QDF_MODULE_ID_HDD, QDF_TRACE_LEVEL_WARN,
-			  "NLINK: Received Invalid NL Req type [%x]",
-			  nlh->nlmsg_flags);
+		QDF_TRACE_DEBUG_RL(QDF_MODULE_ID_HDD,
+				   "NLINK: Received Invalid NL Req type [%x]",
+				   nlh->nlmsg_flags);
 		return;
 	}
 
@@ -718,8 +733,9 @@ static void nl_srv_rcv_msg(struct sk_buff *skb, struct nlmsghdr *nlh)
 
 	/* Unknown message */
 	if (type < WLAN_NL_MSG_BASE || type >= WLAN_NL_MSG_MAX) {
-		QDF_TRACE(QDF_MODULE_ID_HDD, QDF_TRACE_LEVEL_WARN,
-			  "NLINK: Received Invalid NL Msg type [%x]", type);
+		QDF_TRACE_DEBUG_RL(QDF_MODULE_ID_HDD,
+				   "NLINK: Received Invalid NL Msg type [%x]",
+				   type);
 		return;
 	}
 
@@ -728,9 +744,9 @@ static void nl_srv_rcv_msg(struct sk_buff *skb, struct nlmsghdr *nlh)
 	 * Drop any message with invalid length
 	 */
 	if (nlh->nlmsg_len < NLMSG_LENGTH(sizeof(tAniMsgHdr))) {
-		QDF_TRACE(QDF_MODULE_ID_HDD, QDF_TRACE_LEVEL_WARN,
-			  "NLINK: Received NL Msg with invalid len[%x]",
-			  nlh->nlmsg_len);
+		QDF_TRACE_DEBUG_RL(QDF_MODULE_ID_HDD,
+				   "NLINK: Received NL Msg with invalid len[%x]",
+				   nlh->nlmsg_len);
 		return;
 	}
 
@@ -741,8 +757,8 @@ static void nl_srv_rcv_msg(struct sk_buff *skb, struct nlmsghdr *nlh)
 	if (nl_srv_msg_handler[type]) {
 		(nl_srv_msg_handler[type])(skb);
 	} else {
-		QDF_TRACE(QDF_MODULE_ID_HDD, QDF_TRACE_LEVEL_WARN,
-			  "NLINK: No handler for Netlink Msg [0x%X]", type);
+		QDF_TRACE_DEBUG_RL(QDF_MODULE_ID_HDD,
+				   "NLINK: No handler for msg [0x%X]", type);
 	}
 }
 

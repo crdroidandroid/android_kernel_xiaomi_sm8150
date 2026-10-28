@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2011-2012,2016-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -29,7 +30,7 @@
  * QoS (QoS here refers to a TSPEC). The setup QoS comes in two flavors: an
  * explicit application invoked and an internal HDD invoked.  The implicit QoS
  * is for applications that do NOT call the custom QCT WLAN OIDs for QoS but
- * which DO mark their traffic for priortization. It also has logic to start,
+ * which DO mark their traffic for prioritization. It also has logic to start,
  * update and stop the U-APSD trigger frame generation. It also has logic to
  * read WMM related config parameters from the registry.
  *
@@ -71,9 +72,9 @@
  * @HDD_WMM_USER_MODE_AUTO: STA can associate with any AP, & HDD looks at
  *	the SME notification after association to find out if associated
  *	with QAP and acts accordingly
- * @HDD_WMM_USER_MODE_QBSS_ONLY - SME will add the extra logic to make sure
+ * @HDD_WMM_USER_MODE_QBSS_ONLY: SME will add the extra logic to make sure
  *	STA associates with a QAP only
- * @HDD_WMM_USER_MODE_NO_QOS - Join any AP, but uapsd is disabled
+ * @HDD_WMM_USER_MODE_NO_QOS: Join any AP, but uapsd is disabled
  */
 enum hdd_wmm_user_mode {
 	HDD_WMM_USER_MODE_AUTO = 0,
@@ -91,25 +92,35 @@ enum hdd_wmm_user_mode {
 /**
  * enum hdd_wmm_linuxac: AC/Queue Index values for Linux Qdisc to
  * operate on different traffic.
+ * @HDD_LINUX_AC_HI_PRIO: unclassified high priority
+ * @HDD_LINUX_AC_VO: voice priority
+ * @HDD_LINUX_AC_VI: video priority
+ * @HDD_LINUX_AC_BK: background priority
+ * @HDD_LINUX_AC_BE: best effort priority
+ * @HDD_LINUX_AC_MAX: max place holder
+ *
+ * Any modification to the order could potentially have impact
+ * on queue selection logic at hdd_get_tx_queue_for_ac.
  */
 enum hdd_wmm_linuxac {
-	HDD_LINUX_AC_VO = 0,
-	HDD_LINUX_AC_VI = 1,
-	HDD_LINUX_AC_BE = 2,
+	HDD_LINUX_AC_HI_PRIO = 0,
+	HDD_LINUX_AC_VO = 1,
+	HDD_LINUX_AC_VI = 2,
 	HDD_LINUX_AC_BK = 3,
-	HDD_LINUX_AC_HI_PRIO = 4,
+	HDD_LINUX_AC_BE = 4,
+	HDD_LINUX_AC_MAX
 };
 
 /**
  * struct hdd_wmm_qos_context - HDD WMM QoS Context
  *
  * This structure holds the context for a single flow which has either
- * been confgured explicitly from userspace or implicitly via the
+ * been configured explicitly from userspace or implicitly via the
  * Implicit QoS feature.
  *
  * @node: list node which can be used to put the context into a list
  *	of contexts
- * @handle: identifer which uniquely identifies this context to userspace
+ * @handle: identifier which uniquely identifies this context to userspace
  * @flow_id: identifier which uniquely identifies this flow to SME
  * @adapter: adapter upon which this flow was configured
  * @ac_type: access category for this flow
@@ -118,6 +129,8 @@ enum hdd_wmm_linuxac {
  *	from softirq context to thread context
  * @magic: magic number used to verify that this is a valid context when
  *	referenced anonymously
+ * @is_inactivity_timer_running: true if inactivity timer is running
+ * @ts_id: identifier which gets used at time of DEL request
  */
 struct hdd_wmm_qos_context {
 	struct list_head node;
@@ -129,29 +142,30 @@ struct hdd_wmm_qos_context {
 	struct work_struct implicit_qos_work;
 	uint32_t magic;
 	bool is_inactivity_timer_running;
+	uint8_t ts_id;
 };
 
 /**
  * struct hdd_wmm_ac_status - WMM related per-AC state & status info
- * @is_access_required - does the AP require access to this AC?
- * @is_access_needed - does the worker thread need to acquire access to
+ * @is_access_required: does the AP require access to this AC?
+ * @is_access_needed: does the worker thread need to acquire access to
  *	this AC?
- * @is_access_pending - is implicit QoS negotiation currently taking place?
- * @has_access_failed - has implicit QoS negotiation already failed?
- * @was_access_granted - has implicit QoS negotiation already succeeded?
- * @is_access_allowed - is access to this AC allowed, either because we
- *	are not doing WMM, we are not doing implicit QoS, implict QoS has
+ * @is_access_pending: is implicit QoS negotiation currently taking place?
+ * @has_access_failed: has implicit QoS negotiation already failed?
+ * @was_access_granted: has implicit QoS negotiation already succeeded?
+ * @is_access_allowed: is access to this AC allowed, either because we
+ *	are not doing WMM, we are not doing implicit QoS, implicit QoS has
  *	completed, or explicit QoS has completed?
- * @is_tspec_valid - is the tspec valid?
- * @is_uapsd_info_valid - are the UAPSD-related fields valid?
- * @tspec - current (possibly aggregate) Tspec for this AC
- * @is_uapsd_enabled - is UAPSD enabled on this AC?
- * @uapsd_service_interval - service interval for this AC
- * @uapsd_suspension_interval - suspension interval for this AC
- * @uapsd_direction - direction for this AC
- * @inactivity_time - inactivity time for this AC
- * @last_traffic_count - TX counter used for inactivity detection
- * @inactivity_timer - timer used for inactivity detection
+ * @is_tspec_valid: is the tspec valid?
+ * @is_uapsd_info_valid: are the UAPSD-related fields valid?
+ * @tspec: current (possibly aggregate) Tspec for this AC
+ * @is_uapsd_enabled: is UAPSD enabled on this AC?
+ * @uapsd_service_interval: service interval for this AC
+ * @uapsd_suspension_interval: suspension interval for this AC
+ * @uapsd_direction: direction for this AC
+ * @inactivity_time: inactivity time for this AC
+ * @last_traffic_count: TX counter used for inactivity detection
+ * @inactivity_timer: timer used for inactivity detection
  */
 struct hdd_wmm_ac_status {
 	bool is_access_required;
@@ -177,11 +191,11 @@ struct hdd_wmm_ac_status {
 
 /**
  * struct hdd_wmm_status - WMM status maintained per-adapter
- * @context_list - list of WMM contexts active on the adapter
- * @mutex - mutex used for exclusive access to this adapter's WMM status
- * @ac_status - per-AC WMM status
- * @qap - is this connected to a QoS-enabled AP?
- * @qos_connection - is this a QoS connection?
+ * @context_list: list of WMM contexts active on the adapter
+ * @mutex: mutex used for exclusive access to this adapter's WMM status
+ * @ac_status: per-AC WMM status
+ * @qap: is this connected to a QoS-enabled AP?
+ * @qos_connection: is this a QoS connection?
  */
 struct hdd_wmm_status {
 	struct list_head context_list;
@@ -220,7 +234,7 @@ QDF_STATUS hdd_send_dscp_up_map_to_fw(struct hdd_adapter *adapter);
  * hdd_wmm_dscp_initial_state() - initialize the WMM DSCP configuration
  * @adapter : [in]  pointer to Adapter context
  *
- * This function will initialize the WMM DSCP configuation of an
+ * This function will initialize the WMM DSCP configuration of an
  * adapter to an initial state.  The configuration can later be
  * overwritten via application APIs or via QoS Map sent OTA.
  *
@@ -232,7 +246,7 @@ QDF_STATUS hdd_wmm_dscp_initial_state(struct hdd_adapter *adapter);
  * hdd_wmm_adapter_init() - initialize the WMM configuration of an adapter
  * @adapter: [in]  pointer to Adapter context
  *
- * This function will initialize the WMM configuation and status of an
+ * This function will initialize the WMM configuration and status of an
  * adapter to an initial state.  The configuration can later be
  * overwritten via application APIs
  *
@@ -241,7 +255,7 @@ QDF_STATUS hdd_wmm_dscp_initial_state(struct hdd_adapter *adapter);
 QDF_STATUS hdd_wmm_adapter_init(struct hdd_adapter *adapter);
 
 /**
- * hdd_wmm_close() - WMM close function
+ * hdd_wmm_adapter_close() - WMM close function
  * @adapter: [in]  pointer to adapter context
  *
  * Function which will perform any necessary work to to clean up the
@@ -255,6 +269,7 @@ QDF_STATUS hdd_wmm_adapter_close(struct hdd_adapter *adapter);
  * hdd_select_queue() - Return queue to be used.
  * @dev:	Pointer to the WLAN device.
  * @skb:	Pointer to OS packet (sk_buff).
+ * @sb_dev:     Pointer to subordinate device (unused)
  *
  * This function is registered with the Linux OS for network
  * core to decide which queue to use for the skb.
@@ -277,6 +292,18 @@ uint16_t hdd_select_queue(struct net_device *dev, struct sk_buff *skb,
 #else
 uint16_t hdd_select_queue(struct net_device *dev, struct sk_buff *skb);
 #endif
+
+/**
+ * hdd_wmm_select_queue() - Function which will classify the packet
+ *       according to linux qdisc expectation.
+ *
+ * @dev: [in] pointer to net_device structure
+ * @skb: [in] pointer to os packet
+ *
+ * Return: Qdisc queue index
+ */
+uint16_t hdd_wmm_select_queue(struct net_device *dev,
+			      struct sk_buff *skb);
 
 /**
  * hdd_wmm_acquire_access_required() - Function which will determine
@@ -309,15 +336,14 @@ QDF_STATUS hdd_wmm_acquire_access(struct hdd_adapter *adapter,
  * hdd_wmm_assoc() - Function which will handle the housekeeping
  * required by WMM when association takes place
  *
- * @adapter: [in]  pointer to adapter context
- * @roam_info: [in]  pointer to roam information
- * @bss_type: [in]  type of BSS
+ * @adapter:  pointer to adapter context
+ * @is_reassoc: is this reassoc scenario
+ * @uapsd_mask : Negotiated uapsd msk
  *
  * Return: QDF_STATUS enumeration
  */
 QDF_STATUS hdd_wmm_assoc(struct hdd_adapter *adapter,
-			 struct csr_roam_info *roam_info,
-			 eCsrRoamBssType bss_type);
+			 bool is_reassoc, uint8_t uapsd_mask);
 
 /**
  * hdd_wmm_connect() - Function which will handle the housekeeping
@@ -418,6 +444,28 @@ config_tspec_policy[QCA_WLAN_VENDOR_ATTR_CONFIG_TSPEC_MAX + 1];
 int wlan_hdd_cfg80211_config_tspec(struct wiphy *wiphy,
 				   struct wireless_dev *wdev,
 				   const void *data, int data_len);
+#ifdef QCA_SUPPORT_TX_MIN_RATES_FOR_SPECIAL_FRAMES
+/**
+ * hdd_wmm_classify_pkt_cb() - Call back to identify critical packets
+ * @adapter: adapter for which callback is called
+ * @nbuf: skb for which callback is called
+ *
+ * Callback used by intrabss forwarding path to identify critical packets.
+ * QDF_NBUF_CB_TX_EXTRA_IS_CRITICAL is marked 1 for such packets.
+ * The function also populates sb->priority for these packets.
+ * skb->priority is used as TID for these frames during TX.
+ *
+ * Return: None
+ */
+void hdd_wmm_classify_pkt_cb(void *adapter,
+			     qdf_nbuf_t nbuf);
+#else
+static inline
+void hdd_wmm_classify_pkt_cb(void *adapter,
+			     qdf_nbuf_t nbuf)
+{
+}
+#endif
 
 #define FEATURE_WMM_COMMANDS						\
 {									\

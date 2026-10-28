@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -31,7 +31,6 @@
 #include "sir_api.h"
 
 #include "csr_api.h"
-#include "sme_ft_api.h"
 #include "csr_support.h"
 #include "sme_internal.h"
 #include "sap_api.h"
@@ -92,9 +91,6 @@ static inline mac_handle_t MAC_HANDLE(struct mac_context *mac)
 #define LIM_BSS_CAPS_GET(cap, val) (((val) & (LIM_BSS_CAPS_ ## cap)) >> LIM_BSS_CAPS_OFFSET_ ## cap)
 #define LIM_BSS_CAPS_SET(cap, val) ((val) |= (LIM_BSS_CAPS_ ## cap))
 #define LIM_BSS_CAPS_CLR(cap, val) ((val) &= (~(LIM_BSS_CAPS_ ## cap)))
-
-/* 40 beacons per heart beat interval is the default + 1 to count the rest */
-#define MAX_NO_BEACONS_PER_HEART_BEAT_INTERVAL 41
 
 #define SPACE_ASCII_VALUE  32
 
@@ -159,6 +155,8 @@ enum log_event_indicator {
  * @WLAN_LOG_REASON_HB_FAILURE: station triggered heart beat failure with AP
  * @WLAN_LOG_REASON_ROAM_HO_FAILURE: Handover failed during LFR3 roaming
  * @WLAN_LOG_REASON_DISCONNECT: Disconnect because of some failure
+ * @WLAN_LOG_REASON_VDEV_DELETE_RSP_TIMED_OUT: vdev delete rsp time out
+ * @WLAN_LOG_REASON_DUMP_IN_PROGRESS: dump in progress
  */
 enum log_event_host_reason_code {
 	WLAN_LOG_REASON_CODE_UNUSED,
@@ -175,7 +173,9 @@ enum log_event_host_reason_code {
 	WLAN_LOG_REASON_SCAN_NOT_ALLOWED,
 	WLAN_LOG_REASON_HB_FAILURE,
 	WLAN_LOG_REASON_ROAM_HO_FAILURE,
-	WLAN_LOG_REASON_DISCONNECT
+	WLAN_LOG_REASON_DISCONNECT,
+	WLAN_LOG_REASON_VDEV_DELETE_RSP_TIMED_OUT,
+	WLAN_LOG_REASON_DUMP_IN_PROGRESS
 };
 
 
@@ -253,7 +253,7 @@ typedef struct sDialogueToken {
 
 typedef struct sLimTimers {
 	/* TIMERS IN LIM ARE NOT SUPPOSED TO BE ZEROED OUT DURING RESET. */
-	/* DURING lim_initialize DONOT ZERO THEM OUT. */
+	/* DURING lim_initialize DO NOT ZERO THEM OUT. */
 
 /* STA SPECIFIC TIMERS */
 
@@ -262,9 +262,6 @@ typedef struct sLimTimers {
 	/* Association related timers */
 	TX_TIMER gLimAssocFailureTimer;
 	TX_TIMER gLimReassocFailureTimer;
-
-	/* / Wait for Probe after Heartbeat failure timer on STA */
-	TX_TIMER gLimProbeAfterHBTimer;
 
 	/* Authentication related timers */
 	TX_TIMER gLimAuthFailureTimer;
@@ -290,6 +287,10 @@ typedef struct sLimTimers {
 	/* SAE authentication related timer */
 	TX_TIMER sae_auth_timer;
 
+	/* RRM sta stats response related timer */
+	TX_TIMER rrm_sta_stats_resp_timer;
+
+	TX_TIMER channel_vacate_timer;
 /* ********************TIMER SECTION ENDS************************************************** */
 /* ALL THE FIELDS BELOW THIS CAN BE ZEROED OUT in lim_initialize */
 /* **************************************************************************************** */
@@ -301,7 +302,7 @@ typedef struct {
 	void *pMlmDeauthReq;
 } tLimDisassocDeauthCnfReq;
 
-typedef struct sAniSirLim {
+struct lim_context {
 	/* ////////////////////////////////////     TIMER RELATED START /////////////////////////////////////////// */
 
 	tLimTimers lim_timers;
@@ -310,31 +311,7 @@ typedef struct sAniSirLim {
 
 	/* ////////////////////////////////////     TIMER RELATED END /////////////////////////////////////////// */
 
-	struct lim_scan_channel_status scan_channel_status;
-
 	uint8_t gLimCurrentBssUapsd;
-
-	/* */
-	/* Store the BSS Index returned by HAL during */
-	/* WMA_ADD_BSS_RSP here. */
-	/* */
-
-	/* For now: */
-	/* This will be used during WMA_SET_BSSKEY_REQ in */
-	/* order to set the GTK */
-	/* Later: */
-	/* There could be other interfaces needing this info */
-	/* */
-
-	/* */
-	/* Due to the asynchronous nature of the interface */
-	/* between PE <-> HAL, some transient information */
-	/* like this needs to be cached. */
-	/* This is cached upon receipt of eWNI_SME_SETCONTEXT_REQ. */
-	/* This is released while posting LIM_MLM_SETKEYS_CNF */
-	/* */
-	void *gpLimMlmSetKeysReq;
-
 	/* ////////////////////////////////////////     BSS RELATED END /////////////////////////////////////////// */
 
 	/* ////////////////////////////////////////     STATS/COUNTER RELATED START /////////////////////////////////////////// */
@@ -342,57 +319,11 @@ typedef struct sAniSirLim {
 	uint16_t maxStation;
 	uint16_t maxBssId;
 
-	uint32_t gLimNumBeaconsRcvd;
-	uint32_t gLimNumBeaconsIgnored;
-
-	uint32_t gLimNumDeferredMsgs;
-
 	/* / Variable to keep track of number of currently associated STAs */
 	uint16_t gLimNumOfAniSTAs;      /* count of ANI peers */
 
 	tSirMacAddr gLimHeartBeatApMac[2];
 	uint8_t gLimHeartBeatApMacIndex;
-
-	/* Statistics to keep track of no. beacons rcvd in heart beat interval */
-	uint16_t
-		gLimHeartBeatBeaconStats[MAX_NO_BEACONS_PER_HEART_BEAT_INTERVAL];
-
-#ifdef WLAN_DEBUG
-	/* Debug counters */
-	uint32_t numTot, numBbt, numProtErr, numLearn, numLearnIgnore;
-	uint32_t numSme, numMAC[4][16];
-
-	/* Debug counter to track number of Assoc Req frame drops */
-	/* when received in sta->mlmState other than LINK_ESTABLISED */
-	uint32_t gLimNumAssocReqDropInvldState;
-	/* counters to track rejection of Assoc Req due to Admission Control */
-	uint32_t gLimNumAssocReqDropACRejectTS;
-	uint32_t gLimNumAssocReqDropACRejectSta;
-	/* Debug counter to track number of Reassoc Req frame drops */
-	/* when received in sta->mlmState other than LINK_ESTABLISED */
-	uint32_t gLimNumReassocReqDropInvldState;
-	/* Debug counter to track number of Hash Miss event that */
-	/* will not cause a sending of de-auth/de-associate frame */
-	uint32_t gLimNumHashMissIgnored;
-
-	/* Debug counter to track number of Beacon frames */
-	/* received in unexpected state */
-	uint32_t gLimUnexpBcnCnt;
-
-	/* Debug counter to track number of Beacon frames */
-	/* received in wt-join-state that do have SSID mismatch */
-	uint32_t gLimBcnSSIDMismatchCnt;
-
-	/* Debug counter to track number of Link establishments on STA/BP */
-	uint32_t gLimNumLinkEsts;
-
-	/* Debug counter to track number of Rx cleanup */
-	uint32_t gLimNumRxCleanup;
-
-	/* Debug counter to track different parse problem */
-	uint32_t gLim11bStaAssocRejectCount;
-
-#endif
 
 	/* ////////////////////////////////////////     STATS/COUNTER RELATED END /////////////////////////////////////////// */
 
@@ -465,13 +396,15 @@ typedef struct sAniSirLim {
 	/* from HAL. e.g when LIM issues ADD_STA req it will clear this flag and when it will receive */
 	/* the response the flag will be set. */
 	uint8_t gLimProcessDefdMsgs;
+	/* record last caller of updating gLimProcessDefdMsgs for debug */
+	const char *defer_caller;
 
 	/* UAPSD flag used on AP */
 	uint8_t gUapsdEnable;
 
 	/* Used on STA for AC downgrade. This is a dynamic mask
 	 * setting which keep tracks of ACs being admitted.
-	 * If bit is set to 0: That partiular AC is not admitted
+	 * If bit is set to 0: That particular AC is not admitted
 	 * If bit is set to 1: That particular AC is admitted
 	 */
 	uint8_t gAcAdmitMask[SIR_MAC_DIRECTION_DIRECT];
@@ -654,14 +587,14 @@ typedef struct sAniSirLim {
 	wlan_scan_requester req_id;
 	QDF_STATUS (*sme_bcn_rcv_callback)(hdd_handle_t hdd_handle,
 				struct wlan_beacon_report *beacon_report);
-} tAniSirLim, *tpAniSirLim;
+};
 
 struct mgmt_frm_reg_info {
 	qdf_list_node_t node;   /* MUST be first element */
 	uint16_t frameType;
 	uint16_t matchLen;
 	uint16_t sessionId;
-	uint8_t matchData[1];
+	QDF_FLEX_ARRAY(uint8_t, matchData);
 };
 
 typedef struct sRrmContext {
@@ -746,8 +679,7 @@ struct mac_context {
 	enum qdf_driver_type gDriverType;
 	struct wlan_mlme_chain_cfg fw_chain_cfg;
 	struct wlan_mlme_cfg *mlme_cfg;
-	tAniSirLim lim;
-	uint8_t nud_fail_behaviour;
+	struct lim_context lim;
 	struct sch_context sch;
 	tAniSirSys sys;
 
@@ -761,7 +693,6 @@ struct mac_context {
 	tRrmContext rrm;
 	uint8_t beacon_offload;
 	bool pmf_offload;
-	bool is_fils_roaming_supported;
 	uint32_t f_sta_miracast_mcc_rest_time_val;
 #ifdef WLAN_FEATURE_EXTWOW_SUPPORT
 	csr_readyToExtWoWCallback readyToExtWoWCallback;
@@ -778,7 +709,6 @@ struct mac_context {
 	void (*chan_info_cb)(struct scan_chan_info *chan_info);
 	void (*del_peers_ind_cb)(struct wlan_objmgr_psoc *psoc,
 				 uint8_t vdev_id);
-	enum  country_src reg_hint_src;
 	uint32_t rx_packet_drop_counter;
 	enum tx_ack_status auth_ack_status;
 	enum tx_ack_status assoc_ack_status;
@@ -807,10 +737,15 @@ struct mac_context {
 	bool he_om_ctrl_cfg_tx_nsts_set;
 	uint8_t he_om_ctrl_cfg_tx_nsts;
 	bool he_om_ctrl_ul_mu_data_dis;
+	uint8_t usr_cfg_disable_rsp_tx;
 	uint8_t is_usr_cfg_pmf_wep;
+	uint8_t usr_cfg_ru_242_tone_tx;
+	bool usr_eht_testbed_cfg;
 #ifdef WLAN_FEATURE_11AX
 	tDot11fIEhe_cap he_cap_2g;
 	tDot11fIEhe_cap he_cap_5g;
+	tDot11fIEhe_cap he_cap_2g_orig;
+	tDot11fIEhe_cap he_cap_5g_orig;
 #endif
 	bool obss_scan_offload;
 	bool bcn_reception_stats;
@@ -819,7 +754,12 @@ struct mac_context {
 #ifdef FEATURE_ANI_LEVEL_REQUEST
 	struct ani_level_params ani_params;
 #endif
-
+#ifdef WLAN_FEATURE_11BE
+	tDot11fIEeht_cap eht_cap_2g;
+	tDot11fIEeht_cap eht_cap_5g;
+	tDot11fIEeht_cap eht_cap_2g_orig;
+	tDot11fIEeht_cap eht_cap_5g_orig;
+#endif
 #ifdef WLAN_FEATURE_CAL_FAILURE_TRIGGER
 	void (*cal_failure_event_cb)(uint8_t cal_type, uint8_t reason);
 #endif

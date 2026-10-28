@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2011-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -22,7 +23,7 @@
  * hdd_sysfs_pm_cinfo_create(): Initialize pm_cinfo specific sysfs
  * @driver_kobject: Driver Kobject
  *
- * Function to initialize pm_cinfo specific mode syfs files.
+ * Function to initialize pm_cinfo specific mode sysfs files.
  *
  * Return: NONE
  */
@@ -32,7 +33,7 @@ void hdd_sysfs_pm_cinfo_create(struct kobject *driver_kobject);
  * hdd_sysfs_pm_cinfo_destroy(): Remove pm_cinfo sysfs file
  * @driver_kobject: Driver Kobject
  *
- * Function to remove pm_cinfo specific mode syfs files.
+ * Function to remove pm_cinfo specific mode sysfs files.
  *
  * Return: NONE
  */
@@ -52,35 +53,13 @@ void hdd_sysfs_pm_cinfo_destroy(struct kobject *driver_kobject);
 int hdd_sysfs_pm_pcl_create(struct kobject *driver_kobject);
 
 /**
- * hdd_sysfs_pm_pcl_destroy() -
- *   API to destroy pm_pcl
+ * hdd_sysfs_pm_pcl_destroy() - API to destroy pm_pcl
+ * @driver_kobject: sysfs driver kobject
  *
  * Return: none
  */
 void
 hdd_sysfs_pm_pcl_destroy(struct kobject *driver_kobject);
-
-/**
- * hdd_sysfs_pm_dbs_create() - API to create pm_dbs
- * @driver_kobject: sysfs driver kobject
- *
- * file path: /sys/kernel/wifi/pm_dbs
- *
- * usage:
- *      echo [dbs] [system_pref] > pm_dbs
- *
- * Return: 0 on success and errno on failure
- */
-int hdd_sysfs_pm_dbs_create(struct kobject *driver_kobject);
-
-/**
- * hdd_sysfs_pm_dbs_destroy() -
- *   API to destroy pm_dbs
- *
- * Return: none
- */
-void
-hdd_sysfs_pm_dbs_destroy(struct kobject *driver_kobject);
 #else
 static inline int
 hdd_sysfs_pm_pcl_create(struct kobject *driver_kobject)
@@ -100,17 +79,6 @@ void hdd_sysfs_pm_cinfo_create(struct kobject *driver_kobject)
 
 static inline
 void hdd_sysfs_pm_cinfo_destroy(struct kobject *driver_kobject)
-{
-}
-
-static inline int
-hdd_sysfs_pm_dbs_create(struct kobject *driver_kobject)
-{
-	return 0;
-}
-
-static inline void
-hdd_sysfs_pm_dbs_destroy(struct kobject *driver_kobject)
 {
 }
 #endif

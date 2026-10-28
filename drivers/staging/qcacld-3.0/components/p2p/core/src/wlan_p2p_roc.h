@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2017-2019 The Linux Foundation. All rights reserved.
- * Copyright (c) 2023, 2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2017-2019, 2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022, 2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -32,11 +32,11 @@
 #define P2P_WAIT_CANCEL_ROC      1000
 #define P2P_WAIT_CLEANUP_ROC     2000
 #define P2P_MAX_ROC_DURATION     1500
-#define P2P_MAX_ROC_DURATION_DBS_NDP_PRESENT      400
+#define P2P_MAX_ROC_DURATION_GO_PRESENT           600
+#define P2P_MAX_ROC_DURATION_DBS_NDP_PRESENT      350
 #define P2P_MAX_ROC_DURATION_NON_DBS_NDP_PRESENT  250
-#define P2P_MAX_ROC_DURATION_DBS_NAN_PRESENT      450
+#define P2P_MAX_ROC_DURATION_DBS_NAN_PRESENT      350
 #define P2P_MAX_ROC_DURATION_NON_DBS_NAN_PRESENT  300
-#define P2P_MAX_ROC_DURATION_GO_PRESENT     600
 
 #define P2P_ROC_DURATION_MULTI_GO_PRESENT   300
 #define P2P_ROC_DURATION_MULTI_GO_ABSENT    10
@@ -88,6 +88,11 @@ enum roc_state {
  * @roc_timer:   RoC timer
  * @roc_state:   Roc state
  * @id:          identifier of roc
+ * @tx_mgmt_mac_addr: TX Mgmt mac address
+ * @opmode: Interface type
+ * @flag:       Indicate scan type. BIT[0] indicate whether
+ *              scan type is for p2p or not when sta vdev gets
+ *              use during p2p device mode operation
  */
 struct p2p_roc_context {
 	qdf_list_node_t node;
@@ -102,6 +107,9 @@ struct p2p_roc_context {
 	qdf_mc_timer_t roc_timer;
 	enum roc_state roc_state;
 	int32_t id;
+	struct qdf_mac_addr tx_mgmt_mac_addr;
+	enum QDF_OPMODE opmode;
+	uint32_t flag;
 };
 
 /**
@@ -189,9 +197,10 @@ struct p2p_roc_context *p2p_find_roc_by_chan_freq(
 QDF_STATUS p2p_restart_roc_timer(struct p2p_roc_context *roc_ctx);
 
 /**
- * p2p_cleanup_roc_sync() - Cleanup roc context in queue
+ * p2p_cleanup_roc() - Cleanup roc context in queue
  * @p2p_soc_obj: p2p psoc private object
  * @vdev:        vdev object
+ * @sync: whether to wait for complete event
  *
  * This function cleanup roc context in queue, include the roc
  * context in progressing until cancellation done. To avoid deadlock,
@@ -199,9 +208,9 @@ QDF_STATUS p2p_restart_roc_timer(struct p2p_roc_context *roc_ctx);
  *
  * Return: QDF_STATUS_SUCCESS - in case of success
  */
-QDF_STATUS p2p_cleanup_roc_sync(
-	struct p2p_soc_priv_obj *p2p_soc_obj,
-	struct wlan_objmgr_vdev *vdev);
+QDF_STATUS p2p_cleanup_roc(struct p2p_soc_priv_obj *p2p_soc_obj,
+			   struct wlan_objmgr_vdev *vdev,
+			   bool sync);
 
 /**
  * p2p_process_cleanup_roc_queue() - process the message to cleanup roc

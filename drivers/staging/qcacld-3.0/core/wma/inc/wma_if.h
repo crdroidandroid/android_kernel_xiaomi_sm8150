@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2011-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2011-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -48,6 +49,7 @@
 #define BSS_OPERATIONAL_MODE_STA    1
 #define BSS_OPERATIONAL_MODE_IBSS   2
 #define BSS_OPERATIONAL_MODE_NDI    3
+#define BSS_OPERATIONAL_MODE_PASSTHRU 4
 
 /* STA entry type in add sta message */
 #define STA_ENTRY_SELF              0
@@ -56,10 +58,20 @@
 /* Special station id for transmitting broadcast frames. */
 #define STA_ENTRY_BCAST             3
 #define STA_ENTRY_PEER              STA_ENTRY_OTHER
-#ifdef FEATURE_WLAN_TDLS
 #define STA_ENTRY_TDLS_PEER         4
+#ifdef FEATURE_WLAN_TDLS
+#define IS_TDLS_PEER(type) ((type) == STA_ENTRY_TDLS_PEER)
+#else /* !FEATURE_WLAN_TDLS */
+#define IS_TDLS_PEER(type) false
 #endif /* FEATURE_WLAN_TDLS */
 #define STA_ENTRY_NDI_PEER          5
+#define STA_ENTRY_PASSTHRU_PEER     6
+
+#ifdef DRIVER_PASSTHRU_MODE
+#define IS_PASSTHRU_PEER(type) ((type) == STA_ENTRY_PASSTHRU_PEER)
+#else
+#define IS_PASSTHRU_PEER(type) false
+#endif
 
 #define STA_INVALID_IDX 0xFF
 
@@ -120,6 +132,46 @@ struct sAniProbeRspStruct {
 } qdf_packed;
 
 /**
+ * med_sync_delay - medium sync delay info
+ * @med_sync_duration: medium sync duration
+ * @med_sync_ofdm_ed_thresh: medium sync OFDM ED threshold
+ * @med_sync_max_txop_num: medium sync max txop num
+ */
+struct med_sync_delay {
+	uint16_t med_sync_duration:8;
+	uint16_t med_sync_ofdm_ed_thresh:4;
+	uint16_t med_sync_max_txop_num:4;
+};
+
+#ifdef WLAN_FEATURE_11BE_MLO
+/**
+ * struct ml_partner_link_info: partner link info
+ * @link_id: partner link ID
+ * @link_addr: partner link address
+ * @ch_freq:Channel in Mhz
+ * @ch_phymode: Channel phymode
+ */
+struct ml_partner_link_info {
+	uint8_t vdev_id;
+	uint8_t link_id;
+	struct qdf_mac_addr link_addr;
+	struct qdf_mac_addr self_mac_addr;
+	struct wlan_channel channel_info;
+};
+
+struct peer_ml_info {
+	uint32_t vdev_id;
+	uint32_t link_id;
+	struct qdf_mac_addr link_addr;
+	struct wlan_channel channel_info;
+	struct qdf_mac_addr self_mac_addr;
+	uint8_t num_links;
+	struct ml_partner_link_info partner_info[MLD_MAX_LINKS - 1];
+	uint8_t rec_max_simultaneous_links;
+};
+#endif
+
+/**
  * struct tAddStaParams - add sta related parameters
  * @bssId: bssid of sta
  * @assocId: associd
@@ -164,9 +216,22 @@ struct sAniProbeRspStruct {
  * @vht_caps: VHT vapabalities
  * @nwType: NW Type
  * @maxTxPower: max tx power
+ * @bcn_tx_nss: Tx NSS from beacon
  * @nss: Return the number of spatial streams supported
  * @stbc_capable: stbc capable
  * @no_ptk_4_way: Do not need 4-way handshake
+ * @eht_capable: is EHT capabale or not
+ * @eht_config: EHT capability
+ * @eht_op: EHT operation
+ * @mld_mac_addr: mld mac address
+ * @is_assoc_peer: is assoc peer or not
+ * @emlsr_support: is EMLSR mode supported or not
+ * @msd_caps_present: is MSD capability present in MLO IE or not
+ * @ext_mld_caps_present: if Extended MLD capability present in MLO IE
+ * @link_id: per link id
+ * @emlsr_trans_timeout: EMLSR transition timeout value
+ * @eml_info: EMLSR capability info for sta peer under mlo sap mode
+ * @mld_info: mld and operation capability info for sta peer under mlo sap mode
  *
  * This structure contains parameter required for
  * add sta request of upper layer.
@@ -205,6 +270,8 @@ typedef struct {
 	/* The return status of SIR_HAL_ADD_STA_REQ is reported here */
 	QDF_STATUS status;
 	uint8_t updateSta;
+	/* 1 = passthru NEW: WMI_PEER_CREATE only; skip WMI_PEER_ASSOC_CMDID */
+	uint8_t create_only;
 	uint8_t rmfEnabled;
 	uint32_t encryptType;
 	uint8_t sessionId;
@@ -234,7 +301,8 @@ typedef struct {
 	tSirNwType nwType;
 	int8_t maxTxPower;
 	uint8_t nonRoamReassoc;
-	uint32_t nss;
+	uint8_t bcn_tx_nss;
+	uint8_t nss;
 #ifdef WLAN_FEATURE_11AX
 	bool he_capable;
 	tDot11fIEhe_cap he_config;
@@ -248,6 +316,29 @@ typedef struct {
 	uint8_t twt_responder;
 #endif
 	bool no_ptk_4_way;
+#ifdef WLAN_FEATURE_11BE
+	bool eht_capable;
+	tDot11fIEeht_cap eht_config;
+	tDot11fIEeht_op eht_op;
+#endif
+	struct med_sync_delay msd_caps;
+#ifdef WLAN_FEATURE_11BE_MLO
+	uint8_t mld_mac_addr[QDF_MAC_ADDR_SIZE];
+	bool is_assoc_peer;
+	bool emlsr_support;
+	bool msd_caps_present;
+	bool ext_mld_caps_present;
+	uint8_t link_id;
+	uint16_t emlsr_trans_timeout;
+	struct wlan_mlo_eml_cap eml_info;
+	struct wlan_mlo_mld_cap mld_info;
+	struct ml_partner_link_info ml_partner_info[MLD_MAX_LINKS - 1];
+	struct peer_ml_info ml_info;
+	struct wlan_mlo_ext_mld_cap ext_mld_cap;
+#endif
+	struct security_info sec_info;
+	uint8_t peer_cck_rx_support_5ghz : 1,
+	peer_cck_tx_support_5ghz : 1;
 } tAddStaParams, *tpAddStaParams;
 
 /**
@@ -272,53 +363,31 @@ typedef struct {
 
 /**
  * struct tSetStaKeyParams - set key params
- * @staIdx: station id
  * @encType: encryption type
  * @defWEPIdx: Default WEP key, valid only for static WEP, must between 0 and 3
- * @key: valid only for non-static WEP encyrptions
  * @singleTidRc: 1=Single TID based Replay Count, 0=Per TID based RC
- * @smesessionId: sme session id
+ * @vdev_id: vdev_id
  * @peerMacAddr: peer mac address
  * @status: status
- * @sendRsp: send response
  * @macaddr: MAC address of the peer
+ * @key_len: key len
  *
  * This is used by PE to configure the key information on a given station.
  * When the secType is WEP40 or WEP104, the defWEPIdx is used to locate
- * a preconfigured key from a BSS the station assoicated with; otherwise
+ * a preconfigured key from a BSS the station associated with; otherwise
  * a new key descriptor is created based on the key field.
  */
 typedef struct {
 	tAniEdType encType;
 	uint8_t defWEPIdx;
-	tSirKeys key[SIR_MAC_MAX_NUM_OF_DEFAULT_KEYS];
 	uint8_t singleTidRc;
 	uint8_t vdev_id;
 	struct qdf_mac_addr peer_macaddr;
 	QDF_STATUS status;
 	uint8_t sendRsp;
 	struct qdf_mac_addr macaddr;
+	uint16_t key_len;
 } tSetStaKeyParams, *tpSetStaKeyParams;
-
-/**
- * struct sLimMlmSetKeysReq - set key request parameters
- * @peerMacAddr: peer mac address
- * @sessionId: PE session id
- * @vdev_id: vdev id
- * @aid: association id
- * @edType: Encryption/Decryption type
- * @numKeys: number of keys
- * @key: key data
- */
-typedef struct sLimMlmSetKeysReq {
-	struct qdf_mac_addr peer_macaddr;
-	uint8_t sessionId;      /* Added For BT-AMP Support */
-	uint8_t vdev_id;   /* Added for drivers based on wmi interface */
-	uint16_t aid;
-	tAniEdType edType;      /* Encryption/Decryption type */
-	uint8_t numKeys;
-	tSirKeys key[SIR_MAC_MAX_NUM_OF_DEFAULT_KEYS];
-} tLimMlmSetKeysReq, *tpLimMlmSetKeysReq;
 
 /**
  * struct bss_params - parameters required for add bss params
@@ -334,10 +403,11 @@ typedef struct sLimMlmSetKeysReq {
  * @updateBss: update the existing BSS entry, if this flag is set
  * @maxTxPower: max power to be used after applying the power constraint
  * @bSpectrumMgtEnabled: Spectrum Management Capability, 1:Enabled, 0:Disabled.
- * @vhtCapable: VHT capablity
+ * @vhtCapable: VHT capability
  * @ch_width: VHT tx channel width
  * @he_capable: HE Capability
  * @no_ptk_4_way: Do not need 4-way handshake
+ * @eht_capable: EHT capability
  */
 struct bss_params {
 	tSirMacAddr bssId;
@@ -350,7 +420,7 @@ struct bss_params {
 	uint8_t rmfEnabled;
 	tAddStaParams staContext;
 	/* HAL should update the existing BSS entry, if this flag is set.
-	 * PE will set this flag in case of reassoc, where we want to resue the
+	 * PE will set this flag in case of reassoc, where we want to reuse the
 	 * the old bssID and still return success.
 	 */
 	uint8_t updateBss;
@@ -363,6 +433,10 @@ struct bss_params {
 	uint32_t he_sta_obsspd;
 #endif
 	bool no_ptk_4_way;
+	uint16_t bss_max_idle_period;
+#ifdef WLAN_FEATURE_11BE
+	bool eht_capable;
+#endif
 };
 
 /**
@@ -377,16 +451,6 @@ struct add_bss_rsp {
 	QDF_STATUS status;
 	uint32_t chain_mask;
 	uint8_t smps_mode;
-};
-
-/**
- * struct del_bss_resp - params required for del bss response
- * @status: QDF status
- * @vdev_id: vdev_id
- */
-struct del_bss_resp {
-	QDF_STATUS status;
-	uint8_t vdev_id;
 };
 
 typedef enum eDelStaReasonCode {
@@ -475,6 +539,9 @@ typedef struct {
 	uint32_t ecsa_count_offset;
 	enum sir_bcn_update_reason reason;
 	QDF_STATUS status;
+#ifdef WLAN_FEATURE_11BE_MLO
+	struct mlo_bcn_templ_partner_links mlo_partner;
+#endif
 } tSendbeaconParams, *tpSendbeaconParams;
 
 /**
@@ -483,32 +550,28 @@ typedef struct {
  * @probeRespTemplate: probe response template
  * @probeRespTemplateLen: probe response template length
  * @ucProxyProbeReqValidIEBmap: valid IE bitmap
+ * @go_ignore_non_p2p_probe_req: go ignore non-p2p probe req
  */
 typedef struct sSendProbeRespParams {
 	tSirMacAddr bssId;
 	uint8_t probeRespTemplate[SIR_MAX_PROBE_RESP_SIZE];
 	uint32_t probeRespTemplateLen;
 	uint32_t ucProxyProbeReqValidIEBmap[8];
+	bool go_ignore_non_p2p_probe_req;
 } tSendProbeRespParams, *tpSendProbeRespParams;
 
 /**
  * struct tSetBssKeyParams - BSS key parameters
- * @encType: encryption Type
- * @numKeys: number of keys
- * @key: key data
- * @singleTidRc: 1=Single TID based Replay Count, 0=Per TID based RC
  * @vdev_id: vdev id id
  * @status: return status of command
  * @macaddr: MAC address of the peer
+ * @key_len: key len
  */
 typedef struct {
-	tAniEdType encType;
-	uint8_t numKeys;
-	tSirKeys key[SIR_MAC_MAX_NUM_OF_DEFAULT_KEYS];
-	uint8_t singleTidRc;
 	uint8_t vdev_id;
 	QDF_STATUS status;
 	struct qdf_mac_addr macaddr;
+	uint16_t key_len;
 } tSetBssKeyParams, *tpSetBssKeyParams;
 
 /**
@@ -546,13 +609,13 @@ typedef struct {
 
 /**
  * struct tUpdateVHTOpMode - VHT operating mode
- * @opMode: VHT operating mode
+ * @chwidth: Channel width of opmode change
  * @staId: station id
  * @smesessionId: SME session id
  * @peer_mac: peer mac address
  */
 typedef struct {
-	uint16_t opMode;
+	enum phy_ch_width chwidth;
 	uint16_t smesessionId;
 	tSirMacAddr peer_mac;
 } tUpdateVHTOpMode, *tpUpdateVHTOpMode;
@@ -571,7 +634,7 @@ typedef struct {
 } tUpdateRxNss, *tpUpdateRxNss;
 
 /**
- * struct tUpdateMembership - update membership parmaters
+ * struct tUpdateMembership - update membership parameters
  * @membership: membership value
  * @staId: station id
  * @smesessionId: SME session id
@@ -584,7 +647,7 @@ typedef struct {
 } tUpdateMembership, *tpUpdateMembership;
 
 /**
- * struct tUpdateUserPos - update user position parmeters
+ * struct tUpdateUserPos - update user position parameters
  * @userPos: user position
  * @staId: station id
  * @smesessionId: sme session id
@@ -661,16 +724,6 @@ typedef struct sMaxTxPowerPerBandParams {
 } tMaxTxPowerPerBandParams, *tpMaxTxPowerPerBandParams;
 
 /**
- * struct vdev_create_req_param - vdev create request params
- * @vdev_id: vdev_id
- * @status: response status code
- */
-struct vdev_create_req_param {
-	uint32_t vdev_id;
-	QDF_STATUS status;
-};
-
-/**
  * struct set_ie_param - set IE params structure
  * @pdev_id: pdev id
  * @ie_type: IE type
@@ -706,14 +759,12 @@ struct set_dtim_params {
  * @session_id: SME Session ID
  * @status: response status code
  * @vdev: Object to vdev
- * @sme_ctx: pointer to context provided by SME
  */
 struct del_vdev_params {
 	tSirMacAddr self_mac_addr;
 	uint8_t vdev_id;
 	uint32_t status;
 	struct wlan_objmgr_vdev *vdev;
-	void *sme_ctx;
 };
 
 /**
@@ -768,45 +819,5 @@ typedef struct sStatsExtRequest {
 	uint8_t request_data[];
 } tStatsExtRequest, *tpStatsExtRequest;
 #endif /* WLAN_FEATURE_STATS_EXT */
-
-/*
- * struct roam_blacklist_timeout - BTM blacklist entry
- * @bssid - bssid that is to be blacklisted
- * @timeout - time duration for which the bssid is blacklisted
- * @received_time - boot timestamp at which the firmware event was received
- * @rssi - rssi value for which the bssid is blacklisted
- * @reject_reason: reason to add the BSSID to BLM
- * @original_timeout: original timeout sent by the AP
- * @source: Source of adding the BSSID to BLM
- */
-struct roam_blacklist_timeout {
-	struct qdf_mac_addr bssid;
-	uint32_t timeout;
-	qdf_time_t received_time;
-	int32_t rssi;
-	enum blm_reject_ap_reason reject_reason;
-	uint32_t original_timeout;
-	enum blm_reject_ap_source source;
-};
-
-/*
- * struct roam_blacklist_event - Blacklist event entries destination structure
- * @num_entries: total entries sent over the event
- * @roam_blacklist: blacklist details
- */
-struct roam_blacklist_event {
-	uint32_t num_entries;
-	struct roam_blacklist_timeout roam_blacklist[];
-};
-
-/*
- * struct roam_pmkid_req_event - Pmkid event with entries destination structure
- * @num_entries: total entries sent over the event
- * @ap_bssid: bssid list
- */
-struct roam_pmkid_req_event {
-	uint32_t num_entries;
-	struct qdf_mac_addr ap_bssid[];
-};
 
 #endif /* _HALMSGAPI_H_ */

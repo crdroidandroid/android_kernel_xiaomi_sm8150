@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -26,13 +27,85 @@
 
 #include <qdf_status.h>         /* QDF_STATUS */
 #include <linux/ipa_wdi3.h>
+#include <linux/version.h>
 
-#ifdef CONFIG_IPA_WDI_UNIFIED_API
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)) || \
+	defined(CONFIG_IPA_WDI_UNIFIED_API)
 
 /**
  * __qdf_ipa_wdi_version_t - IPA WDI version
  */
 typedef enum ipa_wdi_version __qdf_ipa_wdi_version_t;
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0))
+/**
+ * __qdf_ipa_wdi_hdl_t - IPA WDI hdl
+ */
+typedef ipa_wdi_hdl_t __qdf_ipa_wdi_hdl_t;
+
+/**
+ * __qdf_ipa_wdi_capabilities_out_params_t - IPA WDI capabilities output params
+ */
+typedef struct ipa_wdi_capabilities_out_params \
+		__qdf_ipa_wdi_capabilities_out_params_t;
+
+#define __QDF_IPA_WDI_CAPABILITIES_OUT_PARAMS_NUM_INSTANCES(out_params)	\
+	(((struct ipa_wdi_capabilities_out_params *)(out_params))->num_of_instances)
+
+static inline
+int __qdf_ipa_wdi_get_capabilities(__qdf_ipa_wdi_capabilities_out_params_t *out)
+{
+	return ipa_wdi_get_capabilities(out);
+}
+#else
+/**
+ * __qdf_ipa_wdi_hdl_t - IPA WDI hdl
+ */
+typedef unsigned int  __qdf_ipa_wdi_hdl_t;
+
+/**
+ * ipa_wdi_capabilities_out_params - IPA WDI capabilities out params
+ */
+struct ipa_wdi_capabilities_out_params {
+	uint8_t num_of_instances;
+};
+
+/**
+ * __qdf_ipa_wdi_capabilities_out_params_t - IPA WDI capabilities output params
+ */
+typedef struct ipa_wdi_capabilities_out_params \
+		__qdf_ipa_wdi_capabilities_out_params_t;
+
+#define __QDF_IPA_WDI_CAPABILITIES_OUT_PARAMS_NUM_INSTANCES(out_params)	\
+	(((struct ipa_wdi_capabilities_out_params *)(out_params))->num_of_instances)
+
+static inline
+int __qdf_ipa_wdi_get_capabilities(__qdf_ipa_wdi_capabilities_out_params_t *out)
+{
+	out->num_of_instances = 1;
+	return 1;
+}
+
+/**
+ * ipa_wdi_init_in_params_inst - IPA WDI init in params instance id
+ */
+struct ipa_wdi_init_in_params_inst {
+	uint8_t inst_id;
+};
+
+#define __QDF_IPA_WDI_INIT_IN_PARAMS_INSTANCE_ID(in_params)	\
+	(((struct ipa_wdi_init_in_params_inst *)(in_params))->inst_id)
+
+/**
+ * ipa_wdi_init_out_params_inst - IPA WDI init out params IPA handle
+ */
+struct ipa_wdi_init_out_params_inst {
+	uint8_t hdl;
+};
+
+#define __QDF_IPA_WDI_INIT_OUT_PARAMS_HANDLE(out_params)	\
+	(((struct ipa_wdi_init_out_params_inst *)(out_params))->hdl)
+#endif
 
 /**
  * __qdf_ipa_wdi_init_in_params_t - wdi init input parameters
@@ -48,6 +121,21 @@ typedef struct ipa_wdi_init_in_params __qdf_ipa_wdi_init_in_params_t;
 #define __QDF_IPA_WDI_INIT_IN_PARAMS_WDI_NOTIFY(in_params)	\
 	(((struct ipa_wdi_init_in_params *)(in_params))->wdi_notify)
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0))
+#define __QDF_IPA_WDI_INIT_IN_PARAMS_INSTANCE_ID(in_params)	\
+	(((struct ipa_wdi_init_in_params *)(in_params))->inst_id)
+#endif
+
+#ifdef IPA_WDS_EASYMESH_FEATURE
+#define __QDF_IPA_WDI_INIT_IN_PARAMS_WDS_UPDATE(in_params)	\
+	(((struct ipa_wdi_init_in_params *)(in_params))->ast_update)
+#if ((LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)) && \
+	(LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)))
+#define __QDF_IPA_WDI_INIT_IN_PARAMS_RX_TLV_FORMAT(in_params)	\
+	(((struct ipa_wdi_init_in_params *)(in_params))->rx_tlv_format)
+#endif
+#endif
+
 /**
  * __qdf_ipa_wdi_init_out_params_t - wdi init output parameters
  */
@@ -57,6 +145,16 @@ typedef struct ipa_wdi_init_out_params __qdf_ipa_wdi_init_out_params_t;
 	(((struct ipa_wdi_init_out_params *)(out_params))->is_uC_ready)
 #define __QDF_IPA_WDI_INIT_OUT_PARAMS_IS_SMMU_ENABLED(out_params)	\
 	(((struct ipa_wdi_init_out_params *)(out_params))->is_smmu_enabled)
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
+#define __QDF_IPA_WDI_INIT_OUT_PARAMS_OPT_WIFI_DP(out_params)	\
+	(((struct ipa_wdi_init_out_params *)(out_params))->opt_wdi_dpath)
+#endif
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0))
+#define __QDF_IPA_WDI_INIT_OUT_PARAMS_HANDLE(out_params)	\
+	(((struct ipa_wdi_init_out_params *)(out_params))->hdl)
+#endif
+
 #if (defined(IPA_WDI3_GSI)) || (defined(IPA_WDI2_GSI))
 #define QDF_IPA_WDI_INIT_OUT_PARAMS_IS_OVER_GSI(out_params)	\
 	(((struct ipa_wdi_init_out_params *)(out_params))->is_over_gsi)
@@ -97,6 +195,16 @@ typedef struct ipa_wdi_reg_intf_in_params  __qdf_ipa_wdi_reg_intf_in_params_t;
 	(((struct ipa_wdi_reg_intf_in_params *)(in))->meta_data)
 #define __QDF_IPA_WDI_REG_INTF_IN_PARAMS_META_DATA_MASK(in)	\
 	(((struct ipa_wdi_reg_intf_in_params *)(in))->meta_data_mask)
+#define __QDF_IPA_WDI_REG_INTF_IN_PARAMS_HANDLE(in)	\
+	(((struct ipa_wdi_reg_intf_in_params *)(in))->hdl)
+#ifdef IPA_WDI3_TX_TWO_PIPES
+#define __QDF_IPA_WDI_REG_INTF_IN_PARAMS_IS_TX1_USED(in)	\
+	(((struct ipa_wdi_reg_intf_in_params *)(in))->is_tx1_used)
+#endif
+#ifdef IPA_WDI3_VLAN_SUPPORT
+#define __QDF_IPA_WDI_REG_INTF_IN_PARAMS_IS_RX1_USED(in)	\
+	(((struct ipa_wdi_reg_intf_in_params *)(in))->is_rx1_used)
+#endif
 
 typedef struct ipa_ep_cfg __qdf_ipa_ep_cfg_t;
 
@@ -187,6 +295,57 @@ typedef struct ipa_wdi_pipe_setup_info_smmu __qdf_ipa_wdi_pipe_setup_info_smmu_t
 #define __QDF_IPA_WDI_SETUP_INFO_SMMU_DESC_FORMAT_TEMPLATE(txrx)	\
 	(((struct ipa_wdi_pipe_setup_info_smmu *)(txrx))->desc_format_template)
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 41))
+/* MSM kernel support added in I6418ae5bc4f030f6348e0f580b61b6adc1b92cf3 */
+#define __QDF_IPA_WDI_SETUP_INFO_RX_BANK_ID(txrx, bid)	\
+	((((struct ipa_wdi_pipe_setup_info *)(txrx))->rx_bank_id) = (bid))
+
+#define __QDF_IPA_WDI_SETUP_INFO_SMMU_RX_BANK_ID(txrx, bid)	\
+	((((struct ipa_wdi_pipe_setup_info_smmu *)(txrx))->rx_bank_id) = (bid))
+
+/*
+ * rx_pmac_id was added to struct ipa_wdi_pipe_setup_info with
+ * Change-Id Ic9ee13be05b11004982e9a38cb503b3c4d0f81f3. This change
+ * also modified macro IPA_WDI_INST_MAX from 2 to 3, so we can use
+ * this to know if the change is present or not.
+ */
+#if defined(IPA_WDI_INST_MAX) && (IPA_WDI_INST_MAX >= 3)
+#define __QDF_IPA_WDI_SETUP_INFO_RX_PMAC_ID(txrx, pmac_id)	\
+	((((struct ipa_wdi_pipe_setup_info *)(txrx))->rx_pmac_id) = (pmac_id))
+
+#define __QDF_IPA_WDI_SETUP_INFO_SMMU_RX_PMAC_ID(txrx, pmac_id)	\
+	((((struct ipa_wdi_pipe_setup_info_smmu *)(txrx))->rx_pmac_id) = (pmac_id))
+
+#define __QDF_IPA_WDI_SETUP_INFO_CHIP_ID(txrx, chip_id)	\
+	((((struct ipa_wdi_pipe_setup_info *)(txrx))->mlo_chip_id) = (chip_id))
+
+#define __QDF_IPA_WDI_SETUP_INFO_SMMU_CHIP_ID(txrx, chip_id)	\
+	((((struct ipa_wdi_pipe_setup_info_smmu *)(txrx))->mlo_chip_id) = (chip_id))
+#else
+#define __QDF_IPA_WDI_SETUP_INFO_RX_PMAC_ID(txrx, pmac_id)
+#define __QDF_IPA_WDI_SETUP_INFO_SMMU_RX_PMAC_ID(txrx, pmac_id)
+#define __QDF_IPA_WDI_SETUP_INFO_CHIP_ID(txrx, chip_id)
+#define __QDF_IPA_WDI_SETUP_INFO_SMMU_CHIP_ID(txrx, chip_id)
+#endif
+#else
+#define __QDF_IPA_WDI_SETUP_INFO_RX_BANK_ID(txrx, bid)
+#define __QDF_IPA_WDI_SETUP_INFO_SMMU_RX_BANK_ID(txrx, bid)
+#define __QDF_IPA_WDI_SETUP_INFO_RX_PMAC_ID(txrx, pmac_id)
+#define __QDF_IPA_WDI_SETUP_INFO_SMMU_RX_PMAC_ID(txrx, pmac_id)
+#define __QDF_IPA_WDI_SETUP_INFO_CHIP_ID(txrx, chip_id)
+#define __QDF_IPA_WDI_SETUP_INFO_SMMU_CHIP_ID(txrx, chip_id)
+#endif
+
+#ifdef WLAN_FEATURE_MULTI_LINK_SAP
+#define __QDF_IPA_WDI_SETUP_INFO_RX_PEER_METADATA_VER(txrx, ver)	\
+	((((struct ipa_wdi_pipe_setup_info *)(txrx))->	\
+	  rx_peer_metadata_ver) = (ver))
+
+#define __QDF_IPA_WDI_SETUP_INFO_SMMU_RX_PEER_METADATA_VER(txrx, ver)	\
+	((((struct ipa_wdi_pipe_setup_info_smmu *)(txrx))->	\
+	  rx_peer_metadata_ver) = (ver))
+#endif /* WLAN_FEATURE_MULTI_LINK_SAP */
+
 /**
  * __qdf_ipa_wdi_conn_in_params_t - information provided by
  *		uC offload client
@@ -207,10 +366,33 @@ typedef struct ipa_wdi_conn_in_params  __qdf_ipa_wdi_conn_in_params_t;
 	(((struct ipa_wdi_conn_in_params *)(pipe_in))->u_tx.tx)
 #define __QDF_IPA_WDI_CONN_IN_PARAMS_TX_SMMU(pipe_in)	\
 	(((struct ipa_wdi_conn_in_params *)(pipe_in))->u_tx.tx_smmu)
+#ifdef IPA_WDI3_TX_TWO_PIPES
+#define __QDF_IPA_WDI_CONN_IN_PARAMS_IS_TX1_USED(pipe_in)	\
+	(((struct ipa_wdi_conn_in_params *)(pipe_in))->is_tx1_used)
+#define __QDF_IPA_WDI_CONN_IN_PARAMS_TX_ALT_PIPE(pipe_in)	\
+	(((struct ipa_wdi_conn_in_params *)(pipe_in))->u_tx1.tx)
+#define __QDF_IPA_WDI_CONN_IN_PARAMS_TX_ALT_PIPE_SMMU(pipe_in)	\
+	(((struct ipa_wdi_conn_in_params *)(pipe_in))->u_tx1.tx_smmu)
+#endif
 #define __QDF_IPA_WDI_CONN_IN_PARAMS_RX(pipe_in)	\
 	(((struct ipa_wdi_conn_in_params *)(pipe_in))->u_rx.rx)
 #define __QDF_IPA_WDI_CONN_IN_PARAMS_RX_SMMU(pipe_in)	\
 	(((struct ipa_wdi_conn_in_params *)(pipe_in))->u_rx.rx_smmu)
+#ifdef IPA_WDI3_VLAN_SUPPORT
+#define __QDF_IPA_WDI_CONN_IN_PARAMS_IS_RX1_USED(pipe_in)	\
+	(((struct ipa_wdi_conn_in_params *)(pipe_in))->is_rx1_used)
+#define __QDF_IPA_WDI_CONN_IN_PARAMS_RX_ALT(pipe_in)	\
+	(((struct ipa_wdi_conn_in_params *)(pipe_in))->u_rx1.rx)
+#define __QDF_IPA_WDI_CONN_IN_PARAMS_RX_ALT_SMMU(pipe_in)	\
+	(((struct ipa_wdi_conn_in_params *)(pipe_in))->u_rx1.rx_smmu)
+#endif
+#define __QDF_IPA_WDI_CONN_IN_PARAMS_HANDLE(pipe_in)	\
+	(((struct ipa_wdi_conn_in_params *)(pipe_in))->hdl)
+
+#ifdef IPA_WDS_EASYMESH_FEATURE
+#define __QDF_IPA_WDI_CONN_IN_PARAMS_AST_NOTIFY(pipe_in)	\
+	(((struct ipa_wdi_conn_in_params *)(pipe_in))->ast_notify)
+#endif
 
 /**
  * __qdf_ipa_wdi_conn_out_params_t - information provided
@@ -220,8 +402,16 @@ typedef struct ipa_wdi_conn_out_params  __qdf_ipa_wdi_conn_out_params_t;
 
 #define __QDF_IPA_WDI_CONN_OUT_PARAMS_TX_UC_DB_PA(pipe_out)	\
 	(((struct ipa_wdi_conn_out_params *)(pipe_out))->tx_uc_db_pa)
+#ifdef IPA_WDI3_TX_TWO_PIPES
+#define __QDF_IPA_WDI_CONN_OUT_PARAMS_TX_UC_ALT_DB_PA(pipe_out)	\
+	(((struct ipa_wdi_conn_out_params *)(pipe_out))->tx1_uc_db_pa)
+#endif
 #define __QDF_IPA_WDI_CONN_OUT_PARAMS_RX_UC_DB_PA(pipe_out)	\
 	(((struct ipa_wdi_conn_out_params *)(pipe_out))->rx_uc_db_pa)
+#ifdef IPA_WDI3_VLAN_SUPPORT
+#define __QDF_IPA_WDI_CONN_OUT_PARAMS_RX_ALT_UC_DB_PA(pipe_out)	\
+	(((struct ipa_wdi_conn_out_params *)(pipe_out))->rx1_uc_db_pa)
+#endif
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0))
 #define __QDF_IPA_WDI_CONN_OUT_PARAMS_IS_DB_DDR_MAPPED(pipe_out)	\
 	(((struct ipa_wdi_conn_out_params *)(pipe_out))->is_ddr_mapped)
@@ -239,6 +429,326 @@ typedef struct ipa_wdi_perf_profile  __qdf_ipa_wdi_perf_profile_t;
 #define __QDF_IPA_WDI_PERF_PROFILE_MAX_SUPPORTED_BW_MBPS(profile)	\
 	(((struct ipa_wdi_perf_profile *)(profile))->max_supported_bw_mbps)
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0))
+/**
+ * __qdf_ipa_wdi_init - Client should call this function to
+ * init WDI IPA offload data path
+ *
+ * Note: Should not be called from atomic context and only
+ * after checking IPA readiness using ipa_register_ipa_ready_cb()
+ *
+ * @Return 0 on success, negative on failure
+ */
+static inline int __qdf_ipa_wdi_init(struct ipa_wdi_init_in_params *in,
+		 struct ipa_wdi_init_out_params *out)
+{
+	return ipa_wdi_init_per_inst(in, out);
+}
+
+/**
+ * __qdf_ipa_wdi_cleanup - Client should call this function to
+ * clean up WDI IPA offload data path
+ * @hdl: IPA handle
+ *
+ * @Return 0 on success, negative on failure
+ */
+static inline int __qdf_ipa_wdi_cleanup(__qdf_ipa_wdi_hdl_t hdl)
+{
+	return ipa_wdi_cleanup_per_inst(hdl);
+}
+
+/**
+ * __qdf_ipa_wdi_reg_intf - Client should call this function to
+ * init WDI IPA offload data path
+ *
+ * Note: Should not be called from atomic context and only
+ * after checking IPA readiness using ipa_register_ipa_ready_cb()
+ *
+ * @Return 0 on success, negative on failure
+ */
+static inline int __qdf_ipa_wdi_reg_intf(
+	struct ipa_wdi_reg_intf_in_params *in)
+{
+	return ipa_wdi_reg_intf_per_inst(in);
+}
+
+#ifdef IPA_OPT_WIFI_DP
+#ifdef IPA_OPT_WIFI_DP_CTRL
+/**
+ * __qdf_ipa_wdi_register_flt_cb_v2() - register callbacks for optional wifi dp
+ * @hdl: ipa_hdl
+ * @flt_rsrv_cb: filter reserve cb function
+ * @flt_rsrv_rel_cb: filter release cb function
+ * @flt_add_cb: filter add cb function
+ * @flt_rem_cb: filter remove cb
+ * @ctrl_flt_add_cb: opt_dp_ctrl filter add cb function
+ * @ctrl_flt_rem_cb: opt_dp_ctrl filter remove cb function
+ * @clk_cb: clock status cb function
+ *
+ * Note: Should not be called from atomic context and only
+ * after checking IPA readiness using ipa_register_ipa_ready_cb()
+ *
+ * @Return 0 on successful register of filter cb, negative on failure
+ */
+static inline int __qdf_ipa_wdi_register_flt_cb_v2(
+			ipa_wdi_hdl_t hdl,
+			ipa_wdi_opt_dpath_flt_rsrv_cb flt_rsrv_cb,
+			ipa_wdi_opt_dpath_flt_rsrv_rel_cb flt_rsrv_rel_cb,
+			ipa_wdi_opt_dpath_flt_add_cb flt_add_cb,
+			ipa_wdi_opt_dpath_flt_rem_cb flt_rem_cb,
+			ipa_wdi_opt_dpath_ctrl_flt_add_cb ctrl_flt_add_cb,
+			ipa_wdi_opt_dpath_ctrl_flt_rem_cb ctrl_flt_rem_cb,
+			ipa_wdi_opt_dpath_clk_status_cb clk_cb)
+{
+	return ipa_wdi_opt_dpath_register_flt_cb_per_inst_v2(
+					hdl, flt_rsrv_cb,
+					flt_rsrv_rel_cb,
+					flt_add_cb, flt_rem_cb,
+					ctrl_flt_add_cb, ctrl_flt_rem_cb,
+					clk_cb);
+}
+
+#ifdef IPA_WDI_OPT_DPATH_CTRL_VER_V2
+/**
+ * __qdf_ipa_wdi_opt_dpath_notify_ctrl_flt_del_per_inst() - notify IPA
+ * with filter delete response for optional wifi ctrl datapath
+ * @hdl: ipa hdl
+ * @fltr_hdl : filter hdl
+ * @code: filter delete status code
+ *
+ * Return: 0 on success, negative on failure
+ */
+static inline int __qdf_ipa_wdi_opt_dpath_notify_ctrl_flt_del_per_inst(
+			ipa_wdi_hdl_t hdl, u32 fltr_hdl,
+			uint16_t code)
+{
+	return ipa_wdi_opt_dpath_notify_ctrl_flt_rem_per_inst(hdl,
+							      fltr_hdl,
+							      code);
+}
+#else
+/**
+ * __qdf_ipa_wdi_opt_dpath_notify_ctrl_flt_del_per_inst() - notify IPA
+ * with filter delete response for optional wifi ctrl datapath
+ * @hdl: ipa hdl
+ * @fltr_hdl : filter hdl
+ * @is_success: filter delete status
+ *
+ * Return: 0 on success, negative on failure
+ */
+static inline int __qdf_ipa_wdi_opt_dpath_notify_ctrl_flt_del_per_inst(
+			ipa_wdi_hdl_t hdl, u32 fltr_hdl,
+			bool is_success)
+{
+	return ipa_wdi_opt_dpath_notify_ctrl_flt_rem_per_inst(hdl,
+							      fltr_hdl,
+							      is_success);
+}
+#endif
+
+/**
+ * __ qdf_ipa_wdi_opt_dpath_enable_clk_req - request IPA to enable clock
+ * @hdl: ipa hdl
+ *
+ * Return: 0 on success, negative on failure
+ */
+static inline int __qdf_ipa_wdi_opt_dpath_enable_clk_req(
+			ipa_wdi_hdl_t hdl)
+{
+	return ipa_wdi_opt_dpath_enable_clk_per_inst(hdl);
+}
+
+/**
+ * __ qdf_ipa_wdi_opt_dpath_disable_clk_req - request IPA to enable clock
+ * @hdl: ipa hdl
+ *
+ * Return: 0 on success, negative on failure
+ */
+static inline int __qdf_ipa_wdi_opt_dpath_disable_clk_req(
+			ipa_wdi_hdl_t hdl)
+{
+	return ipa_wdi_opt_dpath_disable_clk_per_inst(hdl);
+}
+#endif
+
+/**
+ * __qdf_ipa_wdi_register_flt_cb() - register callbacks for optional wifi dp
+ * @hdl: ipa_hdl
+ * @flt_rsrv_cb: filter reserve cb function
+ * @flt_rsrv_rel_cb: filter release cb function
+ * @flt_add_cb: filter add cb function
+ * @flt_rem_cb: filter remove cb
+ *
+ * Note: Should not be called from atomic context and only
+ * after checking IPA readiness using ipa_register_ipa_ready_cb()
+ *
+ * @Return 0 on successful register of filter cb, negative on failure
+ */
+static inline int __qdf_ipa_wdi_register_flt_cb(
+			ipa_wdi_hdl_t hdl,
+			ipa_wdi_opt_dpath_flt_rsrv_cb flt_rsrv_cb,
+			ipa_wdi_opt_dpath_flt_rsrv_rel_cb flt_rsrv_rel_cb,
+			ipa_wdi_opt_dpath_flt_add_cb flt_add_cb,
+			ipa_wdi_opt_dpath_flt_rem_cb flt_rem_cb)
+{
+	return ipa_wdi_opt_dpath_register_flt_cb_per_inst(
+					hdl, flt_rsrv_cb,
+					flt_rsrv_rel_cb,
+					flt_add_cb, flt_rem_cb);
+}
+
+/**
+ * __qdf_ipa_wdi_opt_dpath_notify_flt_rsvd_per_inst() - notify response to
+ * filter reserve request from IPA
+ * @hdl: ipa_hdl
+ * @is_success: result of filter reservation
+ *
+ * Note: Should not be called from atomic context and only
+ * after checking IPA readiness using ipa_register_ipa_ready_cb()
+ *
+ * @Return 0 if ipa received the notification, negative on failure
+ */
+static inline int __qdf_ipa_wdi_opt_dpath_notify_flt_rsvd_per_inst(
+			ipa_wdi_hdl_t hdl, bool is_success)
+{
+	return ipa_wdi_opt_dpath_notify_flt_rsvd_per_inst(hdl, is_success);
+}
+
+/**
+ *__qdf_ipa_wdi_opt_dpath_notify_flt_rlsd_per_inst() notify response to
+ *filter release request from IPA
+ * @hdl: ipa_hdl
+ * @is_success: result of filter release
+ *
+ * Note: Should not be called from atomic context and only
+ * after checking IPA readiness using ipa_register_ipa_ready_cb()
+ *
+ * @Return 0 if ipa received the notification, negative on failure
+ */
+static inline int __qdf_ipa_wdi_opt_dpath_notify_flt_rlsd_per_inst(
+			ipa_wdi_hdl_t hdl, bool is_success)
+{
+	return ipa_wdi_opt_dpath_notify_flt_rlsd_per_inst(hdl, is_success);
+}
+#endif /*IPA_OPT_WIFI_DP */
+/**
+ * __qdf_ipa_wdi_dereg_intf - Client Driver should call this
+ * function to deregister before unload and after disconnect
+ * @hdl: IPA handle
+ *
+ * @Return 0 on success, negative on failure
+ */
+static inline int __qdf_ipa_wdi_dereg_intf(const char *netdev_name,
+					   __qdf_ipa_wdi_hdl_t hdl)
+{
+	return ipa_wdi_dereg_intf_per_inst(netdev_name, hdl);
+}
+
+/**
+ * __qdf_ipa_wdi_conn_pipes - Client should call this
+ * function to connect pipes
+ * @in:	[in] input parameters from client
+ * @out: [out] output params to client
+ *
+ * Note: Should not be called from atomic context and only
+ * after checking IPA readiness using ipa_register_ipa_ready_cb()
+ *
+ * @Return 0 on success, negative on failure
+ */
+static inline int __qdf_ipa_wdi_conn_pipes(struct ipa_wdi_conn_in_params *in,
+			struct ipa_wdi_conn_out_params *out)
+{
+	return ipa_wdi_conn_pipes_per_inst(in, out);
+}
+
+/**
+ * __qdf_ipa_wdi_disconn_pipes() - Client should call this
+ *		function to disconnect pipes
+ * @hdl: IPA handle
+ *
+ * Note: Should not be called from atomic context
+ *
+ * Returns: 0 on success, negative on failure
+ */
+static inline int __qdf_ipa_wdi_disconn_pipes(__qdf_ipa_wdi_hdl_t hdl)
+{
+	return ipa_wdi_disconn_pipes_per_inst(hdl);
+}
+
+/**
+ * __qdf_ipa_wdi_enable_pipes() - Client should call this
+ *		function to enable IPA offload data path
+ * @hdl: IPA handle
+ *
+ * Note: Should not be called from atomic context
+ *
+ * Returns: 0 on success, negative on failure
+ */
+static inline int __qdf_ipa_wdi_enable_pipes(__qdf_ipa_wdi_hdl_t hdl)
+{
+	return ipa_wdi_enable_pipes_per_inst(hdl);
+}
+
+/**
+ * __qdf_ipa_wdi_disable_pipes() - Client should call this
+ *		function to disable IPA offload data path
+ * @hdl: IPA handle
+ *
+ * Note: Should not be called from atomic context
+ *
+ * Returns: 0 on success, negative on failure
+ */
+static inline int __qdf_ipa_wdi_disable_pipes(__qdf_ipa_wdi_hdl_t hdl)
+{
+	return ipa_wdi_disable_pipes_per_inst(hdl);
+}
+
+/**
+ * __qdf_ipa_wdi_set_perf_profile() - Client should call this function to
+ *		set IPA clock bandwidth based on data rates
+ * @hdl: IPA handle
+ * @profile: [in] BandWidth profile to use
+ *
+ * Returns: 0 on success, negative on failure
+ */
+static inline int __qdf_ipa_wdi_set_perf_profile(__qdf_ipa_wdi_hdl_t hdl,
+						 struct ipa_wdi_perf_profile *profile)
+{
+	return ipa_wdi_set_perf_profile_per_inst(hdl, profile);
+}
+
+/**
+ * __qdf_ipa_wdi_create_smmu_mapping() - Client should call this function to
+ *		create smmu mapping
+ * @hdl: IPA handle
+ * @num_buffers: [in] number of buffers
+ * @info: [in] wdi buffer info
+ *
+ * Returns: 0 on success, negative on failure
+ */
+static inline int __qdf_ipa_wdi_create_smmu_mapping(__qdf_ipa_wdi_hdl_t hdl,
+						    u32 num_buffers,
+						    struct ipa_wdi_buffer_info *info)
+{
+	return ipa_wdi_create_smmu_mapping_per_inst(hdl, num_buffers, info);
+}
+
+/**
+ * __qdf_ipa_wdi_release_smmu_mapping() - Client should call this function to
+ *		release smmu mapping
+ * @hdl: IPA handle
+ * @num_buffers: [in] number of buffers
+ * @info: [in] wdi buffer info
+ *
+ * Returns: 0 on success, negative on failure
+ */
+static inline int __qdf_ipa_wdi_release_smmu_mapping(__qdf_ipa_wdi_hdl_t hdl,
+						     u32 num_buffers,
+						     struct ipa_wdi_buffer_info *info)
+{
+	return ipa_wdi_release_smmu_mapping_per_inst(hdl, num_buffers, info);
+}
+#else
 /**
  * __qdf_ipa_wdi_init - Client should call this function to
  * init WDI IPA offload data path
@@ -257,10 +767,11 @@ static inline int __qdf_ipa_wdi_init(struct ipa_wdi_init_in_params *in,
 /**
  * __qdf_ipa_wdi_cleanup - Client should call this function to
  * clean up WDI IPA offload data path
+ * @hdl: IPA handle
  *
  * @Return 0 on success, negative on failure
  */
-static inline int __qdf_ipa_wdi_cleanup(void)
+static inline int __qdf_ipa_wdi_cleanup(__qdf_ipa_wdi_hdl_t hdl)
 {
 	return ipa_wdi_cleanup();
 }
@@ -283,10 +794,12 @@ static inline int __qdf_ipa_wdi_reg_intf(
 /**
  * __qdf_ipa_wdi_dereg_intf - Client Driver should call this
  * function to deregister before unload and after disconnect
+ * @hdl: IPA handle
  *
  * @Return 0 on success, negative on failure
  */
-static inline int __qdf_ipa_wdi_dereg_intf(const char *netdev_name)
+static inline int __qdf_ipa_wdi_dereg_intf(const char *netdev_name,
+					   __qdf_ipa_wdi_hdl_t hdl)
 {
 	return ipa_wdi_dereg_intf(netdev_name);
 }
@@ -294,7 +807,6 @@ static inline int __qdf_ipa_wdi_dereg_intf(const char *netdev_name)
 /**
  * __qdf_ipa_wdi_conn_pipes - Client should call this
  * function to connect pipes
- *
  * @in:	[in] input parameters from client
  * @out: [out] output params to client
  *
@@ -312,12 +824,13 @@ static inline int __qdf_ipa_wdi_conn_pipes(struct ipa_wdi_conn_in_params *in,
 /**
  * __qdf_ipa_wdi_disconn_pipes() - Client should call this
  *		function to disconnect pipes
+ * @hdl: IPA handle
  *
  * Note: Should not be called from atomic context
  *
  * Returns: 0 on success, negative on failure
  */
-static inline int __qdf_ipa_wdi_disconn_pipes(void)
+static inline int __qdf_ipa_wdi_disconn_pipes(__qdf_ipa_wdi_hdl_t hdl)
 {
 	return ipa_wdi_disconn_pipes();
 }
@@ -325,12 +838,13 @@ static inline int __qdf_ipa_wdi_disconn_pipes(void)
 /**
  * __qdf_ipa_wdi_enable_pipes() - Client should call this
  *		function to enable IPA offload data path
+ * @hdl: IPA handle
  *
  * Note: Should not be called from atomic context
  *
  * Returns: 0 on success, negative on failure
  */
-static inline int __qdf_ipa_wdi_enable_pipes(void)
+static inline int __qdf_ipa_wdi_enable_pipes(__qdf_ipa_wdi_hdl_t hdl)
 {
 	return ipa_wdi_enable_pipes();
 }
@@ -338,12 +852,13 @@ static inline int __qdf_ipa_wdi_enable_pipes(void)
 /**
  * __qdf_ipa_wdi_disable_pipes() - Client should call this
  *		function to disable IPA offload data path
+ * @hdl: IPA handle
  *
  * Note: Should not be called from atomic context
  *
  * Returns: 0 on success, negative on failure
  */
-static inline int __qdf_ipa_wdi_disable_pipes(void)
+static inline int __qdf_ipa_wdi_disable_pipes(__qdf_ipa_wdi_hdl_t hdl)
 {
 	return ipa_wdi_disable_pipes();
 }
@@ -351,13 +866,13 @@ static inline int __qdf_ipa_wdi_disable_pipes(void)
 /**
  * __qdf_ipa_wdi_set_perf_profile() - Client should call this function to
  *		set IPA clock bandwidth based on data rates
- *
+ * @hdl: IPA handle
  * @profile: [in] BandWidth profile to use
  *
  * Returns: 0 on success, negative on failure
  */
-static inline int __qdf_ipa_wdi_set_perf_profile(
-			struct ipa_wdi_perf_profile *profile)
+static inline int __qdf_ipa_wdi_set_perf_profile(__qdf_ipa_wdi_hdl_t hdl,
+						 struct ipa_wdi_perf_profile *profile)
 {
 	return ipa_wdi_set_perf_profile(profile);
 }
@@ -365,14 +880,15 @@ static inline int __qdf_ipa_wdi_set_perf_profile(
 /**
  * __qdf_ipa_wdi_create_smmu_mapping() - Client should call this function to
  *		create smmu mapping
- *
+ * @hdl: IPA handle
  * @num_buffers: [in] number of buffers
  * @info: [in] wdi buffer info
  *
  * Returns: 0 on success, negative on failure
  */
-static inline int __qdf_ipa_wdi_create_smmu_mapping(u32 num_buffers,
-		struct ipa_wdi_buffer_info *info)
+static inline int __qdf_ipa_wdi_create_smmu_mapping(__qdf_ipa_wdi_hdl_t hdl,
+						    u32 num_buffers,
+						    struct ipa_wdi_buffer_info *info)
 {
 	return ipa_wdi_create_smmu_mapping(num_buffers, info);
 }
@@ -380,17 +896,20 @@ static inline int __qdf_ipa_wdi_create_smmu_mapping(u32 num_buffers,
 /**
  * __qdf_ipa_wdi_release_smmu_mapping() - Client should call this function to
  *		release smmu mapping
- *
+ * @hdl: IPA handle
  * @num_buffers: [in] number of buffers
  * @info: [in] wdi buffer info
  *
  * Returns: 0 on success, negative on failure
  */
-static inline int __qdf_ipa_wdi_release_smmu_mapping(u32 num_buffers,
-		struct ipa_wdi_buffer_info *info)
+static inline int __qdf_ipa_wdi_release_smmu_mapping(__qdf_ipa_wdi_hdl_t hdl,
+						     u32 num_buffers,
+						     struct ipa_wdi_buffer_info *info)
 {
 	return ipa_wdi_release_smmu_mapping(num_buffers, info);
 }
+
+#endif
 
 #ifdef WDI3_STATS_UPDATE
 /**
@@ -448,6 +967,8 @@ typedef struct ipa_wdi3_reg_intf_in_params  __qdf_ipa_wdi_reg_intf_in_params_t;
 	(((struct ipa_wdi3_reg_intf_in_params *)(in))->meta_data)
 #define __QDF_IPA_WDI_REG_INTF_IN_PARAMS_META_DATA_MASK(in)	\
 	(((struct ipa_wdi3_reg_intf_in_params *)(in))->meta_data_mask)
+#define __QDF_IPA_WDI_REG_INTF_IN_PARAMS_HANDLE(in)	\
+	(((struct ipa_wdi3_reg_intf_in_params *)(in))->hdl)
 
 /**
  * __qdf_ipa_wdi_setup_info_t - WDI3 TX/Rx configuration
@@ -561,7 +1082,6 @@ static inline int __qdf_ipa_wdi_dereg_intf(const char *netdev_name)
 /**
  * __qdf_ipa_wdi_conn_pipes - Client should call this
  * function to connect pipes
- *
  * @in:	[in] input parameters from client
  * @out: [out] output params to client
  *
@@ -584,41 +1104,42 @@ static inline int __qdf_ipa_wdi_conn_pipes(struct ipa_wdi3_conn_in_params *in,
  *
  * Returns: 0 on success, negative on failure
  */
-static inline int __qdf_ipa_wdi_disconn_pipes(void)
+static inline int __qdf_ipa_wdi_disconn_pipes(__qdf_ipa_wdi_hdl_t hdl)
 {
-	return ipa_wdi3_disconn_pipes();
+	return ipa_wdi3_disconn_pipes_per_inst(hdl);
 }
 
 /**
  * __qdf_ipa_wdi_enable_pipes() - Client should call this
  *		function to enable IPA offload data path
+ * @hdl: IPA handle
  *
  * Note: Should not be called from atomic context
  *
  * Returns: 0 on success, negative on failure
  */
-static inline int __qdf_ipa_wdi_enable_pipes(void)
+static inline int __qdf_ipa_wdi_enable_pipes(__qdf_ipa_wdi_hdl_t hdl)
 {
-	return ipa_wdi3_enable_pipes();
+	return ipa_wdi3_enable_pipes_per_inst(hdl);
 }
 
 /**
  * __qdf_ipa_wdi_disable_pipes() - Client should call this
  *		function to disable IPA offload data path
+ * @hdl: IPA handle
  *
  * Note: Should not be called from atomic context
  *
  * Returns: 0 on success, negative on failure
  */
-static inline int __qdf_ipa_wdi_disable_pipes(void)
+static inline int __qdf_ipa_wdi_disable_pipes(__qdf_ipa_wdi_hdl_t hdl)
 {
-	return ipa_wdi3_disable_pipes();
+	return ipa_wdi3_disable_pipes_per_inst(hdl);
 }
 
 /**
  * __qdf_ipa_wdi_set_perf_profile() - Client should call this function to
  *		set IPA clock bandwidth based on data rates
- *
  * @profile: [in] BandWidth profile to use
  *
  * Returns: 0 on success, negative on failure
@@ -628,8 +1149,44 @@ static inline int __qdf_ipa_wdi_set_perf_profile(
 {
 	return ipa_wdi3_set_perf_profile(profile);
 }
-
 #endif /* CONFIG_IPA_WDI_UNIFIED_API */
-
 #endif /* IPA_OFFLOAD */
+
+#ifdef IPA_WDI3_PENDING_BUFF_REPORT
+/**
+ * __qdf_ipa_wdi_outstanding_buffs - number of outstanding buffer at IPA
+ */
+typedef struct ipa_wdi_outstanding_buffs __qdf_ipa_wdi_outstanding_buffs;
+
+#define __QDF_IPA_WDI_TX_OUTSTANDING_BUFFS(buff)	\
+	(((struct ipa_wdi_outstanding_buffs *)(buff))->no_tx_outstanding_buffs)
+#define __QDF_IPA_WDI_RX_OUTSTANDING_BUFFS(buff)	\
+	(((struct ipa_wdi_outstanding_buffs *)(buff))->no_rx_outstanding_buffs)
+
+/**
+ * __qdf_ipa_wdi_get_outstanding_buffers - Get the outstanding buffers at IPA
+ * @hdl: IPA handle
+ * @out: Outstanding buffers count at IPA
+ *
+ * Returns: 0 on success, negative on failure
+ */
+static inline int
+__qdf_ipa_wdi_get_outstanding_buffers(ipa_wdi_hdl_t hdl,
+				      __qdf_ipa_wdi_outstanding_buffs *out)
+{
+	return ipa_wdi_get_outstanding_buffers(hdl, out);
+}
+#else
+typedef unsigned int __qdf_ipa_wdi_outstanding_buffs;
+
+#define __QDF_IPA_WDI_TX_OUTSTANDING_BUFFS(buff)
+#define __QDF_IPA_WDI_RX_OUTSTANDING_BUFFS(buff)
+
+static inline int
+__qdf_ipa_wdi_get_outstanding_buffers(ipa_wdi_hdl_t hdl,
+				      __qdf_ipa_wdi_outstanding_buffs *out)
+{
+	return 0;
+}
+#endif /* IPA_WDI3_PENDING_BUFF_REPORT */
 #endif /* I_QDF_IPA_WDI_H */

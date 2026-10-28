@@ -1,2 +1,0 @@
-# Soong/Kati finder marker: the Android.bp/Android.mk here are CLO build files,
-# not for the ROM build (this kernel is built through kernel.mk).

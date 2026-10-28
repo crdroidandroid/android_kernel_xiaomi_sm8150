@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2018-2019 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -25,13 +26,13 @@
 
 #include "i_qdf_hashtable.h"
 
-/**
- * struct qdf_ht - opaque hashtable data type
+/*
+ * qdf_ht - opaque hashtable data type
  */
 #define qdf_ht __qdf_ht
 
-/**
- * struct qdf_ht_entry - opaque hashtable entry for membership in a qdf_ht
+/*
+ * qdf_ht_entry - opaque hashtable entry for membership in a qdf_ht
  */
 #define qdf_ht_entry __qdf_ht_entry
 
@@ -53,6 +54,14 @@
 #define qdf_ht_init(table) __qdf_ht_init(table)
 
 /**
+ * qdf_hl_init() - initialize a hash list instance
+ * @ht: a pointer qdf_ht instance to initialize
+ *
+ * Return: none
+ */
+#define qdf_hl_init(ht) __qdf_hl_init(ht)
+
+/**
  * qdf_ht_deinit() - de-initialize a qdf_ht instance
  * @table: a non-pointer qdf_ht instance to de-initialize
  *
@@ -71,12 +80,21 @@
 /**
  * qdf_ht_add() - add an entry to a qdf_ht instance
  * @table: a non-pointer qdf_ht instance to add an entry to
- * @entry: pinter to a qdf_ht_entry instance to add to @table
+ * @entry: pointer to a qdf_ht_entry instance to add to @table
  * @key: the key to use for entry insertion and lookup
  *
  * Return: none
  */
 #define qdf_ht_add(table, entry, key) __qdf_ht_add(table, entry, key)
+
+/**
+ * qdf_hl_add_head_rcu() - add an entry to a hash list instance
+ * @n: pointer to a qdf_ht_entry instance to add to @ht
+ * @ht: a pointer qdf_ht instance to add an entry to
+ *
+ * Return: none
+ */
+#define qdf_hl_add_head_rcu(n, ht) __qdf_hl_add_head_rcu(n, ht)
 
 /**
  * qdf_ht_remove() - remove and entry from a qdf_ht instance
@@ -85,6 +103,14 @@
  * Return: none
  */
 #define qdf_ht_remove(entry) __qdf_ht_remove(entry)
+
+/**
+ * qdf_hl_del_rcu() - delete entry from a hash list instance
+ * @n: pointer to a qdf_ht_entry instance to remove
+ *
+ * Return: none
+ */
+#define qdf_hl_del_rcu(n) __qdf_hl_del_rcu(n)
 
 /**
  * qdf_ht_for_each() - iterate all entries in @table
@@ -119,6 +145,18 @@
 	__qdf_ht_for_each_in_bucket(table, cursor, entry_field, key)
 
 /**
+ * qdf_ht_for_each_in_bucket_safe() - iterate entries in the bucket for @key
+ * in @table safe against removal
+ * @table: a non-pointer qdf_ht instance to iterate
+ * @cursor: container struct pointer populated with each iteration
+ * @tmp: a &struct used for temporary storage
+ * @entry_field: name of the entry field in the entry container struct
+ * @key: key used to lookup the hashtable bucket
+ */
+#define qdf_ht_for_each_in_bucket_safe(table, cursor, tmp, entry_field, key) \
+	__qdf_ht_for_each_in_bucket_safe(table, cursor, tmp, entry_field, key)
+
+/**
  * qdf_ht_for_each_match() - iterates through each entry matching @key
  * @table: a non-pointer qdf_ht instance to iterate
  * @cursor: container struct pointer populated with each iteration
@@ -128,6 +166,26 @@
  */
 #define qdf_ht_for_each_match(table, cursor, entry_field, key, key_field) \
 	__qdf_ht_for_each_match(table, cursor, entry_field, key, key_field)
+
+/**
+ * qdf_hl_for_each_entry_rcu() - iterates through each entry
+ * @pos: container struct pointer populated with each iteration
+ * @head: pointer to qdf_ht
+ * @member: name of the entry field in the entry container struct
+ */
+#define qdf_hl_for_each_entry_rcu(pos, head, member) \
+		__qdf_hl_for_each_entry_rcu(pos, head, member)
+
+/**
+ * qdf_hl_for_each_entry_safe() - iterate over list of given type safe
+ *				  against removal of list entry
+ * @pos: container struct pointer populated with each iteration
+ * @n: qdf_ht_entry to use as temporary storage
+ * @head: pointer to qdf_ht
+ * @member: name of the entry field in the entry container struct
+ */
+#define qdf_hl_for_each_entry_safe(pos, n, head, member) \
+		__qdf_hl_for_each_entry_safe(pos, n, head, member)
 
 /**
  * qdf_ht_get() - get the first entry with a key matching @key

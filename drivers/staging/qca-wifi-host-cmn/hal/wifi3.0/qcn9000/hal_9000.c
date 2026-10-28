@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -16,7 +16,7 @@
  * TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
  * PERFORMANCE OF THIS SOFTWARE.
  */
-#include "hal_hw_headers.h"
+#include "hal_li_hw_headers.h"
 #include "hal_internal.h"
 #include "hal_api.h"
 #include "target_type.h"
@@ -34,6 +34,12 @@
 	RXPCU_PPDU_END_INFO_9_RX_PPDU_DURATION_MASK
 #define UNIFIED_RXPCU_PPDU_END_INFO_8_RX_PPDU_DURATION_LSB \
 	RXPCU_PPDU_END_INFO_9_RX_PPDU_DURATION_LSB
+#define UNIFIED_RXPCU_PPDU_END_INFO_11_PHYRX_ABORT_REQUEST_INFO_DETAILS_PHYRX_ABORT_REASON_OFFSET \
+	RXPCU_PPDU_END_INFO_11_PHYRX_ABORT_REQUEST_INFO_DETAILS_PHYRX_ABORT_REASON_OFFSET
+#define UNIFIED_RXPCU_PPDU_END_INFO_11_PHYRX_ABORT_REQUEST_INFO_DETAILS_PHYRX_ABORT_REASON_MASK \
+	RXPCU_PPDU_END_INFO_11_PHYRX_ABORT_REQUEST_INFO_DETAILS_PHYRX_ABORT_REASON_MASK
+#define UNIFIED_RXPCU_PPDU_END_INFO_11_PHYRX_ABORT_REQUEST_INFO_DETAILS_PHYRX_ABORT_REASON_LSB \
+	RXPCU_PPDU_END_INFO_11_PHYRX_ABORT_REQUEST_INFO_DETAILS_PHYRX_ABORT_REASON_LSB
 #define UNIFIED_PHYRX_HT_SIG_0_HT_SIG_INFO_PHYRX_HT_SIG_INFO_DETAILS_OFFSET \
 	PHYRX_HT_SIG_0_PHYRX_HT_SIG_INFO_DETAILS_MCS_OFFSET
 #define UNIFIED_PHYRX_L_SIG_B_0_L_SIG_B_INFO_PHYRX_L_SIG_B_INFO_DETAILS_OFFSET \
@@ -118,18 +124,18 @@
 		 (UMAC_WINDOW_ADDRESS_9000 << 12) | \
 		 WINDOW_ENABLE_BIT)
 
-#include <hal_9000_tx.h>
-#include <hal_9000_rx.h>
+#include "hal_9000_tx.h"
 #include <hal_generic_api.h>
-#include <hal_wbm.h>
+#include "hal_li_rx.h"
+#include "hal_li_api.h"
+#include "hal_li_generic_api.h"
 
 /**
- * hal_rx_sw_mon_desc_info_get_9000(): API to read the
- * sw monitor ring descriptor
- *
+ * hal_rx_sw_mon_desc_info_get_9000() - API to read the sw monitor ring
+ *                                      descriptor
  * @rxdma_dst_ring_desc: sw monitor ring descriptor
- * @desc_info_buf: Descriptor info buffer to which
- * sw monitor ring descriptor is populated to
+ * @desc_info_buf: Descriptor info buffer to which sw monitor ring descriptor is
+ *                 populated to
  *
  * Return: void
  */
@@ -172,16 +178,18 @@ hal_rx_sw_mon_desc_info_get_9000(hal_ring_desc_t rxdma_dst_ring_desc,
 	desc_info->rxdma_push_reason = HAL_RX_GET(sw_mon_ring,
 						  SW_MONITOR_RING_6,
 						  RXDMA_PUSH_REASON);
+	desc_info->rxdma_error_code = HAL_RX_GET(sw_mon_ring,
+						 SW_MONITOR_RING_6,
+						 RXDMA_ERROR_CODE);
 	desc_info->ppdu_id = HAL_RX_GET(sw_mon_ring,
 					SW_MONITOR_RING_7,
 					PHY_PPDU_ID);
 }
 
 /**
- * hal_rx_msdu_start_nss_get_9000(): API to get the NSS
- * Interval from rx_msdu_start
- *
+ * hal_rx_msdu_start_nss_get_9000() - API to get the NSS from rx_msdu_start
  * @buf: pointer to the start of RX PKT TLV header
+ *
  * Return: uint32_t(nss)
  */
 static uint32_t hal_rx_msdu_start_nss_get_9000(uint8_t *buf)
@@ -197,10 +205,28 @@ static uint32_t hal_rx_msdu_start_nss_get_9000(uint8_t *buf)
 }
 
 /**
- * hal_rx_mon_hw_desc_get_mpdu_status_9000(): Retrieve MPDU status
+ * hal_rx_msdu_start_get_len_9000() - API to get the MSDU length from
+ *                                    rx_msdu_start TLV
+ * @buf: pointer to the start of RX PKT TLV headers
  *
- * @ hw_desc_addr: Start address of Rx HW TLVs
- * @ rs: Status for monitor mode
+ * Return: (uint32_t)msdu length
+ */
+static uint32_t hal_rx_msdu_start_get_len_9000(uint8_t *buf)
+{
+	struct rx_pkt_tlvs *pkt_tlvs = (struct rx_pkt_tlvs *)buf;
+	struct rx_msdu_start *msdu_start =
+				&pkt_tlvs->msdu_start_tlv.rx_msdu_start;
+	uint32_t msdu_len;
+
+	msdu_len = HAL_RX_MSDU_START_MSDU_LEN_GET(msdu_start);
+
+	return msdu_len;
+}
+
+/**
+ * hal_rx_mon_hw_desc_get_mpdu_status_9000() - Retrieve MPDU status
+ * @hw_desc_addr: Start address of Rx HW TLVs
+ * @rs: Status for monitor mode
  *
  * Return: void
  */
@@ -234,7 +260,7 @@ static void hal_rx_mon_hw_desc_get_mpdu_status_9000(void *hw_desc_addr,
 
 #define LINK_DESC_SIZE (NUM_OF_DWORDS_RX_MSDU_LINK << 2)
 /**
- * hal_get_link_desc_size_9000(): API to get the link desc size
+ * hal_get_link_desc_size_9000() - API to get the link desc size
  *
  * Return: uint32_t
  */
@@ -244,9 +270,9 @@ static uint32_t hal_get_link_desc_size_9000(void)
 }
 
 /**
- * hal_rx_get_tlv_9000(): API to get the tlv
- *
+ * hal_rx_get_tlv_9000() - API to get the tlv
  * @rx_tlv: TLV data extracted from the rx packet
+ *
  * Return: uint8_t
  */
 static uint8_t hal_rx_get_tlv_9000(void *rx_tlv)
@@ -255,12 +281,11 @@ static uint8_t hal_rx_get_tlv_9000(void *rx_tlv)
 }
 
 /**
- * hal_rx_mpdu_start_tlv_tag_valid_9000 () - API to check if RX_MPDU_START
- * tlv tag is valid
+ * hal_rx_mpdu_start_tlv_tag_valid_9000() - API to check if RX_MPDU_START tlv
+ *                                          tag is valid
+ * @rx_tlv_hdr: start address of rx_pkt_tlvs
  *
- *@rx_tlv_hdr: start address of rx_pkt_tlvs
- *
- * Return: true if RX_MPDU_START is valied, else false.
+ * Return: true if RX_MPDU_START is valid, else false.
  */
 uint8_t hal_rx_mpdu_start_tlv_tag_valid_9000(void *rx_tlv_hdr)
 {
@@ -273,10 +298,9 @@ uint8_t hal_rx_mpdu_start_tlv_tag_valid_9000(void *rx_tlv_hdr)
 }
 
 /**
- * hal_rx_wbm_err_msdu_continuation_get_9000 () - API to check if WBM
- * msdu continuation bit is set
- *
- *@wbm_desc: wbm release ring descriptor
+ * hal_rx_wbm_err_msdu_continuation_get_9000() - API to check if WBM msdu
+ *                                               continuation bit is set
+ * @wbm_desc: wbm release ring descriptor
  *
  * Return: true if msdu continuation bit is set.
  */
@@ -291,9 +315,11 @@ uint8_t hal_rx_wbm_err_msdu_continuation_get_9000(void *wbm_desc)
 }
 
 /**
- * hal_rx_proc_phyrx_other_receive_info_tlv_9000(): API to get tlv info
+ * hal_rx_proc_phyrx_other_receive_info_tlv_9000() - API to get tlv info
+ * @rx_tlv_hdr: RX TLV header
+ * @ppdu_info_hdl: handle to PPDU info rto fill
  *
- * Return: uint32_t
+ * Return: None
  */
 static inline
 void hal_rx_proc_phyrx_other_receive_info_tlv_9000(void *rx_tlv_hdr,
@@ -380,18 +406,21 @@ void hal_rx_get_rtt_info_9000(void *rx_tlv, void *ppdu_info_hdl)
 		   RTT_GI_TYPE);
 }
 #endif
+
 /**
- * hal_rx_dump_msdu_start_tlv_9000() : dump RX msdu_start TLV in structured
- *			     human readable format.
- * @ msdu_start: pointer the msdu_start TLV in pkt.
- * @ dbg_level: log level.
+ * hal_rx_dump_msdu_start_tlv_9000() - dump RX msdu_start TLV in structured
+ *			               human readable format.
+ * @pkttlvs: pointer to the pkttlvs.
+ * @dbg_level: log level.
  *
  * Return: void
  */
-static void hal_rx_dump_msdu_start_tlv_9000(void *msdustart,
+static void hal_rx_dump_msdu_start_tlv_9000(void *pkttlvs,
 					    uint8_t dbg_level)
 {
-	struct rx_msdu_start *msdu_start = (struct rx_msdu_start *)msdustart;
+	struct rx_pkt_tlvs *pkt_tlvs = (struct rx_pkt_tlvs *)pkttlvs;
+	struct rx_msdu_start *msdu_start =
+					&pkt_tlvs->msdu_start_tlv.rx_msdu_start;
 
 	QDF_TRACE(QDF_MODULE_ID_DP, dbg_level,
 		  "rx_msdu_start tlv - "
@@ -456,17 +485,18 @@ static void hal_rx_dump_msdu_start_tlv_9000(void *msdustart,
 }
 
 /**
- * hal_rx_dump_msdu_end_tlv_9000: dump RX msdu_end TLV in structured
- *			     human readable format.
- * @ msdu_end: pointer the msdu_end TLV in pkt.
- * @ dbg_level: log level.
+ * hal_rx_dump_msdu_end_tlv_9000() - dump RX msdu_end TLV in structured
+ *			             human readable format.
+ * @pkttlvs: pointer to the pkttlvs.
+ * @dbg_level: log level.
  *
  * Return: void
  */
-static void hal_rx_dump_msdu_end_tlv_9000(void *msduend,
+static void hal_rx_dump_msdu_end_tlv_9000(void *pkttlvs,
 					  uint8_t dbg_level)
 {
-	struct rx_msdu_end *msdu_end = (struct rx_msdu_end *)msduend;
+	struct rx_pkt_tlvs *pkt_tlvs = (struct rx_pkt_tlvs *)pkttlvs;
+	struct rx_msdu_end *msdu_end = &pkt_tlvs->msdu_end_tlv.rx_msdu_end;
 
 	QDF_TRACE(QDF_MODULE_ID_DP, dbg_level,
 		  "rx_msdu_end tlv - "
@@ -557,10 +587,9 @@ static void hal_rx_dump_msdu_end_tlv_9000(void *msduend,
 }
 
 /**
- * hal_rx_mpdu_start_tid_get_9000(): API to get tid
- * from rx_msdu_start
- *
+ * hal_rx_mpdu_start_tid_get_9000() - API to get tid from rx_msdu_start
  * @buf: pointer to the start of RX PKT TLV header
+ *
  * Return: uint32_t(tid value)
  */
 static uint32_t hal_rx_mpdu_start_tid_get_9000(uint8_t *buf)
@@ -576,10 +605,10 @@ static uint32_t hal_rx_mpdu_start_tid_get_9000(uint8_t *buf)
 }
 
 /**
- * hal_rx_msdu_start_reception_type_get(): API to get the reception type
- * Interval from rx_msdu_start
- *
+ * hal_rx_msdu_start_reception_type_get_9000() - API to get the reception type
+ *                                               from rx_msdu_start
  * @buf: pointer to the start of RX PKT TLV header
+ *
  * Return: uint32_t(reception_type)
  */
 static uint32_t hal_rx_msdu_start_reception_type_get_9000(uint8_t *buf)
@@ -594,11 +623,10 @@ static uint32_t hal_rx_msdu_start_reception_type_get_9000(uint8_t *buf)
 	return reception_type;
 }
 
- /**
- * hal_rx_msdu_end_da_idx_get_9000: API to get da_idx
- * from rx_msdu_end TLV
+/**
+ * hal_rx_msdu_end_da_idx_get_9000() - API to get da_idx from rx_msdu_end TLV
+ * @buf: pointer to the start of RX PKT TLV headers
  *
- * @ buf: pointer to the start of RX PKT TLV headers
  * Return: da index
  */
 static uint16_t hal_rx_msdu_end_da_idx_get_9000(uint8_t *buf)
@@ -613,10 +641,11 @@ static uint16_t hal_rx_msdu_end_da_idx_get_9000(uint8_t *buf)
 }
 
 /**
- * hal_rx_get_rx_fragment_number_9000(): Function to retrieve rx fragment number
+ * hal_rx_get_rx_fragment_number_9000() - Function to retrieve rx fragment
+ *                                        number
+ * @buf: Network buffer
  *
- * @nbuf: Network buffer
- * Returns: rx fragment number
+ * Return: rx fragment number
  */
 static
 uint8_t hal_rx_get_rx_fragment_number_9000(uint8_t *buf)
@@ -630,10 +659,10 @@ uint8_t hal_rx_get_rx_fragment_number_9000(uint8_t *buf)
 }
 
 /**
- * hal_rx_msdu_end_da_is_mcbc_get_9000(): API to check if pkt is MCBC
- * from rx_msdu_end TLV
+ * hal_rx_msdu_end_da_is_mcbc_get_9000() - API to check if pkt is MCBC from
+ *                                         rx_msdu_end TLV
+ * @buf: pointer to the start of RX PKT TLV headers
  *
- * @ buf: pointer to the start of RX PKT TLV headers
  * Return: da_is_mcbc
  */
 static uint8_t
@@ -646,10 +675,10 @@ hal_rx_msdu_end_da_is_mcbc_get_9000(uint8_t *buf)
 }
 
 /**
- * hal_rx_msdu_end_sa_is_valid_get_9000(): API to get_9000 the
- * sa_is_valid bit from rx_msdu_end TLV
+ * hal_rx_msdu_end_sa_is_valid_get_9000() - API to get the sa_is_valid bit
+ *                                          from rx_msdu_end TLV
+ * @buf: pointer to the start of RX PKT TLV headers
  *
- * @ buf: pointer to the start of RX PKT TLV headers
  * Return: sa_is_valid bit
  */
 static uint8_t
@@ -665,10 +694,10 @@ hal_rx_msdu_end_sa_is_valid_get_9000(uint8_t *buf)
 }
 
 /**
- * hal_rx_msdu_end_sa_idx_get_9000(): API to get_9000 the
- * sa_idx from rx_msdu_end TLV
+ * hal_rx_msdu_end_sa_idx_get_9000() - API to get the sa_idx from rx_msdu_end
+ *                                     TLV
+ * @buf: pointer to the start of RX PKT TLV headers
  *
- * @ buf: pointer to the start of RX PKT TLV headers
  * Return: sa_idx (SA AST index)
  */
 static uint16_t hal_rx_msdu_end_sa_idx_get_9000(uint8_t *buf)
@@ -684,8 +713,6 @@ static uint16_t hal_rx_msdu_end_sa_idx_get_9000(uint8_t *buf)
 
 /**
  * hal_rx_desc_is_first_msdu_9000() - Check if first msdu
- *
- * @hal_soc_hdl: hal_soc handle
  * @hw_desc_addr: hardware descriptor address
  *
  * Return: 0 - success/ non-zero failure
@@ -699,10 +726,10 @@ static uint32_t hal_rx_desc_is_first_msdu_9000(void *hw_desc_addr)
 }
 
 /**
- * hal_rx_msdu_end_l3_hdr_padding_get_9000(): API to get_9000 the
- * l3_header padding from rx_msdu_end TLV
+ * hal_rx_msdu_end_l3_hdr_padding_get_9000() - API to get the l3_header padding
+ *                                             from rx_msdu_end TLV
+ * @buf: pointer to the start of RX PKT TLV headers
  *
- * @ buf: pointer to the start of RX PKT TLV headers
  * Return: number of l3 header padding bytes
  */
 static uint32_t hal_rx_msdu_end_l3_hdr_padding_get_9000(uint8_t *buf)
@@ -717,10 +744,10 @@ static uint32_t hal_rx_msdu_end_l3_hdr_padding_get_9000(uint8_t *buf)
 }
 
 /**
- * @ hal_rx_encryption_info_valid_9000: Returns encryption type.
+ * hal_rx_encryption_info_valid_9000() - Returns encryption type.
+ * @buf: rx_tlv_hdr of the received packet
  *
- * @ buf: rx_tlv_hdr of the received packet
- * @ Return: encryption type
+ * Return: encryption type
  */
 inline uint32_t hal_rx_encryption_info_valid_9000(uint8_t *buf)
 {
@@ -733,11 +760,11 @@ inline uint32_t hal_rx_encryption_info_valid_9000(uint8_t *buf)
 	return encryption_info;
 }
 
-/*
- * @ hal_rx_print_pn_9000: Prints the PN of rx packet.
+/**
+ * hal_rx_print_pn_9000() - Prints the PN of rx packet.
+ * @buf: rx_tlv_hdr of the received packet
  *
- * @ buf: rx_tlv_hdr of the received packet
- * @ Return: void
+ * Return: void
  */
 static void hal_rx_print_pn_9000(uint8_t *buf)
 {
@@ -751,15 +778,15 @@ static void hal_rx_print_pn_9000(uint8_t *buf)
 	uint32_t pn_95_64 = HAL_RX_MPDU_PN_95_64_GET(mpdu_info);
 	uint32_t pn_127_96 = HAL_RX_MPDU_PN_127_96_GET(mpdu_info);
 
-	hal_debug("PN number pn_127_96 0x%x pn_95_64 0x%x pn_63_32 0x%x pn_31_0 0x%x ",
+	hal_debug("PN number pn_127_96 0x%x pn_95_64 0x%x pn_63_32 0x%x pn_31_0 0x%x",
 		  pn_127_96, pn_95_64, pn_63_32, pn_31_0);
 }
 
 /**
- * hal_rx_msdu_end_first_msdu_get_9000: API to get first msdu status
- * from rx_msdu_end TLV
+ * hal_rx_msdu_end_first_msdu_get_9000() - API to get first msdu status from
+ *                                         rx_msdu_end TLV
+ * @buf: pointer to the start of RX PKT TLV headers
  *
- * @ buf: pointer to the start of RX PKT TLV headers
  * Return: first_msdu
  */
 static uint8_t hal_rx_msdu_end_first_msdu_get_9000(uint8_t *buf)
@@ -774,10 +801,10 @@ static uint8_t hal_rx_msdu_end_first_msdu_get_9000(uint8_t *buf)
 }
 
 /**
- * hal_rx_msdu_end_da_is_valid_get_9000: API to check if da is valid
- * from rx_msdu_end TLV
+ * hal_rx_msdu_end_da_is_valid_get_9000() - API to check if da is valid from
+ *                                          rx_msdu_end TLV
+ * @buf: pointer to the start of RX PKT TLV headers
  *
- * @ buf: pointer to the start of RX PKT TLV headers
  * Return: da_is_valid
  */
 static uint8_t hal_rx_msdu_end_da_is_valid_get_9000(uint8_t *buf)
@@ -792,10 +819,10 @@ static uint8_t hal_rx_msdu_end_da_is_valid_get_9000(uint8_t *buf)
 }
 
 /**
- * hal_rx_msdu_end_last_msdu_get_9000: API to get last msdu status
- * from rx_msdu_end TLV
+ * hal_rx_msdu_end_last_msdu_get_9000() - API to get last msdu status from
+ *                                        rx_msdu_end TLV
+ * @buf: pointer to the start of RX PKT TLV headers
  *
- * @ buf: pointer to the start of RX PKT TLV headers
  * Return: last_msdu
  */
 static uint8_t hal_rx_msdu_end_last_msdu_get_9000(uint8_t *buf)
@@ -809,11 +836,11 @@ static uint8_t hal_rx_msdu_end_last_msdu_get_9000(uint8_t *buf)
 	return last_msdu;
 }
 
-/*
- * hal_rx_get_mpdu_mac_ad4_valid(): Retrieves if mpdu 4th addr is valid
+/**
+ * hal_rx_get_mpdu_mac_ad4_valid_9000() - Retrieves if mpdu 4th addr is valid
+ * @buf: Network buffer
  *
- * @nbuf: Network buffer
- * Returns: value of mpdu 4th address valid field
+ * Return: value of mpdu 4th address valid field
  */
 inline bool hal_rx_get_mpdu_mac_ad4_valid_9000(uint8_t *buf)
 {
@@ -827,7 +854,7 @@ inline bool hal_rx_get_mpdu_mac_ad4_valid_9000(uint8_t *buf)
 }
 
 /**
- * hal_rx_mpdu_start_sw_peer_id_get_9000: Retrieve sw peer_id
+ * hal_rx_mpdu_start_sw_peer_id_get_9000() - Retrieve sw peer_id
  * @buf: network buffer
  *
  * Return: sw peer_id
@@ -842,11 +869,10 @@ static uint32_t hal_rx_mpdu_start_sw_peer_id_get_9000(uint8_t *buf)
 		&mpdu_start->rx_mpdu_info_details);
 }
 
-/*
- * hal_rx_mpdu_get_to_ds_9000(): API to get the tods info
- * from rx_mpdu_start
- *
+/**
+ * hal_rx_mpdu_get_to_ds_9000() - API to get the tods info from rx_mpdu_start
  * @buf: pointer to the start of RX PKT TLV header
+ *
  * Return: uint32_t(to_ds)
  */
 static uint32_t hal_rx_mpdu_get_to_ds_9000(uint8_t *buf)
@@ -860,11 +886,10 @@ static uint32_t hal_rx_mpdu_get_to_ds_9000(uint8_t *buf)
 	return HAL_RX_MPDU_GET_TODS(mpdu_info);
 }
 
-/*
- * hal_rx_mpdu_get_fr_ds_9000(): API to get the from ds info
- * from rx_mpdu_start
- *
+/**
+ * hal_rx_mpdu_get_fr_ds_9000() - API to get the from ds info from rx_mpdu_start
  * @buf: pointer to the start of RX PKT TLV header
+ *
  * Return: uint32_t(fr_ds)
  */
 static uint32_t hal_rx_mpdu_get_fr_ds_9000(uint8_t *buf)
@@ -878,12 +903,12 @@ static uint32_t hal_rx_mpdu_get_fr_ds_9000(uint8_t *buf)
 	return HAL_RX_MPDU_GET_FROMDS(mpdu_info);
 }
 
-/*
- * hal_rx_get_mpdu_frame_control_valid_9000(): Retrieves mpdu
- * frame control valid
+/**
+ * hal_rx_get_mpdu_frame_control_valid_9000() - Retrieves mpdu frame control
+ *                                              valid
+ * @buf: Network buffer
  *
- * @nbuf: Network buffer
- * Returns: value of frame control valid field
+ * Return: value of frame control valid field
  */
 static uint8_t hal_rx_get_mpdu_frame_control_valid_9000(uint8_t *buf)
 {
@@ -893,11 +918,30 @@ static uint8_t hal_rx_get_mpdu_frame_control_valid_9000(uint8_t *buf)
 	return HAL_RX_MPDU_GET_FRAME_CONTROL_VALID(rx_mpdu_info);
 }
 
-/*
- * hal_rx_mpdu_get_addr1_9000(): API to check get address1 of the mpdu
+/**
+ * hal_rx_get_mpdu_frame_control_field_9000() - Function to retrieve frame
+ *                                              control field
+ * @buf: Network buffer
  *
+ * Return: value of frame control field
+ *
+ */
+static uint16_t hal_rx_get_mpdu_frame_control_field_9000(uint8_t *buf)
+{
+	struct rx_pkt_tlvs *pkt_tlvs = hal_rx_get_pkt_tlvs(buf);
+	struct rx_mpdu_info *rx_mpdu_info = hal_rx_get_mpdu_info(pkt_tlvs);
+	uint16_t frame_ctrl = 0;
+
+	frame_ctrl = HAL_RX_MPDU_GET_FRAME_CONTROL_FIELD(rx_mpdu_info);
+
+	return frame_ctrl;
+}
+
+/**
+ * hal_rx_mpdu_get_addr1_9000() - API to check get address1 of the mpdu
  * @buf: pointer to the start of RX PKT TLV headera
  * @mac_addr: pointer to mac address
+ *
  * Return: success/failure
  */
 static QDF_STATUS hal_rx_mpdu_get_addr1_9000(uint8_t *buf,
@@ -927,12 +971,12 @@ static QDF_STATUS hal_rx_mpdu_get_addr1_9000(uint8_t *buf,
 	return QDF_STATUS_E_FAILURE;
 }
 
-/*
- * hal_rx_mpdu_get_addr2_9000(): API to check get address2 of the mpdu
- * in the packet
- *
+/**
+ * hal_rx_mpdu_get_addr2_9000() - API to check get address2 of the mpdu in the
+ *                                packet
  * @buf: pointer to the start of RX PKT TLV header
  * @mac_addr: pointer to mac address
+ *
  * Return: success/failure
  */
 static QDF_STATUS hal_rx_mpdu_get_addr2_9000(uint8_t *buf, uint8_t *mac_addr)
@@ -961,12 +1005,11 @@ static QDF_STATUS hal_rx_mpdu_get_addr2_9000(uint8_t *buf, uint8_t *mac_addr)
 	return QDF_STATUS_E_FAILURE;
 }
 
-/*
- * hal_rx_mpdu_get_addr3_9000(): API to get address3 of the mpdu
- * in the packet
- *
+/**
+ * hal_rx_mpdu_get_addr3_9000() - API to get address3 of the mpdu in the packet
  * @buf: pointer to the start of RX PKT TLV header
  * @mac_addr: pointer to mac address
+ *
  * Return: success/failure
  */
 static QDF_STATUS hal_rx_mpdu_get_addr3_9000(uint8_t *buf, uint8_t *mac_addr)
@@ -995,12 +1038,11 @@ static QDF_STATUS hal_rx_mpdu_get_addr3_9000(uint8_t *buf, uint8_t *mac_addr)
 	return QDF_STATUS_E_FAILURE;
 }
 
-/*
- * hal_rx_mpdu_get_addr4_9000(): API to get address4 of the mpdu
- * in the packet
- *
+/**
+ * hal_rx_mpdu_get_addr4_9000() - API to get address4 of the mpdu in the packet
  * @buf: pointer to the start of RX PKT TLV header
  * @mac_addr: pointer to mac address
+ *
  * Return: success/failure
  */
 static QDF_STATUS hal_rx_mpdu_get_addr4_9000(uint8_t *buf, uint8_t *mac_addr)
@@ -1029,12 +1071,12 @@ static QDF_STATUS hal_rx_mpdu_get_addr4_9000(uint8_t *buf, uint8_t *mac_addr)
 	return QDF_STATUS_E_FAILURE;
 }
 
-/*
- * hal_rx_get_mpdu_sequence_control_valid_9000(): Get mpdu
- * sequence control valid
+/**
+ * hal_rx_get_mpdu_sequence_control_valid_9000() - Get mpdu sequence control
+ *                                                 valid
+ * @buf: Network buffer
  *
- * @nbuf: Network buffer
- * Returns: value of sequence control valid field
+ * Return: value of sequence control valid field
  */
 static uint8_t hal_rx_get_mpdu_sequence_control_valid_9000(uint8_t *buf)
 {
@@ -1045,9 +1087,8 @@ static uint8_t hal_rx_get_mpdu_sequence_control_valid_9000(uint8_t *buf)
 }
 
 /**
- * hal_rx_is_unicast_9000: check packet is unicast frame or not.
- *
- * @ buf: pointer to rx pkt TLV.
+ * hal_rx_is_unicast_9000() - check packet is unicast frame or not.
+ * @buf: pointer to rx pkt TLV.
  *
  * Return: true on unicast.
  */
@@ -1068,7 +1109,7 @@ static bool hal_rx_is_unicast_9000(uint8_t *buf)
 }
 
 /**
- * hal_rx_tid_get_9000: get tid based on qos control valid.
+ * hal_rx_tid_get_9000() - get tid based on qos control valid.
  * @hal_soc_hdl: hal soc handle
  * @buf: pointer to rx pkt TLV.
  *
@@ -1093,7 +1134,7 @@ static uint32_t hal_rx_tid_get_9000(hal_soc_handle_t hal_soc_hdl, uint8_t *buf)
 }
 
 /**
- * hal_rx_hw_desc_get_ppduid_get_9000(): retrieve ppdu id
+ * hal_rx_hw_desc_get_ppduid_get_9000() - retrieve ppdu id
  * @rx_tlv_hdr: rx tlv header
  * @rxdma_dst_ring_desc: rxdma HW descriptor
  *
@@ -1108,19 +1149,26 @@ static uint32_t hal_rx_hw_desc_get_ppduid_get_9000(void *rx_tlv_hdr,
 }
 
 /**
- * hal_reo_status_get_header_9000 - Process reo desc info
- * @d - Pointer to reo descriptior
- * @b - tlv type info
- * @h1 - Pointer to hal_reo_status_header where info to be stored
+ * hal_reo_status_get_header_9000() - Process reo desc info
+ * @ring_desc: REO status ring descriptor
+ * @b: tlv type info
+ * @h1: Pointer to hal_reo_status_header where info to be stored
  *
- * Return - none.
+ * Return: none.
  *
  */
-static void hal_reo_status_get_header_9000(uint32_t *d, int b, void *h1)
+static void hal_reo_status_get_header_9000(hal_ring_desc_t ring_desc, int b,
+					   void *h1)
 {
+	uint32_t *d = (uint32_t *)ring_desc;
 	uint32_t val1 = 0;
 	struct hal_reo_status_header *h =
 			(struct hal_reo_status_header *)h1;
+
+	/* Offsets of descriptor fields defined in HW headers start
+	 * from the field after TLV header
+	 */
+	d += HAL_GET_NUM_DWORDS(sizeof(struct tlv_32_hdr));
 
 	switch (b) {
 	case HAL_REO_QUEUE_STATS_STATUS_TLV:
@@ -1205,8 +1253,8 @@ static void hal_reo_status_get_header_9000(uint32_t *d, int b, void *h1)
 }
 
 /**
- * hal_rx_mpdu_start_mpdu_qos_control_valid_get_9000():
- * Retrieve qos control valid bit from the tlv.
+ * hal_rx_mpdu_start_mpdu_qos_control_valid_get_9000() - Retrieve qos control
+ *                                                       valid bit from the tlv.
  * @buf: pointer to rx pkt TLV.
  *
  * Return: qos control value.
@@ -1223,8 +1271,8 @@ hal_rx_mpdu_start_mpdu_qos_control_valid_get_9000(uint8_t *buf)
 }
 
 /**
- * hal_rx_msdu_end_sa_sw_peer_id_get_9000(): API to get the
- * sa_sw_peer_id from rx_msdu_end TLV
+ * hal_rx_msdu_end_sa_sw_peer_id_get_9000() - API to get the sa_sw_peer_id from
+ *                                            rx_msdu_end TLV
  * @buf: pointer to the start of RX PKT TLV headers
  *
  * Return: sa_sw_peer_id index
@@ -1239,7 +1287,7 @@ hal_rx_msdu_end_sa_sw_peer_id_get_9000(uint8_t *buf)
 }
 
 /**
- * hal_tx_desc_set_mesh_en_9000 - Set mesh_enable flag in Tx descriptor
+ * hal_tx_desc_set_mesh_en_9000() - Set mesh_enable flag in Tx descriptor
  * @desc: Handle to Tx Descriptor
  * @en:   For raw WiFi frames, this indicates transmission to a mesh STA,
  *        enabling the interpretation of the 'Mesh Control Present' bit
@@ -1314,7 +1362,7 @@ hal_rx_get_ppdu_id_9000(uint8_t *buf)
 }
 
 /**
- * hal_reo_config_9000(): Set reo config parameters
+ * hal_reo_config_9000() - Set reo config parameters
  * @soc: hal soc handle
  * @reg_val: value to be set
  * @reo_params: reo parameters
@@ -1331,9 +1379,9 @@ hal_reo_config_9000(struct hal_soc *soc,
 
 /**
  * hal_rx_msdu_desc_info_get_ptr_9000() - Get msdu desc info ptr
- * @msdu_details_ptr - Pointer to msdu_details_ptr
+ * @msdu_details_ptr: Pointer to msdu_details_ptr
  *
- * Return - Pointer to rx_msdu_desc_info structure.
+ * Return: Pointer to rx_msdu_desc_info structure.
  *
  */
 static void *hal_rx_msdu_desc_info_get_ptr_9000(void *msdu_details_ptr)
@@ -1342,10 +1390,10 @@ static void *hal_rx_msdu_desc_info_get_ptr_9000(void *msdu_details_ptr)
 }
 
 /**
- * hal_rx_link_desc_msdu0_ptr_9000 - Get pointer to rx_msdu details
- * @link_desc - Pointer to link desc
+ * hal_rx_link_desc_msdu0_ptr_9000() - Get pointer to rx_msdu details
+ * @link_desc: Pointer to link desc
  *
- * Return - Pointer to rx_msdu_details structure
+ * Return: Pointer to rx_msdu_details structure
  *
  */
 static void *hal_rx_link_desc_msdu0_ptr_9000(void *link_desc)
@@ -1354,8 +1402,7 @@ static void *hal_rx_link_desc_msdu0_ptr_9000(void *link_desc)
 }
 
 /**
- * hal_rx_msdu_flow_idx_get_9000: API to get flow index
- * from rx_msdu_end TLV
+ * hal_rx_msdu_flow_idx_get_9000() - API to get flow index from rx_msdu_end TLV
  * @buf: pointer to the start of RX PKT TLV headers
  *
  * Return: flow index value from MSDU END TLV
@@ -1369,8 +1416,8 @@ static inline uint32_t hal_rx_msdu_flow_idx_get_9000(uint8_t *buf)
 }
 
 /**
- * hal_rx_msdu_flow_idx_invalid_9000: API to get flow index invalid
- * from rx_msdu_end TLV
+ * hal_rx_msdu_flow_idx_invalid_9000() - API to get flow index invalid from
+ *                                       rx_msdu_end TLV
  * @buf: pointer to the start of RX PKT TLV headers
  *
  * Return: flow index invalid value from MSDU END TLV
@@ -1384,8 +1431,8 @@ static bool hal_rx_msdu_flow_idx_invalid_9000(uint8_t *buf)
 }
 
 /**
- * hal_rx_msdu_flow_idx_timeout_9000: API to get flow index timeout
- * from rx_msdu_end TLV
+ * hal_rx_msdu_flow_idx_timeout_9000() - API to get flow index timeout from
+ *                                       rx_msdu_end TLV
  * @buf: pointer to the start of RX PKT TLV headers
  *
  * Return: flow index timeout value from MSDU END TLV
@@ -1399,8 +1446,8 @@ static bool hal_rx_msdu_flow_idx_timeout_9000(uint8_t *buf)
 }
 
 /**
- * hal_rx_msdu_fse_metadata_get_9000: API to get FSE metadata
- * from rx_msdu_end TLV
+ * hal_rx_msdu_fse_metadata_get_9000() - API to get FSE metadata from
+ *                                       rx_msdu_end TLV
  * @buf: pointer to the start of RX PKT TLV headers
  *
  * Return: fse metadata value from MSDU END TLV
@@ -1414,8 +1461,8 @@ static uint32_t hal_rx_msdu_fse_metadata_get_9000(uint8_t *buf)
 }
 
 /**
- * hal_rx_msdu_cce_metadata_get_9000: API to get CCE metadata
- * from rx_msdu_end TLV
+ * hal_rx_msdu_cce_metadata_get_9000() - API to get CCE metadata from
+ *                                       rx_msdu_end TLV
  * @buf: pointer to the start of RX PKT TLV headers
  *
  * Return: cce_metadata
@@ -1430,8 +1477,9 @@ hal_rx_msdu_cce_metadata_get_9000(uint8_t *buf)
 }
 
 /**
- * hal_rx_msdu_get_flow_params_9000: API to get flow index, flow index invalid
- * and flow index timeout from rx_msdu_end TLV
+ * hal_rx_msdu_get_flow_params_9000() - API to get flow index, flow index
+ *                                      invalid and flow index timeout from
+ *                                      rx_msdu_end TLV
  * @buf: pointer to the start of RX PKT TLV headers
  * @flow_invalid: pointer to return value of flow_idx_valid
  * @flow_timeout: pointer to return value of flow_idx_timeout
@@ -1466,10 +1514,10 @@ hal_rx_tlv_get_tcp_chksum_9000(uint8_t *buf)
 }
 
 /**
- * hal_rx_get_rx_sequence_9000(): Function to retrieve rx sequence number
+ * hal_rx_get_rx_sequence_9000() - Function to retrieve rx sequence number
+ * @buf: Network buffer
  *
- * @nbuf: Network buffer
- * Returns: rx sequence number
+ * Return: rx sequence number
  */
 static
 uint16_t hal_rx_get_rx_sequence_9000(uint8_t *buf)
@@ -1481,7 +1529,7 @@ uint16_t hal_rx_get_rx_sequence_9000(uint8_t *buf)
 }
 
 /**
- * hal_get_window_address_9000(): Function to get hp/tp address
+ * hal_get_window_address_9000() - Function to get hp/tp address
  * @hal_soc: Pointer to hal_soc
  * @addr: address offset of register
  *
@@ -1508,9 +1556,8 @@ static inline qdf_iomem_t hal_get_window_address_9000(struct hal_soc *hal_soc,
 		new_offset = (hal_soc->dev_base_addr + (2 * WINDOW_START) +
 			  (offset & WINDOW_RANGE_MASK));
 	} else {
-		QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_ERROR,
+		QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_FATAL,
 			  "%s: ERROR: Accessing Wrong register\n", __func__);
-		qdf_assert_always(0);
 		return 0;
 	}
 	return new_offset;
@@ -1524,11 +1571,10 @@ static inline void hal_write_window_register(struct hal_soc *hal_soc)
 }
 
 /**
- * hal_rx_msdu_packet_metadata_get_9000(): API to get the
- * msdu information from rx_msdu_end TLV
- *
- * @ buf: pointer to the start of RX PKT TLV headers
- * @ hal_rx_msdu_metadata: pointer to the msdu info structure
+ * hal_rx_msdu_packet_metadata_get_9000() - API to get the msdu information from
+ *                                          rx_msdu_end TLV
+ * @buf: pointer to the start of RX PKT TLV headers
+ * @msdu_pkt_metadata: pointer to the msdu info structure
  */
 static void
 hal_rx_msdu_packet_metadata_get_9000(uint8_t *buf,
@@ -1549,9 +1595,9 @@ hal_rx_msdu_packet_metadata_get_9000(uint8_t *buf,
 
 /**
  * hal_rx_flow_setup_fse_9000() - Setup a flow search entry in HW FST
- * @fst: Pointer to the Rx Flow Search Table
+ * @rx_fst: Pointer to the Rx Flow Search Table
  * @table_offset: offset into the table where the flow is to be setup
- * @flow: Flow Parameters
+ * @rx_flow: Flow Parameters
  *
  * Return: Success/Failure
  */
@@ -1652,6 +1698,9 @@ hal_rx_flow_setup_fse_9000(uint8_t *rx_fst, uint32_t table_offset,
 	/* Reset all the other fields in FSE */
 	HAL_CLR_FLD(fse, RX_FLOW_SEARCH_ENTRY_9, RESERVED_9);
 	HAL_CLR_FLD(fse, RX_FLOW_SEARCH_ENTRY_9, MSDU_DROP);
+	HAL_SET_FLD(fse, RX_FLOW_SEARCH_ENTRY_9, MSDU_DROP) |=
+		HAL_SET_FLD_SM(RX_FLOW_SEARCH_ENTRY_9, MSDU_DROP,
+			       flow->drop);
 	HAL_CLR_FLD(fse, RX_FLOW_SEARCH_ENTRY_11, MSDU_COUNT);
 	HAL_CLR_FLD(fse, RX_FLOW_SEARCH_ENTRY_12, MSDU_BYTE_COUNT);
 	HAL_CLR_FLD(fse, RX_FLOW_SEARCH_ENTRY_13, TIMESTAMP);
@@ -1742,129 +1791,213 @@ void hal_compute_reo_remap_ix2_ix3_9000(uint32_t *ring, uint32_t num_rings,
 		break;
 	}
 }
-struct hal_hw_txrx_ops qcn9000_hal_hw_txrx_ops = {
+
+static void hal_hw_txrx_ops_attach_qcn9000(struct hal_soc *hal_soc)
+{
 
 	/* init and setup */
-	hal_srng_dst_hw_init_generic,
-	hal_srng_src_hw_init_generic,
-	hal_get_hw_hptp_generic,
-	hal_reo_setup_generic,
-	hal_setup_link_idle_list_generic,
-	hal_get_window_address_9000,
-	NULL,
+	hal_soc->ops->hal_srng_dst_hw_init = hal_srng_dst_hw_init_generic;
+	hal_soc->ops->hal_srng_src_hw_init = hal_srng_src_hw_init_generic;
+	hal_soc->ops->hal_get_hw_hptp = hal_get_hw_hptp_generic;
+	hal_soc->ops->hal_reo_setup = hal_reo_setup_generic_li;
+	hal_soc->ops->hal_get_window_address = hal_get_window_address_9000;
 
 	/* tx */
-	hal_tx_desc_set_dscp_tid_table_id_9000,
-	hal_tx_set_dscp_tid_map_9000,
-	hal_tx_update_dscp_tid_9000,
-	hal_tx_desc_set_lmac_id_9000,
-	hal_tx_desc_set_buf_addr_generic,
-	hal_tx_desc_set_search_type_generic,
-	hal_tx_desc_set_search_index_generic,
-	hal_tx_desc_set_cache_set_num_generic,
-	hal_tx_comp_get_status_generic,
-	hal_tx_comp_get_release_reason_generic,
-	hal_get_wbm_internal_error_generic,
-	hal_tx_desc_set_mesh_en_9000,
-	hal_tx_init_cmd_credit_ring_9000,
+	hal_soc->ops->hal_tx_desc_set_dscp_tid_table_id =
+		hal_tx_desc_set_dscp_tid_table_id_9000;
+	hal_soc->ops->hal_tx_set_dscp_tid_map = hal_tx_set_dscp_tid_map_9000;
+	hal_soc->ops->hal_tx_update_dscp_tid = hal_tx_update_dscp_tid_9000;
+	hal_soc->ops->hal_tx_desc_set_lmac_id = hal_tx_desc_set_lmac_id_9000;
+	hal_soc->ops->hal_tx_desc_set_buf_addr =
+					hal_tx_desc_set_buf_addr_generic_li;
+	hal_soc->ops->hal_tx_desc_set_search_type =
+					hal_tx_desc_set_search_type_generic_li;
+	hal_soc->ops->hal_tx_desc_set_search_index =
+					hal_tx_desc_set_search_index_generic_li;
+	hal_soc->ops->hal_tx_desc_set_cache_set_num =
+				hal_tx_desc_set_cache_set_num_generic_li;
+	hal_soc->ops->hal_tx_comp_get_status =
+					hal_tx_comp_get_status_generic_li;
+	hal_soc->ops->hal_tx_comp_get_release_reason =
+		hal_tx_comp_get_release_reason_generic_li;
+	hal_soc->ops->hal_get_wbm_internal_error =
+					hal_get_wbm_internal_error_generic_li;
+	hal_soc->ops->hal_tx_desc_set_mesh_en = hal_tx_desc_set_mesh_en_9000;
+	hal_soc->ops->hal_tx_init_cmd_credit_ring =
+					hal_tx_init_cmd_credit_ring_9000;
 
 	/* rx */
-	hal_rx_msdu_start_nss_get_9000,
-	hal_rx_mon_hw_desc_get_mpdu_status_9000,
-	hal_rx_get_tlv_9000,
-	hal_rx_proc_phyrx_other_receive_info_tlv_9000,
-	hal_rx_dump_msdu_start_tlv_9000,
-	hal_rx_dump_msdu_end_tlv_9000,
-	hal_get_link_desc_size_9000,
-	hal_rx_mpdu_start_tid_get_9000,
-	hal_rx_msdu_start_reception_type_get_9000,
-	hal_rx_msdu_end_da_idx_get_9000,
-	hal_rx_msdu_desc_info_get_ptr_9000,
-	hal_rx_link_desc_msdu0_ptr_9000,
-	hal_reo_status_get_header_9000,
-	hal_rx_status_get_tlv_info_generic,
-	hal_rx_wbm_err_info_get_generic,
-	hal_rx_dump_mpdu_start_tlv_generic,
+	hal_soc->ops->hal_rx_msdu_start_nss_get =
+					hal_rx_msdu_start_nss_get_9000;
+	hal_soc->ops->hal_rx_mon_hw_desc_get_mpdu_status =
+		hal_rx_mon_hw_desc_get_mpdu_status_9000;
+	hal_soc->ops->hal_rx_get_tlv = hal_rx_get_tlv_9000;
+	hal_soc->ops->hal_rx_proc_phyrx_other_receive_info_tlv =
+		hal_rx_proc_phyrx_other_receive_info_tlv_9000;
 
-	hal_tx_set_pcp_tid_map_generic,
-	hal_tx_update_pcp_tid_generic,
-	hal_tx_update_tidmap_prty_generic,
-	hal_rx_get_rx_fragment_number_9000,
-	hal_rx_msdu_end_da_is_mcbc_get_9000,
-	hal_rx_msdu_end_sa_is_valid_get_9000,
-	hal_rx_msdu_end_sa_idx_get_9000,
-	hal_rx_desc_is_first_msdu_9000,
-	hal_rx_msdu_end_l3_hdr_padding_get_9000,
-	hal_rx_encryption_info_valid_9000,
-	hal_rx_print_pn_9000,
-	hal_rx_msdu_end_first_msdu_get_9000,
-	hal_rx_msdu_end_da_is_valid_get_9000,
-	hal_rx_msdu_end_last_msdu_get_9000,
-	hal_rx_get_mpdu_mac_ad4_valid_9000,
-	hal_rx_mpdu_start_sw_peer_id_get_9000,
-	hal_rx_mpdu_get_to_ds_9000,
-	hal_rx_mpdu_get_fr_ds_9000,
-	hal_rx_get_mpdu_frame_control_valid_9000,
-	hal_rx_mpdu_get_addr1_9000,
-	hal_rx_mpdu_get_addr2_9000,
-	hal_rx_mpdu_get_addr3_9000,
-	hal_rx_mpdu_get_addr4_9000,
-	hal_rx_get_mpdu_sequence_control_valid_9000,
-	hal_rx_is_unicast_9000,
-	hal_rx_tid_get_9000,
-	hal_rx_hw_desc_get_ppduid_get_9000,
-	hal_rx_mpdu_start_mpdu_qos_control_valid_get_9000,
-	hal_rx_msdu_end_sa_sw_peer_id_get_9000,
-	hal_rx_msdu0_buffer_addr_lsb_9000,
-	hal_rx_msdu_desc_info_ptr_get_9000,
-	hal_ent_mpdu_desc_info_9000,
-	hal_dst_mpdu_desc_info_9000,
-	hal_rx_get_fc_valid_9000,
-	hal_rx_get_to_ds_flag_9000,
-	hal_rx_get_mac_addr2_valid_9000,
-	hal_rx_get_filter_category_9000,
-	hal_rx_get_ppdu_id_9000,
-	hal_reo_config_9000,
-	hal_rx_msdu_flow_idx_get_9000,
-	hal_rx_msdu_flow_idx_invalid_9000,
-	hal_rx_msdu_flow_idx_timeout_9000,
-	hal_rx_msdu_fse_metadata_get_9000,
-	hal_rx_msdu_cce_metadata_get_9000,
-	hal_rx_msdu_get_flow_params_9000,
-	hal_rx_tlv_get_tcp_chksum_9000,
-	hal_rx_get_rx_sequence_9000,
+	hal_soc->ops->hal_rx_dump_msdu_end_tlv = hal_rx_dump_msdu_end_tlv_9000;
+	hal_soc->ops->hal_rx_dump_rx_attention_tlv =
+					hal_rx_dump_rx_attention_tlv_generic_li;
+	hal_soc->ops->hal_rx_dump_msdu_start_tlv =
+					hal_rx_dump_msdu_start_tlv_9000;
+	hal_soc->ops->hal_rx_dump_mpdu_start_tlv =
+					hal_rx_dump_mpdu_start_tlv_generic_li;
+	hal_soc->ops->hal_rx_dump_mpdu_end_tlv =
+					hal_rx_dump_mpdu_end_tlv_generic_li;
+	hal_soc->ops->hal_rx_dump_pkt_hdr_tlv =
+					hal_rx_dump_pkt_hdr_tlv_generic_li;
+
+	hal_soc->ops->hal_get_link_desc_size = hal_get_link_desc_size_9000;
+	hal_soc->ops->hal_rx_mpdu_start_tid_get =
+					hal_rx_mpdu_start_tid_get_9000;
+	hal_soc->ops->hal_rx_msdu_start_reception_type_get =
+		hal_rx_msdu_start_reception_type_get_9000;
+	hal_soc->ops->hal_rx_msdu_end_da_idx_get =
+					hal_rx_msdu_end_da_idx_get_9000;
+	hal_soc->ops->hal_rx_msdu_desc_info_get_ptr =
+					hal_rx_msdu_desc_info_get_ptr_9000;
+	hal_soc->ops->hal_rx_link_desc_msdu0_ptr =
+					hal_rx_link_desc_msdu0_ptr_9000;
+	hal_soc->ops->hal_reo_status_get_header =
+					hal_reo_status_get_header_9000;
+	hal_soc->ops->hal_rx_status_get_tlv_info =
+					hal_rx_status_get_tlv_info_generic_li;
+	hal_soc->ops->hal_rx_wbm_err_info_get =
+					hal_rx_wbm_err_info_get_generic_li;
+
+	hal_soc->ops->hal_tx_set_pcp_tid_map =
+					hal_tx_set_pcp_tid_map_generic_li;
+	hal_soc->ops->hal_tx_update_pcp_tid_map =
+					hal_tx_update_pcp_tid_generic_li;
+	hal_soc->ops->hal_tx_set_tidmap_prty =
+					hal_tx_update_tidmap_prty_generic_li;
+	hal_soc->ops->hal_rx_get_rx_fragment_number =
+					hal_rx_get_rx_fragment_number_9000;
+	hal_soc->ops->hal_rx_msdu_end_da_is_mcbc_get =
+					hal_rx_msdu_end_da_is_mcbc_get_9000;
+	hal_soc->ops->hal_rx_msdu_end_sa_is_valid_get =
+					hal_rx_msdu_end_sa_is_valid_get_9000;
+	hal_soc->ops->hal_rx_msdu_end_sa_idx_get =
+					hal_rx_msdu_end_sa_idx_get_9000;
+	hal_soc->ops->hal_rx_desc_is_first_msdu =
+					hal_rx_desc_is_first_msdu_9000;
+	hal_soc->ops->hal_rx_msdu_end_l3_hdr_padding_get =
+	hal_rx_msdu_end_l3_hdr_padding_get_9000;
+	hal_soc->ops->hal_rx_encryption_info_valid =
+					hal_rx_encryption_info_valid_9000;
+	hal_soc->ops->hal_rx_print_pn = hal_rx_print_pn_9000;
+	hal_soc->ops->hal_rx_msdu_end_first_msdu_get =
+					hal_rx_msdu_end_first_msdu_get_9000;
+	hal_soc->ops->hal_rx_msdu_end_da_is_valid_get =
+					hal_rx_msdu_end_da_is_valid_get_9000;
+	hal_soc->ops->hal_rx_msdu_end_last_msdu_get =
+					hal_rx_msdu_end_last_msdu_get_9000;
+	hal_soc->ops->hal_rx_get_mpdu_mac_ad4_valid =
+					hal_rx_get_mpdu_mac_ad4_valid_9000;
+	hal_soc->ops->hal_rx_mpdu_start_sw_peer_id_get =
+		hal_rx_mpdu_start_sw_peer_id_get_9000;
+	hal_soc->ops->hal_rx_tlv_peer_meta_data_get =
+		hal_rx_mpdu_peer_meta_data_get_li;
+	hal_soc->ops->hal_rx_mpdu_get_to_ds = hal_rx_mpdu_get_to_ds_9000;
+	hal_soc->ops->hal_rx_mpdu_get_fr_ds = hal_rx_mpdu_get_fr_ds_9000;
+	hal_soc->ops->hal_rx_get_mpdu_frame_control_valid =
+		hal_rx_get_mpdu_frame_control_valid_9000;
+	hal_soc->ops->hal_rx_get_frame_ctrl_field =
+		hal_rx_get_mpdu_frame_control_field_9000;
+	hal_soc->ops->hal_rx_mpdu_get_addr1 = hal_rx_mpdu_get_addr1_9000;
+	hal_soc->ops->hal_rx_mpdu_get_addr2 = hal_rx_mpdu_get_addr2_9000;
+	hal_soc->ops->hal_rx_mpdu_get_addr3 = hal_rx_mpdu_get_addr3_9000;
+	hal_soc->ops->hal_rx_mpdu_get_addr4 = hal_rx_mpdu_get_addr4_9000;
+	hal_soc->ops->hal_rx_get_mpdu_sequence_control_valid =
+		hal_rx_get_mpdu_sequence_control_valid_9000;
+	hal_soc->ops->hal_rx_is_unicast = hal_rx_is_unicast_9000;
+	hal_soc->ops->hal_rx_tid_get = hal_rx_tid_get_9000;
+	hal_soc->ops->hal_rx_hw_desc_get_ppduid_get =
+					hal_rx_hw_desc_get_ppduid_get_9000;
+	hal_soc->ops->hal_rx_mpdu_start_mpdu_qos_control_valid_get =
+		hal_rx_mpdu_start_mpdu_qos_control_valid_get_9000;
+	hal_soc->ops->hal_rx_msdu_end_sa_sw_peer_id_get =
+		hal_rx_msdu_end_sa_sw_peer_id_get_9000;
+	hal_soc->ops->hal_rx_msdu0_buffer_addr_lsb =
+					hal_rx_msdu0_buffer_addr_lsb_9000;
+	hal_soc->ops->hal_rx_msdu_desc_info_ptr_get =
+					hal_rx_msdu_desc_info_ptr_get_9000;
+	hal_soc->ops->hal_ent_mpdu_desc_info = hal_ent_mpdu_desc_info_9000;
+	hal_soc->ops->hal_dst_mpdu_desc_info = hal_dst_mpdu_desc_info_9000;
+	hal_soc->ops->hal_rx_get_fc_valid = hal_rx_get_fc_valid_9000;
+	hal_soc->ops->hal_rx_get_to_ds_flag = hal_rx_get_to_ds_flag_9000;
+	hal_soc->ops->hal_rx_get_mac_addr2_valid =
+					hal_rx_get_mac_addr2_valid_9000;
+	hal_soc->ops->hal_rx_get_filter_category =
+					hal_rx_get_filter_category_9000;
+	hal_soc->ops->hal_rx_get_ppdu_id = hal_rx_get_ppdu_id_9000;
+	hal_soc->ops->hal_reo_config = hal_reo_config_9000;
+	hal_soc->ops->hal_rx_msdu_flow_idx_get = hal_rx_msdu_flow_idx_get_9000;
+	hal_soc->ops->hal_rx_msdu_flow_idx_invalid =
+					hal_rx_msdu_flow_idx_invalid_9000;
+	hal_soc->ops->hal_rx_msdu_flow_idx_timeout =
+					hal_rx_msdu_flow_idx_timeout_9000;
+	hal_soc->ops->hal_rx_msdu_fse_metadata_get =
+					hal_rx_msdu_fse_metadata_get_9000;
+	hal_soc->ops->hal_rx_msdu_cce_match_get =
+					hal_rx_msdu_cce_match_get_li;
+	hal_soc->ops->hal_rx_msdu_cce_metadata_get =
+					hal_rx_msdu_cce_metadata_get_9000;
+	hal_soc->ops->hal_rx_msdu_get_flow_params =
+					hal_rx_msdu_get_flow_params_9000;
+	hal_soc->ops->hal_rx_tlv_get_tcp_chksum =
+					hal_rx_tlv_get_tcp_chksum_9000;
+	hal_soc->ops->hal_rx_get_rx_sequence = hal_rx_get_rx_sequence_9000;
 #if defined(WLAN_CFR_ENABLE) && defined(WLAN_ENH_CFR_ENABLE)
-	hal_rx_get_bb_info_9000,
-	hal_rx_get_rtt_info_9000,
-#else
-	NULL,
-	NULL,
+	hal_soc->ops->hal_rx_get_bb_info = hal_rx_get_bb_info_9000;
+	hal_soc->ops->hal_rx_get_rtt_info = hal_rx_get_rtt_info_9000;
 #endif
 	/* rx - msdu fast path info fields */
-	hal_rx_msdu_packet_metadata_get_9000,
-	NULL,
-	NULL,
-	NULL,
-	NULL,
-	NULL,
-	NULL,
-	hal_rx_mpdu_start_tlv_tag_valid_9000,
-	hal_rx_sw_mon_desc_info_get_9000,
-	hal_rx_wbm_err_msdu_continuation_get_9000,
+	hal_soc->ops->hal_rx_msdu_packet_metadata_get =
+					hal_rx_msdu_packet_metadata_get_9000;
+	hal_soc->ops->hal_rx_mpdu_start_tlv_tag_valid =
+					hal_rx_mpdu_start_tlv_tag_valid_9000;
+	hal_soc->ops->hal_rx_sw_mon_desc_info_get =
+					hal_rx_sw_mon_desc_info_get_9000;
+	hal_soc->ops->hal_rx_wbm_err_msdu_continuation_get =
+		hal_rx_wbm_err_msdu_continuation_get_9000;
 
 	/* rx - TLV struct offsets */
-	hal_rx_msdu_end_offset_get_generic,
-	hal_rx_attn_offset_get_generic,
-	hal_rx_msdu_start_offset_get_generic,
-	hal_rx_mpdu_start_offset_get_generic,
-	hal_rx_mpdu_end_offset_get_generic,
-	hal_rx_flow_setup_fse_9000,
-	hal_compute_reo_remap_ix2_ix3_9000,
-	NULL,
-	NULL,
-	NULL,
-	NULL,
-	NULL
+	hal_soc->ops->hal_rx_msdu_end_offset_get =
+					hal_rx_msdu_end_offset_get_generic;
+	hal_soc->ops->hal_rx_attn_offset_get = hal_rx_attn_offset_get_generic;
+	hal_soc->ops->hal_rx_msdu_start_offset_get =
+					hal_rx_msdu_start_offset_get_generic;
+	hal_soc->ops->hal_rx_mpdu_start_offset_get =
+					hal_rx_mpdu_start_offset_get_generic;
+	hal_soc->ops->hal_rx_mpdu_end_offset_get =
+					hal_rx_mpdu_end_offset_get_generic;
+#ifndef NO_RX_PKT_HDR_TLV
+	hal_soc->ops->hal_rx_pkt_tlv_offset_get =
+					hal_rx_pkt_tlv_offset_get_generic;
+#endif
+	hal_soc->ops->hal_rx_flow_setup_fse = hal_rx_flow_setup_fse_9000;
+
+	hal_soc->ops->hal_rx_flow_get_tuple_info =
+					hal_rx_flow_get_tuple_info_li;
+	 hal_soc->ops->hal_rx_flow_delete_entry =
+					hal_rx_flow_delete_entry_li;
+	hal_soc->ops->hal_rx_fst_get_fse_size = hal_rx_fst_get_fse_size_li;
+	hal_soc->ops->hal_compute_reo_remap_ix2_ix3 =
+					hal_compute_reo_remap_ix2_ix3_9000;
+	hal_soc->ops->hal_setup_link_idle_list =
+				hal_setup_link_idle_list_generic_li;
+	hal_soc->ops->hal_rx_tlv_get_pn_num = hal_rx_tlv_get_pn_num_li;
+	hal_soc->ops->hal_rx_tlv_mic_err_get = hal_rx_tlv_mic_err_get_li;
+	hal_soc->ops->hal_rx_tlv_decrypt_err_get =
+			hal_rx_tlv_decrypt_err_get_li;
+	hal_soc->ops->hal_rx_tlv_get_pkt_capture_flags =
+					hal_rx_tlv_get_pkt_capture_flags_li;
+	hal_soc->ops->hal_rx_mpdu_info_ampdu_flag_get =
+					hal_rx_mpdu_info_ampdu_flag_get_li;
+	hal_soc->ops->hal_compute_reo_remap_ix0 = NULL;
+	hal_soc->ops->hal_rx_tlv_msdu_len_get =
+				hal_rx_msdu_start_get_len_9000;
 };
 
 struct hal_hw_srng_config hw_srng_table_9000[] = {
@@ -2150,7 +2283,7 @@ struct hal_hw_srng_config hw_srng_table_9000[] = {
 	},
 	{ /* WBM2SW_RELEASE */
 		.start_ring_id = HAL_SRNG_WBM2SW0_RELEASE,
-		.max_rings = 4,
+		.max_rings = 5,
 		.entry_size = sizeof(struct wbm_release_ring) >> 2,
 		.lmac_ring = FALSE,
 		.ring_dir = HAL_SRNG_DST_RING,
@@ -2171,7 +2304,11 @@ struct hal_hw_srng_config hw_srng_table_9000[] = {
 	{ /* RXDMA_BUF */
 		.start_ring_id = HAL_SRNG_WMAC1_SW2RXDMA0_BUF0,
 #ifdef IPA_OFFLOAD
+#ifdef IPA_WDI3_VLAN_SUPPORT
+		.max_rings = 4,
+#else
 		.max_rings = 3,
+#endif
 #else
 		.max_rings = 2,
 #endif
@@ -2212,8 +2349,8 @@ struct hal_hw_srng_config hw_srng_table_9000[] = {
 		.max_size = HAL_RXDMA_MAX_RING_SIZE,
 	},
 	{ /* RXDMA_MONITOR_STATUS */
-		.start_ring_id = HAL_SRNG_WMAC1_SW2RXDMA1_STATBUF,
-		.max_rings = 1,
+		.start_ring_id = HAL_SRNG_WMAC1_SW2RXDMA0_STATBUF,
+		.max_rings = NUM_RXDMA_STATUS_RINGS_PER_PDEV,
 		.entry_size = sizeof(struct wbm_buffer_ring) >> 2,
 		.lmac_ring = TRUE,
 		.ring_dir = HAL_SRNG_SRC_RING,
@@ -2279,48 +2416,29 @@ struct hal_hw_srng_config hw_srng_table_9000[] = {
 		.max_size = HAL_RXDMA_MAX_RING_SIZE,
 	},
 #endif
-};
-
-int32_t hal_hw_reg_offset_qcn9000[] = {
-	/* dst */
-	REG_OFFSET(DST, HP),
-	REG_OFFSET(DST, TP),
-	REG_OFFSET(DST, ID),
-	REG_OFFSET(DST, MISC),
-	REG_OFFSET(DST, HP_ADDR_LSB),
-	REG_OFFSET(DST, HP_ADDR_MSB),
-	REG_OFFSET(DST, MSI1_BASE_LSB),
-	REG_OFFSET(DST, MSI1_BASE_MSB),
-	REG_OFFSET(DST, MSI1_DATA),
-	REG_OFFSET(DST, BASE_LSB),
-	REG_OFFSET(DST, BASE_MSB),
-	REG_OFFSET(DST, PRODUCER_INT_SETUP),
-	/* src */
-	REG_OFFSET(SRC, HP),
-	REG_OFFSET(SRC, TP),
-	REG_OFFSET(SRC, ID),
-	REG_OFFSET(SRC, MISC),
-	REG_OFFSET(SRC, TP_ADDR_LSB),
-	REG_OFFSET(SRC, TP_ADDR_MSB),
-	REG_OFFSET(SRC, MSI1_BASE_LSB),
-	REG_OFFSET(SRC, MSI1_BASE_MSB),
-	REG_OFFSET(SRC, MSI1_DATA),
-	REG_OFFSET(SRC, BASE_LSB),
-	REG_OFFSET(SRC, BASE_MSB),
-	REG_OFFSET(SRC, CONSUMER_INT_SETUP_IX0),
-	REG_OFFSET(SRC, CONSUMER_INT_SETUP_IX1),
+	{ /* REO2PPE */ 0},
+	{ /* PPE2TCL */ 0},
+	{ /* PPE_RELEASE */ 0},
+	{ /* TX_MONITOR_BUF */ 0},
+	{ /* TX_MONITOR_DST */ 0},
+	{ /* SW2RXDMA_NEW */ 0},
+	{ /* SW2RXDMA_LINK_RELEASE */ 0},
+	{ /* TQM2SW_RELEASE */ 0},
 };
 
 /**
- * hal_qcn9000_attach()- Attach 9000 target specific hal_soc ops,
- *			  offset and srng table
+ * hal_qcn9000_attach()- Attach 9000 target specific hal_soc ops, offset and
+ *                       srng table
+ * @hal_soc: HAL SoC context
+ *
  * Return: void
  */
 void hal_qcn9000_attach(struct hal_soc *hal_soc)
 {
 	hal_soc->hw_srng_table = hw_srng_table_9000;
-	hal_soc->hal_hw_reg_offset = hal_hw_reg_offset_qcn9000;
-	hal_soc->ops = &qcn9000_hal_hw_txrx_ops;
+	hal_srng_hw_reg_offset_init_generic(hal_soc);
+	hal_hw_txrx_default_ops_attach_li(hal_soc);
+	hal_hw_txrx_ops_attach_qcn9000(hal_soc);
 	if (hal_soc->static_window_map)
 		hal_write_window_register(hal_soc);
 }

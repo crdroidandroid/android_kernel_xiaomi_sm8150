@@ -1,5 +1,7 @@
 /*
  * Copyright (c) 2019-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -23,6 +25,10 @@
 
 #include <include/wlan_psoc_mlme.h>
 
+#ifdef WLAN_FEATURE_11BE_MLO_ADV_FEATURE
+#define MAX_PEER_HIST_LIST_SIZE 256
+#endif
+
 /**
  * wlan_psoc_mlme_get_cmpt_obj() - Returns PSOC MLME component object
  * @psoc: PSOC object
@@ -35,6 +41,56 @@
 struct psoc_mlme_obj *wlan_psoc_mlme_get_cmpt_obj(
 						struct wlan_objmgr_psoc *psoc);
 
+#ifdef WLAN_FEATURE_11BE_MLO_ADV_FEATURE
+/**
+ * wlan_mlme_psoc_init_peer_trans_history() - Initialize PSOC peer trans history
+ * @psoc_mlme: PSOC MLME priv object
+ *
+ * Return: void
+ */
+static inline void
+wlan_mlme_psoc_init_peer_trans_history(struct psoc_mlme_obj *psoc_mlme)
+{
+	qdf_list_create(&psoc_mlme->peer_history_list, 0);
+}
+
+/**
+ * wlan_mlme_psoc_peer_tbl_trans_add_entry() - Add entry to peer history table
+ * @psoc: PSOC object manager pointer
+ * @peer_trans_entry: Entry to add.
+ *
+ * Adds the entry pointed by @peer_trans_entry to peer_history table in PSOC
+ * MLME. The new node is added to the front and if the list size becomes more
+ * than MAX_PEER_HIST_LIST_SIZE, then entry existing at the back of the list
+ * will be flushed before adding this entry.
+ *
+ * Caller to take care of mem_free of buffer pointed by @peer_trans_entry
+ * in case of error.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_mlme_psoc_peer_tbl_trans_add_entry(struct wlan_objmgr_psoc *psoc,
+					struct wlan_peer_tbl_trans_entry *peer_trans_entry);
+
+/**
+ * wlan_mlme_psoc_flush_peer_trans_history() - Flush the peer trans table
+ * @psoc: PSOC object manager pointer
+ *
+ * Flush all the entries of peer transition table and free the memory.
+ */
+void wlan_mlme_psoc_flush_peer_trans_history(struct wlan_objmgr_psoc *psoc);
+#else
+static inline void
+wlan_mlme_psoc_init_peer_trans_history(struct psoc_mlme_obj *psoc_mlme)
+{
+}
+
+static inline void
+wlan_mlme_psoc_flush_peer_trans_history(struct wlan_objmgr_psoc *psoc)
+{
+}
+#endif
 /**
  * wlan_psoc_mlme_get_ext_hdl() - Returns legacy handle
  * @psoc: PSOC object
@@ -49,7 +105,7 @@ mlme_psoc_ext_t *wlan_psoc_mlme_get_ext_hdl(struct wlan_objmgr_psoc *psoc);
 /**
  * wlan_psoc_mlme_set_ext_hdl() - Set legacy handle
  * @psoc_mlme: psoc_mlme object
- * psoc_ext_hdl: PSOC level legacy handle
+ * @psoc_ext_hdl: PSOC level legacy handle
  *
  * Sets legacy handle in psoc mlme component object
  *
@@ -88,4 +144,33 @@ QDF_STATUS mlme_psoc_open(struct wlan_objmgr_psoc *psoc);
  */
 QDF_STATUS mlme_psoc_close(struct wlan_objmgr_psoc *psoc);
 
+/**
+ * wlan_psoc_mlme_get_11be_capab() - Get the 11be capability for target
+ * @psoc: psoc handle
+ * @val: pointer to the output variable
+ *
+ * return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_psoc_mlme_get_11be_capab(struct wlan_objmgr_psoc *psoc, bool *val);
+
+/**
+ * wlan_psoc_mlme_set_11be_capab() - Set the 11be capability for target
+ * @psoc: psoc handle
+ * @val: pointer to the output variable
+ *
+ * return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_psoc_mlme_set_11be_capab(struct wlan_objmgr_psoc *psoc, bool val);
+
+/**
+ * wlan_psoc_mlme_get_early_rx() - Get the early rx drift for target
+ * @psoc: psoc handle
+ * @val: pointer to the output variable
+ *
+ * return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_psoc_mlme_get_early_rx(struct wlan_objmgr_psoc *psoc, uint8_t *val);
 #endif

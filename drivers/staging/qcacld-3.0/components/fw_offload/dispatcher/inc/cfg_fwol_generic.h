@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -64,6 +65,28 @@
 		"gSetRTSForSIFSBursting", \
 		0, \
 		"Set rts for sifs bursting")
+
+#ifdef WLAN_FEATURE_OFDM_SCRAMBLER_SEED
+/*
+ * <ini>
+ * gEnableUpdateScramSeed - Enable/Disable OFDM scambler seed
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_ENABLE_OFDM_SCRAMBLER_SEED CFG_INI_BOOL( \
+	"gEnableUpdateScramSeed", \
+	false, \
+	"Enable OFDM Scrambler Seed")
+
+#define ENABLE_OFDM_SCRAMBLER_SEED CFG(CFG_ENABLE_OFDM_SCRAMBLER_SEED)
+#else
+#define ENABLE_OFDM_SCRAMBLER_SEED
+#endif
 
 /*
  * <ini>
@@ -216,13 +239,36 @@
 
 /*
  * <ini>
+ * dynamic_bw_switch - Enable/Disable Dynamic BW Switch
+ * @Min: 0
+ * @Max: 1
+ * @Default: 1
+ *
+ * This ini enable/disable the Dynamic BW Switch feature for STA
+ * in FW. If this flag is set and there is no traffic running then
+ * firmware downgrades the bandwidth for those vdev whose bw
+ * is greater than 80Mhz(160Mhz/320 Mhz). If traffic comes up then
+ * fw will restore the original bandwidth
+ *
+ * Supported Feature: STA
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_DYNAMIC_BW_SWITCH CFG_INI_BOOL( \
+		"dynamic_bw_switch", \
+		1, \
+		"Enable/Disable Dynamic BW Switch")
+/*
+ * <ini>
  * gEnableAlternativeChainmask - Enable Co-Ex Alternative Chainmask
  * @Min: 0
  * @Max: 1
  * @Default: 0
  *
  * This ini is used to enable/disable the Co-ex Alternative Chainmask
- * feature via the WMI_PDEV_PARAM_ALTERNATIVE_CHAINMASK_SCHEME
+ * feature via the wmi_pdev_param_alternative_chainmask_scheme
  * firmware parameter.
  *
  * Related: None
@@ -246,7 +292,7 @@
  * @Default: 0
  *
  * This ini is used to enable/disable the Smart Chainmask feature via
- * the WMI_PDEV_PARAM_SMART_CHAINMASK_SCHEME firmware parameter.
+ * the wmi_pdev_param_smart_chainmask_scheme firmware parameter.
  *
  * Related: None
  *
@@ -390,8 +436,8 @@
 	"gFwDebugModuleLoglevel", \
 	0, \
 	FW_MODULE_LOG_LEVEL_STRING_LENGTH, \
-	"1,1,2,1,3,1,4,1,5,1,8,1,9,1,13,1,14,1,17,1,18,1,19,1,22,1,26,1,28,1," \
-	"29,1,31,1,36,1,38,1,46,1,47,1,50,1,52,1,53,1,56,1,60,1,61,1", \
+	"1,1,2,1,3,1,4,1,5,1,11,1,9,1,13,1,14,1,17,1,18,1,19,1,22,1,26,1,28,1,"\
+	"29,1,31,1,36,1,38,1,46,1,47,1,50,1,52,1,53,1,56,1,60,1,61,1,113,1", \
 	"Set modulized firmware debug log level")
 
 /*
@@ -429,7 +475,7 @@
 	"gFwDebugWowModuleLoglevel", \
 	0, \
 	FW_MODULE_LOG_LEVEL_STRING_LENGTH, \
-	"5,3,18,3,31,3,36,3", \
+	"1,3,5,3,18,1,19,3,31,1,36,1,57,3", \
 	"Set modulized firmware wow debug log level")
 
 #ifdef FEATURE_WLAN_RA_FILTERING
@@ -452,6 +498,26 @@
 #else
 #define CFG_RA_FILTER_ENABLE
 #endif
+
+/* <ini>
+ * gRAPriority
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This ini will configure the RA filter to FW
+ * irrespective of APF configured or not.
+ *
+ * Related: None
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_RA_PRIORITY CFG_INI_BOOL( \
+		"gRAPriority", \
+		0, \
+		"Enable RA Priority")
 
 /* <ini>
  * gtsf_gpio_pin
@@ -479,8 +545,8 @@
 /* <ini>
  * gtsf_irq_host_gpio_pin
  * @Min: 0
- * @Max: 254
- * @Default: 255
+ * @Max: 512
+ * @Default: 512
  *
  * TSF irq GPIO pin of host platform
  *
@@ -493,8 +559,8 @@
 #define CFG_SET_TSF_IRQ_HOST_GPIO_PIN CFG_INI_INT( \
 		"gtsf_irq_host_gpio_pin", \
 		0, \
-		255, \
-		255, \
+		512, \
+		512, \
 		CFG_VALUE_OR_DEFAULT, \
 		"TSF irq GPIO pin of host platform")
 
@@ -537,7 +603,26 @@
 #define __CFG_SET_TSF_SYNC_HOST_GPIO_PIN
 #endif
 
-#if defined(WLAN_FEATURE_TSF) && defined(WLAN_FEATURE_TSF_PLUS)
+#ifdef WLAN_FEATURE_TSF_PLUS
+/* <ini>
+ * g_enable_tsf_sync: Enable TSF sync feature
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * Enable/disable periodic sync of TSF with firmware.
+ *
+ * Related: None
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_TSF_SYNC_ENABLE CFG_INI_BOOL( \
+		"g_enable_tsf_sync", \
+		0, \
+		"Enable TSF sync feature")
+
 /* <ini>
  * gtsf_ptp_options: TSF Plus feature options
  * @Min: 0
@@ -549,6 +634,7 @@
  * CFG_SET_TSF_PTP_OPT_RAW                   (0x4)
  * CFG_SET_TSF_DBG_FS                        (0x8)
  * CFG_SET_TSF_PTP_OPT_TSF64_TX              (0x10)
+ * CFG_SET_TSF_PTP_SYNC_PERIOD               (0x20)
  *
  * Related: None
  *
@@ -561,18 +647,60 @@
 #define CFG_SET_TSF_PTP_OPT_RAW                   (0x4)
 #define CFG_SET_TSF_DBG_FS                        (0x8)
 #define CFG_SET_TSF_PTP_OPT_TSF64_TX              (0x10)
+#define CFG_SET_TSF_PTP_SYNC_PERIOD               (0x20)
 
 #define CFG_SET_TSF_PTP_OPT CFG_INI_UINT( \
 		"gtsf_ptp_options", \
 		0, \
 		0xff, \
-		0xf, \
+		0x2f, \
 		CFG_VALUE_OR_DEFAULT, \
 		"TSF Plus feature options")
 
-#define __CFG_SET_TSF_PTP_OPT CFG(CFG_SET_TSF_PTP_OPT)
+#define __CFG_SET_TSF_PTP_OPT \
+		CFG(CFG_SET_TSF_PTP_OPT) \
+		CFG(CFG_TSF_SYNC_ENABLE)
 #else
 #define __CFG_SET_TSF_PTP_OPT
+#endif
+
+#if defined(WLAN_FEATURE_TSF_ACCURACY)
+/* <ini>
+ * g_tsf_accuracy_configs: Enable TSF Accuracy Feature config parameters
+ * @Min: N/A
+ * @Max: N/A
+ * @Default: N/A
+ *
+ * This ini is to configure TSF Accuracy parameters.
+ * The list of mandate CFG_TSF_ACCURACY_CONFIG_LEN elements of type integer are
+ * specified with (,) delimiter.
+ * Param1: Enable/Disable TSF Accuracy Feature.
+ * Param2: GPIO to toggle on TSF sync done
+ * Param3: GPIO to raise pulse on specified period(TSF time domain)
+ * Param4: Periodicity of TSF pulse in milli seconds
+ * For example:
+ * g_tsf_accuracy_configs=1,430,431,100
+ *
+ * Related: None
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_TSF_ACCURACY_CONFIG_LEN 4
+#define CFG_TSF_ACCURACY_CONFIG_STR_LEN 128
+#define CFG_TSF_ACCURACY_CONFIGS_DEF "0, -1, -1, 0"
+#define CFG_TSF_ACCURACY_CONFIGS CFG_INI_STRING( \
+		"g_tsf_accuracy_configs", \
+		0, \
+		CFG_TSF_ACCURACY_CONFIG_STR_LEN, \
+		CFG_TSF_ACCURACY_CONFIGS_DEF, \
+		"Configure TSF Accuracy parameters")
+
+#define __CFG_TSF_ACCURACY_CONFIGS \
+		CFG(CFG_TSF_ACCURACY_CONFIGS)
+#else
+#define __CFG_TSF_ACCURACY_CONFIGS
 #endif
 
 #ifdef DHCP_SERVER_OFFLOAD
@@ -624,25 +752,6 @@
 #else
 #define CFG_FWOL_DHCP
 #endif
-
-/*
- * <ini>
- * gEnableLPRx - Enable/Disable LPRx
- * @Min: 0
- * @Max: 1
- * @Default: 1
- *
- * This ini Enables or disables the LPRx in FW
- *
- * Usage: External
- *
- * </ini>
- */
-
-#define CFG_LPRX CFG_INI_BOOL( \
-		"gEnableLPRx", \
-		1, \
-		"LPRx control")
 
 #ifdef WLAN_FEATURE_SAE
 /*
@@ -792,9 +901,38 @@
 		"g_enable_ilp", \
 		0, \
 		3, \
-		2, \
+		1, \
 		CFG_VALUE_OR_DEFAULT, \
 		"ILP configuration")
+
+/*
+ *
+ * <ini>
+ * sap_sho_config - Bitmap to Enable/Disable SAP HW offload
+ * @Min: 0
+ * @Max: 3
+ * @Default: 0
+ *
+ * This INI is used to configure sap hw offload.
+ *
+ * bit-0: enable/disable SHO
+ * bit-1: enable for Sta connected state as well.
+ * bit-2 to bit-31: Reserved
+ *
+ * Related: None
+ *
+ * Supported Feature: SAP
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_SAP_SHO_CONFIG CFG_INI_UINT(\
+		"sap_sho_config", \
+		0, \
+		3, \
+		1, \
+		CFG_VALUE_OR_DEFAULT, \
+		"enable SHO config")
 
 /*
  * <ini>
@@ -820,7 +958,7 @@
 /*
  * <ini>
  * g_enable_pci_gen - To enable pci gen switch
- * @Default: 0
+ * @Default: 1
  *
  * Related: None
  *
@@ -833,8 +971,67 @@
 
 #define CFG_ENABLE_PCI_GEN CFG_INI_BOOL( \
 		"g_enable_pci_gen", \
-		0, \
+		1, \
 		"enable pci gen")
+
+/*
+ * <ini>
+ * g_iot_temporal_mode_enabled - Enable IoT temporal mode
+ * @Default: 0
+ *
+ * This INI controls whether the IoT temporal mode feature
+ * is enabled in firmware via WMI resource config.
+ * BIT 0 of apl_temporal_mode_config_word is set when enabled.
+ *
+ * Related: None
+ *
+ * Supported Feature: IoT
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_IOT_TEMPORAL_MODE_ENABLED CFG_INI_BOOL( \
+		"g_iot_temporal_mode_enabled", \
+		0, \
+		"Enable IoT temporal mode")
+
+#ifdef FEATURE_ETM_TRACE_SUPPORT
+#define PCIE_CONFIG 1
+#else
+#define PCIE_CONFIG 0
+#endif
+
+/*
+ * <ini>
+ * pcie_config - Ini to control pcie gen and lane params
+ * @Min: 0
+ * @Max: 4
+ * @Default: 0
+ *
+ * This ini is used to control to pcie gen and lane params
+ * 0 - FW controlled
+ * 1 - Force PCIe Gen and lane to max supported value
+ * 2 - Configure PCIE Gen and Lane based on MCS and BW
+ * 3 - Configure PCIE Gen and Lane based on TXRX tput using traffic monitor
+ * 4 - Allow PCIE Gen Speed and Lane width to be configured by host via
+ *     OEM data commands.
+ *
+ * Related: g_enable_pci_gen
+ *
+ * Supported Feature: PCI
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_PCIE_CONFIG CFG_INI_UINT( \
+				"pcie_config", \
+				0, \
+				4, \
+				PCIE_CONFIG, \
+				CFG_VALUE_OR_DEFAULT, \
+				"to control pcie gen and lane")
 
 #define CFG_FWOL_GENERIC_ALL \
 	CFG_FWOL_DHCP \
@@ -846,6 +1043,7 @@
 	CFG(CFG_UPPER_BRSSI_THRESH) \
 	CFG(CFG_LOWER_BRSSI_THRESH) \
 	CFG(CFG_DTIM_1CHRX_ENABLE) \
+	CFG(CFG_DYNAMIC_BW_SWITCH) \
 	CFG(CFG_ENABLE_COEX_ALT_CHAINMASK) \
 	CFG(CFG_ENABLE_SMART_CHAINMASK) \
 	CFG(CFG_ENABLE_FW_RTS_PROFILE) \
@@ -853,11 +1051,12 @@
 	CFG(CFG_ENABLE_FW_LOG_TYPE) \
 	CFG(CFG_ENABLE_FW_MODULE_LOG_LEVEL) \
 	CFG(CFG_RA_FILTER_ENABLE) \
+	CFG(CFG_RA_PRIORITY) \
 	CFG(CFG_SET_TSF_GPIO_PIN) \
 	__CFG_SET_TSF_IRQ_HOST_GPIO_PIN \
 	__CFG_SET_TSF_SYNC_HOST_GPIO_PIN \
 	__CFG_SET_TSF_PTP_OPT \
-	CFG(CFG_LPRX) \
+	__CFG_TSF_ACCURACY_CONFIGS \
 	__CFG_IS_SAE_ENABLED \
 	CFG(CFG_ENABLE_GCMP) \
 	CFG(CFG_TX_SCH_DELAY) \
@@ -865,7 +1064,11 @@
 	CFG(CFG_SET_SAP_XLNA_BYPASS) \
 	CFG(CFG_SET_ENABLE_ILP) \
 	CFG(CFG_ENABLE_FW_WOW_MODULE_LOG_LEVEL) \
+	CFG(CFG_SAP_SHO_CONFIG) \
 	CFG(CFG_DISABLE_HW_ASSIST) \
-	CFG(CFG_ENABLE_PCI_GEN)
+	CFG(CFG_ENABLE_PCI_GEN) \
+	CFG(CFG_PCIE_CONFIG) \
+	CFG(CFG_IOT_TEMPORAL_MODE_ENABLED) \
+	ENABLE_OFDM_SCRAMBLER_SEED
 
 #endif

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2018-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2023, 2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -39,13 +40,42 @@
  * @node: internal list node for keeping track of all the allocated stores
  * @users: number of references on the store
  * @values: a values struct containing the parsed values from the ini file
+ * @ini_buf: buffer the ini file content
  */
 struct cfg_value_store {
 	char *path;
 	qdf_list_node_t node;
 	qdf_atomic_t users;
 	struct cfg_values values;
+#if WLAN_DEBUG
+	char *ini_buf;
+#endif
 };
+
+/**
+ * enum cfg_type - Enum for CFG/INI types
+ * @CFG_INT_ITEM: Integer CFG/INI
+ * @CFG_UINT_ITEM: Unsigned integer CFG/INI
+ * @CFG_BOOL_ITEM: Boolean CFG/INI
+ * @CFG_STRING_ITEM: String CFG/INI
+ * @CFG_MAC_ITEM: Mac address CFG/INI
+ * @CFG_IPV4_ITEM: IPV4 address CFG/INI
+ * @CFG_IPV6_ITEM: IPV6 address CFG/INI
+ * @CFG_MAX_ITEM: Max CFG type
+ */
+enum cfg_type {
+	CFG_INT_ITEM,
+	CFG_UINT_ITEM,
+	CFG_BOOL_ITEM,
+	CFG_STRING_ITEM,
+	CFG_MAC_ITEM,
+	CFG_IPV4_ITEM,
+	CFG_IPV6_ITEM,
+	CFG_MAX_ITEM,
+};
+
+#define CFG_META_NAME_LENGTH_MAX 256
+#define CFG_INI_LENGTH_MAX 128
 
 /* define/populate dynamic metadata lookup table */
 
@@ -60,6 +90,7 @@ struct cfg_value_store {
 struct cfg_meta {
 	const char *name;
 	const uint32_t field_offset;
+	const enum cfg_type cfg_type;
 	void (*const item_handler)(struct cfg_value_store *store,
 				   const struct cfg_meta *meta,
 				   const char *value);
@@ -104,7 +135,7 @@ cfg_int_item_handler(struct cfg_value_store *store,
 	default:
 		QDF_DEBUG_PANIC("Unknown fallback method %d for cfg item '%s'",
 				meta->fallback, meta->name);
-		/* fall through */
+		fallthrough;
 	case CFG_VALUE_OR_DEFAULT:
 		/* store already contains default */
 		break;
@@ -158,7 +189,7 @@ cfg_uint_item_handler(struct cfg_value_store *store,
 	default:
 		QDF_DEBUG_PANIC("Unknown fallback method %d for cfg item '%s'",
 				meta->fallback, meta->name);
-		/* fall through */
+		fallthrough;
 	case CFG_VALUE_OR_DEFAULT:
 		/* store already contains default */
 		break;
@@ -278,6 +309,7 @@ cfg_ipv6_item_handler(struct cfg_value_store *store,
 { \
 	.name = _name, \
 	.field_offset = qdf_offsetof(struct cfg_values, _id##_internal), \
+	.cfg_type = CFG_ ##_mtype ## _ITEM, \
 	.item_handler = cfg_ ## _mtype ## _item_handler, \
 	.min = _min, \
 	.max = _max, \
@@ -320,6 +352,9 @@ static void cfg_store_set_defaults(struct cfg_value_store *store)
 static const struct cfg_meta *cfg_lookup_meta(const char *name)
 {
 	int i;
+	char *param1;
+	char param[CFG_META_NAME_LENGTH_MAX];
+	uint8_t ini_name[CFG_INI_LENGTH_MAX];
 
 	QDF_BUG(name);
 	if (!name)
@@ -329,10 +364,36 @@ static const struct cfg_meta *cfg_lookup_meta(const char *name)
 	for (i = 0; i < QDF_ARRAY_SIZE(cfg_meta_lookup_table); i++) {
 		const struct cfg_meta *meta = &cfg_meta_lookup_table[i];
 
-		if (qdf_str_eq(name, meta->name))
-			return meta;
-	}
+		qdf_mem_zero(ini_name, CFG_INI_LENGTH_MAX);
 
+		qdf_mem_zero(param, CFG_META_NAME_LENGTH_MAX);
+		if (strlen(meta->name) >= CFG_META_NAME_LENGTH_MAX) {
+			cfg_err("Invalid meta name %s", meta->name);
+			continue;
+		}
+
+		qdf_mem_copy(param, meta->name, strlen(meta->name));
+		param[strlen(meta->name)] = '\0';
+		param1 = param;
+		if (!sscanf(param1, "%s", ini_name)) {
+			cfg_err("Cannot get ini name %s", param1);
+			return NULL;
+		}
+		if (qdf_str_eq(name, ini_name))
+			return meta;
+
+		param1 = strpbrk(param, " ");
+		while (param1) {
+			param1++;
+			if (!sscanf(param1, "%s ", ini_name)) {
+				cfg_err("Invalid ini name %s", meta->name);
+				return NULL;
+			}
+			if (qdf_str_eq(name, ini_name))
+				return meta;
+			param1 = strpbrk(param1, " ");
+		}
+	}
 	return NULL;
 }
 
@@ -365,6 +426,38 @@ static QDF_STATUS cfg_ini_section_handler(void *context, const char *name)
 	return QDF_STATUS_SUCCESS;
 }
 
+#if WLAN_DEBUG
+static void cfg_ini_buf_free(struct cfg_value_store *store)
+{
+	qdf_mem_free(store->ini_buf);
+	store->ini_buf = NULL;
+}
+
+static void cfg_ini_buf_cb(void *context,
+			   const char *ini_buf,
+			   unsigned int size)
+{
+	struct cfg_value_store *store = context;
+
+	if (!store || !size || !ini_buf || store->ini_buf)
+		return;
+	store->ini_buf = qdf_mem_malloc(size);
+	if (!store->ini_buf)
+		return;
+	qdf_mem_copy(store->ini_buf, (char *)ini_buf, size);
+}
+#else
+static inline void cfg_ini_buf_free(struct cfg_value_store *store)
+{
+}
+
+static inline void cfg_ini_buf_cb(void *context,
+				  const char *ini_buf,
+				  unsigned int size)
+{
+}
+#endif
+
 #define cfg_assert_success(expr) \
 do { \
 	QDF_STATUS __assert_status = (expr); \
@@ -388,7 +481,7 @@ cfg_store_alloc(const char *path, struct cfg_value_store **out_store)
 
 	cfg_enter();
 
-	store = qdf_mem_malloc(sizeof(*store));
+	store = qdf_mem_common_alloc(sizeof(*store));
 	if (!store)
 		return QDF_STATUS_E_NOMEM;
 
@@ -415,7 +508,7 @@ free_path:
 	qdf_mem_free(store->path);
 
 free_store:
-	qdf_mem_free(store);
+	qdf_mem_common_free(store);
 
 	return status;
 }
@@ -432,9 +525,9 @@ static void cfg_store_free(struct cfg_value_store *store)
 	if (QDF_IS_STATUS_ERROR(status))
 		QDF_DEBUG_PANIC("Failed config store list removal; status:%d",
 				status);
-
+	cfg_ini_buf_free(store);
 	qdf_mem_free(store->path);
-	qdf_mem_free(store);
+	qdf_mem_common_free(store);
 }
 
 static QDF_STATUS
@@ -492,7 +585,23 @@ cfg_ini_parse_to_store(const char *path, struct cfg_value_store *store)
 	QDF_STATUS status;
 
 	status = qdf_ini_parse(path, store, cfg_ini_item_handler,
-			       cfg_ini_section_handler);
+			       cfg_ini_section_handler,
+			       cfg_ini_buf_cb);
+	if (QDF_IS_STATUS_ERROR(status))
+		cfg_err("Failed to parse *.ini file @ %s; status:%d",
+			path, status);
+
+	return status;
+}
+
+static QDF_STATUS
+cfg_ini_section_parse_to_store(const char *path, const char *section_name,
+			       struct cfg_value_store *store)
+{
+	QDF_STATUS status;
+
+	status = qdf_ini_section_parse(path, store, cfg_ini_item_handler,
+				       section_name);
 	if (QDF_IS_STATUS_ERROR(status))
 		cfg_err("Failed to parse *.ini file @ %s; status:%d",
 			path, status);
@@ -508,6 +617,16 @@ QDF_STATUS cfg_parse_to_psoc_store(struct wlan_objmgr_psoc *psoc,
 
 qdf_export_symbol(cfg_parse_to_psoc_store);
 
+QDF_STATUS cfg_section_parse_to_psoc_store(struct wlan_objmgr_psoc *psoc,
+					   const char *path,
+					   const char *section_name)
+{
+	return cfg_ini_section_parse_to_store(path, section_name,
+			cfg_psoc_get_ctx(psoc)->store);
+}
+
+qdf_export_symbol(cfg_section_parse_to_psoc_store);
+
 QDF_STATUS cfg_parse_to_global_store(const char *path)
 {
 	if (!__cfg_global_store) {
@@ -520,12 +639,13 @@ QDF_STATUS cfg_parse_to_global_store(const char *path)
 
 qdf_export_symbol(cfg_parse_to_global_store);
 
-
 static QDF_STATUS
 cfg_store_print(struct wlan_objmgr_psoc *psoc)
 {
 	struct cfg_value_store *store;
 	struct cfg_psoc_ctx *psoc_ctx;
+	void *offset;
+	uint32_t i;
 
 	cfg_enter();
 
@@ -537,34 +657,47 @@ cfg_store_print(struct wlan_objmgr_psoc *psoc)
 	if (!store)
 		return QDF_STATUS_E_FAILURE;
 
-#undef __CFG_INI_MAC
-#define __CFG_INI_MAC(id, mtype, ctype, name, desc, def...) \
-	cfg_nofl_debug("%s "QDF_MAC_ADDR_FMT, name, \
-	QDF_MAC_ADDR_REF((&store->values.id##_internal)->bytes));
+	for (i = 0; i < QDF_ARRAY_SIZE(cfg_meta_lookup_table); i++) {
+		const struct cfg_meta *meta = &cfg_meta_lookup_table[i];
 
-#undef __CFG_INI_IPV4
-#define __CFG_INI_IPV4(id, mtype, ctype, name, desc, def...) \
-	cfg_nofl_debug("%s %pI4", name, (&store->values.id##_internal)->bytes);
+		offset = cfg_value_ptr(store, meta);
 
-#undef __CFG_INI_IPV6
-#define __CFG_INI_IPV6(id, mtype, ctype, name, desc, def...) \
-	cfg_nofl_debug("%s %pI6c", name, (&store->values.id##_internal)->bytes);
-
-#undef __CFG_INI
-#define __CFG_INI(id, mtype, ctype, name, min, max, fallback, desc, def...) \
-	cfg_nofl_debug("%s %d", name, *(ctype *)&store->values.id##_internal);
-
-#undef __CFG_INI_STRING
-#define __CFG_INI_STRING(id, mtype, ctype, name, min_len, max_len, ...) \
-	cfg_nofl_debug("%s %s", name, (char *)&store->values.id##_internal);
-
-	CFG_ALL
-
-#undef __CFG_INI_MAC
-#undef __CFG_INI_IPV4
-#undef __CFG_INI_IPV6
-#undef __CFG_INI
-#undef __CFG_INI_STRING
+		switch (meta->cfg_type) {
+		case CFG_INT_ITEM:
+			cfg_nofl_debug("%pK %s %d", offset, meta->name,
+				       *((int32_t *)offset));
+			break;
+		case CFG_UINT_ITEM:
+			cfg_nofl_debug("%pK %s %d", offset, meta->name,
+				       *((uint32_t *)offset));
+			break;
+		case CFG_BOOL_ITEM:
+			cfg_nofl_debug("%pK %s %d", offset, meta->name,
+				       *((bool *)offset));
+			break;
+		case CFG_STRING_ITEM:
+			cfg_nofl_debug("%pK %s %s", offset, meta->name,
+				       (char *)offset);
+			break;
+		case CFG_MAC_ITEM:
+			cfg_nofl_debug("%pK %s " QDF_MAC_ADDR_FMT,
+				       offset, meta->name,
+				       QDF_MAC_ADDR_REF((uint8_t *)offset));
+			break;
+		case CFG_IPV4_ITEM:
+			cfg_nofl_debug("%pK %s %pI4",
+				       offset, meta->name,
+				       offset);
+			break;
+		case CFG_IPV6_ITEM:
+			cfg_nofl_debug("%pK %s %pI6c",
+				       offset, meta->name,
+				       offset);
+			break;
+		default:
+			continue;
+		}
+	}
 
 	cfg_exit();
 	return QDF_STATUS_SUCCESS;
@@ -578,6 +711,8 @@ cfg_ini_config_print(struct wlan_objmgr_psoc *psoc, uint8_t *buf,
 	struct cfg_psoc_ctx *psoc_ctx;
 	ssize_t len;
 	ssize_t total_len = buflen;
+	uint32_t i;
+	void *offset;
 
 	cfg_enter();
 
@@ -589,59 +724,63 @@ cfg_ini_config_print(struct wlan_objmgr_psoc *psoc, uint8_t *buf,
 	if (!store)
 		return QDF_STATUS_E_FAILURE;
 
-#undef __CFG_INI_MAC
-#define __CFG_INI_MAC(id, mtype, ctype, name, desc, def...) \
-	do { \
-		len = qdf_scnprintf(buf, buflen, "%s "QDF_MAC_ADDR_FMT"\n", \
-			name, \
-			QDF_MAC_ADDR_REF((&store->values.id##_internal)->bytes)); \
-		buf += len; \
-		buflen -= len; \
-	} while (0);
+	for (i = 0; i < QDF_ARRAY_SIZE(cfg_meta_lookup_table); i++) {
+		const struct cfg_meta *meta = &cfg_meta_lookup_table[i];
 
-#undef __CFG_INI_IPV4
-#define __CFG_INI_IPV4(id, mtype, ctype, name, desc, def...) \
-	do { \
-		len = qdf_scnprintf(buf, buflen, "%s %pI4\n", name, \
-				    (&store->values.id##_internal)->bytes); \
-		buf += len; \
-		buflen -= len; \
-	} while (0);
+		offset = cfg_value_ptr(store, meta);
 
-#undef __CFG_INI_IPV6
-#define __CFG_INI_IPV6(id, mtype, ctype, name, desc, def...) \
-	do { \
-		len = qdf_scnprintf(buf, buflen, "%s %pI6c\n", name, \
-				    (&store->values.id##_internal)->bytes); \
-		buf += len; \
-		buflen -= len; \
-	} while (0);
-
-#undef __CFG_INI
-#define __CFG_INI(id, mtype, ctype, name, min, max, fallback, desc, def...) \
-	do { \
-		len = qdf_scnprintf(buf, buflen, "%s %d\n", name, \
-				    *(ctype *)&store->values.id##_internal); \
-		buf += len; \
-		buflen -= len; \
-	} while (0);
-
-#undef __CFG_INI_STRING
-#define __CFG_INI_STRING(id, mtype, ctype, name, min_len, max_len, ...) \
-	do { \
-		len = qdf_scnprintf(buf, buflen, "%s %s\n", name, \
-				    (char *)&store->values.id##_internal); \
-		buf += len; \
-		buflen -= len; \
-	} while (0);
-
-	CFG_ALL
-
-#undef __CFG_INI_MAC
-#undef __CFG_INI_IPV4
-#undef __CFG_INI_IPV6
-#undef __CFG_INI
-#undef __CFG_INI_STRING
+		switch (meta->cfg_type) {
+		case CFG_INT_ITEM:
+			len = qdf_scnprintf(buf, buflen, "%s %d\n", meta->name,
+					    *((int32_t *)offset));
+			buf += len;
+			buflen -= len;
+			break;
+		case CFG_UINT_ITEM:
+			len = qdf_scnprintf(buf, buflen, "%s %d\n", meta->name,
+					    *((uint32_t *)offset));
+			buf += len;
+			buflen -= len;
+			break;
+		case CFG_BOOL_ITEM:
+			len = qdf_scnprintf(buf, buflen, "%s %d\n", meta->name,
+					    *((bool *)offset));
+			buf += len;
+			buflen -= len;
+			break;
+		case CFG_STRING_ITEM:
+			len = qdf_scnprintf(buf, buflen, "%s %s\n", meta->name,
+					    (char *)offset);
+			buf += len;
+			buflen -= len;
+			break;
+		case CFG_MAC_ITEM:
+			len = qdf_scnprintf(buf, buflen,
+					    "%s " QDF_MAC_ADDR_FMT "\n",
+					    meta->name,
+					    QDF_MAC_ADDR_REF(
+						(uint8_t *)offset));
+			buf += len;
+			buflen -= len;
+			break;
+		case CFG_IPV4_ITEM:
+			len = qdf_scnprintf(buf, buflen, "%s %pI4\n",
+					    meta->name,
+					    offset);
+			buf += len;
+			buflen -= len;
+			break;
+		case CFG_IPV6_ITEM:
+			len = qdf_scnprintf(buf, buflen, "%s %pI6c\n",
+					    meta->name,
+					    offset);
+			buf += len;
+			buflen -= len;
+			break;
+		default:
+			continue;
+		}
+	}
 
 	*plen = total_len - buflen;
 	cfg_exit();
@@ -653,6 +792,8 @@ QDF_STATUS ucfg_cfg_store_print(struct wlan_objmgr_psoc *psoc)
 {
 	return cfg_store_print(psoc);
 }
+
+qdf_export_symbol(ucfg_cfg_store_print);
 
 QDF_STATUS ucfg_cfg_ini_config_print(struct wlan_objmgr_psoc *psoc,
 				     uint8_t *buf, ssize_t *plen,
@@ -771,28 +912,34 @@ QDF_STATUS cfg_parse(const char *path)
 
 	cfg_enter();
 
-	QDF_BUG(!__cfg_global_store);
-	if (__cfg_global_store)
-		return QDF_STATUS_E_INVAL;
+	if (!__cfg_global_store) {
+		status = cfg_store_alloc(path, &store);
+		if (QDF_IS_STATUS_ERROR(status))
+			return status;
 
-	status = cfg_store_alloc(path, &store);
-	if (QDF_IS_STATUS_ERROR(status))
-		return status;
+		cfg_store_set_defaults(store);
+		status = cfg_ini_parse_to_store(path, store);
+		if (QDF_IS_STATUS_ERROR(status))
+			goto free_store;
+		__cfg_global_store = store;
 
-	cfg_store_set_defaults(store);
-
+		return QDF_STATUS_SUCCESS;
+	}
+	store = __cfg_global_store;
 	status = cfg_ini_parse_to_store(path, store);
-	if (QDF_IS_STATUS_ERROR(status))
-		goto free_store;
-
-	__cfg_global_store = store;
-
-	return QDF_STATUS_SUCCESS;
+	return status;
 
 free_store:
 	cfg_store_free(store);
 
 	return status;
+}
+
+bool cfg_valid_ini_check(const char *path)
+{
+	cfg_enter();
+
+	return qdf_valid_ini_check(path);
 }
 
 void cfg_release(void)
@@ -865,4 +1012,3 @@ put_store:
 }
 
 qdf_export_symbol(cfg_psoc_parse);
-

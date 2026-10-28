@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2017-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -240,12 +241,30 @@ static int get_sar_version(wmi_unified_t handle, uint8_t *evt,
 	return 0;
 }
 
+static int get_sar_flag(wmi_unified_t handle, uint8_t *evt,
+			struct wlan_psoc_host_service_ext2_param *ext2_param)
+{
+	QDF_STATUS status;
+
+	status = wmi_extract_sar_cap_service_ready_ext2(handle,
+							evt, ext2_param);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		target_if_debug("failed to parse sar flag");
+		return qdf_status_to_os_return(status);
+	}
+
+	target_if_debug("sar flag %d", ext2_param->sar_flag);
+
+	return 0;
+}
+
 static bool new_hw_mode_preferred(uint32_t current_hw_mode,
 				  uint32_t new_hw_mode)
 {
 	uint8_t hw_mode_id_precedence[WMI_HOST_HW_MODE_MAX + 1] = { 6, 2, 5,
 								    4, 1, 3,
-								    7, 0, 8};
+								    7, 0, 8,
+								    9, 10, 11};
 
 	if (current_hw_mode > WMI_HOST_HW_MODE_MAX ||
 	    new_hw_mode > WMI_HOST_HW_MODE_MAX)
@@ -262,7 +281,7 @@ static bool new_hw_mode_preferred(uint32_t current_hw_mode,
 }
 
 /**
- * select_preferred_mode() - Select preferred hw mode based on current mode.
+ * select_preferred_hw_mode() - Select preferred hw mode based on current mode.
  * @tgt_hdl: target_psoc_info object
  * @hw_mode_caps: HW mode caps of new mode id that needs to checked for
  *                selection.
@@ -554,9 +573,211 @@ int init_deinit_populate_twt_cap_ext2(struct wlan_objmgr_psoc *psoc,
 	psoc_info = wlan_psoc_get_tgt_if_handle(psoc);
 
 	target_psoc_set_twt_ack_cap(psoc_info, param.twt_ack_support_cap);
+	target_psoc_set_twt_wake_dur_and_intvl(psoc_info,
+					       param.min_wake_dur,
+					       param.max_wake_dur,
+					       param.min_wake_intvl,
+					       param.max_wake_intvl);
 
 exit:
 	return qdf_status_to_os_return(status);
+}
+#endif
+
+#ifdef WLAN_RCC_ENHANCED_AOA_SUPPORT
+int init_deinit_populate_rcc_aoa_cap_ext2(struct wlan_objmgr_psoc *psoc,
+					  wmi_unified_t handle,
+					  uint8_t *event,
+					  struct tgt_info *info)
+{
+	QDF_STATUS status = QDF_STATUS_E_FAILURE;
+
+	info->aoa_caps = qdf_mem_malloc(
+		sizeof(struct wlan_psoc_host_rcc_enh_aoa_caps_ext2));
+
+	if (!info->aoa_caps) {
+		target_if_err("Mem alloc for aoa cap failed");
+		return -EINVAL;
+	}
+
+	status = wmi_extract_aoa_caps_service_ready_ext2(
+				handle, event,
+				info->aoa_caps);
+
+	if (QDF_IS_STATUS_ERROR(status)) {
+		target_if_err("Extraction of aoa caps failed");
+		goto free_and_return;
+	}
+
+	return 0;
+
+free_and_return:
+	qdf_mem_free(info->aoa_caps);
+	info->aoa_caps = NULL;
+
+	return qdf_status_to_os_return(status);
+}
+
+QDF_STATUS init_deinit_rcc_aoa_cap_ext2_free(
+		struct target_psoc_info *tgt_psoc_info)
+{
+	qdf_mem_free(tgt_psoc_info->info.aoa_caps);
+	tgt_psoc_info->info.aoa_caps = NULL;
+
+	return QDF_STATUS_SUCCESS;
+}
+#else
+int init_deinit_populate_rcc_aoa_cap_ext2(struct wlan_objmgr_psoc *psoc,
+					  wmi_unified_t handle,
+					  uint8_t *event,
+					  struct tgt_info *info)
+{
+	return 0;
+}
+
+QDF_STATUS init_deinit_rcc_aoa_cap_ext2_free(
+		struct target_psoc_info *tgt_psoc_info)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* WLAN_RCC_ENHANCED_AOA_SUPPORT */
+
+qdf_export_symbol(init_deinit_rcc_aoa_cap_ext2_free);
+
+int init_deinit_populate_dbs_or_sbs_cap_ext2(struct wlan_objmgr_psoc *psoc,
+					     wmi_unified_t handle,
+					     uint8_t *event,
+					     struct tgt_info *info)
+{
+	uint32_t sbs_lower_band_end_freq;
+	struct target_psoc_info *psoc_info;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+
+	status = wmi_extract_dbs_or_sbs_cap_service_ready_ext2(handle, event,
+						&sbs_lower_band_end_freq);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		target_if_err("Extraction of twt capability failed");
+		goto exit;
+	}
+	psoc_info = wlan_psoc_get_tgt_if_handle(psoc);
+	target_psoc_set_sbs_lower_band_end(psoc_info, sbs_lower_band_end_freq);
+
+exit:
+	return qdf_status_to_os_return(status);
+}
+
+int init_deinit_populate_sap_coex_capability(struct wlan_objmgr_psoc *psoc,
+					     wmi_unified_t handle,
+					     uint8_t *event)
+{
+	struct wmi_host_coex_fix_chan_cap sap_coex_fixed_chan_cap;
+	struct target_psoc_info *psoc_info;
+	QDF_STATUS status;
+
+	qdf_mem_zero(&sap_coex_fixed_chan_cap,
+		     sizeof(struct wmi_host_coex_fix_chan_cap));
+
+	status = wmi_extract_sap_coex_cap_service_ready_ext2(handle, event,
+					&sap_coex_fixed_chan_cap);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		target_if_err("Extraction of sap_coex_chan_pref cap failed");
+		goto exit;
+	}
+	psoc_info = wlan_psoc_get_tgt_if_handle(psoc);
+	target_psoc_set_sap_coex_fixed_chan_cap(psoc_info,
+				!!sap_coex_fixed_chan_cap.fix_chan_priority);
+exit:
+	return qdf_status_to_os_return(status);
+}
+
+int init_deinit_populate_aux_dev_cap_ext2(struct wlan_objmgr_psoc *psoc,
+					  wmi_unified_t handle, uint8_t *event,
+					  struct tgt_info *info)
+
+{
+	uint8_t cap_idx;
+	uint32_t num_aux_dev_caps;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	struct wlan_psoc_host_aux_dev_caps *param;
+
+	num_aux_dev_caps = info->service_ext2_param.num_aux_dev_caps;
+	target_if_info("num_aux_dev_caps = %d", num_aux_dev_caps);
+
+	if (!num_aux_dev_caps)
+		return 0;
+
+	info->aux_dev_caps =
+		qdf_mem_malloc(sizeof(struct wlan_psoc_host_aux_dev_caps) *
+			       num_aux_dev_caps);
+
+	if (!info->aux_dev_caps)
+		return -EINVAL;
+
+	for (cap_idx = 0; cap_idx < num_aux_dev_caps; cap_idx++) {
+		param = &info->aux_dev_caps[cap_idx];
+		status = wmi_extract_aux_dev_cap_service_ready_ext2(handle,
+								    event,
+								    cap_idx,
+								    param);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			target_if_err("Extraction of aux dev cap failed");
+			goto free_and_return;
+		}
+	}
+
+	return 0;
+
+free_and_return:
+	qdf_mem_free(info->aux_dev_caps);
+	info->aux_dev_caps = NULL;
+	/* Set to 0 in case some code later rely on that */
+	info->service_ext2_param.num_aux_dev_caps = 0;
+
+	return qdf_status_to_os_return(status);
+}
+
+#ifdef FEATURE_WLAN_TX_POWERBOOST
+int init_deinit_populate_power_boost_cap_ext2(wmi_unified_t wmi_handle,
+						uint8_t *event,
+						struct tgt_info *info)
+{
+	bool pb_cap = false;
+	struct wlan_objmgr_psoc *psoc;
+	uint32_t num_phy_reg_cap;
+	uint8_t phy_idx = 0;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+
+	if (!event) {
+		target_if_err("TPB: event buffer is null");
+		return -EINVAL;
+	}
+
+	psoc = target_if_get_psoc_from_scn_hdl(wmi_handle->scn_handle);
+	if (!psoc) {
+		target_if_err("TPB: psoc is null");
+		return -EINVAL;
+	}
+
+	num_phy_reg_cap = info->service_ext_param.num_phy;
+	if (num_phy_reg_cap > PSOC_MAX_PHY_REG_CAP) {
+		target_if_err("TPB: Invalid num_phy_reg_cap %d",
+				num_phy_reg_cap);
+		return -EINVAL;
+	}
+
+	/*
+	 * For each phy_idx, ANN must be enabled, hence only check for
+	 * phy_idx = 0
+	 */
+	status = wmi_extract_power_boost_capability(
+			wmi_handle, event, phy_idx, &pb_cap);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		target_if_err("TPB: failed to parse power_boost cap ext2");
+		return qdf_status_to_os_return(status);
+	}
+
+	info->service_ext2_param.tx_powerboost = pb_cap;
+	return 0;
 }
 #endif
 
@@ -590,6 +811,19 @@ QDF_STATUS init_deinit_spectral_scaling_params_free(
 
 qdf_export_symbol(init_deinit_spectral_scaling_params_free);
 
+QDF_STATUS init_deinit_aux_dev_cap_free(
+		struct target_psoc_info *tgt_psoc_info)
+{
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+
+	if (tgt_psoc_info->info.aux_dev_caps) {
+		qdf_mem_free(tgt_psoc_info->info.aux_dev_caps);
+		tgt_psoc_info->info.aux_dev_caps = NULL;
+	}
+
+	return status;
+}
+
 #ifdef DBS_SBS_BAND_LIMITATION_WAR
 #define phy0               0
 #define phy2               2
@@ -598,7 +832,7 @@ qdf_export_symbol(init_deinit_spectral_scaling_params_free);
  * init_deinit_update_phy_reg_cap() - Update the low/high frequency for phy0.
  * @psoc: PSOC common object
  * @info: FW or lower layer related info
- * @wlan_psoc_host_hal_reg_capabilities_ext: Reg caps per PHY
+ * @reg_cap: Reg caps per PHY
  *
  * For the DBS_SBS capable board, update the low or high frequency
  * for phy0 by leveraging the frequency populated for phy2
@@ -650,6 +884,61 @@ static void init_deinit_update_phy_reg_cap(struct wlan_objmgr_psoc *psoc,
 }
 #endif
 
+/**
+ * init_deinit_fill_host_reg_cap() - Fill the host regulatory cap
+ * with target hal reg capabilities.
+ * @cap: Pointer to wlan_psoc_hal_reg_capability where FW capabilities
+ * are extracted.
+ * @reg_cap: Pointer to wlan_psoc_host_hal_reg_capabilities_ext, host reg
+ * capabilities to be filled.
+ *
+ * Return - None
+ */
+static void
+init_deinit_fill_host_reg_cap(struct wlan_psoc_hal_reg_capability *cap,
+			      struct wlan_psoc_host_hal_reg_capabilities_ext
+			      *reg_cap)
+{
+	reg_cap->phy_id = 0;
+	reg_cap->eeprom_reg_domain = cap->eeprom_rd;
+	reg_cap->eeprom_reg_domain_ext = cap->eeprom_rd_ext;
+	reg_cap->regcap1 = cap->regcap1;
+	reg_cap->regcap2 = cap->regcap2;
+	reg_cap->wireless_modes = (uint64_t)cap->wireless_modes;
+	reg_cap->low_2ghz_chan = cap->low_2ghz_chan;
+	reg_cap->high_2ghz_chan = cap->high_2ghz_chan;
+	reg_cap->low_5ghz_chan = cap->low_5ghz_chan;
+	reg_cap->high_5ghz_chan = cap->high_5ghz_chan;
+}
+
+static void
+init_deinit_populate_tgt_ext_param(struct tgt_info *info,
+			struct wlan_psoc_host_hal_reg_capabilities_ext *cap)
+{
+	struct wlan_psoc_host_service_ext_param *ext_param;
+
+	ext_param = &info->service_ext_param;
+	ext_param->wireless_modes = cap->wireless_modes;
+	ext_param->low_2ghz_chan = cap->low_2ghz_chan;
+	ext_param->high_2ghz_chan = cap->high_2ghz_chan;
+	ext_param->low_5ghz_chan = cap->low_5ghz_chan;
+	ext_param->high_5ghz_chan = cap->high_5ghz_chan;
+}
+
+static void
+init_deinit_populate_tgt_ext2_param(struct tgt_info *info,
+			struct wlan_psoc_host_hal_reg_capabilities_ext2 *cap)
+{
+	struct wlan_psoc_host_service_ext2_param *ext2_param;
+
+	ext2_param = &info->service_ext2_param;
+	ext2_param->wireless_modes_ext = cap->wireless_modes_ext;
+	ext2_param->low_2ghz_chan_ext = cap->low_2ghz_chan_ext;
+	ext2_param->high_2ghz_chan_ext = cap->high_2ghz_chan_ext;
+	ext2_param->low_5ghz_chan_ext = cap->low_5ghz_chan_ext;
+	ext2_param->high_5ghz_chan_ext = cap->high_5ghz_chan_ext;
+}
+
 int init_deinit_populate_phy_reg_cap(struct wlan_objmgr_psoc *psoc,
 				     wmi_unified_t handle, uint8_t *event,
 				     struct tgt_info *info,
@@ -670,10 +959,9 @@ int init_deinit_populate_phy_reg_cap(struct wlan_objmgr_psoc *psoc,
 		}
 		info->service_ext_param.num_phy = 1;
 		num_phy_reg_cap = 1;
-		reg_cap[0].phy_id = 0;
-		qdf_mem_copy(&(reg_cap[0].eeprom_reg_domain), &cap,
-			     sizeof(struct wlan_psoc_hal_reg_capability));
-		target_if_debug("FW wireless modes 0x%x",
+		init_deinit_fill_host_reg_cap(&cap, &reg_cap[0]);
+		init_deinit_populate_tgt_ext_param(info, &reg_cap[0]);
+		target_if_debug("FW wireless modes 0x%llx",
 				reg_cap[0].wireless_modes);
 	} else {
 		num_phy_reg_cap = info->service_ext_param.num_phy;
@@ -704,8 +992,6 @@ int init_deinit_populate_mac_phy_cap_ext2(wmi_unified_t wmi_handle,
 					  uint8_t *event,
 					  struct tgt_info *info)
 {
-	struct wlan_psoc_host_mac_phy_caps_ext2
-		mac_phy_caps_ext2[PSOC_MAX_MAC_PHY_CAP] = {{0} };
 	uint32_t num_hw_modes;
 	uint8_t hw_idx;
 	uint32_t hw_mode_id;
@@ -714,6 +1000,7 @@ int init_deinit_populate_mac_phy_cap_ext2(wmi_unified_t wmi_handle,
 	uint8_t mac_phy_count = 0;
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 	struct wlan_psoc_host_mac_phy_caps *mac_phy_cap;
+	struct wlan_psoc_host_mac_phy_caps_ext2 *mac_phy_caps_ext2;
 
 	if (!event)
 		return -EINVAL;
@@ -734,10 +1021,12 @@ int init_deinit_populate_mac_phy_cap_ext2(wmi_unified_t wmi_handle,
 			}
 
 			mac_phy_cap = &info->mac_phy_cap[mac_phy_count];
+			mac_phy_caps_ext2 =
+				&info->mac_phy_caps_ext2[mac_phy_count];
 			status = wmi_extract_mac_phy_cap_service_ready_ext2(
 					wmi_handle, event, hw_mode_id, phy_id,
 					mac_phy_cap->phy_idx,
-					&mac_phy_caps_ext2[mac_phy_count]);
+					mac_phy_caps_ext2);
 
 			if (QDF_IS_STATUS_ERROR(status)) {
 				target_if_err("failed to parse mac phy capability ext2");
@@ -792,14 +1081,17 @@ int init_deinit_populate_hal_reg_cap_ext2(wmi_unified_t wmi_handle,
 			return qdf_status_to_os_return(status);
 		}
 
-		status = ucfg_reg_update_hal_reg_cap(
-				psoc, reg_cap[reg_idx].wireless_modes_ext,
+		init_deinit_populate_tgt_ext2_param(info, &reg_cap[reg_idx]);
+		status = ucfg_reg_update_hal_cap_wireless_modes(psoc,
+				reg_cap[reg_idx].wireless_modes_ext,
 				reg_idx);
 		if (QDF_IS_STATUS_ERROR(status)) {
 			target_if_err("Failed to update hal reg cap");
 			return qdf_status_to_os_return(status);
 		}
 	}
+
+	status = get_sar_flag(wmi_handle, event, &info->service_ext2_param);
 
 	return 0;
 }
@@ -864,18 +1156,78 @@ QDF_STATUS init_deinit_scan_radio_cap_free(
 
 qdf_export_symbol(init_deinit_scan_radio_cap_free);
 
+int init_deinit_populate_msdu_idx_qtype_map_ext2(wmi_unified_t wmi_handle,
+						 uint8_t *event,
+						 struct tgt_info *info)
+{
+	uint8_t *msdu_qtype;
+	uint32_t num_msdu_idx_qtype_map;
+	uint8_t msdu_idx;
+	QDF_STATUS status;
+
+	if (!event) {
+		target_if_err("Invalid event buffer");
+		return -EINVAL;
+	}
+
+	num_msdu_idx_qtype_map =
+		info->service_ext2_param.num_msdu_idx_qtype_map;
+	target_if_debug("num msdu_idx to qtype map = %d",
+			num_msdu_idx_qtype_map);
+
+	if (!num_msdu_idx_qtype_map)
+		return 0;
+
+	info->msdu_idx_qtype_map = qdf_mem_malloc(sizeof(uint8_t) *
+						  num_msdu_idx_qtype_map);
+
+	if (!info->msdu_idx_qtype_map) {
+		target_if_err("Failed to allocate memory for msdu idx qtype map");
+		return -EINVAL;
+	}
+
+	for (msdu_idx = 0; msdu_idx < num_msdu_idx_qtype_map; msdu_idx++) {
+		msdu_qtype = &info->msdu_idx_qtype_map[msdu_idx];
+		status = wmi_extract_msdu_idx_qtype_map_service_ready_ext2(
+				wmi_handle, event, msdu_idx, msdu_qtype);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			target_if_err("Extraction of msdu idx qtype map failed");
+			goto free_and_return;
+		}
+	}
+
+	return 0;
+
+free_and_return:
+	qdf_mem_free(info->msdu_idx_qtype_map);
+	info->msdu_idx_qtype_map = NULL;
+
+	return qdf_status_to_os_return(status);
+}
+
+QDF_STATUS init_deinit_msdu_idx_qtype_map_free(
+		struct target_psoc_info *tgt_psoc_info)
+{
+	qdf_mem_free(tgt_psoc_info->info.msdu_idx_qtype_map);
+	tgt_psoc_info->info.msdu_idx_qtype_map = NULL;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+qdf_export_symbol(init_deinit_msdu_idx_qtype_map_free);
+
 static bool init_deinit_regdmn_160mhz_support(
 		struct wlan_psoc_host_hal_reg_capabilities_ext *hal_cap)
 {
 	return ((hal_cap->wireless_modes &
-		WMI_HOST_REGDMN_MODE_11AC_VHT160) != 0);
+		HOST_REGDMN_MODE_11AC_VHT160) != 0);
 }
 
 static bool init_deinit_regdmn_80p80mhz_support(
 		struct wlan_psoc_host_hal_reg_capabilities_ext *hal_cap)
 {
 	return ((hal_cap->wireless_modes &
-			WMI_HOST_REGDMN_MODE_11AC_VHT80_80) != 0);
+			HOST_REGDMN_MODE_11AC_VHT80_80) != 0);
 }
 
 static bool init_deinit_vht_160mhz_is_supported(uint32_t vhtcap)
@@ -916,8 +1268,10 @@ QDF_STATUS init_deinit_validate_160_80p80_fw_caps(
 
 	if ((tgt_hdl->info.target_type == TARGET_TYPE_QCA8074) ||
 	    (tgt_hdl->info.target_type == TARGET_TYPE_QCA8074V2) ||
-	    (tgt_hdl->info.target_type == TARGET_TYPE_QCN9100) ||
-	    (tgt_hdl->info.target_type == TARGET_TYPE_QCA6290)) {
+	    (tgt_hdl->info.target_type == TARGET_TYPE_QCN6122) ||
+	    (tgt_hdl->info.target_type == TARGET_TYPE_QCN9160) ||
+	    (tgt_hdl->info.target_type == TARGET_TYPE_QCA6290) ||
+	    (tgt_hdl->info.target_type == TARGET_TYPE_QCN6432)) {
 		/**
 		 * Return true for now. This is not available in
 		 * qca8074 fw yet

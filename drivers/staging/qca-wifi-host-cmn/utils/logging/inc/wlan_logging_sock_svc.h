@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2014-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022,2024-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -29,9 +30,12 @@
 #include <qdf_trace.h>
 #include <wlan_nlink_common.h>
 
+#define ANI_NL_MSG_APF_LOG_TYPE 112
+
 int wlan_logging_sock_init_svc(void);
 int wlan_logging_sock_deinit_svc(void);
 int wlan_log_to_user(QDF_TRACE_LEVEL log_level, char *to_be_sent, int length);
+int wlan_log_apf_to_user(void *data, uint16_t len);
 
 /**
  * wlan_logging_set_flush_timer() - Sets the time period for log flush timer
@@ -77,6 +81,14 @@ int wlan_logging_notifier_deinit(bool dump_at_kernel_enable);
 QDF_STATUS wlan_logging_wait_for_flush_log_completion(void);
 
 void wlan_logging_set_per_pkt_stats(void);
+
+/**
+ * wlan_logging_set_connectivity_log() - INterrupt the gwlan_logging thread
+ * to send the connectivity logs
+ *
+ * Return: None
+ */
+void wlan_logging_set_connectivity_log(void);
 void wlan_logging_set_fw_flush_complete(void);
 void wlan_flush_host_logs_for_fatal(void);
 void wlan_logging_set_active(bool active);
@@ -94,7 +106,7 @@ static inline void wlan_set_console_log_levels(uint32_t console_log_levels) {}
 #endif /* WLAN_LOGGING_SOCK_SVC_ENABLE */
 
 #if defined(WLAN_LOGGING_SOCK_SVC_ENABLE) && \
-	defined(FEATURE_PKTLOG) && !defined(REMOVE_PKT_LOG)
+	defined(CONNECTIVITY_PKTLOG)
 /**
  * wlan_deregister_txrx_packetdump() - tx/rx packet dump
  *  deregistration
@@ -142,7 +154,7 @@ static inline void wlan_report_log_completion(uint32_t is_fatal,
 #endif /* FEATURE_WLAN_DIAG_SUPPORT */
 
 #if defined(WLAN_LOGGING_SOCK_SVC_ENABLE) && \
-	defined(FEATURE_PKTLOG) && !defined(REMOVE_PKT_LOG)
+	defined(CONNECTIVITY_PKTLOG)
 void wlan_pkt_stats_to_logger_thread(void *pl_hdr, void *pkt_dump, void *data);
 #else
 static inline
@@ -171,4 +183,14 @@ enum tx_status {
 	tx_status_peer_del,
 };
 
+#ifdef WLAN_CHIPSET_STATS
+void wlan_set_chipset_stats_bit(bool is_drv_dump_in_progress_valid,
+				uint8_t dump_in_progress);
+#else
+static inline void
+wlan_set_chipset_stats_bit(bool is_drv_dump_in_progress_valid,
+			   uint8_t dump_in_progress)
+{
+}
+#endif /* WLAN_CHIPSET_STATS */
 #endif /* WLAN_LOGGING_SOCK_SVC_H */

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -27,7 +28,7 @@
 /**
  * wmi_extract_reg_chan_list_update_event() - function to update channel list
  * @wmi_handle: wmi handle
- * @event_buf: event buffer
+ * @evt_buf: event buffer
  * @reg_info: regulatory info
  * @len: length of buffer
  *
@@ -54,6 +55,27 @@ QDF_STATUS wmi_extract_reg_chan_list_ext_update_event(wmi_unified_t wmi_handle,
 					uint8_t *evt_buf,
 					struct cur_regulatory_info *reg_info,
 					uint32_t len);
+
+#ifdef CONFIG_REG_CLIENT
+QDF_STATUS wmi_extract_reg_c2c_detect_event(wmi_unified_t wmi_handle,
+					    uint8_t *evt_buf,
+					    bool *indoor_ap_found);
+#endif
+#ifdef CONFIG_AFC_SUPPORT
+/**
+ * wmi_extract_afc_event() - function to read the contents of the AFC event
+ * @wmi_handle: wmi handle
+ * @evt_buf: event buffer
+ * @afc_info: AFC regulatory info
+ * @len: length of buffer
+ *
+ * Return: QDF_STATUS_SUCCESS on success, QDF_STATUS_E_** on error
+ */
+QDF_STATUS wmi_extract_afc_event(wmi_unified_t wmi_handle,
+				 uint8_t *evt_buf,
+				 struct afc_regulatory_info *afc_info,
+				 uint32_t len);
+#endif
 #endif
 
 /*
@@ -116,6 +138,21 @@ QDF_STATUS wmi_extract_reg_ch_avoid_event(
 		wmi_unified_t wmi_handle,
 		uint8_t *evt_buf,
 		struct ch_avoid_ind_type *ch_avoid_ind,
+		uint32_t len);
+
+/**
+ * wmi_extract_tgtr2p_table_event() - function to read the contents of the
+ * rate2power update response event
+ * @wmi_handle: wmi handle
+ * @evt_buf: event buffer
+ * @update_status: Status object
+ * @len: length of buffer
+ *
+ * Return: QDF_STATUS_SUCCESS on success, QDF_STATUS_E_FAILURE on error
+ */
+QDF_STATUS wmi_extract_tgtr2p_table_event(wmi_unified_t wmi_handle,
+		uint8_t *evt_buf,
+		struct r2p_table_update_status_obj *update_status,
 		uint32_t len);
 
 #endif /* _WMI_UNIFIED_REG_API_H_ */

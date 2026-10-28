@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
- *
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -19,7 +19,7 @@
 
  /**
  * @file wlan_req_tgt_api.c
- * @brief contains regulatory target interface definations
+ * @brief contains regulatory target interface definitions
  */
 
 #include <qdf_status.h>
@@ -75,6 +75,38 @@ QDF_STATUS tgt_reg_process_master_chan_list_ext(struct cur_regulatory_info
 
 	return reg_process_master_chan_list_ext(reg_info);
 }
+
+#ifdef CONFIG_REG_CLIENT
+QDF_STATUS tgt_reg_process_c2c_detect_evt(struct wlan_objmgr_psoc *psoc,
+					  bool indoor_ap_found)
+{
+	return reg_process_c2c_detect_evt(psoc, indoor_ap_found);
+}
+#endif
+
+QDF_STATUS
+tgt_reg_set_both_psd_eirp_preferred_support(struct wlan_objmgr_psoc *psoc,
+					    bool reg_is_both_psd_eirp_support)
+{
+	return reg_set_both_psd_eirp_preferred_support(psoc,
+						reg_is_both_psd_eirp_support);
+}
+
+QDF_STATUS
+tgt_reg_get_both_psd_eirp_preferred_support(struct wlan_objmgr_psoc *psoc,
+					    bool *reg_is_both_psd_eirp_support)
+{
+	return reg_get_both_psd_eirp_preferred_support(psoc,
+						reg_is_both_psd_eirp_support);
+}
+
+#ifdef CONFIG_AFC_SUPPORT
+QDF_STATUS
+tgt_reg_process_afc_event(struct afc_regulatory_info *afc_info)
+{
+	return reg_process_afc_event(afc_info);
+}
+#endif
 #endif
 
 QDF_STATUS tgt_reg_process_11d_new_country(struct wlan_objmgr_psoc *psoc,
@@ -124,7 +156,7 @@ QDF_STATUS tgt_reg_set_ext_tpc_supported(struct wlan_objmgr_psoc *psoc,
 	return reg_set_ext_tpc_supported(psoc, val);
 }
 
-#if defined(CONFIG_BAND_6GHZ) && defined(CONFIG_REG_CLIENT)
+#if defined(CONFIG_BAND_6GHZ)
 QDF_STATUS tgt_reg_set_lower_6g_edge_ch_supp(struct wlan_objmgr_psoc *psoc,
 					     bool val)
 {
@@ -136,5 +168,61 @@ tgt_reg_set_disable_upper_6g_edge_ch_supp(struct wlan_objmgr_psoc *psoc,
 					  bool val)
 {
 	return reg_set_disable_upper_6g_edge_ch_supp(psoc, val);
+}
+#endif
+
+#ifdef CONFIG_AFC_SUPPORT
+QDF_STATUS tgt_reg_set_afc_dev_type(struct wlan_objmgr_psoc *psoc,
+				    enum reg_afc_dev_deploy_type
+				    reg_afc_dev_type)
+{
+	return reg_set_afc_soc_dev_type(psoc, reg_afc_dev_type);
+}
+
+QDF_STATUS tgt_reg_get_afc_dev_type(struct wlan_objmgr_psoc *psoc,
+				    enum reg_afc_dev_deploy_type
+				    *reg_afc_dev_type)
+{
+	return reg_get_afc_soc_dev_type(psoc, reg_afc_dev_type);
+}
+
+QDF_STATUS
+tgt_reg_set_eirp_preferred_support(struct wlan_objmgr_psoc *psoc,
+				   bool reg_is_eirp_support_preferred)
+{
+	return reg_set_eirp_preferred_support(psoc,
+					      reg_is_eirp_support_preferred);
+}
+
+QDF_STATUS
+tgt_reg_get_eirp_preferred_support(struct wlan_objmgr_psoc *psoc,
+				   bool *reg_is_eirp_support_preferred)
+{
+	return reg_get_eirp_preferred_support(psoc,
+					      reg_is_eirp_support_preferred);
+}
+#endif
+
+QDF_STATUS tgt_reg_process_r2p_table_update_response(
+						struct wlan_objmgr_psoc *psoc,
+						uint32_t pdev_id)
+{
+	return reg_process_r2p_table_update_response(psoc, pdev_id);
+}
+
+#ifdef FEATURE_WLAN_TX_POWERBOOST
+QDF_STATUS
+tgt_reg_process_txpb_event_handler(struct wlan_objmgr_psoc *psoc,
+				   struct reg_txpb_evt_params *params)
+{
+	struct wlan_regulatory_psoc_priv_obj *soc_reg;
+
+	soc_reg = reg_get_psoc_obj(psoc);
+	if (!IS_VALID_PSOC_REG_OBJ(soc_reg)) {
+		reg_err("psoc reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	return reg_process_txpb_event(psoc, params);
 }
 #endif

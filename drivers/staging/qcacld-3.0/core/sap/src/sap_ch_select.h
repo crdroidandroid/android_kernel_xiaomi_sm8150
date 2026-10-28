@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2012-2015, 2017-2019 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -41,12 +42,7 @@
    defines and enum
    --------------------------------------------------------------------------*/
 
-#define SPECT_24GHZ_CH_COUNT    (11)    /* USA regulatory domain */
 #define SAPDFS_NORMALISE_1000      (1000/9)     /* Case of spec20 with channel diff = 0 */
-/* Gen 5 values
-   #define SOFTAP_MIN_RSSI         (-85)
-   #define SOFTAP_MAX_RSSI         (-45)
- */
 #define SOFTAP_MIN_RSSI         (-100)
 #define SOFTAP_MAX_RSSI         (0)
 #define SOFTAP_MIN_COUNT        (0)
@@ -59,7 +55,9 @@
 #define SOFTAP_MIN_TXPWR        (0)
 #define SOFTAP_MAX_TXPWR        (63)
 
-#define SOFTAP_HT20_CHANNELWIDTH 0
+#define REG_MAX_EIRP_POWER 36
+#define REG_MIN_EIRP_POWER 14
+
 /* In HT40/VHT80, Effect of primary Channel RSSi on Subband1 */
 #define SAP_SUBBAND1_RSSI_EFFECT_PRIMARY  (-20)
 /* In VHT80, Effect of primary Channel RSSI on Subband2 */
@@ -80,6 +78,12 @@
 #define SAP_24GHZ_THIRD_OVERLAP_CHAN_RSSI_EFFECT_PRIMARY      (-30)     /* In 2.4GHZ, Effect of Primary  Channel RSSI on Third Overlapping Channel */
 #define SAP_24GHZ_FOURTH_OVERLAP_CHAN_RSSI_EFFECT_PRIMARY     (-40)     /* In 2.4GHZ, Effect of Primary  Channel RSSI on Fourth Overlapping Channel */
 
+/* Maximum character to print in single line */
+#define SAP_MAX_CHANNEL_INFO_LOG 150
+
+/* size to print freq */
+#define SAP_FREQ_LOG_LEN 6
+
 typedef enum {
 	CHANNEL_1 = 1,
 	CHANNEL_2,
@@ -97,29 +101,19 @@ typedef enum {
 	CHANNEL_14
 } tSapChannel;
 
-#define MAX_80MHZ_BANDS 6
-#define SAP_80MHZ_MASK     0x0F
-#define SAP_40MHZ_MASK_L   0x03
-#define SAP_40MHZ_MASK_H   0x0C
-
-typedef struct {
-	uint32_t chan_freq;
-	uint16_t bssCount;      /* bss found in scanresult for this channel */
-	int32_t rssiAgr;        /* Max value of rssi among all BSS(es) from scanresult for this channel */
-	uint32_t weight;        /* Weightage of this channel */
-	uint32_t weight_copy;   /* copy of the orignal weight */
-	bool valid;             /* Is this a valid center frequency for regulatory domain */
-	bool weight_calc_done;
-} tSapSpectChInfo;              /* tDfsSpectChInfo; */
-
 /**
- * Structure holding all the information required to make a
- * decision for the best operating channel based on dfs formula
+ * struct chan_stats_weight_info - channel stats weight info
+ * @nf_weight: Noise Floor weight
+ * @chan_free_weight: channel clear count weight
+ * @tx_power_range_weight: Tx power range weight
+ * @tx_power_tput_weight: Tx power Tput weight
  */
+struct chan_stats_weight_info {
+	uint32_t nf_weight;
+	uint32_t chan_free_weight;
+	uint32_t tx_power_range_weight;
+	uint32_t tx_power_tput_weight;
+};
 
-typedef struct {
-	tSapSpectChInfo *pSpectCh;      /* tDfsSpectChInfo *pSpectCh;  // Ptr to the channels in the entire spectrum band */
-	uint8_t numSpectChans;  /* Total num of channels in the spectrum */
-} tSapChSelSpectInfo;           /* tDfsChSelParams; */
 
 #endif /* if !defined __SAP_CH_SELECT_H */

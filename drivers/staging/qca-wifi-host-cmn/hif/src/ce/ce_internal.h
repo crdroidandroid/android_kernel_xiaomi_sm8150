@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2013-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -21,6 +22,32 @@
 
 #include <hif.h>                /* A_TARGET_WRITE */
 
+#ifndef QCA_WIFI_WCN6450
+/* Mask for packet offset in the CE descriptor */
+#define CE_DESC_PKT_OFFSET_BIT_M 0x0FFF0000
+
+/* Packet offset start bit position in CE descriptor */
+#define CE_DESC_PKT_OFFSET_BIT_S 16
+
+/* Packet type start bit position in CE descriptor */
+#define CE_DESC_PKT_TYPE_BIT_S 6
+
+/* Tx classify start bit position in CE descriptor */
+#define CE_DESC_TX_CLASSIFY_BIT_S 5
+#else
+/* Mask for packet offset in the CE descriptor */
+#define CE_DESC_PKT_OFFSET_BIT_M 0x7FF80000
+
+/* Packet offset start bit position in CE descriptor */
+#define CE_DESC_PKT_OFFSET_BIT_S  19
+
+/* Packet type start bit position in CE descriptor */
+#define CE_DESC_PKT_TYPE_BIT_S   9
+
+/* Tx classify start bit position in CE descriptor */
+#define CE_DESC_TX_CLASSIFY_BIT_S   8
+#endif
+
 /* Copy Engine operational state */
 enum CE_op_state {
 	CE_UNUSED,
@@ -34,6 +61,11 @@ enum ol_ath_hif_ce_ecodes {
 };
 
 struct CE_src_desc;
+
+/* CE ring BIT mask
+ * CE_RING_FLUSH_EVENT: flush ce ring index in case of link down
+ */
+#define CE_RING_FLUSH_EVENT BIT(0)
 
 /* Copy Engine Ring internal state */
 struct CE_ring_state {
@@ -96,7 +128,31 @@ struct CE_ring_state {
 	uint8_t is_ring_prealloc;
 
 	OS_DMA_MEM_CONTEXT(ce_dmacontext); /* OS Specific DMA context */
+
+	uint32_t flush_count;
+	/*ce ring event */
+	unsigned long event;
+	/* last flushed time stamp */
+	uint64_t last_flush_ts;
 };
+
+#ifdef FEATURE_HIF_DELAYED_REG_WRITE
+/**
+ * struct ce_reg_write_stats - stats to keep track of register writes
+ * @enqueues: writes enqueued to delayed work
+ * @dequeues: writes dequeued from delayed work (not written yet)
+ * @coalesces: writes not enqueued since srng is already queued up
+ * @direct: writes not enqueued and written to register directly
+ * @dequeue_delay: dequeue operation be delayed
+ */
+struct ce_reg_write_stats {
+	uint32_t enqueues;
+	uint32_t dequeues;
+	uint32_t coalesces;
+	uint32_t direct;
+	uint32_t dequeue_delay;
+};
+#endif
 
 /* Copy Engine internal state */
 struct CE_state {
@@ -124,6 +180,11 @@ struct CE_state {
 	CE_watermark_cb watermark_cb;
 	void *wm_context;
 
+#ifdef CUSTOM_CB_SCHEDULER_SUPPORT
+	qdf_atomic_t custom_cb_pending;
+	void (*custom_cb)(void *arg);
+	void *custom_cb_context;
+#endif /* CUSTOM_CB_SCHEDULER_SUPPORT */
 	/*Record the state of the copy compl interrupt */
 	int disable_copy_compl_intr;
 
@@ -134,6 +195,9 @@ struct CE_state {
 	atomic_t rx_pending;
 
 	qdf_spinlock_t ce_index_lock;
+#ifdef CE_TASKLET_SCHEDULE_ON_FULL
+	qdf_spinlock_t ce_interrupt_lock;
+#endif
 	/* Flag to indicate whether to break out the DPC context */
 	bool force_break;
 
@@ -153,6 +217,19 @@ struct CE_state {
 	qdf_lro_ctx_t lro_data;
 
 	void (*service)(struct hif_softc *scn, int CE_id);
+#ifdef WLAN_TRACEPOINTS
+	/* CE tasklet sched time in nanoseconds */
+	unsigned long long ce_tasklet_sched_time;
+#endif
+	bool msi_supported;
+	bool batch_intr_supported;
+#ifdef FEATURE_HIF_DELAYED_REG_WRITE
+	struct ce_reg_write_stats wstats;
+	uint8_t reg_write_in_progress;
+	qdf_time_t last_dequeue_time;
+#endif
+	uint32_t ce_wrt_idx_offset;
+	bool service_dl;
 };
 
 /* Descriptor rings must be aligned to this boundary */
@@ -162,13 +239,90 @@ struct CE_state {
 #ifdef QCA_WIFI_3_0
 #define HIF_CE_DESC_ADDR_TO_DMA(desc) \
 	(qdf_dma_addr_t)(((uint64_t)(desc)->buffer_addr + \
-	((uint64_t)((desc)->buffer_addr_hi & 0x1F) << 32)))
+	((uint64_t)((desc)->buffer_addr_hi & CE_RING_BASE_ADDR_HIGH_MASK) << \
+	 32)))
 #else
 #define HIF_CE_DESC_ADDR_TO_DMA(desc) \
 	(qdf_dma_addr_t)((desc)->buffer_addr)
 #endif
 
-#ifdef QCA_WIFI_3_0
+#if defined(QCA_WIFI_WCN6450)
+struct CE_src_desc {
+	uint32_t buffer_addr:32;
+#if _BYTE_ORDER == _BIG_ENDIAN
+	uint32_t gather:1,
+		 packet_result_offset:12,
+		 toeplitz_hash_enable:1, /* reserved */
+		 addr_x_search_disable:1, /* reserved */
+		 addr_y_search_disable:1, /* reserved */
+		 misc_int_disable:1,
+		 target_int_disable:1,
+		 host_int_disable:1,
+		 dest_byte_swap:1,
+		 byte_swap:1,
+		 type:2, /* reserved */
+		 tx_classify:1,
+		 buffer_addr_hi:8;
+	uint32_t meta_data:16,
+		 nbytes:16;
+#else
+	uint32_t buffer_addr_hi:8,
+		 tx_classify:1,
+		 type:2, /* reserved */
+		 byte_swap:1, /* src_byte_swap */
+		 dest_byte_swap:1,
+		 host_int_disable:1,
+		 target_int_disable:1,
+		 misc_int_disable:1,
+		 addr_y_search_disable:1, /* reserved */
+		 addr_x_search_disable:1, /* reserved */
+		 toeplitz_hash_enable:1, /* reserved */
+		 packet_result_offset:12,
+		 gather:1;
+	uint32_t nbytes:16,
+		 meta_data:16;
+#endif
+	uint32_t toeplitz_hash_result:32;
+};
+
+struct CE_dest_desc {
+	uint32_t buffer_addr:32;
+#if _BYTE_ORDER == _BIG_ENDIAN
+	uint32_t gather:1,
+		 packet_result_offset:12,
+		 toeplitz_hash_enable:1, /* reserved */
+		 addr_x_search_disable:1, /* reserved */
+		 addr_y_search_disable:1, /* reserved */
+		 misc_int_disable:1,
+		 target_int_disable:1,
+		 host_int_disable:1,
+		 byte_swap:1, /* dest_byte_swap */
+		 src_byte_swap:1,
+		 type:2, /* reserved */
+		 tx_classify:1,
+		 buffer_addr_hi:8;
+	uint32_t meta_data:16,
+		 nbytes:16;
+#else
+	uint32_t buffer_addr_hi:8,
+		 tx_classify:1,
+		 type:2, /* reserved */
+		 src_byte_swap:1,
+		 byte_swap:1, /* dest_byte_swap */
+		 host_int_disable:1,
+		 target_int_disable:1,
+		 misc_int_disable:1,
+		 addr_y_search_disable:1, /* reserved */
+		 addr_x_search_disable:1, /* reserved */
+		 toeplitz_hash_enable:1, /* reserved */
+		 packet_result_offset:12,
+		 gather:1;
+	uint32_t nbytes:16,
+		 meta_data:16;
+#endif
+	uint32_t toeplitz_hash_result:32;
+};
+#elif defined(QCA_WIFI_3_0)
 struct CE_src_desc {
 	uint32_t buffer_addr:32;
 #if _BYTE_ORDER == _BIG_ENDIAN
@@ -291,7 +445,7 @@ struct CE_dest_desc {
 		 meta_data:12;
 #endif
 };
-#endif /* QCA_WIFI_3_0 */
+#endif /* QCA_WIFI_WCN6450 */
 
 struct ce_srng_src_desc {
 	uint32_t buffer_addr_lo;
@@ -375,10 +529,12 @@ struct ce_srng_dest_status_desc {
 
 /**
  * union ce_desc - unified data type for ce descriptors
+ * @src_desc: source descriptor
+ * @dest_desc: destination descriptor
  *
  * Both src and destination descriptors follow the same format.
- * They use different data structures for different access symantics.
- * Here we provice a unifying data type.
+ * They use different data structures for different access semantics.
+ * Here we provide a unifying data type.
  */
 union ce_desc {
 	struct CE_src_desc src_desc;
@@ -412,19 +568,21 @@ union ce_srng_desc {
  *	index of the RX ring in fastpath
  * @FAST_TX_WRITE_INDEX_UPDATE: event recorded before updating the write index
  *	of the TX ring in fastpath
- * @FAST_TX_WRITE_INDEX_SOFTWARE_UPDATE: recored when dropping a write to
+ * @FAST_TX_WRITE_INDEX_SOFTWARE_UPDATE: recorded when dropping a write to
  *	the write index in fastpath
  * @FAST_TX_SOFTWARE_INDEX_UPDATE: event recorded before updating the software
  *	index of the RX ring in fastpath
+ * @RESUME_WRITE_INDEX_UPDATE:
  * @HIF_IRQ_EVENT: event recorded in the irq before scheduling the bh
  * @HIF_CE_TASKLET_ENTRY: records the start of the ce_tasklet
  * @HIF_CE_TASKLET_RESCHEDULE: records the rescheduling of the wlan_tasklet
+ * @HIF_CE_TASKLET_REAP_REPOLL: records the repoll of the wlan_tasklet
  * @HIF_CE_TASKLET_EXIT: records the exit of the wlan tasklet without reschedule
  * @HIF_CE_REAP_ENTRY: records when we process completion outside of a bh
  * @HIF_CE_REAP_EXIT:  records when we process completion outside of a bh
  * @NAPI_SCHEDULE: records when napi is scheduled from the irq context
  * @NAPI_POLL_ENTER: records the start of the napi poll function
- * @NAPI_COMPLETE: records when interrupts are reenabled
+ * @NAPI_COMPLETE: records when interrupts are re-enabled
  * @NAPI_POLL_EXIT: records when the napi poll function returns
  * @HIF_RX_NBUF_ALLOC_FAILURE: record the packet when nbuf fails to allocate
  * @HIF_RX_NBUF_MAP_FAILURE: record the packet when dma map fails
@@ -436,6 +594,7 @@ union ce_srng_desc {
  * @HIF_RX_DESC_PRE_NBUF_ALLOC: record the packet before nbuf allocation
  * @HIF_RX_DESC_PRE_NBUF_MAP: record the packet before nbuf map
  * @HIF_RX_DESC_POST_NBUF_MAP: record the packet after nbuf map
+ * @HIF_EVENT_TYPE_MAX: max event
  */
 enum hif_ce_event_type {
 	HIF_RX_DESC_POST,
@@ -454,6 +613,7 @@ enum hif_ce_event_type {
 	HIF_IRQ_EVENT = 0x10,
 	HIF_CE_TASKLET_ENTRY,
 	HIF_CE_TASKLET_RESCHEDULE,
+	HIF_CE_TASKLET_REAP_REPOLL,
 	HIF_CE_TASKLET_EXIT,
 	HIF_CE_REAP_ENTRY,
 	HIF_CE_REAP_EXIT,
@@ -561,11 +721,16 @@ int hif_get_wake_ce_id(struct hif_softc *scn, uint8_t *ce_id);
  */
 int hif_get_fw_diag_ce_id(struct hif_softc *scn, uint8_t *ce_id);
 
-#if defined(HIF_CONFIG_SLUB_DEBUG_ON) || defined(HIF_CE_DEBUG_DATA_BUF)
+#if defined(HIF_CONFIG_SLUB_DEBUG_ON) || defined(HIF_CE_DEBUG_DATA_BUF) ||\
+	defined(RECORD_DP_CE_EVTS)
 
 #ifndef HIF_CE_HISTORY_MAX
+#if defined(CONFIG_SLUB_DEBUG_ON)
 #define HIF_CE_HISTORY_MAX 1024
-#endif
+#else
+#define HIF_CE_HISTORY_MAX 768
+#endif /* CONFIG_SLUB_DEBUG_ON */
+#endif /* !HIF_CE_HISTORY_MAX */
 
 #define CE_DEBUG_MAX_DATA_BUF_SIZE 64
 
@@ -574,6 +739,7 @@ int hif_get_fw_diag_ce_id(struct hif_softc *scn, uint8_t *ce_id);
  * @index: location of the descriptor in the ce ring;
  * @type: what the event was
  * @time: when it happened
+ * @cpu_id:
  * @current_hp: holds the current ring hp value
  * @current_tp: holds the current ring tp value
  * @descriptor: descriptor enqueued or dequeued
@@ -589,7 +755,7 @@ struct hif_ce_desc_event {
 	enum hif_ce_event_type type;
 	uint64_t time;
 	int cpu_id;
-#ifdef HELIUMPLUS
+#if defined(HELIUMPLUS) || defined(QCA_WIFI_WCN6450)
 	union ce_desc descriptor;
 #else
 	uint32_t current_hp;
@@ -614,7 +780,9 @@ struct hif_ce_desc_event {
 };
 #else
 struct hif_ce_desc_event;
-#endif /*#if defined(HIF_CONFIG_SLUB_DEBUG_ON)||defined(HIF_CE_DEBUG_DATA_BUF)*/
+#endif /* defined(HIF_CONFIG_SLUB_DEBUG_ON) || defined(HIF_CE_DEBUG_DATA_BUF) ||
+	* defined(RECORD_DP_CE_EVTS)
+	*/
 
 /**
  * get_next_record_index() - get the next record index
@@ -630,7 +798,8 @@ struct hif_ce_desc_event;
  */
 int get_next_record_index(qdf_atomic_t *table_index, int array_size);
 
-#if defined(HIF_CONFIG_SLUB_DEBUG_ON) || defined(HIF_CE_DEBUG_DATA_BUF)
+#if defined(HIF_CONFIG_SLUB_DEBUG_ON) || defined(HIF_CE_DEBUG_DATA_BUF) ||\
+	defined(RECORD_DP_CE_EVTS)
 /**
  * hif_record_ce_srng_desc_event() - Record data pointed by the CE descriptor
  * @scn: structure detailing a ce event
@@ -673,7 +842,7 @@ static inline
 void hif_clear_ce_desc_debug_data(struct hif_ce_desc_event *event)
 {
 }
-#endif /* HIF_CONFIG_SLUB_DEBUG_ON || HIF_CE_DEBUG_DATA_BUF */
+#endif /* HIF_CONFIG_SLUB_DEBUG_ON || HIF_CE_DEBUG_DATA_BUF||RECORD_DP_CE_EVTS*/
 
 #ifdef HIF_CE_DEBUG_DATA_BUF
 /**
@@ -707,7 +876,7 @@ void hif_ce_desc_data_record(struct hif_ce_desc_event *event, int len)
  * ce_validate_nbytes() - validate nbytes for slub builds on tx descriptors
  * @nbytes: nbytes value being written into a send descriptor
  * @ce_state: context of the copy engine
-
+ *
  * nbytes should be non-zero and less than max configured for the copy engine
  *
  * Return: none
@@ -730,6 +899,7 @@ static inline void ce_validate_nbytes(uint32_t nbytes,
  * hif_ce_desc_record_rx_paddr() - record physical address for IOMMU
  * IOVA addr and MMU virtual addr for Rx
  * @scn: hif_softc
+ * @event: event details
  * @nbuf: buffer posted to fw
  *
  * record physical address for ce_event_type HIF_RX_DESC_POST and
@@ -748,4 +918,107 @@ void hif_ce_desc_record_rx_paddr(struct hif_softc *scn,
 {
 }
 #endif /* HIF_RECORD_PADDR */
+
+#if defined(HIF_CE_TX_DESC_DATA_DEBUG)
+/**
+ * hif_ce_tx_desc_data_record() - record CE3 tx completion debug data
+ * @scn: hif_softc
+ * @dma_addr: dma address reaped from the CE3 source descriptor
+ * @nbuf: skb posted to CE3 for tx
+ *
+ * Records the dma address, the physical address it resolves to, the
+ * first 8 bytes of skb->data, and separately the first 8 bytes read
+ * from the VA derived from that physical address, into a dedicated
+ * circular history independent of hif_ce_desc_event.
+ *
+ * Return: none
+ */
+void hif_ce_tx_desc_data_record(struct hif_softc *scn,
+				qdf_dma_addr_t dma_addr,
+				qdf_nbuf_t nbuf);
+#else
+static inline
+void hif_ce_tx_desc_data_record(struct hif_softc *scn,
+				qdf_dma_addr_t dma_addr,
+				qdf_nbuf_t nbuf)
+{
+}
+#endif /* HIF_CE_TX_DESC_DATA_DEBUG */
+
+static inline int ce_ring_try_aquire_lock(struct CE_handle *handle)
+{
+	struct CE_state *ce_state = (struct CE_state *)handle;
+
+	if (!qdf_spin_trylock_bh(&ce_state->ce_index_lock))
+		return -EINVAL;
+
+	return 0;
+}
+
+static inline void ce_ring_aquire_lock(struct CE_handle *handle)
+{
+	struct CE_state *ce_state = (struct CE_state *)handle;
+
+	qdf_spin_lock_bh(&ce_state->ce_index_lock);
+}
+
+static inline void ce_ring_release_lock(struct CE_handle *handle)
+{
+	struct CE_state *ce_state = (struct CE_state *)handle;
+
+	qdf_spin_unlock_bh(&ce_state->ce_index_lock);
+}
+
+/*
+ * ce_ring_clear_event() - Clear ring event
+ * @ring: Ring pointer
+ * @event: ring event type
+ *
+ */
+static inline void ce_ring_clear_event(struct CE_ring_state *ring, int event)
+{
+	qdf_atomic_clear_bit(event, &ring->event);
+}
+
+/*
+ * ce_ring_set_event() - Set ring event
+ * @ring: Ring pointer
+ * @event: Ring event type
+ *
+ */
+static inline void ce_ring_set_event(struct CE_ring_state *ring, int event)
+{
+	qdf_atomic_set_bit(event, &ring->event);
+}
+
+/*
+ * ce_ring_get_clear_event() - Clear ring event and return old value
+ * @ring: Ring pointer
+ * @event: Ring event type
+ *
+ */
+static inline int ce_ring_get_clear_event(struct CE_ring_state *ring, int event)
+{
+	return qdf_atomic_test_and_clear_bit(event, &ring->event);
+}
+
+static inline void ce_ring_inc_flush_cnt(struct CE_ring_state *ring)
+{
+	ring->flush_count++;
+}
+
+#ifdef QCA_WIFI_WCN6450
+static inline bool hif_is_datapath_ce(struct CE_state *ce_state)
+{
+	if (!ce_state)
+		return false;
+
+	return (ce_state->htt_tx_data || ce_state->htt_rx_data);
+}
+#else
+static inline bool hif_is_datapath_ce(struct CE_state *ce_state)
+{
+	return false;
+}
+#endif
 #endif /* __COPY_ENGINE_INTERNAL_H__ */

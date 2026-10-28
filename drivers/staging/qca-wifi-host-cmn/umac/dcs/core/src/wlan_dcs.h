@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -31,12 +32,50 @@
 		QDF_TRACE_INFO(QDF_MODULE_ID_DCS, ## args)
 #define dcs_err(args ...) \
 		QDF_TRACE_ERROR(QDF_MODULE_ID_DCS, ## args)
+#define dcs_debug_rl(args ...) \
+		QDF_TRACE_DEBUG_RL(QDF_MODULE_ID_DCS, ## args)
 
 #define WLAN_DCS_MAX_PDEVS 3
 
 #define DCS_TX_MAX_CU  30
 #define MAX_DCS_TIME_RECORD 10
 #define DCS_FREQ_CONTROL_TIME (5 * 60 * 1000)
+
+/**
+ * enum wlan_dcs_mode - vdev operating mode for DCS
+ * @DCS_SAP: General SAP mode except XPAN/XR
+ * @DCS_XPAN: XPAN SAP mode
+ * @DCS_XR: XR SAP mode
+ * @DCS_GO: P2P GO mode
+ * @MAX_DCS_MODE_NUM: Max place holder
+ *
+ * These are generic IDs that identify the various modes
+ * in Dynamic Channel Selection.
+ */
+enum wlan_dcs_mode {
+	DCS_SAP,
+	DCS_XPAN,
+	DCS_XR,
+	DCS_GO,
+	MAX_DCS_MODE_NUM,
+};
+
+/**
+ * struct wlan_dcs_type_bitmap - types of DCS interference bitmap
+ * @cwim: continuous wave interference
+ * @wlanim: wlan interference stats
+ * @reserved: to be used in future
+ */
+struct wlan_dcs_type_bitmap {
+	uint8_t cwim:1;
+	uint8_t wlanim:1;
+	uint8_t reserved:6;
+};
+
+union wlan_dcs_cfg {
+	uint8_t val;
+	struct wlan_dcs_type_bitmap bitmap;
+};
 
 /**
  * enum wlan_dcs_debug_level - dcs debug trace level
@@ -54,12 +93,16 @@ enum wlan_dcs_debug_level {
  * struct pdev_dcs_im_stats - define dcs interference mitigation
  *                            stats in pdev object
  * @prev_dcs_im_stats: previous statistics at last time
+ * @user_dcs_im_stats: statistics requested from userspace
+ * @dcs_ch_util_im_stats: chan utilization statistics
  * @im_intfr_cnt: number of times the interference is
  *                detected within detection window
- * @im_sample_cnt: sample counter
+ * @im_samp_cnt: sample counter
  */
 struct pdev_dcs_im_stats {
 	struct wlan_host_dcs_im_tgt_stats prev_dcs_im_stats;
+	struct wlan_host_dcs_im_user_stats user_dcs_im_stats;
+	struct wlan_host_dcs_ch_util_stats dcs_ch_util_im_stats;
 	uint8_t im_intfr_cnt;
 	uint8_t im_samp_cnt;
 };
@@ -68,28 +111,45 @@ struct pdev_dcs_im_stats {
  * struct pdev_dcs_params - define dcs configuration parameter in pdev object
  * @dcs_enable_cfg: dcs enable from ini config
  * @dcs_enable: dcs enable from ucfg config
+ * @dcs_algorithm_process: do dcs algorithm process or not
+ * @force_disable_algorithm: disable dcs algorithm forcely
  * @dcs_debug: dcs debug trace level
  * @phy_err_penalty: phy error penalty
  * @phy_err_threshold: phy error threshold
  * @radar_err_threshold: radar error threshold
  * @coch_intfr_threshold: co-channel interference threshold
+ * @dcs_trnsprt_rjt_threshold_cu: transport reject threshold cu
  * @user_max_cu: tx channel utilization due to AP's tx and rx
  * @intfr_detection_threshold: interference detection threshold
  * @intfr_detection_window: interference sampling window
  * @tx_err_threshold: transmission failure rate threshold
+ * @user_request_count: counter of stats requested from userspace
+ * @notify_user: whether to notify userspace
+ * @dcs_enable_cfg_per_mode: dcs enable per mode from ini config
+ * @intfr_detection_threshold_per_mode: interference detection threshold per
+ * mode
  */
 struct pdev_dcs_params {
 	uint8_t dcs_enable_cfg;
 	uint8_t dcs_enable;
+	bool dcs_algorithm_process;
+	bool force_disable_algorithm;
 	enum wlan_dcs_debug_level dcs_debug;
 	uint32_t phy_err_penalty;
 	uint32_t phy_err_threshold;
 	uint32_t radar_err_threshold;
 	uint32_t coch_intfr_threshold;
+	uint32_t dcs_trnsprt_rjt_threshold_cu;
 	uint32_t user_max_cu;
 	uint32_t intfr_detection_threshold;
 	uint32_t intfr_detection_window;
 	uint32_t tx_err_threshold;
+	uint32_t user_request_count;
+	uint8_t notify_user;
+#ifdef WLAN_FEATURE_VDEV_DCS
+	union wlan_dcs_cfg dcs_enable_cfg_per_mode[MAX_DCS_MODE_NUM];
+	uint8_t intfr_detection_threshold_per_mode[MAX_DCS_MODE_NUM];
+#endif
 };
 
 /**
@@ -122,7 +182,7 @@ struct pdev_dcs_timer_args {
 };
 
 /**
- * struct psoc_dcs_cbk - define dcs callback in psoc oject
+ * struct psoc_dcs_cbk - define dcs callback in psoc object
  * @cbk: callback
  * @arg: arguments
  */
@@ -131,13 +191,62 @@ struct psoc_dcs_cbk {
 	void *arg;
 };
 
+#define WLAN_DCS_MAX_STA_NUM  1
+#define WLAN_DCS_MAX_SAP_NUM  2
+#define WLAN_DCS_AFC_PREFER_BW  CH_WIDTH_80MHZ
+
 /**
- * struct dcs_pdev_priv_obj - define dcs pdev priv
+ * struct connection_chan_info - define connection channel information
+ * @freq: channel frequency
+ * @bw: channel bandwidth
+ * @vdev_id: connection vdev id
+ */
+struct connection_chan_info {
+	qdf_freq_t freq;
+	enum phy_ch_width bw;
+	uint8_t vdev_id;
+};
+
+/**
+ * struct wlan_dcs_conn_info - define arguments list for DCS when AFC updated
+ * @sta_cnt: station count
+ * @sap_5ghz_cnt: 5 GHz sap count
+ * @sap_6ghz_cnt: 6 GHz sap count
+ * @sta: connection info of station
+ * @sap_5ghz: connection info of 5 GHz sap
+ * @sap_6ghz: connection info of 6 GHz sap
+ * @exit_condition: flag to exit iteration immediately
+ */
+struct wlan_dcs_conn_info {
+	uint8_t sta_cnt;
+	uint8_t sap_5ghz_cnt;
+	uint8_t sap_6ghz_cnt;
+	struct connection_chan_info sta[WLAN_DCS_MAX_STA_NUM];
+	struct connection_chan_info sap_5ghz[WLAN_DCS_MAX_SAP_NUM];
+	struct connection_chan_info sap_6ghz[WLAN_DCS_MAX_SAP_NUM];
+	bool exit_condition;
+};
+
+/**
+ * struct dcs_afc_select_chan_cbk - define sap afc select channel callback
+ * @cbk: callback
+ * @arg: argument supply by register
+ */
+struct dcs_afc_select_chan_cbk {
+	dcs_afc_select_chan_cb cbk;
+	void *arg;
+};
+
+/**
+ * struct dcs_pdev_priv_obj  - define dcs pdev priv
  * @dcs_host_params: dcs host configuration parameter
  * @dcs_im_stats: dcs im statistics
  * @dcs_freq_ctrl_params: dcs frequency control parameter
  * @dcs_disable_timer: dcs disable timer
  * @dcs_timer_args: dcs disable timer args
+ * @lock: lock to protect dcs pdev priv
+ * @requestor_vdev_id: user request vdev id
+ * @user_cb: user request callback
  */
 struct dcs_pdev_priv_obj {
 	struct pdev_dcs_params dcs_host_params;
@@ -145,16 +254,70 @@ struct dcs_pdev_priv_obj {
 	struct pdev_dcs_freq_ctrl_params dcs_freq_ctrl_params;
 	qdf_timer_t dcs_disable_timer;
 	struct pdev_dcs_timer_args dcs_timer_args;
+	qdf_spinlock_t lock;
+	uint8_t requestor_vdev_id;
+	void (*user_cb)(uint8_t vdev_id,
+			struct wlan_host_dcs_im_user_stats *stats,
+			int status);
 };
+
+/**
+ * enum wlan_dcs_chan_seg - Different segments in the channel band.
+ * @WLAN_DCS_SEG_INVALID: invalid segment
+ * @WLAN_DCS_SEG_PRI20: primary 20MHz
+ * @WLAN_DCS_SEG_SEC20: secondary 20MHz
+ * @WLAN_DCS_SEG_SEC40: secondary 40MHz
+ * @WLAN_DCS_SEG_SEC80: secondary 80MHz
+ * @WLAN_DCS_SEG_SEC160: secondary 160MHz
+ */
+enum wlan_dcs_chan_seg {
+	WLAN_DCS_SEG_INVALID,
+	WLAN_DCS_SEG_PRI20,
+	WLAN_DCS_SEG_SEC20,
+	WLAN_DCS_SEG_SEC40,
+	WLAN_DCS_SEG_SEC80,
+	WLAN_DCS_SEG_SEC160,
+};
+
+/* masks for segments */
+#define WLAN_DCS_SEG_PRI20_MASK BIT(0)
+#define WLAN_DCS_SEG_SEC20_MASK BIT(1)
+#define WLAN_DCS_SEG_SEC40_MASK (BIT(2) | BIT(3))
+#define WLAN_DCS_SEG_SEC80_MASK (BIT(4) | BIT(5) | BIT(6) | BIT(7))
+#define WLAN_DCS_SEG_SEC160_MASK (BIT(8) | BIT(9) | BIT(10) | BIT(11) | \
+				  BIT(12) | BIT(13) | BIT(14) | BIT(15))
+
+#define WLAN_DCS_CHAN_FREQ_OFFSET 5
+#define WLAN_DCS_IS_FREQ_IN_WIDTH(__cfreq, __cfreq0, __cfreq1, __width, __freq)\
+	((((__width) == CH_WIDTH_20MHZ) &&                                     \
+	  ((__cfreq) == (__freq))) ||                                          \
+	 (((__width) == CH_WIDTH_40MHZ) &&                                     \
+	  (((__freq) >= ((__cfreq0) - (2 * WLAN_DCS_CHAN_FREQ_OFFSET))) &&     \
+	   ((__freq) <= ((__cfreq0) + (2 * WLAN_DCS_CHAN_FREQ_OFFSET))))) ||   \
+	 (((__width) == CH_WIDTH_80MHZ) &&                                     \
+	  (((__freq) >= ((__cfreq0) - (6 * WLAN_DCS_CHAN_FREQ_OFFSET))) &&     \
+	   ((__freq) <= ((__cfreq0) + (6 * WLAN_DCS_CHAN_FREQ_OFFSET))))) ||   \
+	 (((__width) == CH_WIDTH_160MHZ) &&                                    \
+	  (((__freq) >= ((__cfreq1) - (14 * WLAN_DCS_CHAN_FREQ_OFFSET))) &&    \
+	   ((__freq) <= ((__cfreq1) + (14 * WLAN_DCS_CHAN_FREQ_OFFSET))))) ||  \
+	 (((__width) == CH_WIDTH_80P80MHZ) &&                                  \
+	  ((((__freq) >= ((__cfreq0) - (6 * WLAN_DCS_CHAN_FREQ_OFFSET))) &&    \
+	   ((__freq) <= ((__cfreq0) + (6 * WLAN_DCS_CHAN_FREQ_OFFSET)))) ||    \
+	   (((__freq) >= ((__cfreq1) - (6 * WLAN_DCS_CHAN_FREQ_OFFSET))) &&    \
+	   ((__freq) <= ((__cfreq1) + (6 * WLAN_DCS_CHAN_FREQ_OFFSET)))))))
 
 /**
  * struct dcs_psoc_priv_obj - define dcs psoc priv
  * @dcs_pdev_priv: dcs pdev priv
  * @dcs_cbk: dcs callback
+ * @switch_chan_cb: callback for switching channel
+ * @afc_sel_chan_cbk: callback for afc channel selection
  */
 struct dcs_psoc_priv_obj {
 	struct dcs_pdev_priv_obj dcs_pdev_priv[WLAN_DCS_MAX_PDEVS];
 	struct psoc_dcs_cbk dcs_cbk;
+	dcs_switch_chan_cb switch_chan_cb;
+	struct dcs_afc_select_chan_cbk afc_sel_chan_cbk;
 };
 
 /**
@@ -168,6 +331,17 @@ struct dcs_psoc_priv_obj {
  */
 struct dcs_pdev_priv_obj *
 wlan_dcs_get_pdev_private_obj(struct wlan_objmgr_psoc *psoc, uint32_t pdev_id);
+
+/**
+ * dcs_get_trnsprt_switch_rjt_th_cu() - get unused cu threshold
+ * @psoc: psoc pointer
+ * @pdev_id: pdev_id
+ *
+ * Return: cu threshold
+ */
+uint32_t
+dcs_get_trnsprt_switch_rjt_th_cu(struct wlan_objmgr_psoc *psoc,
+				 uint8_t pdev_id);
 
 /**
  * wlan_dcs_attach() - Attach dcs handler
@@ -203,10 +377,44 @@ QDF_STATUS wlan_dcs_cmd_send(struct wlan_objmgr_psoc *psoc,
 			     uint32_t pdev_id,
 			     bool is_host_pdev_id);
 
+#ifdef WLAN_FEATURE_VDEV_DCS
+/**
+ * wlan_send_dcs_cmd_for_vdev() - Send dcs command to target_if layer in
+ * vdev level
+ * @psoc: psoc pointer
+ * @mac_id: mac_id
+ * @vdev_id: vdev_id
+ *
+ * The function gets called to send dcs command in vdev level to FW
+ *
+ * return: QDF_STATUS_SUCCESS for success or error code
+ */
+QDF_STATUS wlan_send_dcs_cmd_for_vdev(struct wlan_objmgr_psoc *psoc,
+				      uint32_t mac_id,
+				      uint8_t vdev_id);
+#else
+static inline
+QDF_STATUS wlan_send_dcs_cmd_for_vdev(struct wlan_objmgr_psoc *psoc,
+				      uint32_t mac_id,
+				      uint8_t vdev_id)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
+/**
+ * wlan_is_vdev_level_dcs_supported() -API to check whether vdev level
+ * DCS is supported or not
+ * @psoc: pointer to psoc object
+ *
+ * Return: True/False
+ */
+bool wlan_is_vdev_level_dcs_supported(struct wlan_objmgr_psoc *psoc);
+
 /**
  * wlan_dcs_process() - dcs process main entry
  * @psoc: psoc pointer
- * @event: dcs stats event pointer
+ * @event: dcs event pointer
  *
  * This function is the main entry to do dcs related operation
  * such as algorithm handling and dcs frequency control.
@@ -214,7 +422,7 @@ QDF_STATUS wlan_dcs_cmd_send(struct wlan_objmgr_psoc *psoc,
  * Return: QDF_STATUS
  */
 QDF_STATUS wlan_dcs_process(struct wlan_objmgr_psoc *psoc,
-			    struct dcs_stats_event *event);
+			    struct wlan_host_dcs_event *event);
 
 /**
  * wlan_dcs_disable_timer_fn() - dcs disable timer callback
@@ -237,4 +445,67 @@ void wlan_dcs_disable_timer_fn(void *dcs_timer_args);
  * Return: None
  */
 void wlan_dcs_clear(struct wlan_objmgr_psoc *psoc, uint32_t pdev_id);
+
+/**
+ * wlan_dcs_set_algorithm_process() - config dcs event data to do algorithm
+ * process or not
+ * @psoc: psoc pointer
+ * @pdev_id: pdev_id
+ * @dcs_algorithm_process: dcs algorithm process
+ *
+ * The function gets called to config dcs event data to do algorithm
+ * process or not
+ *
+ * Return: None
+ */
+void wlan_dcs_set_algorithm_process(struct wlan_objmgr_psoc *psoc,
+				    uint32_t pdev_id,
+				    bool dcs_algorithm_process);
+
+/**
+ * wlan_dcs_pdev_obj_lock() - private API to acquire spinlock at pdev
+ * @dcs_pdev: pointer to dcs pdev object
+ *
+ * Return: void
+ */
+static inline void wlan_dcs_pdev_obj_lock(struct dcs_pdev_priv_obj *dcs_pdev)
+{
+	qdf_spin_lock_bh(&dcs_pdev->lock);
+}
+
+/**
+ * wlan_dcs_pdev_obj_unlock() - private api to release spinlock at pdev
+ * @dcs_pdev: pointer to dcs pdev object
+ *
+ * Return: void
+ */
+static inline void wlan_dcs_pdev_obj_unlock(struct dcs_pdev_priv_obj *dcs_pdev)
+{
+	qdf_spin_unlock_bh(&dcs_pdev->lock);
+}
+
+/**
+ * wlan_dcs_trigger_dcs() - wrapper to trigger DCS
+ * @psoc: pointer to dcs psoc object
+ * @pdev_id: pdev id
+ * @vdev_id: vdev id
+ * @dcs_type: DCS type
+ *
+ * Return: void
+ */
+void
+wlan_dcs_trigger_dcs(struct wlan_objmgr_psoc *psoc, uint8_t pdev_id,
+		     uint8_t vdev_id, enum wlan_host_dcs_type dcs_type);
+
+/**
+ * wlan_dcs_switch_chan() - switch channel for vdev
+ * @vdev: vdev ptr
+ * @tgt_freq: target frequency
+ * @tgt_width: target channel width
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_dcs_switch_chan(struct wlan_objmgr_vdev *vdev, qdf_freq_t tgt_freq,
+		     enum phy_ch_width tgt_width);
 #endif  /* _WLAN_DCS_H_ */

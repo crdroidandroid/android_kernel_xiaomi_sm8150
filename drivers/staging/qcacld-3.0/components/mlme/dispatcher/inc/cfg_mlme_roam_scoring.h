@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2012-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2012-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -21,6 +22,52 @@
 #ifndef __CFG_MLME_ROAM_SCORING_H
 #define __CFG_MLME_ROAM_SCORING_H
 
+#ifdef CONNECTION_ROAMING_CFG
+#define RoamCommon_Delta_min 0
+#define RoamCommon_Delta_max 30
+#define RoamCommon_Delta_default 20
+#define RoamIdle_Delta_min 0
+#define RoamIdle_Delta_max 20
+#define RoamIdle_Delta_default 0
+#define RoamBeaconLoss_TargetMinRSSI_min -127
+#define RoamBeaconLoss_TargetMinRSSI_max -70
+#define RoamBeaconLoss_TargetMinRSSI_default -75
+#define RoamBTM_Delta_min 0
+#define RoamBTM_Delta_max 20
+#define RoamBTM_Delta_default 0
+#define RoamEmergency_TargetMinRSSI_min -127
+#define RoamEmergency_TargetMinRSSI_max -70
+#define RoamEmergency_TargetMinRSSI_default -70
+#define RoamAPScore_2G_Weight_min 50
+#define RoamAPScore_2G_Weight_max 100
+#define RoamAPScore_2G_Weight_default 100
+#define RoamAPScore_5G_Weight_min 50
+#define RoamAPScore_5G_Weight_max 100
+#define RoamAPScore_5G_Weight_default 100
+#define RoamAPScore_6G_Weight_min 50
+#define RoamAPScore_6G_Weight_max 100
+#define RoamAPScore_6G_Weight_default 100
+#else
+#define RoamCommon_Delta_min 0
+#define RoamCommon_Delta_max 100
+#define RoamCommon_Delta_default 0
+#define RoamIdle_Delta_min 0
+#define RoamIdle_Delta_max 100
+#define RoamIdle_Delta_default 0
+#define RoamBeaconLoss_TargetMinRSSI_min -120
+#define RoamBeaconLoss_TargetMinRSSI_max 0
+#define RoamBeaconLoss_TargetMinRSSI_default -75
+#define RoamBTM_Delta_min 0
+#define RoamBTM_Delta_max 100
+#define RoamBTM_Delta_default 0
+#define RoamEmergency_TargetMinRSSI_min -120
+#define RoamEmergency_TargetMinRSSI_max 0
+#define RoamEmergency_TargetMinRSSI_default -75
+#endif
+
+#define Aggressive_RoamCommon_Delta_min 0
+#define Aggressive_RoamCommon_Delta_max 30
+#define Aggressive_RoamCommon_Delta_default 10
 /*
  * <ini>
  * roam_score_delta_bitmap - bitmap to enable roam triggers on
@@ -69,7 +116,7 @@
 
 /*
  * <ini>
- * roam_score_delta - Percentage increment in roam score value
+ * roam_score_delta/RoamCommon_Delta - Percentage increment in roam score value
  * that is expected from a roaming candidate AP.
  * @Min: 0
  * @Max: 100
@@ -88,10 +135,39 @@
  * </ini>
  */
 #define CFG_ROAM_SCORE_DELTA CFG_INI_UINT( \
-			"roam_score_delta", \
-			0, \
-			100, \
-			0, \
+			"roam_score_delta RoamCommon_Delta", \
+			RoamCommon_Delta_min,\
+			RoamCommon_Delta_max, \
+			RoamCommon_Delta_default, \
+			CFG_VALUE_OR_DEFAULT, \
+			"candidate AP's percentage roam score delta")
+
+/*
+ * <ini>
+ * Aggressive_RoamCommon_Delta  - Percentage increment in roam
+ * score value that is expected from a roaming candidate AP.
+ * @Min: 0
+ * @Max: 30
+ * @Default: 10
+ *
+ * This ini is used to provide the percentage increment value over roam
+ * score for the candidate APs so that they can be preferred over current
+ * AP for roaming.
+ * This value is applicable only when the roam scan policy is aggressive
+ *
+ * Related: None
+ *
+ * Supported Feature: Roaming
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_AGGRESSIVE_ROAM_SCORE_DELTA CFG_INI_UINT( \
+			"Aggressive_RoamCommon_Delta", \
+			Aggressive_RoamCommon_Delta_min,\
+			Aggressive_RoamCommon_Delta_max, \
+			Aggressive_RoamCommon_Delta_default, \
 			CFG_VALUE_OR_DEFAULT, \
 			"candidate AP's percentage roam score delta")
 
@@ -130,6 +206,106 @@
 			"Diff between connected AP's and candidate AP's roam score")
 
 /*
+ * <ini>
+ * RoamCommon_MinRoamDelta - Difference of roam score values between connected
+ * AP and roam candidate AP.
+ * @Min: 0
+ * @Max: 100
+ * @Default: 15
+ *
+ * This ini is used during CU and low rssi based roam triggers, consider
+ * AP as roam candidate only if its roam score is better than connected
+ * AP score by at least RoamCommon_MinRoamDelta.
+ * If user configured "RoamCommon_Delta" and "RoamCommon_MinRoamDelta" both,
+ * then firmware selects roam candidate AP by considering values of both
+ * INIs.
+ * Example: If DUT is connected with AP1 and roam candidate AP2 has roam
+ * score greater than RoamCommon_Delta and RoamCommon_MinRoamDelta then only
+ * firmware will trigger roaming to AP2.
+ * This value needs to be given in percentage
+ *
+ * Related: RoamCommon_Delta
+ *
+ * Supported Feature: Roaming
+ *
+ * Usage: Internal
+ *
+ * </ini>
+ */
+#define CFG_ROAM_COMMON_MIN_ROAM_DELTA CFG_INI_UINT( \
+			"RoamCommon_MinRoamDelta", \
+			0, \
+			100, \
+			15, \
+			CFG_VALUE_OR_DEFAULT, \
+			"Diff bet connected AP's and candidate AP's roam score")
+
+/*
+ * <ini>
+ * Aggressive_Roam Common_MinRoamDelta - Difference of roam score values between
+ * connected AP and roam candidate AP.
+ * @Min: 0
+ * @Max: 100
+ * @Default: 10
+ *
+ * This ini is used during CU and low rssi based aggressive roam triggers,
+ * consider AP as roam candidate only if its roam score is better than connected
+ * AP score by at least Aggressive_RoamCommon_MinRoamDelta.
+ * If user configured "Aggressive_RoamCommon_MinRoamDelta"
+ * then firmware selects roam candidate AP by considering values of both
+ * INIs.
+ * Example: If DUT is connected with AP1 and roam candidate AP2 has roam
+ * score greater than Aggressive_RoamCommon_Delta and
+ * Aggressive_Roam Common_MinRoamDelta  then only firmware will trigger roaming
+ * to AP2. This value needs to be given in percentage
+ *
+ * Related: RoamCommon_Delta
+ *
+ * Supported Feature: Roaming
+ *
+ * Usage: Internal
+ *
+ * </ini>
+ */
+#define CFG_ROAM_COMMON_AGGRESIVE_MIN_ROAM_DELTA CFG_INI_UINT( \
+			"Aggressive_RoamCommon_MinRoamDelta", \
+			0, \
+			100, \
+			10, \
+			CFG_VALUE_OR_DEFAULT, \
+			"Diff bet connected AP's and candidate AP's roam score")
+
+/*
+ * <ini>
+ * Aggressive_RoamScan_StepRSSI - Aggressive Roam scan step RSSI
+ * @Min: 0
+ * @Max: 20
+ * @Default: 5
+ *
+ * This INI is the drop in RSSI value that will trigger a precautionary
+ * scan by firmware. Max value is chosen in such a way that this type
+ * of scan can be disabled by user in aggressive mode.
+ *
+ * Related: Roaming
+ *
+ * Supported Feature: Roaming
+ *
+ * Usage: Internal
+ *
+ * <\ini>
+ */
+#define CFG_ROAM_AGGRESSIVE_SCAN_STEP_RSSI CFG_INI_UINT( \
+			"Aggressive_RoamScan_StepRSSI", \
+			0, \
+			20, \
+			5, \
+			CFG_VALUE_OR_DEFAULT, \
+			"Aggressive Roam scan step RSSI")
+
+/*
+ * <ini>
+ * enable_scoring_for_roam - enable/disable scoring logic in FW for candidate
+ *
  * <ini>
  * enable_scoring_for_roam - enable/disable scoring logic in FW for candidate
  * selection during roaming
@@ -173,8 +349,8 @@
 
 /*
  * <ini>
- * candidate_min_rssi_for_disconnect - Candidate AP minimum RSSI in
- * idle roam trigger(in dBm).
+ * candidate_min_rssi_for_disconnect/RoamEmergency_TargetMinRSSI -
+ * Candidate AP minimum RSSI in idle roam trigger(in dBm).
  * @Min: -120
  * @Max: 0
  * @Default: -75
@@ -193,17 +369,17 @@
  * </ini>
  */
 #define CFG_DISCONNECT_ROAM_TRIGGER_MIN_RSSI CFG_INI_INT( \
-		"candidate_min_rssi_for_disconnect", \
-		-120, \
-		0, \
-		-75, \
+		"candidate_min_rssi_for_disconnect RoamEmergency_TargetMinRSSI", \
+		RoamEmergency_TargetMinRSSI_min, \
+		RoamEmergency_TargetMinRSSI_max, \
+		RoamEmergency_TargetMinRSSI_default, \
 		CFG_VALUE_OR_DEFAULT, \
 		"Minimum RSSI of candidate AP for Disconnect roam trigger")
 
 /*
  * <ini>
- * candidate_min_rssi_for_beacon_miss - Candidate AP minimum RSSI for beacon
- * miss roam trigger (in dBm)
+ * candidate_min_rssi_for_beacon_miss/RoamBeaconLoss_TargetMinRSSI -
+ * Candidate AP minimum RSSI for beacon miss roam trigger (in dBm)
  * @Min: -120
  * @Max: 0
  * @Default: -75
@@ -222,10 +398,10 @@
  * </ini>
  */
 #define CFG_BMISS_ROAM_MIN_RSSI CFG_INI_INT( \
-	"candidate_min_rssi_for_beacon_miss", \
-	-120, \
-	0, \
-	-75, \
+	"candidate_min_rssi_for_beacon_miss RoamBeaconLoss_TargetMinRSSI", \
+	RoamBeaconLoss_TargetMinRSSI_min, \
+	RoamBeaconLoss_TargetMinRSSI_max, \
+	RoamBeaconLoss_TargetMinRSSI_default, \
 	CFG_VALUE_OR_DEFAULT, \
 	"Minimum RSSI of candidate AP for Bmiss roam trigger")
 
@@ -258,7 +434,8 @@
 
 /*
  * <ini>
- * idle_roam_score_delta - Roam score delta value in percentage for idle roam.
+ * idle_roam_score_delta/RoamIdle_Delta - Roam score delta value in
+ * percentage for idle roam.
  * @Min: 0
  * @Max: 100
  * @Default: 0
@@ -268,7 +445,8 @@
  * roaming when roam trigger is due to idle state of sta.
  * This value will be sent to firmware over the WMI_ROAM_AP_PROFILE wmi
  * command in the roam_score_delta_param_list tlv.
- * Related: None
+ *
+ * Related: Depend on vendor_roam_score_algorithm is true
  *
  * Supported Feature: Roaming
  *
@@ -277,17 +455,17 @@
  * </ini>
  */
 #define CFG_IDLE_ROAM_SCORE_DELTA CFG_INI_UINT( \
-		"idle_roam_score_delta", \
-		0, \
-		100, \
-		0, \
+		"idle_roam_score_delta RoamIdle_Delta", \
+		RoamIdle_Delta_min, \
+		RoamIdle_Delta_max, \
+		RoamIdle_Delta_default, \
 		CFG_VALUE_OR_DEFAULT, \
 		"Roam score delta for Idle roam trigger")
 
 /*
  * <ini>
- * btm_roam_score_delta - Roam score delta value in percentage for BTM triggered
- * roaming.
+ * btm_roam_score_delta/RoamBTM_Delta - Roam score delta value in percentage for
+ * BTM triggered roaming.
  * @Min: 0
  * @Max: 100
  * @Default: 0
@@ -298,7 +476,7 @@
  * This value will be sent to firmware over the WMI_ROAM_AP_PROFILE wmi
  * command in the roam_score_delta_param_list tlv.
  *
- * Related: None
+ * Related: Depend on vendor_roam_score_algorithm is true
  *
  * Supported Feature: Roaming
  *
@@ -307,23 +485,213 @@
  * </ini>
  */
 #define CFG_BTM_ROAM_SCORE_DELTA CFG_INI_UINT( \
-	"btm_roam_score_delta", \
-	0, \
-	100, \
-	0, \
+	"btm_roam_score_delta RoamBTM_Delta", \
+	RoamBTM_Delta_min, \
+	RoamBTM_Delta_max, \
+	RoamBTM_Delta_default, \
 	CFG_VALUE_OR_DEFAULT, \
 	"Roam score delta for BTM roam trigger")
+
+/*
+ * <ini>
+ * roam_trigger_score_delta - Percentage increment in roam score value
+ * expected from a roaming candidate AP.
+ *
+ * @Min: 0
+ * @Max: 100
+ * @Default: N/A
+ *
+ * This INI parameter provides the percentage increment value over the roam
+ * score for candidate APs. It allows them to be preferred over the current
+ * AP for roaming triggers.
+ *
+ * Roam score delta in %.
+ * Consider AP as roam candidate only if AP score is at least
+ * roam_score_delta % better than connected AP score.
+ * Ex: roam_score_delta = 20, and connected AP score is 4000,
+ * then consider candidate AP only if its score is at least
+ * 4800 (= 4000 * 120%)
+ *
+ * The input string format looks like this:
+ * roam_trigger_score_delta="<TRIGGER1>,<score_delta1>,<TRIGGER2>,
+ * <score_delta2>..."
+ *
+ * For example:
+ * roam_trigger_score_delta=10,0,14,0,9,5
+ * The above input string means:
+ * - For BTM and IDLE trigger, no score delta required.
+ * - For host invoke roaming, the candidate AP score should be 5%
+ *   higher than the current AP.
+ * - For other roaming triggers, the candidate AP score should be
+ *   [Ini roam_score_delta]% higher than the current AP.
+ *
+ * TRIGGER values correspond to the following enum roam_trigger_reason:
+ * ROAM_TRIGGER_REASON_PER        - 1
+ * ROAM_TRIGGER_REASON_BMISS      - 2
+ * ROAM_TRIGGER_REASON_LOW_RSSI   - 3
+ * ROAM_TRIGGER_REASON_HIGH_RSSI  - 4
+ * ROAM_TRIGGER_REASON_PERIODIC   - 5
+ * ROAM_TRIGGER_REASON_MAWC       - 6
+ * ROAM_TRIGGER_REASON_DENSE      - 7
+ * ROAM_TRIGGER_REASON_BACKGROUND - 8
+ * ROAM_TRIGGER_REASON_FORCED     - 9
+ * ROAM_TRIGGER_REASON_BTM        - 10
+ * ROAM_TRIGGER_REASON_UNIT_TEST  - 11
+ * ROAM_TRIGGER_REASON_BSS_LOAD   - 12
+ * ROAM_TRIGGER_REASON_DISASSOC   - 13
+ * ROAM_TRIGGER_REASON_IDLE_ROAM  - 14
+ *
+ * score_delta: [0 - 100]
+ *
+ * Related: roam_score_delta
+ *
+ * Supported Feature: Roaming
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define ROAM_TRIGGER_SCORE_DELTA_STRING_MAX_LEN (ROAM_TRIGGER_REASON_MAX * 7)
+#define CFG_ROAM_TRIGGER_SCORE_DELTA CFG_INI_STRING( \
+	"roam_trigger_score_delta", \
+	0, \
+	ROAM_TRIGGER_SCORE_DELTA_STRING_MAX_LEN, \
+	"10,0,14,0", \
+	"candidate AP's percentage roam score delta")
+
+#ifdef CONNECTION_ROAMING_CFG
+/*
+ * <ini>
+ * RoamAPScore_2G_Weight - Band weight value given for 2 GHz band in percentage.
+ *
+ * @Min: 50
+ * @Max: 100
+ * @Default: 100
+ *
+ * This ini is used to increase/decrease the weightage given for the roaming
+ * candidates found in 2.4 GHz band.
+ *
+ * The band weight is used to individually manage the calculated scores for
+ * each frequency band. This is used to calculate the AP score.
+ *
+ * AP Score = (RSSI factor * RSSI weight (0.70))+(CU factor * CU weight (0.30))
+ *             *Band weight (1.0)
+ *
+ * For example: A 2.4 GHz link can be penalized by setting the band weight for
+ * 2.4 GHz to 0.5 (50%)
+ *
+ * Related: None
+ *
+ * Supported Feature: Roaming
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_SCORING_2G_BAND_WEIGHTAGE CFG_INI_UINT( \
+	"RoamAPScore_2G_Weight", \
+	RoamAPScore_2G_Weight_min, \
+	RoamAPScore_2G_Weight_max, \
+	RoamAPScore_2G_Weight_default, \
+	CFG_VALUE_OR_DEFAULT, \
+	"2G Band Weightage")
+
+/*
+ * <ini>
+ * RoamAPScore_5G_Weight - Band weight value given for 5 GHz band in percentage.
+ *
+ * @Min: 50
+ * @Max: 100
+ * @Default: 100
+ *
+ * This ini is used to increase/decrease the weightage given for the roaming
+ * candidates found in 5 GHz band.
+ *
+ * The band weight is used to individually manage the calculated scores for
+ * each frequency band. This is used to calculate the AP score.
+ *
+ * AP Score = (RSSI factor * RSSI weight (0.70))+(CU factor * CU weight (0.30))
+ *             *Band weight (1.0)
+ *
+ * For example: A 5 GHz link can be penalized by setting the band weight for
+ * 5 GHz to 0.5 (50%)
+ *
+ * Related: None
+ *
+ * Supported Feature: Roaming
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_SCORING_5G_BAND_WEIGHTAGE CFG_INI_UINT( \
+	"RoamAPScore_5G_Weight", \
+	RoamAPScore_5G_Weight_min, \
+	RoamAPScore_5G_Weight_max, \
+	RoamAPScore_5G_Weight_default, \
+	CFG_VALUE_OR_DEFAULT, \
+	"5G Band Weightage")
+
+/*
+ * <ini>
+ * RoamAPScore_6G_Weight - Band weight value given for 6 GHz band in percentage.
+ *
+ * @Min: 50
+ * @Max: 100
+ * @Default: 100
+ *
+ * This ini is used to increase/decrease the weightage given for the roaming
+ * candidates found in 6 GHz band.
+ *
+ * The band weight is used to individually manage the calculated scores for
+ * each frequency band. This is used to calculate the AP score.
+ *
+ * AP Score = (RSSI factor * RSSI weight (0.70))+(CU factor * CU weight (0.30))
+ *             *Band weight (1.0)
+ *
+ * For example: A 6 GHz link can be penalized by setting the band weight for
+ * 6 GHz to 0.5 (50%)
+ *
+ * Related: None
+ *
+ * Supported Feature: Roaming
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_SCORING_6G_BAND_WEIGHTAGE CFG_INI_UINT( \
+	"RoamAPScore_6G_Weight", \
+	RoamAPScore_6G_Weight_min, \
+	RoamAPScore_6G_Weight_max, \
+	RoamAPScore_6G_Weight_default, \
+	CFG_VALUE_OR_DEFAULT, \
+	"6G Band Weightage")
+
+#define CFG_SCORING_BAND_WEIGHTAGE \
+	CFG(CFG_SCORING_2G_BAND_WEIGHTAGE) \
+	CFG(CFG_SCORING_5G_BAND_WEIGHTAGE) \
+	CFG(CFG_SCORING_6G_BAND_WEIGHTAGE)
+#else
+#define CFG_SCORING_BAND_WEIGHTAGE
+#endif
 
 #define CFG_ROAM_SCORING_ALL \
 	CFG(CFG_ROAM_SCORE_DELTA_TRIGGER_BITMAP) \
 	CFG(CFG_ROAM_SCORE_DELTA) \
 	CFG(CFG_CAND_MIN_ROAM_SCORE_DELTA) \
+	CFG(CFG_ROAM_COMMON_MIN_ROAM_DELTA) \
 	CFG(CFG_ENABLE_SCORING_FOR_ROAM) \
 	CFG(CFG_APSD_ENABLED) \
 	CFG(CFG_DISCONNECT_ROAM_TRIGGER_MIN_RSSI) \
 	CFG(CFG_BMISS_ROAM_MIN_RSSI) \
 	CFG(CFG_2G_TO_5G_ROAM_MIN_RSSI) \
 	CFG(CFG_IDLE_ROAM_SCORE_DELTA) \
-	CFG(CFG_BTM_ROAM_SCORE_DELTA)
+	CFG(CFG_BTM_ROAM_SCORE_DELTA) \
+	CFG(CFG_ROAM_TRIGGER_SCORE_DELTA) \
+	CFG(CFG_AGGRESSIVE_ROAM_SCORE_DELTA) \
+	CFG(CFG_ROAM_COMMON_AGGRESIVE_MIN_ROAM_DELTA) \
+	CFG(CFG_ROAM_AGGRESSIVE_SCAN_STEP_RSSI) \
+	CFG_SCORING_BAND_WEIGHTAGE
 
 #endif /* __CFG_MLME_ROAM_SCORING_H */

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2014-2018, 2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -53,7 +54,7 @@ enum {
 };
 
 /**
- * typedef struct - __qdf_mutex_t
+ * struct qdf_lock_s - mutex abstraction
  * @m_lock: Mutex lock
  * @cookie: Lock cookie
  * @process_id: Process ID to track lock
@@ -70,10 +71,13 @@ struct qdf_lock_s {
 	struct lock_stats stats;
 };
 
+/**
+ * typedef __qdf_mutex_t - Mutex abstraction
+ */
 typedef struct qdf_lock_s __qdf_mutex_t;
 
 /**
- * typedef struct - qdf_spinlock_t
+ * typedef __qdf_spinlock_t - spinlock abstraction
  * @spinlock: Spin lock
  * @flags: Lock flag
  */
@@ -82,10 +86,13 @@ typedef struct __qdf_spinlock {
 	unsigned long flags;
 } __qdf_spinlock_t;
 
+/**
+ * typedef __qdf_semaphore_t - semaphore abstraction
+ */
 typedef struct semaphore __qdf_semaphore_t;
 
 /**
- * typedef struct - qdf_wake_lock_t
+ * typedef qdf_wake_lock_t - wakelock abstraction
  * @lock: this lock needs to be used in kernel version < 5.4
  * @priv: this lock pointer needs to be used in kernel version >= 5.4
  */
@@ -99,9 +106,25 @@ typedef struct qdf_runtime_lock {
 	struct hif_pm_runtime_lock *lock;
 } qdf_runtime_lock_t;
 
+typedef struct rcu_head __qdf_rcu_head_t;
+
+#define __qdf_rcu_callback_t rcu_callback_t
+#define __qdf_rcu_dereference(p) rcu_dereference(p)
+#define __qdf_rcu_dereference_protected(p, c) rcu_dereference_protected(p, c)
+#define __qdf_rcu_assign_pointer(p, v) rcu_assign_pointer(p, v)
+
+static inline bool __qdf_lockdep_is_held(__qdf_spinlock_t *lock)
+{
+#ifdef CONFIG_LOCKDEP
+	return lockdep_is_held(&lock->spinlock);
+#else
+	return true;
+#endif
+}
+
 #define LINUX_LOCK_COOKIE 0x12345678
 
-/* Function declarations and documenation */
+/* Function declarations and documentation */
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 37)
 /**
@@ -136,15 +159,16 @@ static inline int __qdf_semaphore_acquire(struct semaphore *m)
 }
 
 /**
- * __qdf_semaphore_acquire_intr() - down_interruptible allows a user-space
- * process that is waiting on a semaphore to be interrupted by the user.
- * If the operation is interrupted, the function returns a nonzero value,
- * and the caller does not hold the semaphore.
- * Always checking the return value and responding accordingly.
- * @osdev: OS device handle
+ * __qdf_semaphore_acquire_intr() - Take the semaphore, interruptible
  * @m: Semaphore object
  *
- * Return: int
+ * This function allows a user-space process that is waiting on a
+ * semaphore to be interrupted by the user.  If the operation is
+ * interrupted, the function returns a nonzero value, and the caller
+ * does not hold the semaphore.  Always check the return value and
+ * responding accordingly.
+ *
+ * Return: 0 if the semaphore was acquired, non-zero if not acquired
  */
 static inline int __qdf_semaphore_acquire_intr(struct semaphore *m)
 {
@@ -166,6 +190,7 @@ static inline void __qdf_semaphore_release(struct semaphore *m)
  * __qdf_semaphore_acquire_timeout() - Take the semaphore before timeout
  * @m: semaphore to take
  * @timeout: maximum time to try to take the semaphore
+ *
  * Return: int
  */
 static inline int __qdf_semaphore_acquire_timeout(struct semaphore *m,
@@ -245,7 +270,7 @@ static inline void __qdf_spin_unlock_irqrestore(__qdf_spinlock_t *lock)
 	spin_unlock_irqrestore(_p_lock, _flags)
 
 /**
- * __qdf_spin_is_locked(__qdf_spinlock_t *lock)
+ * __qdf_spin_is_locked() - Test if spinlock is locked
  * @lock: spinlock object
  *
  * Return: nonzero if lock is held.
@@ -263,7 +288,7 @@ static inline int __qdf_spin_is_locked(__qdf_spinlock_t *lock)
  */
 static inline int __qdf_spin_trylock_bh(__qdf_spinlock_t *lock)
 {
-	if (likely(irqs_disabled() || in_irq() || in_softirq()))
+	if (likely(irqs_disabled() || qdf_in_irq() || in_softirq()))
 		return spin_trylock(&lock->spinlock);
 
 	if (spin_trylock_bh(&lock->spinlock)) {
@@ -293,7 +318,7 @@ static inline int __qdf_spin_trylock(__qdf_spinlock_t *lock)
  */
 static inline void __qdf_spin_lock_bh(__qdf_spinlock_t *lock)
 {
-	if (likely(irqs_disabled() || in_irq() || in_softirq())) {
+	if (likely(irqs_disabled() || qdf_in_irq() || in_softirq())) {
 		spin_lock(&lock->spinlock);
 	} else {
 		spin_lock_bh(&lock->spinlock);
@@ -317,12 +342,14 @@ static inline void __qdf_spin_unlock_bh(__qdf_spinlock_t *lock)
 }
 
 /**
- * __qdf_spinlock_irq_exec - Execute the input function with spinlock held and interrupt disabled.
+ * __qdf_spinlock_irq_exec() - Execute the input function with
+ *                             spinlock held and interrupt disabled.
  * @hdl: OS handle
  * @lock: spinlock to be held for the critical region
  * @func: critical region function that to be executed
- * @context: context of the critical region function
- * @return - Boolean status returned by the critical region function
+ * @arg: context of the critical region function
+ *
+ * Return: Boolean status returned by the critical region function
  */
 static inline bool __qdf_spinlock_irq_exec(qdf_handle_t hdl,
 			__qdf_spinlock_t *lock,
@@ -337,6 +364,41 @@ static inline bool __qdf_spinlock_irq_exec(qdf_handle_t hdl,
 	spin_unlock_irqrestore(&lock->spinlock, flags);
 
 	return ret;
+}
+
+/**
+ * __qdf_rcu_read_lock_bh() - mark the beginning of an RCU-bh critical section
+ *
+ * Return: none
+ */
+static inline void __qdf_rcu_read_lock_bh(void)
+{
+	rcu_read_lock_bh();
+}
+
+/**
+ * __qdf_rcu_read_unlock_bh() - marks the end of a softirq-only RCU critical
+ * section
+ *
+ * Return: none
+ */
+static inline void __qdf_rcu_read_unlock_bh(void)
+{
+	rcu_read_unlock_bh();
+}
+
+/**
+ * __qdf_call_rcu() - Marks the end of updater code and the beginning of
+ * reclaimer code
+ * @head: function parameter for func
+ * @func: function to be executed after grace period is over
+ *
+ * Return: none
+ */
+static inline
+void __qdf_call_rcu(__qdf_rcu_head_t *head, __qdf_rcu_callback_t func)
+{
+	call_rcu(head, func);
 }
 
 /**

@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2018-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2018-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021,2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -23,11 +24,12 @@
 #ifndef __CFG_CONVERGED_H
 #define __CFG_CONVERGED_H
 
-#include <wlan_scan_cfg.h>
+#include <cfg_scan.h>
 #include "cfg_mlme_score_params.h"
 #include "cfg_dp.h"
 #include "cfg_hif.h"
-#include <wlan_extscan_cfg.h>
+#include <cfg_extscan.h>
+#include <include/cfg_cmn_mlme.h>
 #ifdef WLAN_SUPPORT_GREEN_AP
 #include "cfg_green_ap_params.h"
 #else
@@ -35,7 +37,7 @@
 #endif
 #include <cfg_spectral.h>
 #ifdef DCS_INTERFERENCE_DETECTION
-#include "wlan_dcs_cfg.h"
+#include "cfg_dcs.h"
 #else
 #define CFG_DCS_ALL
 #endif
@@ -44,6 +46,20 @@
 #else
 #define CFG_CFR_ALL
 #endif
+#ifdef WLAN_WIFI_RADAR_ENABLE
+#include "wifi_radar_cfg.h"
+#else
+#define CFG_WIFI_RADAR_ALL
+#endif
+#ifdef FEATURE_CM_UTF_ENABLE
+#include <wlan_cm_utf.h>
+#else
+#define CFG_WLAN_CM_UTF_PARAM
+#endif
+#include <cfg_cp_stats.h>
+#include <cfg_mgmt_txrx.h>
+#include <cfg_ipa.h>
+#include <cfg_mlme_cm.h>
 
 #define CFG_CONVERGED_ALL \
 		CFG_SCAN_ALL \
@@ -54,7 +70,14 @@
 		CFG_HIF \
 		CFG_DCS_ALL \
 		CFG_CFR_ALL \
-		CFG_MLME_SCORE_ALL
+		CFG_MLME_SCORE_ALL \
+		CFG_MLO_MLME_CM_CONFIG \
+		CFG_WLAN_CM_UTF_PARAM \
+		CFG_CMN_MLME_ALL \
+		CFG_MGMT_TXRX_ALL \
+		CFG_IPA \
+		CFG_WIFI_RADAR_ALL \
+		CFG_CP_STATS_ALL
 
 #endif /* __CFG_CONVERGED_H */
 

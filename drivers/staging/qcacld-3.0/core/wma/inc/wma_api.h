@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -95,6 +95,26 @@ struct wma_caps_per_phy {
 	uint32_t rx_chain_mask_5G;
 };
 
+struct wma_ps_params {
+	enum wmi_sta_ps_scheme_cfg opm_mode;
+	uint8_t ps_opm_level;
+	uint16_t ps_ito;
+	uint16_t spec_wake;
+};
+
+/**
+ * enum wma_sta_ps_scheme_cfg - STA power save schemes
+ * @WMA_STA_PS_OPM_CONSERVATIVE: Conservative OPM mode
+ * @WMA_STA_PS_OPM_AGGRESSIVE: Aggressive OPM mode
+ * @WMA_STA_PS_USER_DEF: User defined OPM mode
+ * @WMA_STA_PS_LATENCY_DEF: Latency based opm mode
+ */
+enum wma_sta_ps_scheme_cfg {
+	WMA_STA_PS_OPM_CONSERVATIVE = 0,
+	WMA_STA_PS_OPM_AGGRESSIVE = 1,
+	WMA_STA_PS_USER_DEF = 2,
+	WMA_STA_PS_LATENCY_DEF = 3,
+};
 
 #define VDEV_CMD 1
 #define PDEV_CMD 2
@@ -134,12 +154,29 @@ int  wma_rx_service_ready_event(void *handle, uint8_t *ev, uint32_t len);
 
 int wma_rx_service_ready_ext_event(void *handle, uint8_t *ev, uint32_t len);
 
+/**
+ * wma_rx_service_ready_ext2_event() - evt handler for service ready ext2 event.
+ * @handle: wma handle
+ * @ev: params of the service ready extended event
+ * @len: param length
+ *
+ * Return: none
+ */
+int wma_rx_service_ready_ext2_event(void *handle, uint8_t *ev, uint32_t len);
+
 QDF_STATUS wma_wait_for_ready_event(WMA_HANDLE handle);
 
+/**
+ * wma_is_wmi_init_cmd_sent() - check if WMI init command has been sent
+ *
+ * Return: true if WMI init command was sent to firmware, false otherwise
+ */
+bool wma_is_wmi_init_cmd_sent(void);
+
 int wma_cli_get_command(int vdev_id, int param_id, int vpdev);
-int wma_cli_set_command(int vdev_id, int param_id, int sval, int vpdev);
-int wma_cli_set2_command(int vdev_id, int param_id, int sval1,
-			 int sval2, int vpdev);
+int wma_cli_set_command(int vdev_id, int param_id, uint32_t sval, int vpdev);
+int wma_cli_set2_command(int vdev_id, int param_id, uint32_t sval1,
+			 uint32_t sval2, int vpdev);
 
 /**
  * wma_get_fw_phy_mode_for_freq_cb() - Callback to get current PHY Mode.
@@ -164,7 +201,6 @@ void wma_get_phy_mode_cb(qdf_freq_t freq, uint32_t chan_width,
 
 QDF_STATUS wma_set_htconfig(uint8_t vdev_id, uint16_t ht_capab, int value);
 
-void wma_set_peer_authorized_cb(void *wma_ctx, wma_peer_authorized_fp auth_cb);
 QDF_STATUS wma_set_peer_param(void *wma_ctx, uint8_t *peer_addr,
 		  uint32_t param_id,
 		  uint32_t param_value, uint32_t vdev_id);
@@ -182,8 +218,6 @@ QDF_STATUS wma_update_channel_list(WMA_HANDLE handle, void *scan_chan_info);
  */
 uint8_t *wma_get_vdev_address_by_vdev_id(uint8_t vdev_id);
 struct wma_txrx_node *wma_get_interface_by_vdev_id(uint8_t vdev_id);
-QDF_STATUS wma_get_connection_info(uint8_t vdev_id,
-		struct policy_mgr_vdev_entry_info *conn_table_entry);
 QDF_STATUS wma_ndi_update_connection_info(uint8_t vdev_id,
 		struct nan_datapath_channel_info *ndp_chan_info);
 
@@ -202,11 +236,7 @@ QDF_STATUS wma_post_ctrl_msg(struct mac_context *mac, struct scheduler_msg *pMsg
 
 void wma_update_intf_hw_mode_params(uint32_t vdev_id, uint32_t mac_id,
 				uint32_t cfgd_hw_mode_index);
-#ifdef MPC_UT_FRAMEWORK
-void wma_set_dbs_capability_ut(uint32_t dbs);
-#else
-static inline void wma_set_dbs_capability_ut(uint32_t dbs) {}
-#endif
+
 QDF_STATUS wma_get_caps_for_phyidx_hwmode(struct wma_caps_per_phy *caps_per_phy,
 		enum hw_mode_dbs_capab hw_mode, enum cds_band_type band);
 bool wma_is_rx_ldpc_supported_for_channel(uint32_t ch_freq);
@@ -233,7 +263,7 @@ static inline int wma_unified_radio_tx_mem_free(void *handle)
 
 /**
  * wma_form_unit_test_cmd_and_send() - to form a wma command and send it to FW
- * @session_id: wma session id to be filled while forming the command
+ * @vdev_id: vdev id to be filled while forming the command
  * @module_id: module id given by user to be filled in the command
  * @arg_count: number of argument count
  * @arg: pointer to argument list
@@ -245,16 +275,6 @@ static inline int wma_unified_radio_tx_mem_free(void *handle)
  */
 QDF_STATUS wma_form_unit_test_cmd_and_send(uint32_t vdev_id,
 		uint32_t module_id, uint32_t arg_count, uint32_t *arg);
-
-/**
- * wma_lro_init() - sends LRO configuration to FW
- * @lro_config:         pointer to the config parameters
- *
- * This function ends LRO configuration to FW.
- *
- * Return: 0 for success or reasons for failure
- */
-int wma_lro_init(struct cdp_lro_hash_config *lro_config);
 
 QDF_STATUS wma_remove_beacon_filter(WMA_HANDLE wma,
 				struct beacon_filter_param *filter_params);
@@ -276,6 +296,7 @@ QDF_STATUS wma_send_dbs_scan_selection_params(WMA_HANDLE handle,
 			struct wmi_dbs_scan_sel_params *dbs_scan_params);
 QDF_STATUS wma_set_tx_power_scale(uint8_t vdev_id, int value);
 QDF_STATUS wma_set_tx_power_scale_decr_db(uint8_t vdev_id, int value);
+QDF_STATUS wma_enable_disable_imps(uint32_t pdev_id, uint32_t param_val);
 
 bool wma_is_csa_offload_enabled(void);
 /**
@@ -297,14 +318,14 @@ bool wma_capability_enhanced_mcast_filter(void);
 void wma_process_pdev_hw_mode_trans_ind(void *wma,
 	wmi_pdev_hw_mode_transition_event_fixed_param *fixed_param,
 	wmi_pdev_set_hw_mode_response_vdev_mac_entry *vdev_mac_entry,
-	struct sir_hw_mode_trans_ind *hw_mode_trans_ind);
+	struct cm_hw_mode_trans_ind *hw_mode_trans_ind);
 
 /**
  * wma_set_cts2self_for_p2p_go() - set CTS2SELF command for P2P GO.
  * @wma_handle:                  pointer to wma handle.
  * @cts2self_for_p2p_go:         value needs to set to firmware.
  *
- * At the time of driver startup, inform about ini parma to FW that
+ * At the time of driver startup, inform about ini param to FW that
  * if legacy client connects to P2P GO, stop using NOA for P2P GO.
  *
  * Return: QDF_STATUS.
@@ -315,7 +336,7 @@ QDF_STATUS wma_set_cts2self_for_p2p_go(void *wma_handle,
 #ifdef WLAN_FEATURE_ROAM_OFFLOAD
 /**
  * wma_get_roam_scan_ch() - API to get roam scan channel list.
- * @wma_handle: pointer to wma handle.
+ * @wma: pointer to wma handle.
  * @vdev_id: vdev id
  *
  * Return: QDF_STATUS.
@@ -364,7 +385,7 @@ wma_set_tx_rx_aggr_size_per_ac(WMA_HANDLE wma_handle,
 			       wmi_vdev_custom_aggr_type_t aggr_type);
 
 /**
- * wma_set_sw_retry_threshold() - set sw retry threshold per vdev
+ * wma_set_vdev_sw_retry_th() - set sw retry threshold per vdev
  * @vdev_id: vdev id
  * @sw_retry_count: sw retry number
  * @retry_type: SW vdev retry type
@@ -390,18 +411,16 @@ QDF_STATUS wma_set_vdev_sw_retry_th(uint8_t vdev_id, uint8_t sw_retry_count,
 QDF_STATUS wma_set_sw_retry_threshold_per_ac
 	(WMA_HANDLE handle,
 	 uint8_t vdev_id, struct wlan_mlme_qos *qos_aggr);
+
 /**
  * wma_set_sw_retry_threshold() - set sw retry threshold for tx
- * @vdev_id: vdev
- * @retry: retry number
- * @param_id: aggregrate sw retry threshold param id
+ * @qos_aggr: pointer to wlan_mlme_qos
  *
  * This function sends WMI command to set the sw retry threshold for Tx.
  *
  * Return: QDF_STATUS.
  */
-QDF_STATUS wma_set_sw_retry_threshold(uint8_t vdev_id, uint32_t retry,
-				      uint32_t param_id);
+QDF_STATUS wma_set_sw_retry_threshold(struct wlan_mlme_qos *qos_aggr);
 
 /**
  * wma_get_sar_limit() - get SAR limits from the target
@@ -419,7 +438,7 @@ QDF_STATUS wma_get_sar_limit(WMA_HANDLE handle,
 /**
  * wma_set_sar_limit() - set sar limits in the target
  * @handle: wma handle
- * @sar_limit_cmd_params: sar limit cmd params
+ * @sar_limit_params: sar limit cmd params
  *
  *  This function sends WMI command to set SAR limits.
  *
@@ -429,11 +448,23 @@ QDF_STATUS wma_set_sar_limit(WMA_HANDLE handle,
 		struct sar_limit_cmd_params *sar_limit_params);
 
 /**
+ * wma_set_tx_power_per_mcs() - set tx power per mcs in the target
+ * @handle: wma handle
+ * @txpower_adjust_params: adjust txpower per mcs cmd params
+ *
+ * This function sends WMI command to adjust txpower per mcs.
+ *
+ * Return: QDF_STATUS enumeration
+ */
+QDF_STATUS wma_set_tx_power_per_mcs(WMA_HANDLE handle,
+		struct tx_power_per_mcs_rate *txpower_adjust_params);
+
+/**
  * wma_send_coex_config_cmd() - Send coex config params
  * @wma_handle: wma handle
- * @coex_cfg_params: struct to coex cofig params
+ * @coex_cfg_params: struct to coex config params
  *
- * This function sends WMI command to send coex cofig params
+ * This function sends WMI command to send coex config params
  *
  * Return: QDF_STATUS
  */
@@ -447,7 +478,36 @@ QDF_STATUS wma_send_coex_config_cmd(WMA_HANDLE wma_handle,
  *
  * Return: QDF_STATUS_SUCCESS on success, error number otherwise
  */
-QDF_STATUS wma_set_power_config(uint8_t vdev_id, enum powersave_mode power);
+QDF_STATUS wma_set_power_config(uint8_t vdev_id,
+				enum wma_sta_ps_scheme_cfg power);
+
+/**
+ * wma_set_power_config_ito() - update power save inactivity timeout
+ * @vdev_id:	the Id of the vdev to configure
+ * @ps_ito:	new power save inactivity timeout in milliseconds
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error number otherwise
+ */
+QDF_STATUS wma_set_power_config_ito(uint8_t vdev_id, uint16_t ps_ito);
+
+/**
+ * wma_set_power_config_opm_level() - update power save opm level
+ * @vdev_id:	  the Id of the vdev to configure
+ * @ps_opm_level: new power save inactivity timeout level
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error number otherwise
+ */
+QDF_STATUS
+wma_set_power_config_opm_level(uint8_t vdev_id, uint8_t ps_opm_level);
+
+/**
+ * wma_set_power_config_spec_wake() - update opm speculative wake interval
+ * @vdev_id:	the Id of the vdev to configure
+ * @spec_wake:	new opm speculative wake interval in milliseconds
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error number otherwise
+ */
+QDF_STATUS wma_set_power_config_spec_wake(uint8_t vdev_id, uint16_t spec_wake);
 
 #ifdef FEATURE_WLAN_D0WOW
 static inline bool wma_d0_wow_is_supported(void)
@@ -511,6 +571,44 @@ QDF_STATUS wma_set_vc_mode_config(void *wma_handle,
 QDF_STATUS wma_process_dhcp_ind(WMA_HANDLE wma_handle,
 				tAniDHCPInd *ta_dhcp_ind);
 
+#ifdef FEATURE_WLAN_APF
+/**
+ * wma_enable_active_apf_mode() - Enable apf mode.
+ * @handle: pointer to wma handle.
+ * @ta_dhcp_ind: dhcp indicator.
+ *
+ * Enable apf mode.
+ *
+ * Return: QDF_STATUS.
+ */
+QDF_STATUS wma_enable_active_apf_mode(WMA_HANDLE handle, tAniDHCPInd *ta_dhcp_ind);
+
+/**
+ * wma_disable_active_apf_mode() - Disable apf mode.
+ * @handle: pointer to wma handle.
+ * @ta_dhcp_ind: dhcp indicator.
+ *
+ * Disable apf mode.
+ *
+ * Return: QDF_STATUS.
+ */
+QDF_STATUS wma_disable_active_apf_mode(WMA_HANDLE handle, tAniDHCPInd *ta_dhcp_ind);
+#else
+static inline
+QDF_STATUS wma_enable_active_apf_mode(WMA_HANDLE handle,
+				      tAniDHCPInd *ta_dhcp_ind)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline
+QDF_STATUS wma_disable_active_apf_mode(WMA_HANDLE handle,
+				       tAniDHCPInd *ta_dhcp_ind)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+#endif
+
 /**
  * wma_wmi_stop() - send wmi stop cmd
  *
@@ -555,7 +653,7 @@ bool wma_get_channel_switch_in_progress(struct wma_txrx_node *iface);
 
 /**
  * wma_sta_mlme_vdev_start_continue() - VDEV start response handling
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * @vdev_mlme:  VDEV MLME comp object
  * @data_len: data size
  * @data: event data
  *
@@ -568,22 +666,8 @@ QDF_STATUS wma_sta_mlme_vdev_start_continue(struct vdev_mlme_obj *vdev_mlme,
 					    uint16_t data_len, void *data);
 
 /**
- * wma_sta_mlme_vdev_roam_notify() - VDEV roam notify handling
- * @vdev_mlme_obj:  VDEV MLME comp object
- * @data_len: data size
- * @data: event data
- *
- * API invokes VDEV roam event handling
- *
- * Return: SUCCESS on successful completion of roam event handling
- *         FAILURE, if it fails due to any
- */
-QDF_STATUS wma_sta_mlme_vdev_roam_notify(struct vdev_mlme_obj *vdev_mlme,
-					 uint16_t data_len, void *data);
-
-/**
  * wma_ap_mlme_vdev_start_continue() - VDEV start response handling
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * @vdev_mlme:  VDEV MLME comp object
  * @data_len: data size
  * @data: event data
  *
@@ -597,7 +681,7 @@ QDF_STATUS wma_ap_mlme_vdev_start_continue(struct vdev_mlme_obj *vdev_mlme,
 
 /**
  * wma_sta_vdev_up_send() - Send VDEV UP command
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * @vdev_mlme:  VDEV MLME comp object
  * @data_len: data size
  * @data: event data
  *
@@ -611,7 +695,7 @@ QDF_STATUS wma_sta_vdev_up_send(struct vdev_mlme_obj *vdev_mlme,
 
 /**
  * wma_mlme_vdev_stop_continue() - VDEV stop response handling
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * @vdev_mlme:  VDEV MLME comp object
  * @data_len: data size
  * @data: event data
  *
@@ -625,7 +709,7 @@ QDF_STATUS wma_mlme_vdev_stop_continue(struct vdev_mlme_obj *vdev_mlme,
 
 /**
  * wma_ap_mlme_vdev_down_send() - VDEV down operation
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * @vdev_mlme:  VDEV MLME comp object
  * @data_len: data size
  * @data: event data
  *
@@ -640,7 +724,7 @@ QDF_STATUS wma_ap_mlme_vdev_down_send(struct vdev_mlme_obj *vdev_mlme,
 /**
  * wma_mlme_vdev_notify_down_complete() - VDEV init state transition
  * notification
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * @vdev_mlme:  VDEV MLME comp object
  * @data_len: data size
  * @data: event data
  *
@@ -655,32 +739,19 @@ wma_mlme_vdev_notify_down_complete(struct vdev_mlme_obj *vdev_mlme,
 
 /**
  * wma_ap_mlme_vdev_stop_start_send() - handle vdev stop during start req
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * @vdev_mlme:  VDEV MLME comp object
  * @type: restart req or start req
  * @data_len: data size
  * @data: event data
  *
  * API handle vdev stop during start req
  *
- * Return: SUCCESS alsways
+ * Return: SUCCESS always
  */
 QDF_STATUS wma_ap_mlme_vdev_stop_start_send(struct vdev_mlme_obj *vdev_mlme,
 					    enum vdev_cmd_type type,
 					    uint16_t data_len, void *data);
 
-/**
- * wma_sta_mlme_vdev_down_send() - VDEV down operation
- * @vdev_mlme_obj:  VDEV MLME comp object
- * @data_len: data size
- * @data: event data
- *
- * API invokes VDEV down operation
- *
- * Return: SUCCESS on successful completion of VDEV down operation
- *         FAILURE, if it fails due to any
- */
-QDF_STATUS wma_sta_mlme_vdev_down_send(struct vdev_mlme_obj *vdev_mlme,
-				       uint16_t data_len, void *data);
 /**
  * wma_post_vdev_create_setup() - Post vdev create setup
  * @vdev: vdev obj
@@ -694,8 +765,67 @@ QDF_STATUS wma_sta_mlme_vdev_down_send(struct vdev_mlme_obj *vdev_mlme,
 QDF_STATUS wma_post_vdev_create_setup(struct wlan_objmgr_vdev *vdev);
 
 /**
+ * wma_vdev_create_set_param() - vdev_create_set_param
+ * @vdev: vdev obj
+ *
+ * This API is invoked after vdev is created to perform post
+ * vdev create operations i.e. creating peer and setting vdev params.
+ *
+ * Return: SUCCESS on successful post vdev operations, FAILURE, if it
+ *         fails due to any
+ */
+QDF_STATUS wma_vdev_create_set_param(struct wlan_objmgr_vdev *vdev);
+
+/**
+ * wma_send_multi_pdev_vdev_set_params - sends dev(vdev/pdev) set params
+ * @param_type: enum of type mlme_dev_setparam
+ * @dev_id: id of the particular vdev/pdev
+ * @param: Array of structure dev_set_param with @n_params combined
+ * @n_params: number of params that are combined in @param
+ *
+ * Return: SUCCESS on successful post vdev operations, FAILURE, if it
+ *         fails due to any
+ */
+QDF_STATUS
+wma_send_multi_pdev_vdev_set_params(enum mlme_dev_setparam param_type,
+				    uint8_t dev_id,
+				    struct dev_set_param *param,
+				    uint8_t n_params);
+
+/**
+ * wma_validate_txrx_chain_mask - validates tx/rx chain mask set params
+ * @paramid: paramid of chainmask
+ * @paramvalue: param value
+ *
+ * Return: SUCCESS on successful post vdev operations, FAILURE, if it
+ *         fails due to any
+ */
+QDF_STATUS
+wma_validate_txrx_chain_mask(uint32_t paramid, uint32_t paramvalue);
+
+/**
+ * wma_get_txrx_default_chain_mask - get default chain mask
+ * @psoc: psoc
+ *
+ * Return: default chain mask
+ */
+
+uint8_t wma_get_txrx_default_chain_mask(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * wma_vdev_set_data_tx_callback() - Set dp vdev tx callback
+ * @vdev: vdev obj
+ *
+ * This API is used to set dp dev tx callback.
+ *
+ * Return: SUCCESS on successful post vdev operations, FAILURE, if it
+ *         fails due to any
+ */
+QDF_STATUS wma_vdev_set_data_tx_callback(struct wlan_objmgr_vdev *vdev);
+
+/**
  * wma_mon_mlme_vdev_start_continue() - VDEV start response handling
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * @vdev_mlme:  VDEV MLME comp object
  * @data_len: data size
  * @data: event data
  *
@@ -709,7 +839,7 @@ QDF_STATUS wma_mon_mlme_vdev_start_continue(struct vdev_mlme_obj *vdev_mlme,
 
 /**
  * wma_mon_mlme_vdev_up_send() - Send VDEV UP command
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * @vdev_mlme:  VDEV MLME comp object
  * @data_len: data size
  * @data: event data
  *
@@ -723,7 +853,7 @@ QDF_STATUS wma_mon_mlme_vdev_up_send(struct vdev_mlme_obj *vdev_mlme,
 
 /**
  * wma_mon_mlme_vdev_stop_send() - VDEV stop operation
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * @vdev_mlme:  VDEV MLME comp object
  * @data_len: data size
  * @data: event data
  *
@@ -737,7 +867,7 @@ QDF_STATUS wma_mon_mlme_vdev_stop_send(struct vdev_mlme_obj *vdev_mlme,
 
 /**
  * wma_mon_mlme_vdev_down_send() - VDEV down operation
- * @vdev_mlme_obj:  VDEV MLME comp object
+ * @vdev_mlme:  VDEV MLME comp object
  * @data_len: data size
  * @data: event data
  *
@@ -750,10 +880,19 @@ QDF_STATUS wma_mon_mlme_vdev_down_send(struct vdev_mlme_obj *vdev_mlme,
 				       uint16_t data_len, void *data);
 
 /**
+ * wma_mon_mlme_vdev_stop_resp() - VDEV down operation
+ * @vdev_mlme:  VDEV MLME comp object
+ *
+ * Return: SUCCESS on successful completion of VDEV stop response
+ *         FAILURE, if it fails due to any
+ */
+QDF_STATUS wma_mon_mlme_vdev_stop_resp(struct vdev_mlme_obj *vdev_mlme);
+
+/**
  * wma_vdev_detach_callback() - VDEV delete response handler
  * @rsp: pointer to vdev delete response
  *
- * This API proccesses vdev delete response and gives to upper layers
+ * This API processes vdev delete response and gives to upper layers
  *
  * Return: SUCCESS on successful completion of VDEV delete operation
  *         FAILURE, if it fails due to any
@@ -762,11 +901,10 @@ QDF_STATUS wma_vdev_detach_callback(struct vdev_delete_response *rsp);
 
 /**
  * wma_vdev_stop_resp_handler() - vdev stop response handler
- * @handle: wma handle
- * @cmd_param_info: event buffer
- * @len: buffer length
+ * @vdev_mlme: vdev mlme obj
+ * @rsp: vdev stup response
  *
- * Return: 0 for success or error code
+ * Return: QDF_STATUS_SUCCESS for success or error code
  */
 QDF_STATUS wma_vdev_stop_resp_handler(struct vdev_mlme_obj *vdev_mlme,
 				struct vdev_stop_response *rsp);
@@ -799,7 +937,7 @@ typedef void (*wma_wlm_stats_cb)(void *cookie, const char *data);
  *
  * This API is used to send a message to WLAN latency manager component
  * in FW to retrieve some latency related data and send it to user space.
- * Driver is just a pass-through for user to interract with FW.
+ * Driver is just a pass-through for user to interact with FW.
  *
  * Return: 0 on success and non-zero for error
  */
@@ -823,7 +961,7 @@ int wma_wlm_stats_rsp(void *wma_ctx, uint8_t *event, uint32_t len);
 #endif /* FEATURE_WLM_STATS */
 
 /**
- * wma_self_peer_create() - create self peer in objmgr
+ * wma_vdev_self_peer_create() - create self peer in objmgr
  * @vdev_mlme: vdev mlme component private object
  *
  * Create the self peer in firmware for beaconing vdev's and create then
@@ -853,4 +991,58 @@ void wma_cleanup_vdev(struct wlan_objmgr_vdev *vdev);
  */
 void wma_set_wakeup_logs_to_console(bool value);
 
+#ifdef WLAN_FEATURE_PEER_TXQ_FLUSH_CONF
+QDF_STATUS
+wma_peer_txq_flush_config_send(struct peer_txq_flush_config_params *params);
+
+QDF_STATUS
+wma_peer_flush_tids_send(uint8_t peer_addr[QDF_MAC_ADDR_SIZE],
+			 struct peer_flush_params *param);
+#endif
+
+#ifdef FEATURE_EPM
+bool wma_is_epm_supported_cfg(WMA_HANDLE handle);
+bool wma_is_epm_supported_fw(WMA_HANDLE handle);
+#else
+static inline bool wma_is_epm_supported_cfg(WMA_HANDLE handle)
+{
+	return false;
+}
+
+static inline bool wma_is_epm_supported_fw(WMA_HANDLE handle)
+{
+	return false;
+}
+#endif
+
+/**
+ * wma_is_both_psd_eirp_support_present_for_sp() - FW can handle
+ * PSD and EIRP together or not
+ *
+ * @param: reg tpc power
+ * @value: true if FW can handle PSD and EIRP together or not
+ *
+ * Return: None
+ */
+void
+wma_is_both_psd_eirp_support_present_for_sp(struct reg_tpc_power_info *param,
+					    bool *value);
+
+#ifdef FEATURE_WLAN_APF
+/**
+ * wma_get_fw_active_apf_mode() - convert active_apf_mode to WMI
+ * configurable APF mode
+ * @mode: APF mode
+ *
+ * Return: FW configurable APF mode
+ */
+enum wmi_host_active_apf_mode
+wma_get_fw_active_apf_mode(enum active_apf_mode mode);
+#else
+static inline enum wmi_host_active_apf_mode
+wma_get_fw_active_apf_mode(enum active_apf_mode mode)
+{
+	return WMI_HOST_ACTIVE_APF_DISABLED;
+}
+#endif /* FEATURE_WLAN_APF */
 #endif /* WMA_API_H */

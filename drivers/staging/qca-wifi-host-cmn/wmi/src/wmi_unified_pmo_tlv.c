@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2018-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2023, 2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -24,7 +25,7 @@
 #ifdef FEATURE_WLAN_D0WOW
 /**
  *  send_d0wow_enable_cmd_tlv() - WMI d0 wow enable function
- *  @param wmi_handle: handle to WMI.
+ *  @wmi_handle: handle to WMI.
  *  @mac_id: radio context
  *
  *  Return: 0  on success  and  error code on failure.
@@ -62,7 +63,7 @@ static QDF_STATUS send_d0wow_enable_cmd_tlv(wmi_unified_t wmi_handle,
 
 /**
  *  send_d0wow_disable_cmd_tlv() - WMI d0 wow disable function
- *  @param wmi_handle: handle to WMI.
+ *  @wmi_handle: handle to WMI.
  *  @mac_id: radio context
  *
  *  Return: 0  on success  and  error code on failure.
@@ -114,7 +115,7 @@ void wmi_d0wow_attach_tlv(struct wmi_unified *wmi_handle)
  * @bitmap: Event bitmap
  * @enable: enable/disable
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static QDF_STATUS send_add_wow_wakeup_event_cmd_tlv(wmi_unified_t wmi_handle,
 						    uint32_t vdev_id,
@@ -141,15 +142,16 @@ static QDF_STATUS send_add_wow_wakeup_event_cmd_tlv(wmi_unified_t wmi_handle,
 	qdf_mem_copy(&(cmd->event_bitmaps[0]), bitmap, sizeof(uint32_t) *
 		     WMI_WOW_MAX_EVENT_BM_LEN);
 
-	wmi_debug("Wakeup pattern 0x%x%x%x%x %s in fw", cmd->event_bitmaps[0],
-		 cmd->event_bitmaps[1], cmd->event_bitmaps[2],
-		 cmd->event_bitmaps[3], enable ? "enabled" : "disabled");
+	wmi_debug("Wakeup pattern 0x%x|%x|%x|%x %s in fw",
+		  cmd->event_bitmaps[0], cmd->event_bitmaps[1],
+		  cmd->event_bitmaps[2], cmd->event_bitmaps[3],
+		  enable ? "enabled" : "disabled");
 
 	wmi_mtrace(WMI_WOW_ENABLE_DISABLE_WAKE_EVENT_CMDID, cmd->vdev_id, 0);
 	ret = wmi_unified_cmd_send(wmi_handle, buf, len,
 				   WMI_WOW_ENABLE_DISABLE_WAKE_EVENT_CMDID);
 	if (ret) {
-		wmi_err("Failed to config wow wakeup event");
+		wmi_err("Failed to config wow wakeup event %d", ret);
 		wmi_buf_free(buf);
 		return QDF_STATUS_E_FAILURE;
 	}
@@ -170,7 +172,7 @@ static QDF_STATUS send_add_wow_wakeup_event_cmd_tlv(wmi_unified_t wmi_handle,
  * @user: true for user configured pattern and false for default pattern
  * @default_patterns: default patterns
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static QDF_STATUS send_wow_patterns_to_fw_cmd_tlv(wmi_unified_t wmi_handle,
 				uint8_t vdev_id, uint8_t ptrn_id,
@@ -280,7 +282,7 @@ static QDF_STATUS send_wow_patterns_to_fw_cmd_tlv(wmi_unified_t wmi_handle,
 	ret = wmi_unified_cmd_send(wmi_handle, buf, len,
 				   WMI_WOW_ADD_WAKE_PATTERN_CMDID);
 	if (ret) {
-		wmi_err("Failed to send wow ptrn to fw");
+		wmi_err("Failed to send wow ptrn to fw %d", ret);
 		wmi_buf_free(buf);
 		return QDF_STATUS_E_FAILURE;
 	}
@@ -316,7 +318,7 @@ static void fill_arp_offload_params_tlv(wmi_unified_t wmi_handle,
 			WMITLV_TAG_STRUC_WMI_ARP_OFFLOAD_TUPLE,
 			WMITLV_GET_STRUCT_TLVLEN(WMI_ARP_OFFLOAD_TUPLE));
 
-		/* Fill data for ARP and NS in the first tupple for LA */
+		/* Fill data for ARP and NS in the first tuple for LA */
 		if ((enable_or_disable & PMO_OFFLOAD_ENABLE) && (i == 0)) {
 			/* Copy the target ip addr and flags */
 			arp_tuple->flags = WMI_ARPOFF_FLAGS_VALID;
@@ -333,8 +335,8 @@ static void fill_arp_offload_params_tlv(wmi_unified_t wmi_handle,
 #ifdef WLAN_NS_OFFLOAD
 /**
  * fill_ns_offload_params_tlv() - Fill NS offload data
- * @wmi|_handle: wmi handle
- * @offload_req: offload request
+ * @wmi_handle: wmi handle
+ * @ns_req: offload request
  * @buf_ptr: buffer pointer
  *
  * To fill NS offload data to firmware
@@ -397,8 +399,8 @@ static void fill_ns_offload_params_tlv(wmi_unified_t wmi_handle,
 
 /**
  * fill_nsoffload_ext_tlv() - Fill NS offload ext data
- * @wmi: wmi handle
- * @offload_req: offload request
+ * @wmi_handle: wmi handle
+ * @ns_req: offload request
  * @buf_ptr: buffer pointer
  *
  * To fill extended NS offload extended data to firmware
@@ -477,10 +479,10 @@ static void fill_nsoffload_ext_tlv(wmi_unified_t wmi_handle,
 
 /**
  * send_enable_arp_ns_offload_cmd_tlv() - enable ARP NS offload
- * @wma: wmi handle
+ * @wmi_handle: wmi handle
  * @arp_offload_req: arp offload request
  * @ns_offload_req: ns offload request
- * @arp_only: flag
+ * @vdev_id: vdev ID
  *
  * To configure ARP NS off load data to firmware
  * when target goes to wow mode.
@@ -553,7 +555,7 @@ static QDF_STATUS send_enable_arp_ns_offload_cmd_tlv(wmi_unified_t wmi_handle,
 	res = wmi_unified_cmd_send(wmi_handle, buf, len,
 				     WMI_SET_ARP_NS_OFFLOAD_CMDID);
 	if (res) {
-		wmi_err("Failed to enable ARP NDP/NSffload");
+		wmi_err("Failed to enable ARP NDP/NSffload %d", res);
 		wmi_buf_free(buf);
 		return QDF_STATUS_E_FAILURE;
 	}
@@ -565,7 +567,7 @@ static QDF_STATUS send_enable_arp_ns_offload_cmd_tlv(wmi_unified_t wmi_handle,
  * send_add_clear_mcbc_filter_cmd_tlv() - set mcast filter command to fw
  * @wmi_handle: wmi handle
  * @vdev_id: vdev id
- * @multicastAddr: mcast address
+ * @multicast_addr: mcast address
  * @clearList: clear list flag
  *
  * Return: QDF_STATUS_SUCCESS for success or error code
@@ -605,7 +607,7 @@ static QDF_STATUS send_add_clear_mcbc_filter_cmd_tlv(wmi_unified_t wmi_handle,
 				   sizeof(*cmd),
 				   WMI_SET_MCASTBCAST_FILTER_CMDID);
 	if (err) {
-		wmi_err("Failed to send set_param cmd");
+		wmi_err("Failed to send set_param cmd %d", err);
 		wmi_buf_free(buf);
 		return QDF_STATUS_E_FAILURE;
 	}
@@ -618,7 +620,7 @@ static QDF_STATUS send_add_clear_mcbc_filter_cmd_tlv(wmi_unified_t wmi_handle,
  *						   command to fw
  * @wmi_handle: wmi handle
  * @vdev_id: vdev id
- * @mcast_filter_params: mcast filter params
+ * @filter_param: mcast filter params
  *
  * Return: QDF_STATUS_SUCCESS for success or error code
  */
@@ -670,8 +672,12 @@ static QDF_STATUS send_multiple_add_clear_mcbc_filter_cmd_tlv(
 	mac_addr_dst_ptr = (wmi_mac_addr *)
 			(buf_ptr + WMI_TLV_HDR_SIZE);
 
+	wmi_debug("multicast addr cnt: %u", filter_param->multicast_addr_cnt);
 	for (i = 0; i < filter_param->multicast_addr_cnt; i++) {
 		WMI_CHAR_ARRAY_TO_MAC_ADDR(mac_addr_src_ptr, mac_addr_dst_ptr);
+		wmi_nofl_debug("mac addr[%d]: " QDF_MAC_ADDR_FMT, i,
+			       QDF_MAC_ADDR_REF(
+					filter_param->multicast_addr[i].bytes));
 		mac_addr_src_ptr += ATH_MAC_LEN;
 		mac_addr_dst_ptr++;
 	}
@@ -682,7 +688,7 @@ send_cmd:
 				   len,
 				   WMI_SET_MULTIPLE_MCAST_FILTER_CMDID);
 	if (err) {
-		wmi_err("Failed to send set_param cmd");
+		wmi_err("Failed to send set_param cmd %d", err);
 		wmi_buf_free(buf);
 		return QDF_STATUS_E_FAILURE;
 	}
@@ -727,7 +733,7 @@ static QDF_STATUS send_conf_hw_filter_cmd_tlv(wmi_unified_t wmi,
 	status = wmi_unified_cmd_send(wmi, wmi_buf, sizeof(*cmd),
 				      WMI_HW_DATA_FILTER_CMDID);
 	if (QDF_IS_STATUS_ERROR(status)) {
-		wmi_err("Failed to configure hw filter");
+		wmi_err("Failed to configure hw filter %d", status);
 		wmi_buf_free(wmi_buf);
 	}
 
@@ -766,9 +772,9 @@ fill_fils_tlv_params(WMI_GTK_OFFLOAD_CMD_fixed_param *cmd,
 /**
  * send_igmp_offload_cmd_tlv() - send IGMP offload command to fw
  * @wmi_handle: wmi handle
- * @params: IGMP offload parameters
+ * @pmo_igmp_req: IGMP offload parameters
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static
 QDF_STATUS send_igmp_offload_cmd_tlv(wmi_unified_t wmi_handle,
@@ -823,9 +829,11 @@ QDF_STATUS send_igmp_offload_cmd_tlv(wmi_unified_t wmi_handle,
 
 	/* send the wmi command */
 	wmi_mtrace(WMI_VDEV_IGMP_OFFLOAD_CMDID, cmd->vdev_id, 0);
-	if (wmi_unified_cmd_send(wmi_handle, buf, len,
-				 WMI_VDEV_IGMP_OFFLOAD_CMDID)) {
-		wmi_err("Failed to send WMI_VDEV_IGMP_OFFLOAD_CMDID");
+	status = wmi_unified_cmd_send(wmi_handle, buf, len,
+				      WMI_VDEV_IGMP_OFFLOAD_CMDID);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		wmi_err("Failed to send WMI_VDEV_IGMP_OFFLOAD_CMDID %d",
+			status);
 		wmi_buf_free(buf);
 		status = QDF_STATUS_E_FAILURE;
 	}
@@ -839,8 +847,10 @@ out:
  * @wmi_handle: wmi handle
  * @vdev_id: vdev id
  * @params: GTK offload parameters
+ * @enable_offload: true to enable the offload
+ * @gtk_offload_opcode: GTK offload opcode
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static
 QDF_STATUS send_gtk_offload_cmd_tlv(wmi_unified_t wmi_handle, uint8_t vdev_id,
@@ -849,15 +859,22 @@ QDF_STATUS send_gtk_offload_cmd_tlv(wmi_unified_t wmi_handle, uint8_t vdev_id,
 				    uint32_t gtk_offload_opcode)
 {
 	int len;
+	uint8_t *buf_ptr;
 	wmi_buf_t buf;
 	WMI_GTK_OFFLOAD_CMD_fixed_param *cmd;
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 
 	len = sizeof(*cmd);
 
+	len += WMI_TLV_HDR_SIZE;
 	if (params->is_fils_connection)
+		len += sizeof(wmi_gtk_offload_fils_tlv_param);
+
+	if (params->kck_len > 16)
 		len += WMI_TLV_HDR_SIZE +
-		       sizeof(wmi_gtk_offload_fils_tlv_param);
+		       roundup(params->kek_len, sizeof(uint32_t)) +
+		       WMI_TLV_HDR_SIZE +
+		       roundup(params->kck_len, sizeof(uint32_t));
 
 	/* alloc wmi buffer */
 	buf = wmi_buf_alloc(wmi_handle, len);
@@ -872,6 +889,7 @@ QDF_STATUS send_gtk_offload_cmd_tlv(wmi_unified_t wmi_handle, uint8_t vdev_id,
 		       WMITLV_GET_STRUCT_TLVLEN
 			       (WMI_GTK_OFFLOAD_CMD_fixed_param));
 
+	buf_ptr = wmi_buf_data(buf);
 	cmd->vdev_id = vdev_id;
 
 	/* Request target to enable GTK offload */
@@ -886,16 +904,41 @@ QDF_STATUS send_gtk_offload_cmd_tlv(wmi_unified_t wmi_handle, uint8_t vdev_id,
 	} else {
 		cmd->flags = gtk_offload_opcode;
 	}
-	if (params->is_fils_connection)
+
+	buf_ptr = (uint8_t *)cmd + sizeof(*cmd);
+
+	if (params->is_fils_connection) {
 		fill_fils_tlv_params(cmd, vdev_id, params);
+		buf_ptr += sizeof(wmi_gtk_offload_fils_tlv_param);
+	} else {
+		WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_STRUC, 0);
+		buf_ptr += WMI_TLV_HDR_SIZE;
+	}
+
+	if (params->kck_len > 16) {
+		WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_BYTE,
+			       roundup(params->kek_len, sizeof(uint32_t)));
+		buf_ptr += WMI_TLV_HDR_SIZE;
+
+		qdf_mem_copy(buf_ptr, params->kek, params->kek_len);
+		buf_ptr += roundup(params->kek_len, sizeof(uint32_t));
+
+		WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_BYTE,
+			       roundup(params->kck_len, sizeof(uint32_t)));
+		buf_ptr += WMI_TLV_HDR_SIZE;
+
+		qdf_mem_copy(buf_ptr, params->kck, params->kck_len);
+		buf_ptr += roundup(params->kck_len, sizeof(uint32_t));
+	}
 
 	wmi_debug("VDEVID: %d, GTK_FLAGS: x%x kek len %d",
 		 vdev_id, cmd->flags, params->kek_len);
 	/* send the wmi command */
 	wmi_mtrace(WMI_GTK_OFFLOAD_CMDID, cmd->vdev_id, 0);
-	if (wmi_unified_cmd_send(wmi_handle, buf, len,
-				 WMI_GTK_OFFLOAD_CMDID)) {
-		wmi_err("Failed to send WMI_GTK_OFFLOAD_CMDID");
+	status = wmi_unified_cmd_send(wmi_handle, buf, len,
+				      WMI_GTK_OFFLOAD_CMDID);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		wmi_err("Failed to send WMI_GTK_OFFLOAD_CMDID %d", status);
 		wmi_buf_free(buf);
 		status = QDF_STATUS_E_FAILURE;
 	}
@@ -907,9 +950,10 @@ out:
 /**
  * send_process_gtk_offload_getinfo_cmd_tlv() - send GTK offload cmd to fw
  * @wmi_handle: wmi handle
- * @params: GTK offload params
+ * @vdev_id: vdev id
+ * @offload_req_opcode: GTK offload request opcode
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static QDF_STATUS send_process_gtk_offload_getinfo_cmd_tlv(
 			wmi_unified_t wmi_handle,
@@ -942,9 +986,11 @@ static QDF_STATUS send_process_gtk_offload_getinfo_cmd_tlv(
 
 	/* send the wmi command */
 	wmi_mtrace(WMI_GTK_OFFLOAD_CMDID, cmd->vdev_id, 0);
-	if (wmi_unified_cmd_send(wmi_handle, buf, len,
-				 WMI_GTK_OFFLOAD_CMDID)) {
-		wmi_err("Failed to send WMI_GTK_OFFLOAD_CMDID for req info");
+	status = wmi_unified_cmd_send(wmi_handle, buf, len,
+				      WMI_GTK_OFFLOAD_CMDID);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		wmi_err("Failed to send WMI_GTK_OFFLOAD_CMDID for req info %d",
+			status);
 		wmi_buf_free(buf);
 		status = QDF_STATUS_E_FAILURE;
 	}
@@ -995,9 +1041,10 @@ QDF_STATUS send_enable_enhance_multicast_offload_tlv(
 	wmi_mtrace(WMI_CONFIG_ENHANCED_MCAST_FILTER_CMDID, cmd->vdev_id, 0);
 	status = wmi_unified_cmd_send(wmi_handle, buf,
 			sizeof(*cmd), WMI_CONFIG_ENHANCED_MCAST_FILTER_CMDID);
-	if (status != QDF_STATUS_SUCCESS) {
+	if (QDF_IS_STATUS_ERROR(status)) {
 		wmi_buf_free(buf);
-		wmi_err("Failed to send ENHANCED_MCAST_FILTER_CMDID");
+		wmi_err("Failed to send ENHANCED_MCAST_FILTER_CMDID %d",
+			status);
 	}
 
 	return status;
@@ -1006,9 +1053,9 @@ QDF_STATUS send_enable_enhance_multicast_offload_tlv(
 /**
  * extract_gtk_rsp_event_tlv() - extract gtk rsp params from event
  * @wmi_handle: wmi handle
- * @param evt_buf: pointer to event buffer
- * @param hdr: Pointer to hold header
- * @param bufp: Pointer to hold pointer to rx param buffer
+ * @evt_buf: pointer to event buffer
+ * @gtk_rsp_param: Pointer to extraction buffer
+ * @len: length of the @evt_buf event buffer
  *
  * Return: QDF_STATUS_SUCCESS for success or error code
  */
@@ -1053,8 +1100,10 @@ static QDF_STATUS extract_gtk_rsp_event_tlv(wmi_unified_t wmi_handle,
  * send_wow_sta_ra_filter_cmd_tlv() - set RA filter pattern in fw
  * @wmi_handle: wmi handle
  * @vdev_id: vdev id
+ * @default_pattern: default pattern
+ * @rate_limit_interval: ra packets interval
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static QDF_STATUS send_wow_sta_ra_filter_cmd_tlv(wmi_unified_t wmi_handle,
 						 uint8_t vdev_id,
@@ -1130,7 +1179,7 @@ static QDF_STATUS send_wow_sta_ra_filter_cmd_tlv(wmi_unified_t wmi_handle,
 	ret = wmi_unified_cmd_send(wmi_handle, buf, len,
 				   WMI_WOW_ADD_WAKE_PATTERN_CMDID);
 	if (ret) {
-		wmi_err("Failed to send RA rate limit to fw");
+		wmi_err("Failed to send RA rate limit to fw %d", ret);
 		wmi_buf_free(buf);
 		return QDF_STATUS_E_FAILURE;
 	}
@@ -1195,7 +1244,7 @@ static QDF_STATUS send_action_frame_patterns_cmd_tlv(wmi_unified_t wmi_handle,
 	err = wmi_unified_cmd_send(wmi_handle, buf,
 				   len, WMI_WOW_SET_ACTION_WAKE_UP_CMDID);
 	if (err) {
-		wmi_err("Failed to send ap_ps_egap cmd");
+		wmi_err("Failed to send ap_ps_egap cmd %d", err);
 		wmi_buf_free(buf);
 		return QDF_STATUS_E_FAILURE;
 	}
@@ -1207,9 +1256,9 @@ static QDF_STATUS send_action_frame_patterns_cmd_tlv(wmi_unified_t wmi_handle,
 /**
  * send_lphb_config_hbenable_cmd_tlv() - enable command of LPHB configuration
  * @wmi_handle: wmi handle
- * @lphb_conf_req: configuration info
+ * @params: LPHB configuration info
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static QDF_STATUS send_lphb_config_hbenable_cmd_tlv(wmi_unified_t wmi_handle,
 				wmi_hb_set_enable_cmd_fixed_param *params)
@@ -1255,7 +1304,7 @@ static QDF_STATUS send_lphb_config_hbenable_cmd_tlv(wmi_unified_t wmi_handle,
  * @wmi_handle: wmi handle
  * @lphb_conf_req: lphb config request
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static QDF_STATUS send_lphb_config_tcp_params_cmd_tlv(wmi_unified_t wmi_handle,
 	    wmi_hb_set_tcp_params_cmd_fixed_param *lphb_conf_req)
@@ -1307,9 +1356,9 @@ static QDF_STATUS send_lphb_config_tcp_params_cmd_tlv(wmi_unified_t wmi_handle,
 /**
  * send_lphb_config_tcp_pkt_filter_cmd_tlv() - configure tcp packet filter cmd
  * @wmi_handle: wmi handle
- * @lphb_conf_req: lphb config request
+ * @g_hb_tcp_filter_fp: tcp packet filter params
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static
 QDF_STATUS send_lphb_config_tcp_pkt_filter_cmd_tlv(wmi_unified_t wmi_handle,
@@ -1360,7 +1409,7 @@ QDF_STATUS send_lphb_config_tcp_pkt_filter_cmd_tlv(wmi_unified_t wmi_handle,
  * @wmi_handle: wmi handle
  * @lphb_conf_req: lphb config request
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static QDF_STATUS send_lphb_config_udp_params_cmd_tlv(wmi_unified_t wmi_handle,
 		   wmi_hb_set_udp_params_cmd_fixed_param *lphb_conf_req)
@@ -1413,7 +1462,7 @@ static QDF_STATUS send_lphb_config_udp_params_cmd_tlv(wmi_unified_t wmi_handle,
  * @wmi_handle: wmi handle
  * @lphb_conf_req: lphb config request
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static
 QDF_STATUS send_lphb_config_udp_pkt_filter_cmd_tlv(wmi_unified_t wmi_handle,
@@ -1518,7 +1567,7 @@ static QDF_STATUS send_enable_disable_packet_filter_cmd_tlv(
 	ret = wmi_unified_cmd_send(wmi_handle, buf, len,
 				   WMI_PACKET_FILTER_ENABLE_CMDID);
 	if (ret) {
-		wmi_err("Failed to send packet filter wmi cmd to fw");
+		wmi_err("Failed to send packet filter wmi cmd to fw %d", ret);
 		wmi_buf_free(buf);
 	}
 
@@ -1596,7 +1645,7 @@ static QDF_STATUS send_config_packet_filter_cmd_tlv(wmi_unified_t wmi_handle,
 	err = wmi_unified_cmd_send(wmi_handle, buf, len,
 				   WMI_PACKET_FILTER_CONFIG_CMDID);
 	if (err) {
-		wmi_err("Failed to send pkt_filter cmd");
+		wmi_err("Failed to send pkt_filter cmd %d", err);
 		wmi_buf_free(buf);
 		return QDF_STATUS_E_FAILURE;
 	}
@@ -1621,7 +1670,7 @@ void wmi_packet_filtering_attach_tlv(struct wmi_unified *wmi_handle)
  * @ptrn_id: pattern id
  * @vdev_id: vdev id
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static QDF_STATUS send_wow_delete_pattern_cmd_tlv(wmi_unified_t wmi_handle,
 						  uint8_t ptrn_id,
@@ -1653,7 +1702,7 @@ static QDF_STATUS send_wow_delete_pattern_cmd_tlv(wmi_unified_t wmi_handle,
 	ret = wmi_unified_cmd_send(wmi_handle, buf, len,
 				   WMI_WOW_DEL_WAKE_PATTERN_CMDID);
 	if (ret) {
-		wmi_err("Failed to delete wow ptrn from fw");
+		wmi_err("Failed to delete wow ptrn from fw %d", ret);
 		wmi_buf_free(buf);
 		return QDF_STATUS_E_FAILURE;
 	}
@@ -1685,19 +1734,20 @@ QDF_STATUS wmi_unified_cmd_send_chk(struct wmi_unified *wmi_handle,
 /**
  * send_host_wakeup_ind_to_fw_cmd_tlv() - send wakeup ind to fw
  * @wmi_handle: wmi handle
+ * @tx_pending_ind: flag of TX has pending frames
  *
  * Sends host wakeup indication to FW. On receiving this indication,
  * FW will come out of WOW.
  *
- * Return: CDF status
+ * Return: QDF status
  */
-static QDF_STATUS send_host_wakeup_ind_to_fw_cmd_tlv(wmi_unified_t wmi_handle)
+static QDF_STATUS send_host_wakeup_ind_to_fw_cmd_tlv(wmi_unified_t wmi_handle,
+						     bool tx_pending_ind)
 {
 	wmi_wow_hostwakeup_from_sleep_cmd_fixed_param *cmd;
 	wmi_buf_t buf;
 	QDF_STATUS qdf_status = QDF_STATUS_SUCCESS;
 	int32_t len;
-	int ret;
 
 	len = sizeof(wmi_wow_hostwakeup_from_sleep_cmd_fixed_param);
 
@@ -1708,16 +1758,23 @@ static QDF_STATUS send_host_wakeup_ind_to_fw_cmd_tlv(wmi_unified_t wmi_handle)
 
 	cmd = (wmi_wow_hostwakeup_from_sleep_cmd_fixed_param *)
 	      wmi_buf_data(buf);
+
+	if (tx_pending_ind) {
+		wmi_debug("TX pending before WoW wake, indicate FW");
+		cmd->flags |= WMI_WOW_RESUME_FLAG_TX_DATA;
+	}
+
 	WMITLV_SET_HDR(&cmd->tlv_header,
 		WMITLV_TAG_STRUC_wmi_wow_hostwakeup_from_sleep_cmd_fixed_param,
 		WMITLV_GET_STRUCT_TLVLEN
 			(wmi_wow_hostwakeup_from_sleep_cmd_fixed_param));
 
 	wmi_mtrace(WMI_WOW_HOSTWAKEUP_FROM_SLEEP_CMDID, NO_SESSION, 0);
-	ret = wmi_unified_cmd_send_chk(wmi_handle, buf, len,
+	qdf_status = wmi_unified_cmd_send_chk(wmi_handle, buf, len,
 				       WMI_WOW_HOSTWAKEUP_FROM_SLEEP_CMDID);
-	if (ret) {
-		wmi_err("Failed to send host wakeup indication to fw");
+	if (QDF_IS_STATUS_ERROR(qdf_status)) {
+		wmi_err("Failed to send host wakeup indication to fw %d",
+			qdf_status);
 		wmi_buf_free(buf);
 		return QDF_STATUS_E_FAILURE;
 	}
@@ -1803,7 +1860,7 @@ static QDF_STATUS send_wow_timer_pattern_cmd_tlv(wmi_unified_t wmi_handle,
 	ret = wmi_unified_cmd_send(wmi_handle, buf, len,
 				WMI_WOW_ADD_WAKE_PATTERN_CMDID);
 	if (ret) {
-		wmi_err("Failed to send wake timer pattern to fw");
+		wmi_err("Failed to send wake timer pattern to fw %d", ret);
 		wmi_buf_free(buf);
 		return QDF_STATUS_E_FAILURE;
 	}
@@ -1851,7 +1908,7 @@ static QDF_STATUS send_enable_ext_wow_cmd_tlv(wmi_unified_t wmi_handle,
 	ret = wmi_unified_cmd_send(wmi_handle, buf, len,
 				   WMI_EXTWOW_ENABLE_CMDID);
 	if (ret) {
-		wmi_err("Failed to set EXTWOW Enable");
+		wmi_err("Failed to set EXTWOW Enable %d", ret);
 		wmi_buf_free(buf);
 		return QDF_STATUS_E_FAILURE;
 	}
@@ -1865,7 +1922,7 @@ static QDF_STATUS send_enable_ext_wow_cmd_tlv(wmi_unified_t wmi_handle,
  * @wmi_handle: wmi handle
  * @appType2Params: app type2 params
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static QDF_STATUS send_set_app_type2_params_in_fw_cmd_tlv(wmi_unified_t wmi_handle,
 			  struct app_type2_params *appType2Params)
@@ -1933,7 +1990,7 @@ static QDF_STATUS send_set_app_type2_params_in_fw_cmd_tlv(wmi_unified_t wmi_hand
 	ret = wmi_unified_cmd_send(wmi_handle, buf, len,
 				   WMI_EXTWOW_SET_APP_TYPE2_PARAMS_CMDID);
 	if (ret) {
-		wmi_err("Failed to set APP TYPE2 PARAMS");
+		wmi_err("Failed to set APP TYPE2 PARAMS %d", ret);
 		wmi_buf_free(buf);
 		return QDF_STATUS_E_FAILURE;
 	}
@@ -1947,7 +2004,7 @@ static QDF_STATUS send_set_app_type2_params_in_fw_cmd_tlv(wmi_unified_t wmi_hand
  * @wmi_handle: wmi handle
  * @app_type1_params: app type1 params
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static QDF_STATUS send_app_type1_params_in_fw_cmd_tlv(wmi_unified_t wmi_handle,
 				   struct app_type1_params *app_type1_params)
@@ -1990,7 +2047,7 @@ static QDF_STATUS send_app_type1_params_in_fw_cmd_tlv(wmi_unified_t wmi_handle,
 	ret = wmi_unified_cmd_send(wmi_handle, buf, len,
 				   WMI_EXTWOW_SET_APP_TYPE1_PARAMS_CMDID);
 	if (ret) {
-		wmi_err("Failed to set APP TYPE1 PARAMS");
+		wmi_err("Failed to set APP TYPE1 PARAMS %d", ret);
 		wmi_buf_free(buf);
 		return QDF_STATUS_E_FAILURE;
 	}
@@ -2009,6 +2066,158 @@ void wmi_extwow_attach_tlv(struct wmi_unified *wmi_handle)
 		send_app_type1_params_in_fw_cmd_tlv;
 }
 #endif /* WLAN_FEATURE_EXTWOW_SUPPORT */
+
+#ifdef WLAN_FEATURE_ICMP_OFFLOAD
+/**
+ * send_icmp_ipv4_config_cmd_tlv() - send ICMP IPV4 offload command to fw
+ * @wmi_handle: wmi handle
+ * @pmo_icmp_req: ICMP offload parameters
+ *
+ * Return: QDF status
+ */
+static QDF_STATUS
+send_icmp_ipv4_config_cmd_tlv(wmi_unified_t wmi_handle,
+			      struct pmo_icmp_offload *pmo_icmp_req)
+{
+	wmi_buf_t buf;
+	wmi_icmp_offload_fixed_param *cmd;
+	uint16_t len = sizeof(*cmd);
+	QDF_STATUS status;
+
+	buf = wmi_buf_alloc(wmi_handle, len);
+	if (!buf) {
+		wmi_err_rl("Failed to allocate wmi buffer");
+		status = QDF_STATUS_E_NOMEM;
+		return status;
+	}
+	cmd = (wmi_icmp_offload_fixed_param *)wmi_buf_data(buf);
+	WMITLV_SET_HDR(&cmd->tlv_header,
+		       WMITLV_TAG_STRUC_wmi_icmp_offload_fixed_param,
+		       WMITLV_GET_STRUCT_TLVLEN(wmi_icmp_offload_fixed_param));
+
+	cmd->vdev_id = pmo_icmp_req->vdev_id;
+	cmd->enable = pmo_icmp_req->enable;
+	cmd->valid_bitmask = 0;
+
+	WMI_SET_ICMP_OFFLOAD_IPV4_ENABLED_BIT(cmd->valid_bitmask);
+	qdf_mem_copy(&cmd->ipv4_addr, pmo_icmp_req->ipv4_addr,
+		     QDF_IPV4_ADDR_SIZE);
+	wmi_debug("ipv4:%pI4", &cmd->ipv4_addr);
+
+	wmi_mtrace(WMI_VDEV_ICMP_OFFLOAD_CMDID, cmd->vdev_id, 0);
+	status = wmi_unified_cmd_send(wmi_handle, buf, len,
+				      WMI_VDEV_ICMP_OFFLOAD_CMDID);
+
+	if (QDF_IS_STATUS_ERROR(status))
+		wmi_buf_free(buf);
+
+	return status;
+}
+
+/**
+ * send_icmp_ipv6_config_cmd_tlv() - send ICMP IPV6 offload command to fw
+ * @wmi_handle: wmi handle
+ * @pmo_icmp_req: ICMP offload parameters
+ *
+ * Return: QDF status
+ */
+static QDF_STATUS
+send_icmp_ipv6_config_cmd_tlv(wmi_unified_t wmi_handle,
+			      struct pmo_icmp_offload *pmo_icmp_req)
+{
+	wmi_buf_t buf;
+	uint8_t *buf_ptr;
+	uint16_t len;
+	int i;
+	WMI_IPV6_ADDR *ipv6_list;
+	wmi_icmp_offload_fixed_param *cmd;
+	QDF_STATUS status;
+
+	len = sizeof(wmi_icmp_offload_fixed_param) + WMI_TLV_HDR_SIZE +
+	      (pmo_icmp_req->ipv6_count) * sizeof(WMI_IPV6_ADDR);
+
+	buf = wmi_buf_alloc(wmi_handle, len);
+	if (!buf) {
+		wmi_err_rl("Failed to allocate wmi buffer");
+		status = QDF_STATUS_E_NOMEM;
+		return status;
+	}
+
+	buf_ptr = (uint8_t *)wmi_buf_data(buf);
+	cmd = (wmi_icmp_offload_fixed_param *)wmi_buf_data(buf);
+	WMITLV_SET_HDR(&cmd->tlv_header,
+		       WMITLV_TAG_STRUC_wmi_icmp_offload_fixed_param,
+		       WMITLV_GET_STRUCT_TLVLEN(wmi_icmp_offload_fixed_param));
+
+	cmd->vdev_id = pmo_icmp_req->vdev_id;
+	cmd->enable = pmo_icmp_req->enable;
+	cmd->valid_bitmask = 0;
+
+	WMI_SET_ICMP_OFFLOAD_IPV6_ENABLED_BIT(cmd->valid_bitmask);
+	buf_ptr += sizeof(*cmd);
+	WMITLV_SET_HDR(buf_ptr, WMITLV_TAG_ARRAY_FIXED_STRUC,
+		       sizeof(WMI_IPV6_ADDR) * pmo_icmp_req->ipv6_count);
+	ipv6_list = (WMI_IPV6_ADDR *)(buf_ptr + WMI_TLV_HDR_SIZE);
+
+	for (i = 0; i < pmo_icmp_req->ipv6_count; i++) {
+		qdf_mem_copy(((*(ipv6_list + i)).address),
+			     &pmo_icmp_req->ipv6_addr[i],
+			     sizeof(WMI_IPV6_ADDR));
+		wmi_debug("ipv6_list[%d]:%pI6", i, (ipv6_list + i));
+	}
+
+	/* send the wmi command */
+	wmi_mtrace(WMI_VDEV_ICMP_OFFLOAD_CMDID, cmd->vdev_id, 0);
+	status = wmi_unified_cmd_send(wmi_handle, buf, len,
+				      WMI_VDEV_ICMP_OFFLOAD_CMDID);
+
+	if (QDF_IS_STATUS_ERROR(status))
+		wmi_buf_free(buf);
+
+	return status;
+}
+
+/**
+ * send_icmp_offload_config_cmd_tlv() - send ICMP offload command to fw
+ * @wmi_handle: wmi handle
+ * @pmo_icmp_req: ICMP offload parameters
+ *
+ * Return: QDF status
+ */
+static QDF_STATUS
+send_icmp_offload_config_cmd_tlv(wmi_unified_t wmi_handle,
+				 struct pmo_icmp_offload *pmo_icmp_req)
+{
+	QDF_STATUS status;
+
+	switch (pmo_icmp_req->trigger) {
+	case pmo_ipv4_change_notify:
+		status = send_icmp_ipv4_config_cmd_tlv(wmi_handle,
+						       pmo_icmp_req);
+		break;
+	case pmo_ipv6_change_notify:
+		status = send_icmp_ipv6_config_cmd_tlv(wmi_handle,
+						       pmo_icmp_req);
+		break;
+	default:
+		QDF_DEBUG_PANIC("Invalid ICMP trigger %d",
+				pmo_icmp_req->trigger);
+		status = QDF_STATUS_E_FAILURE;
+	}
+
+	return status;
+}
+
+static void wmi_icmp_offload_config_tlv(struct wmi_unified *wmi_handle)
+{
+	struct wmi_ops *ops = wmi_handle->ops;
+
+	ops->send_icmp_offload_config_cmd = send_icmp_offload_config_cmd_tlv;
+}
+#else
+static inline void wmi_icmp_offload_config_tlv(struct wmi_unified *wmi_handle)
+{}
+#endif /* WLAN_FEATURE_ICMP_OFFLOAD */
 
 void wmi_pmo_attach_tlv(wmi_unified_t wmi_handle)
 {
@@ -2045,4 +2254,5 @@ void wmi_pmo_attach_tlv(wmi_unified_t wmi_handle)
 	wmi_lphb_attach_tlv(wmi_handle);
 	wmi_packet_filtering_attach_tlv(wmi_handle);
 	wmi_extwow_attach_tlv(wmi_handle);
+	wmi_icmp_offload_config_tlv(wmi_handle);
 }

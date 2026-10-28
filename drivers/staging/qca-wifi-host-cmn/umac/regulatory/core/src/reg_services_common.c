@@ -24,6 +24,10 @@
 
 #include <wlan_cmn.h>
 #include <reg_services_public_struct.h>
+#include <wlan_reg_services_api.h>
+#ifdef CONFIG_AFC_SUPPORT
+#include "reg_opclass.h"
+#endif
 #include <wlan_objmgr_psoc_obj.h>
 #include <qdf_lock.h>
 #include "reg_priv_objs.h"
@@ -39,43 +43,38 @@
 #ifdef WLAN_FEATURE_GET_USABLE_CHAN_LIST
 #include "wlan_mlme_ucfg_api.h"
 #include "wlan_nan_api.h"
+#include "wlan_p2p_ucfg_api.h"
+#endif
+#ifndef CONFIG_REG_CLIENT
+#include <wlan_reg_channel_api.h>
 #endif
 
 const struct chan_map *channel_map;
-#ifdef CONFIG_CHAN_NUM_API
-static const struct bonded_channel bonded_chan_40mhz_list[] = {
-	{36, 40},
-	{44, 48},
-	{52, 56},
-	{60, 64},
-	{100, 104},
-	{108, 112},
-	{116, 120},
-	{124, 128},
-	{132, 136},
-	{140, 144},
-	{149, 153},
-	{157, 161},
-	{165, 169},
-	{173, 177}
+uint8_t g_reg_max_5g_chan_num;
+
+#define DISCARD_DFS_FOR_P2P_GO_AND_SAP 3
+#define DISCARD_DFS_FOR_P2P_GO 2
+#define DISCARD_DFS_FOR_SAP 1
+
+enum discard_passive_chan_for_mode {
+	DISCARD_PASSIVE_FOR_SAP = 1,
+	DISCARD_PASSIVE_FOR_P2P_GO = 2,
+	DISCARD_PASSIVE_FOR_P2P_GO_AND_SAP = 3,
 };
 
-static const struct bonded_channel bonded_chan_80mhz_list[] = {
-	{36, 48},
-	{52, 64},
-	{100, 112},
-	{116, 128},
-	{132, 144},
-	{149, 161},
-	{165, 177}
-};
-
-static const struct bonded_channel bonded_chan_160mhz_list[] = {
-	{36, 64},
-	{100, 128},
-	{149, 177}
-};
-#endif /* CONFIG_CHAN_NUM_API */
+#ifdef WLAN_FEATURE_11BE
+static bool reg_is_chan_bit_punctured(uint16_t input_punc_bitmap,
+				      uint8_t chan_idx)
+{
+	return input_punc_bitmap & BIT(chan_idx);
+}
+#else
+static bool reg_is_chan_bit_punctured(uint16_t in_punc_bitmap,
+				      uint8_t chan_idx)
+{
+	return false;
+}
+#endif
 
 #ifdef CONFIG_CHAN_FREQ_API
 /* bonded_chan_40mhz_list_freq - List of 40MHz bonnded channel frequencies */
@@ -169,17 +168,323 @@ static const struct bonded_channel_freq bonded_chan_160mhz_list_freq[] = {
 	{6915, 7055}
 #endif /*CONFIG_BAND_6GHZ*/
 };
+
+#ifdef WLAN_FEATURE_11BE
+/* bonded_chan_320mhz_list_freq - List of 320MHz bonnded channel frequencies */
+static const struct bonded_channel_freq bonded_chan_320mhz_list_freq[] = {
+	{5500, 5720}, /* center freq: 5650: The 5Ghz 240MHz chan */
+#ifdef CONFIG_BAND_6GHZ
+	{5955, 6255}, /* center freq: 6105 */
+	{6115, 6415}, /* center freq: 6265 */
+	{6275, 6575}, /* center freq: 6425 */
+	{6435, 6735}, /* center freq: 6585 */
+	{6595, 6895}, /* center freq: 6745 */
+	{6755, 7055}  /* center freq: 6905 */
+#endif /*CONFIG_BAND_6GHZ*/
+};
+#endif
+
+/**
+ * struct bw_bonded_array_pair - Structure containing bandwidth, bonded_array
+ * corresponding to bandwidth and the size of the bonded array.
+ * @chwidth: channel width
+ * @bonded_chan_arr: bonded array corresponding to chwidth.
+ * @array_size: size of the bonded_chan_arr.
+ */
+struct bw_bonded_array_pair {
+	enum phy_ch_width chwidth;
+	const struct bonded_channel_freq *bonded_chan_arr;
+	uint16_t array_size;
+};
+
+/* Mapping of chwidth to bonded array and size of bonded array */
+static const
+struct bw_bonded_array_pair bw_bonded_array_pair_map[] = {
+#ifdef WLAN_FEATURE_11BE
+	{CH_WIDTH_320MHZ, bonded_chan_320mhz_list_freq,
+		QDF_ARRAY_SIZE(bonded_chan_320mhz_list_freq)},
+#endif
+	{CH_WIDTH_160MHZ, bonded_chan_160mhz_list_freq,
+		QDF_ARRAY_SIZE(bonded_chan_160mhz_list_freq)},
+	{CH_WIDTH_80P80MHZ, bonded_chan_80mhz_list_freq,
+		QDF_ARRAY_SIZE(bonded_chan_80mhz_list_freq)},
+	{CH_WIDTH_80MHZ, bonded_chan_80mhz_list_freq,
+		QDF_ARRAY_SIZE(bonded_chan_80mhz_list_freq)},
+	{CH_WIDTH_40MHZ, bonded_chan_40mhz_list_freq,
+		QDF_ARRAY_SIZE(bonded_chan_40mhz_list_freq)},
+};
+
+#ifdef WLAN_FEATURE_11BE
+/** Binary bitmap pattern
+ * 1: Punctured 20Mhz chan 0:non-Punctured 20Mhz Chan
+ *
+ * Band: 80MHz  Puncturing Unit: 20Mhz
+ *  B0001 = 0x1  : BIT(0)
+ *  B0010 = 0x2  : BIT(1)
+ *  B0100 = 0x4  : BIT(2)
+ *  B1000 = 0x8  : BIT(3)
+ *
+ * Band: 160MHz  Puncturing Unit: 20Mhz
+ *  B0000_0001 = 0x01  : BIT(0)
+ *  B0000_0010 = 0x02  : BIT(1)
+ *  B0000_0100 = 0x04  : BIT(2)
+ *  B0000_1000 = 0x08  : BIT(3)
+ *  B0001_0000 = 0x10  : BIT(4)
+ *  B0010_0000 = 0x20  : BIT(5)
+ *  B0100_0000 = 0x40  : BIT(6)
+ *  B1000_0000 = 0x80  : BIT(7)
+ *
+ * Band: 160MHz  Puncturing Unit: 40Mhz
+ *  B0000_0011 = 0x03  : BIT(0) | BIT(1)
+ *  B0000_1100 = 0x0C  : BIT(2) | BIT(3)
+ *  B0011_0000 = 0x30  : BIT(4) | BIT(5)
+ *  B1100_0000 = 0xC0  : BIT(6) | BIT(7)
+ *
+ * Band: 320MHz  Puncturing Unit: 40Mhz
+ *  B0000_0000_0000_0011 = 0x0003  : BIT(0)  | BIT(1)
+ *  B0000_0000_0000_1100 = 0x000C  : BIT(2)  | BIT(3)
+ *  B0000_0000_0011_0000 = 0x0030  : BIT(4)  | BIT(5)
+ *  B0000_0000_1100_0000 = 0x00C0  : BIT(6)  | BIT(7)
+ *  B0000_0011_0000_0000 = 0x0300  : BIT(8)  | BIT(9)
+ *  B0000_1100_0000_0000 = 0x0C00  : BIT(10) | BIT(11)
+ *  B0011_0000_0000_0000 = 0x3000  : BIT(12) | BIT(13)
+ *  B1100_0000_0000_0000 = 0xC000  : BIT(13) | BIT(15)
+ *
+ * Band: 320MHz  Puncturing Unit: 80Mhz
+ *  B0000_0000_0000_1111 = 0x000F  : BIT(0)  | BIT(1) | BIT(2) | BIT(3)
+ *  B0000_0000_1111_0000 = 0x00F0  : BIT(4)  | BIT(5) | BIT(6) | BIT(7)
+ *  B0000_1111_0000_0000 = 0x0F00  : BIT(8)  | BIT(9) | BIT(10) | BIT(11)
+ *  B1111_0000_0000_0000 = 0xF000  : BIT(12) | BIT(13) | BIT(14) | BIT(15)
+ *
+ * Band: 320MHz  Puncturing Unit: 80Mhz+40Mhz (Right 80Mhz punctured)
+ *  B0000_0000_0011_1111 = 0x003F  : BIT(4)  | BIT(5)   [right 80MHz: BIT(0) | BIT(1) | BIT(2) | BIT(3)]
+ *  B0000_0000_1100_1111 = 0x00CF  : BIT(6)  | BIT(7)   [right 80MHz: BIT(0) | BIT(1) | BIT(2) | BIT(3)]
+ *  B0000_0011_0000_1111 = 0x030F  : BIT(8)  | BIT(9)   [right 80MHz: BIT(0) | BIT(1) | BIT(2) | BIT(3)]
+ *  B0000_1100_0000_1111 = 0x0C0F  : BIT(10) | BIT(11)  [right 80MHz: BIT(0) | BIT(1) | BIT(2) | BIT(3)]
+ *  B0011_0000_0000_1111 = 0x300F  : BIT(12) | BIT(13)  [right 80MHz: BIT(0) | BIT(1) | BIT(2) | BIT(3)]
+ *  B1100_0000_0000_1111 = 0xC00F  : BIT(14) | BIT(15)  [right 80MHz: BIT(0) | BIT(1) | BIT(2) | BIT(3)]
+ *
+ * Band: 320MHz  Puncturing Unit: 80Mhz+40Mhz (Left 80Mhz punctured)
+ *  B1111_0000_0000_0011 = 0xF003  : BIT(4)  | BIT(5)   [left 80MHz: BIT(12) | BIT(13) | BIT(14) | BIT(15)]
+ *  B1111_0000_0000_1100 = 0xF00C  : BIT(6)  | BIT(7)   [left 80MHz: BIT(12) | BIT(13) | BIT(14) | BIT(15)]
+ *  B1111_0000_0011_0000 = 0xF030  : BIT(8)  | BIT(9)   [left 80MHz: BIT(12) | BIT(13) | BIT(14) | BIT(15)]
+ *  B1111_0000_1100_0000 = 0xF0C0  : BIT(10) | BIT(11)  [left 80MHz: BIT(12) | BIT(13) | BIT(14) | BIT(15)]
+ *  B1111_0011_0000_0000 = 0xF300  : BIT(12) | BIT(13)  [left 80MHz: BIT(12) | BIT(13) | BIT(14) | BIT(15)]
+ *  B1111_1100_0000_0000 = 0xFC00  : BIT(14) | BIT(15)  [left 80MHz: BIT(12) | BIT(13) | BIT(14) | BIT(15)]
+ */
+static const uint16_t chan_80mhz_puncture_bitmap[] = {
+	/* 20Mhz puncturing pattern */
+	0x1,
+	0x2,
+	0x4,
+	0x8
+};
+
+static const uint16_t chan_160mhz_puncture_bitmap[] = {
+	/* 20Mhz puncturing pattern */
+	0x1,
+	0x2,
+	0x4,
+	0x8,
+	0x10,
+	0x20,
+	0x40,
+	0x80,
+	/* 40Mhz puncturing pattern */
+	0x3,
+	0xc,
+	0x30,
+	0xc0
+};
+
+static const uint16_t chan_320mhz_puncture_bitmap[] = {
+	/* 40Mhz puncturing pattern */
+	0x3,
+	0xc,
+	0x30,
+	0xc0,
+	0x300,
+	0xc00,
+	0x3000,
+	0xc000,
+	/* 80Mhz puncturing pattern */
+	0xf,
+	0xf0,
+	0xf00,
+	0xf000,
+	/* 80+40Mhz puncturing pattern: Left 80MHz punctured */
+	0x3f,
+	0xcf,
+	0x30f,
+	0xc0f,
+	0x300f,
+	0xc00f,
+	/* 80+40Mhz puncturing pattern: Right 80MHz punctured */
+	0xf003,
+	0xf00c,
+	0xf030,
+	0xf0c0,
+	0xf300,
+	0xfc00
+};
+
+struct bw_puncture_bitmap_pair {
+	enum phy_ch_width chwidth;
+	const uint16_t *puncture_bitmap_arr;
+	uint16_t array_size;
+};
+
+static const
+struct bw_puncture_bitmap_pair bw_puncture_bitmap_pair_map[] = {
+	{CH_WIDTH_320MHZ, chan_320mhz_puncture_bitmap,
+		QDF_ARRAY_SIZE(chan_320mhz_puncture_bitmap)},
+	{CH_WIDTH_160MHZ, chan_160mhz_puncture_bitmap,
+		QDF_ARRAY_SIZE(chan_160mhz_puncture_bitmap)},
+	{CH_WIDTH_80MHZ, chan_80mhz_puncture_bitmap,
+		QDF_ARRAY_SIZE(chan_80mhz_puncture_bitmap)},
+};
+
+static inline qdf_freq_t
+reg_get_band_cen_from_bandstart(uint16_t bw, qdf_freq_t bandstart)
+{
+	return bandstart - BW_10_MHZ + bw / 2;
+}
+
+#ifdef WLAN_FEATURE_11BE
+uint16_t
+reg_fetch_punc_bitmap(struct ch_params *ch_params)
+{
+	if (!ch_params)
+		return NO_SCHANS_PUNC;
+
+	return ch_params->input_punc_bitmap;
+}
+#endif
+
+#else /* WLAN_FEATURE_11BE */
+static inline qdf_freq_t
+reg_get_band_cen_from_bandstart(uint16_t bw, qdf_freq_t bandstart)
+{
+	return 0;
+}
+
+#endif /* WLAN_FEATURE_11BE */
+
+static bool reg_is_freq_within_bonded_chan(
+		qdf_freq_t freq,
+		const struct bonded_channel_freq *bonded_chan_arr,
+		enum phy_ch_width chwidth, qdf_freq_t cen320_freq)
+{
+	qdf_freq_t band_center;
+
+	if (reg_is_ch_width_320(chwidth) && cen320_freq) {
+		/*
+		 * For the 5GHz 320/240 MHz channel, bonded pair ends are not
+		 * symmetric around the center of the channel. Use the start
+		 * frequency of the bonded channel to calculate the center
+		 */
+		if (REG_IS_5GHZ_FREQ(freq)) {
+			qdf_freq_t start_freq = bonded_chan_arr->start_freq;
+			uint16_t bw = reg_get_bw_value(chwidth);
+
+			band_center =
+				reg_get_band_cen_from_bandstart(bw,
+								start_freq);
+		} else
+			band_center = (bonded_chan_arr->start_freq +
+					bonded_chan_arr->end_freq) >> 1;
+		if (band_center != cen320_freq)
+			return false;
+	}
+
+	if (freq >= bonded_chan_arr->start_freq &&
+	    freq <= bonded_chan_arr->end_freq)
+		return true;
+
+	return false;
+}
+
+const struct bonded_channel_freq *
+reg_get_bonded_chan_entry(qdf_freq_t freq,
+			  enum phy_ch_width chwidth,
+			  qdf_freq_t cen320_freq)
+{
+	const struct bonded_channel_freq *bonded_chan_arr;
+	uint16_t array_size, i, num_bws;
+
+	num_bws = QDF_ARRAY_SIZE(bw_bonded_array_pair_map);
+	for (i = 0; i < num_bws; i++) {
+		if (chwidth == bw_bonded_array_pair_map[i].chwidth) {
+			bonded_chan_arr =
+				bw_bonded_array_pair_map[i].bonded_chan_arr;
+			array_size = bw_bonded_array_pair_map[i].array_size;
+			break;
+		}
+	}
+	if (i == num_bws) {
+		reg_debug("Could not find bonded_chan_array for chwidth %d",
+			  chwidth);
+		return NULL;
+	}
+
+	for (i = 0; i < array_size; i++) {
+		if (reg_is_freq_within_bonded_chan(freq, &bonded_chan_arr[i],
+						   chwidth, cen320_freq))
+			return &bonded_chan_arr[i];
+	}
+
+	reg_debug("Could not find a bonded pair for freq %d and width %d cen320_freq %u",
+		  freq, chwidth, cen320_freq);
+	return NULL;
+}
+
 #endif /*CONFIG_CHAN_FREQ_API*/
 
-static const enum phy_ch_width get_next_lower_bw[] = {
+/* For a given chan_width, provide the next higher chan_width */
+static const enum phy_ch_width next_higher_bw[] = {
+	[CH_WIDTH_20MHZ] = CH_WIDTH_40MHZ,
+	[CH_WIDTH_40MHZ] = CH_WIDTH_80MHZ,
+	[CH_WIDTH_80MHZ] = CH_WIDTH_160MHZ,
+	[CH_WIDTH_5MHZ]  = CH_WIDTH_10MHZ,
+	[CH_WIDTH_10MHZ] = CH_WIDTH_20MHZ,
+#ifdef WLAN_FEATURE_11BE
+	[CH_WIDTH_160MHZ] = CH_WIDTH_320MHZ,
+	[CH_WIDTH_320MHZ]   = CH_WIDTH_INVALID
+#else
 	[CH_WIDTH_80P80MHZ] = CH_WIDTH_160MHZ,
-	[CH_WIDTH_160MHZ] = CH_WIDTH_80MHZ,
-	[CH_WIDTH_80MHZ] = CH_WIDTH_40MHZ,
-	[CH_WIDTH_40MHZ] = CH_WIDTH_20MHZ,
-	[CH_WIDTH_20MHZ] = CH_WIDTH_10MHZ,
-	[CH_WIDTH_10MHZ] = CH_WIDTH_5MHZ,
-	[CH_WIDTH_5MHZ] = CH_WIDTH_INVALID
+	[CH_WIDTH_160MHZ] = CH_WIDTH_INVALID
+#endif
 };
+
+enum phy_ch_width reg_get_next_higher_bandwidth(enum phy_ch_width ch_width)
+{
+	if (ch_width >= CH_WIDTH_20MHZ && ch_width <= CH_WIDTH_320MHZ)
+	    return next_higher_bw[ch_width];
+	else
+	    return CH_WIDTH_INVALID;
+}
+
+enum phy_ch_width get_next_lower_bandwidth(enum phy_ch_width ch_width)
+{
+	static const enum phy_ch_width get_next_lower_bw[] = {
+    /* 80+80 mode not supported in chips that support 320 mode */
+#ifdef WLAN_FEATURE_11BE
+		[CH_WIDTH_320MHZ] = CH_WIDTH_160MHZ,
+#endif
+		[CH_WIDTH_80P80MHZ] = CH_WIDTH_160MHZ,
+		[CH_WIDTH_160MHZ] = CH_WIDTH_80MHZ,
+		[CH_WIDTH_80MHZ] = CH_WIDTH_40MHZ,
+		[CH_WIDTH_40MHZ] = CH_WIDTH_20MHZ,
+		[CH_WIDTH_20MHZ] = CH_WIDTH_10MHZ,
+		[CH_WIDTH_10MHZ] = CH_WIDTH_5MHZ,
+		[CH_WIDTH_5MHZ] = CH_WIDTH_INVALID
+	};
+
+	if (ch_width >= CH_WIDTH_20MHZ && ch_width <= CH_WIDTH_320MHZ)
+	    return get_next_lower_bw[ch_width];
+	else
+	    return CH_WIDTH_INVALID;
+}
 
 const struct chan_map channel_map_us[NUM_CHANNELS] = {
 	[CHAN_ENUM_2412] = {2412, 1, 20, 40},
@@ -248,18 +553,18 @@ const struct chan_map channel_map_us[NUM_CHANNELS] = {
 	[CHAN_ENUM_5280] = {5280, 56, 2, 160},
 	[CHAN_ENUM_5300] = {5300, 60, 2, 160},
 	[CHAN_ENUM_5320] = {5320, 64, 2, 160},
-	[CHAN_ENUM_5500] = {5500, 100, 2, 160},
-	[CHAN_ENUM_5520] = {5520, 104, 2, 160},
-	[CHAN_ENUM_5540] = {5540, 108, 2, 160},
-	[CHAN_ENUM_5560] = {5560, 112, 2, 160},
-	[CHAN_ENUM_5580] = {5580, 116, 2, 160},
-	[CHAN_ENUM_5600] = {5600, 120, 2, 160},
-	[CHAN_ENUM_5620] = {5620, 124, 2, 160},
-	[CHAN_ENUM_5640] = {5640, 128, 2, 160},
-	[CHAN_ENUM_5660] = {5660, 132, 2, 160},
-	[CHAN_ENUM_5680] = {5680, 136, 2, 160},
-	[CHAN_ENUM_5700] = {5700, 140, 2, 160},
-	[CHAN_ENUM_5720] = {5720, 144, 2, 160},
+	[CHAN_ENUM_5500] = {5500, 100, 2, 240},
+	[CHAN_ENUM_5520] = {5520, 104, 2, 240},
+	[CHAN_ENUM_5540] = {5540, 108, 2, 240},
+	[CHAN_ENUM_5560] = {5560, 112, 2, 240},
+	[CHAN_ENUM_5580] = {5580, 116, 2, 240},
+	[CHAN_ENUM_5600] = {5600, 120, 2, 240},
+	[CHAN_ENUM_5620] = {5620, 124, 2, 240},
+	[CHAN_ENUM_5640] = {5640, 128, 2, 240},
+	[CHAN_ENUM_5660] = {5660, 132, 2, 240},
+	[CHAN_ENUM_5680] = {5680, 136, 2, 240},
+	[CHAN_ENUM_5700] = {5700, 140, 2, 240},
+	[CHAN_ENUM_5720] = {5720, 144, 2, 240},
 	[CHAN_ENUM_5745] = {5745, 149, 2, 160},
 	[CHAN_ENUM_5765] = {5765, 153, 2, 160},
 	[CHAN_ENUM_5785] = {5785, 157, 2, 160},
@@ -289,62 +594,62 @@ const struct chan_map channel_map_us[NUM_CHANNELS] = {
 #endif /* WLAN_FEATURE_DSRC */
 #ifdef CONFIG_BAND_6GHZ
 	[CHAN_ENUM_5935] = {5935, 2, 2, 20},
-	[CHAN_ENUM_5955] = {5955, 1, 2, 160},
-	[CHAN_ENUM_5975] = {5975, 5, 2, 160},
-	[CHAN_ENUM_5995] = {5995, 9, 2, 160},
-	[CHAN_ENUM_6015] = {6015, 13, 2, 160},
-	[CHAN_ENUM_6035] = {6035, 17, 2, 160},
-	[CHAN_ENUM_6055] = {6055, 21, 2, 160},
-	[CHAN_ENUM_6075] = {6075, 25, 2, 160},
-	[CHAN_ENUM_6095] = {6095, 29, 2, 160},
-	[CHAN_ENUM_6115] = {6115, 33, 2, 160},
-	[CHAN_ENUM_6135] = {6135, 37, 2, 160},
-	[CHAN_ENUM_6155] = {6155, 41, 2, 160},
-	[CHAN_ENUM_6175] = {6175, 45, 2, 160},
-	[CHAN_ENUM_6195] = {6195, 49, 2, 160},
-	[CHAN_ENUM_6215] = {6215, 53, 2, 160},
-	[CHAN_ENUM_6235] = {6235, 57, 2, 160},
-	[CHAN_ENUM_6255] = {6255, 61, 2, 160},
-	[CHAN_ENUM_6275] = {6275, 65, 2, 160},
-	[CHAN_ENUM_6295] = {6295, 69, 2, 160},
-	[CHAN_ENUM_6315] = {6315, 73, 2, 160},
-	[CHAN_ENUM_6335] = {6335, 77, 2, 160},
-	[CHAN_ENUM_6355] = {6355, 81, 2, 160},
-	[CHAN_ENUM_6375] = {6375, 85, 2, 160},
-	[CHAN_ENUM_6395] = {6395, 89, 2, 160},
-	[CHAN_ENUM_6415] = {6415, 93, 2, 160},
-	[CHAN_ENUM_6435] = {6435, 97, 2, 160},
-	[CHAN_ENUM_6455] = {6455, 101, 2, 160},
-	[CHAN_ENUM_6475] = {6475, 105, 2, 160},
-	[CHAN_ENUM_6495] = {6495, 109, 2, 160},
-	[CHAN_ENUM_6515] = {6515, 113, 2, 160},
-	[CHAN_ENUM_6535] = {6535, 117, 2, 160},
-	[CHAN_ENUM_6555] = {6555, 121, 2, 160},
-	[CHAN_ENUM_6575] = {6575, 125, 2, 160},
-	[CHAN_ENUM_6595] = {6595, 129, 2, 160},
-	[CHAN_ENUM_6615] = {6615, 133, 2, 160},
-	[CHAN_ENUM_6635] = {6635, 137, 2, 160},
-	[CHAN_ENUM_6655] = {6655, 141, 2, 160},
-	[CHAN_ENUM_6675] = {6675, 145, 2, 160},
-	[CHAN_ENUM_6695] = {6695, 149, 2, 160},
-	[CHAN_ENUM_6715] = {6715, 153, 2, 160},
-	[CHAN_ENUM_6735] = {6735, 157, 2, 160},
-	[CHAN_ENUM_6755] = {6755, 161, 2, 160},
-	[CHAN_ENUM_6775] = {6775, 165, 2, 160},
-	[CHAN_ENUM_6795] = {6795, 169, 2, 160},
-	[CHAN_ENUM_6815] = {6815, 173, 2, 160},
-	[CHAN_ENUM_6835] = {6835, 177, 2, 160},
-	[CHAN_ENUM_6855] = {6855, 181, 2, 160},
-	[CHAN_ENUM_6875] = {6875, 185, 2, 160},
-	[CHAN_ENUM_6895] = {6895, 189, 2, 160},
-	[CHAN_ENUM_6915] = {6915, 193, 2, 160},
-	[CHAN_ENUM_6935] = {6935, 197, 2, 160},
-	[CHAN_ENUM_6955] = {6955, 201, 2, 160},
-	[CHAN_ENUM_6975] = {6975, 205, 2, 160},
-	[CHAN_ENUM_6995] = {6995, 209, 2, 160},
-	[CHAN_ENUM_7015] = {7015, 213, 2, 160},
-	[CHAN_ENUM_7035] = {7035, 217, 2, 160},
-	[CHAN_ENUM_7055] = {7055, 221, 2, 160},
+	[CHAN_ENUM_5955] = {5955, 1, 2, 320},
+	[CHAN_ENUM_5975] = {5975, 5, 2, 320},
+	[CHAN_ENUM_5995] = {5995, 9, 2, 320},
+	[CHAN_ENUM_6015] = {6015, 13, 2, 320},
+	[CHAN_ENUM_6035] = {6035, 17, 2, 320},
+	[CHAN_ENUM_6055] = {6055, 21, 2, 320},
+	[CHAN_ENUM_6075] = {6075, 25, 2, 320},
+	[CHAN_ENUM_6095] = {6095, 29, 2, 320},
+	[CHAN_ENUM_6115] = {6115, 33, 2, 320},
+	[CHAN_ENUM_6135] = {6135, 37, 2, 320},
+	[CHAN_ENUM_6155] = {6155, 41, 2, 320},
+	[CHAN_ENUM_6175] = {6175, 45, 2, 320},
+	[CHAN_ENUM_6195] = {6195, 49, 2, 320},
+	[CHAN_ENUM_6215] = {6215, 53, 2, 320},
+	[CHAN_ENUM_6235] = {6235, 57, 2, 320},
+	[CHAN_ENUM_6255] = {6255, 61, 2, 320},
+	[CHAN_ENUM_6275] = {6275, 65, 2, 320},
+	[CHAN_ENUM_6295] = {6295, 69, 2, 320},
+	[CHAN_ENUM_6315] = {6315, 73, 2, 320},
+	[CHAN_ENUM_6335] = {6335, 77, 2, 320},
+	[CHAN_ENUM_6355] = {6355, 81, 2, 320},
+	[CHAN_ENUM_6375] = {6375, 85, 2, 320},
+	[CHAN_ENUM_6395] = {6395, 89, 2, 320},
+	[CHAN_ENUM_6415] = {6415, 93, 2, 320},
+	[CHAN_ENUM_6435] = {6435, 97, 2, 320},
+	[CHAN_ENUM_6455] = {6455, 101, 2, 320},
+	[CHAN_ENUM_6475] = {6475, 105, 2, 320},
+	[CHAN_ENUM_6495] = {6495, 109, 2, 320},
+	[CHAN_ENUM_6515] = {6515, 113, 2, 320},
+	[CHAN_ENUM_6535] = {6535, 117, 2, 320},
+	[CHAN_ENUM_6555] = {6555, 121, 2, 320},
+	[CHAN_ENUM_6575] = {6575, 125, 2, 320},
+	[CHAN_ENUM_6595] = {6595, 129, 2, 320},
+	[CHAN_ENUM_6615] = {6615, 133, 2, 320},
+	[CHAN_ENUM_6635] = {6635, 137, 2, 320},
+	[CHAN_ENUM_6655] = {6655, 141, 2, 320},
+	[CHAN_ENUM_6675] = {6675, 145, 2, 320},
+	[CHAN_ENUM_6695] = {6695, 149, 2, 320},
+	[CHAN_ENUM_6715] = {6715, 153, 2, 320},
+	[CHAN_ENUM_6735] = {6735, 157, 2, 320},
+	[CHAN_ENUM_6755] = {6755, 161, 2, 320},
+	[CHAN_ENUM_6775] = {6775, 165, 2, 320},
+	[CHAN_ENUM_6795] = {6795, 169, 2, 320},
+	[CHAN_ENUM_6815] = {6815, 173, 2, 320},
+	[CHAN_ENUM_6835] = {6835, 177, 2, 320},
+	[CHAN_ENUM_6855] = {6855, 181, 2, 320},
+	[CHAN_ENUM_6875] = {6875, 185, 2, 320},
+	[CHAN_ENUM_6895] = {6895, 189, 2, 320},
+	[CHAN_ENUM_6915] = {6915, 193, 2, 320},
+	[CHAN_ENUM_6935] = {6935, 197, 2, 320},
+	[CHAN_ENUM_6955] = {6955, 201, 2, 320},
+	[CHAN_ENUM_6975] = {6975, 205, 2, 320},
+	[CHAN_ENUM_6995] = {6995, 209, 2, 320},
+	[CHAN_ENUM_7015] = {7015, 213, 2, 320},
+	[CHAN_ENUM_7035] = {7035, 217, 2, 320},
+	[CHAN_ENUM_7055] = {7055, 221, 2, 320},
 	[CHAN_ENUM_7075] = {7075, 225, 2, 160},
 	[CHAN_ENUM_7095] = {7095, 229, 2, 160},
 	[CHAN_ENUM_7115] = {7115, 233, 2, 160}
@@ -418,18 +723,18 @@ const struct chan_map channel_map_eu[NUM_CHANNELS] = {
 	[CHAN_ENUM_5280] = {5280, 56, 2, 160},
 	[CHAN_ENUM_5300] = {5300, 60, 2, 160},
 	[CHAN_ENUM_5320] = {5320, 64, 2, 160},
-	[CHAN_ENUM_5500] = {5500, 100, 2, 160},
-	[CHAN_ENUM_5520] = {5520, 104, 2, 160},
-	[CHAN_ENUM_5540] = {5540, 108, 2, 160},
-	[CHAN_ENUM_5560] = {5560, 112, 2, 160},
-	[CHAN_ENUM_5580] = {5580, 116, 2, 160},
-	[CHAN_ENUM_5600] = {5600, 120, 2, 160},
-	[CHAN_ENUM_5620] = {5620, 124, 2, 160},
-	[CHAN_ENUM_5640] = {5640, 128, 2, 160},
-	[CHAN_ENUM_5660] = {5660, 132, 2, 160},
-	[CHAN_ENUM_5680] = {5680, 136, 2, 160},
-	[CHAN_ENUM_5700] = {5700, 140, 2, 160},
-	[CHAN_ENUM_5720] = {5720, 144, 2, 160},
+	[CHAN_ENUM_5500] = {5500, 100, 2, 240},
+	[CHAN_ENUM_5520] = {5520, 104, 2, 240},
+	[CHAN_ENUM_5540] = {5540, 108, 2, 240},
+	[CHAN_ENUM_5560] = {5560, 112, 2, 240},
+	[CHAN_ENUM_5580] = {5580, 116, 2, 240},
+	[CHAN_ENUM_5600] = {5600, 120, 2, 240},
+	[CHAN_ENUM_5620] = {5620, 124, 2, 240},
+	[CHAN_ENUM_5640] = {5640, 128, 2, 240},
+	[CHAN_ENUM_5660] = {5660, 132, 2, 240},
+	[CHAN_ENUM_5680] = {5680, 136, 2, 240},
+	[CHAN_ENUM_5700] = {5700, 140, 2, 240},
+	[CHAN_ENUM_5720] = {5720, 144, 2, 240},
 	[CHAN_ENUM_5745] = {5745, 149, 2, 160},
 	[CHAN_ENUM_5765] = {5765, 153, 2, 160},
 	[CHAN_ENUM_5785] = {5785, 157, 2, 160},
@@ -459,62 +764,62 @@ const struct chan_map channel_map_eu[NUM_CHANNELS] = {
 #endif /* WLAN_FEATURE_DSRC */
 #ifdef CONFIG_BAND_6GHZ
 	[CHAN_ENUM_5935] = {5935, 2, 2, 20},
-	[CHAN_ENUM_5955] = {5955, 1, 2, 160},
-	[CHAN_ENUM_5975] = {5975, 5, 2, 160},
-	[CHAN_ENUM_5995] = {5995, 9, 2, 160},
-	[CHAN_ENUM_6015] = {6015, 13, 2, 160},
-	[CHAN_ENUM_6035] = {6035, 17, 2, 160},
-	[CHAN_ENUM_6055] = {6055, 21, 2, 160},
-	[CHAN_ENUM_6075] = {6075, 25, 2, 160},
-	[CHAN_ENUM_6095] = {6095, 29, 2, 160},
-	[CHAN_ENUM_6115] = {6115, 33, 2, 160},
-	[CHAN_ENUM_6135] = {6135, 37, 2, 160},
-	[CHAN_ENUM_6155] = {6155, 41, 2, 160},
-	[CHAN_ENUM_6175] = {6175, 45, 2, 160},
-	[CHAN_ENUM_6195] = {6195, 49, 2, 160},
-	[CHAN_ENUM_6215] = {6215, 53, 2, 160},
-	[CHAN_ENUM_6235] = {6235, 57, 2, 160},
-	[CHAN_ENUM_6255] = {6255, 61, 2, 160},
-	[CHAN_ENUM_6275] = {6275, 65, 2, 160},
-	[CHAN_ENUM_6295] = {6295, 69, 2, 160},
-	[CHAN_ENUM_6315] = {6315, 73, 2, 160},
-	[CHAN_ENUM_6335] = {6335, 77, 2, 160},
-	[CHAN_ENUM_6355] = {6355, 81, 2, 160},
-	[CHAN_ENUM_6375] = {6375, 85, 2, 160},
-	[CHAN_ENUM_6395] = {6395, 89, 2, 160},
-	[CHAN_ENUM_6415] = {6415, 93, 2, 160},
-	[CHAN_ENUM_6435] = {6435, 97, 2, 160},
-	[CHAN_ENUM_6455] = {6455, 101, 2, 160},
-	[CHAN_ENUM_6475] = {6475, 105, 2, 160},
-	[CHAN_ENUM_6495] = {6495, 109, 2, 160},
-	[CHAN_ENUM_6515] = {6515, 113, 2, 160},
-	[CHAN_ENUM_6535] = {6535, 117, 2, 160},
-	[CHAN_ENUM_6555] = {6555, 121, 2, 160},
-	[CHAN_ENUM_6575] = {6575, 125, 2, 160},
-	[CHAN_ENUM_6595] = {6595, 129, 2, 160},
-	[CHAN_ENUM_6615] = {6615, 133, 2, 160},
-	[CHAN_ENUM_6635] = {6635, 137, 2, 160},
-	[CHAN_ENUM_6655] = {6655, 141, 2, 160},
-	[CHAN_ENUM_6675] = {6675, 145, 2, 160},
-	[CHAN_ENUM_6695] = {6695, 149, 2, 160},
-	[CHAN_ENUM_6715] = {6715, 153, 2, 160},
-	[CHAN_ENUM_6735] = {6735, 157, 2, 160},
-	[CHAN_ENUM_6755] = {6755, 161, 2, 160},
-	[CHAN_ENUM_6775] = {6775, 165, 2, 160},
-	[CHAN_ENUM_6795] = {6795, 169, 2, 160},
-	[CHAN_ENUM_6815] = {6815, 173, 2, 160},
-	[CHAN_ENUM_6835] = {6835, 177, 2, 160},
-	[CHAN_ENUM_6855] = {6855, 181, 2, 160},
-	[CHAN_ENUM_6875] = {6875, 185, 2, 160},
-	[CHAN_ENUM_6895] = {6895, 189, 2, 160},
-	[CHAN_ENUM_6915] = {6915, 193, 2, 160},
-	[CHAN_ENUM_6935] = {6935, 197, 2, 160},
-	[CHAN_ENUM_6955] = {6955, 201, 2, 160},
-	[CHAN_ENUM_6975] = {6975, 205, 2, 160},
-	[CHAN_ENUM_6995] = {6995, 209, 2, 160},
-	[CHAN_ENUM_7015] = {7015, 213, 2, 160},
-	[CHAN_ENUM_7035] = {7035, 217, 2, 160},
-	[CHAN_ENUM_7055] = {7055, 221, 2, 160},
+	[CHAN_ENUM_5955] = {5955, 1, 2, 320},
+	[CHAN_ENUM_5975] = {5975, 5, 2, 320},
+	[CHAN_ENUM_5995] = {5995, 9, 2, 320},
+	[CHAN_ENUM_6015] = {6015, 13, 2, 320},
+	[CHAN_ENUM_6035] = {6035, 17, 2, 320},
+	[CHAN_ENUM_6055] = {6055, 21, 2, 320},
+	[CHAN_ENUM_6075] = {6075, 25, 2, 320},
+	[CHAN_ENUM_6095] = {6095, 29, 2, 320},
+	[CHAN_ENUM_6115] = {6115, 33, 2, 320},
+	[CHAN_ENUM_6135] = {6135, 37, 2, 320},
+	[CHAN_ENUM_6155] = {6155, 41, 2, 320},
+	[CHAN_ENUM_6175] = {6175, 45, 2, 320},
+	[CHAN_ENUM_6195] = {6195, 49, 2, 320},
+	[CHAN_ENUM_6215] = {6215, 53, 2, 320},
+	[CHAN_ENUM_6235] = {6235, 57, 2, 320},
+	[CHAN_ENUM_6255] = {6255, 61, 2, 320},
+	[CHAN_ENUM_6275] = {6275, 65, 2, 320},
+	[CHAN_ENUM_6295] = {6295, 69, 2, 320},
+	[CHAN_ENUM_6315] = {6315, 73, 2, 320},
+	[CHAN_ENUM_6335] = {6335, 77, 2, 320},
+	[CHAN_ENUM_6355] = {6355, 81, 2, 320},
+	[CHAN_ENUM_6375] = {6375, 85, 2, 320},
+	[CHAN_ENUM_6395] = {6395, 89, 2, 320},
+	[CHAN_ENUM_6415] = {6415, 93, 2, 320},
+	[CHAN_ENUM_6435] = {6435, 97, 2, 320},
+	[CHAN_ENUM_6455] = {6455, 101, 2, 320},
+	[CHAN_ENUM_6475] = {6475, 105, 2, 320},
+	[CHAN_ENUM_6495] = {6495, 109, 2, 320},
+	[CHAN_ENUM_6515] = {6515, 113, 2, 320},
+	[CHAN_ENUM_6535] = {6535, 117, 2, 320},
+	[CHAN_ENUM_6555] = {6555, 121, 2, 320},
+	[CHAN_ENUM_6575] = {6575, 125, 2, 320},
+	[CHAN_ENUM_6595] = {6595, 129, 2, 320},
+	[CHAN_ENUM_6615] = {6615, 133, 2, 320},
+	[CHAN_ENUM_6635] = {6635, 137, 2, 320},
+	[CHAN_ENUM_6655] = {6655, 141, 2, 320},
+	[CHAN_ENUM_6675] = {6675, 145, 2, 320},
+	[CHAN_ENUM_6695] = {6695, 149, 2, 320},
+	[CHAN_ENUM_6715] = {6715, 153, 2, 320},
+	[CHAN_ENUM_6735] = {6735, 157, 2, 320},
+	[CHAN_ENUM_6755] = {6755, 161, 2, 320},
+	[CHAN_ENUM_6775] = {6775, 165, 2, 320},
+	[CHAN_ENUM_6795] = {6795, 169, 2, 320},
+	[CHAN_ENUM_6815] = {6815, 173, 2, 320},
+	[CHAN_ENUM_6835] = {6835, 177, 2, 320},
+	[CHAN_ENUM_6855] = {6855, 181, 2, 320},
+	[CHAN_ENUM_6875] = {6875, 185, 2, 320},
+	[CHAN_ENUM_6895] = {6895, 189, 2, 320},
+	[CHAN_ENUM_6915] = {6915, 193, 2, 320},
+	[CHAN_ENUM_6935] = {6935, 197, 2, 320},
+	[CHAN_ENUM_6955] = {6955, 201, 2, 320},
+	[CHAN_ENUM_6975] = {6975, 205, 2, 320},
+	[CHAN_ENUM_6995] = {6995, 209, 2, 320},
+	[CHAN_ENUM_7015] = {7015, 213, 2, 320},
+	[CHAN_ENUM_7035] = {7035, 217, 2, 320},
+	[CHAN_ENUM_7055] = {7055, 221, 2, 320},
 	[CHAN_ENUM_7075] = {7075, 225, 2, 160},
 	[CHAN_ENUM_7095] = {7095, 229, 2, 160},
 	[CHAN_ENUM_7115] = {7115, 233, 2, 160}
@@ -588,18 +893,18 @@ const struct chan_map channel_map_jp[NUM_CHANNELS] = {
 	[CHAN_ENUM_5280] = {5280, 56, 2, 160},
 	[CHAN_ENUM_5300] = {5300, 60, 2, 160},
 	[CHAN_ENUM_5320] = {5320, 64, 2, 160},
-	[CHAN_ENUM_5500] = {5500, 100, 2, 160},
-	[CHAN_ENUM_5520] = {5520, 104, 2, 160},
-	[CHAN_ENUM_5540] = {5540, 108, 2, 160},
-	[CHAN_ENUM_5560] = {5560, 112, 2, 160},
-	[CHAN_ENUM_5580] = {5580, 116, 2, 160},
-	[CHAN_ENUM_5600] = {5600, 120, 2, 160},
-	[CHAN_ENUM_5620] = {5620, 124, 2, 160},
-	[CHAN_ENUM_5640] = {5640, 128, 2, 160},
-	[CHAN_ENUM_5660] = {5660, 132, 2, 160},
-	[CHAN_ENUM_5680] = {5680, 136, 2, 160},
-	[CHAN_ENUM_5700] = {5700, 140, 2, 160},
-	[CHAN_ENUM_5720] = {5720, 144, 2, 160},
+	[CHAN_ENUM_5500] = {5500, 100, 2, 240},
+	[CHAN_ENUM_5520] = {5520, 104, 2, 240},
+	[CHAN_ENUM_5540] = {5540, 108, 2, 240},
+	[CHAN_ENUM_5560] = {5560, 112, 2, 240},
+	[CHAN_ENUM_5580] = {5580, 116, 2, 240},
+	[CHAN_ENUM_5600] = {5600, 120, 2, 240},
+	[CHAN_ENUM_5620] = {5620, 124, 2, 240},
+	[CHAN_ENUM_5640] = {5640, 128, 2, 240},
+	[CHAN_ENUM_5660] = {5660, 132, 2, 240},
+	[CHAN_ENUM_5680] = {5680, 136, 2, 240},
+	[CHAN_ENUM_5700] = {5700, 140, 2, 240},
+	[CHAN_ENUM_5720] = {5720, 144, 2, 240},
 	[CHAN_ENUM_5745] = {5745, 149, 2, 160},
 	[CHAN_ENUM_5765] = {5765, 153, 2, 160},
 	[CHAN_ENUM_5785] = {5785, 157, 2, 160},
@@ -629,62 +934,62 @@ const struct chan_map channel_map_jp[NUM_CHANNELS] = {
 #endif /* WLAN_FEATURE_DSRC */
 #ifdef CONFIG_BAND_6GHZ
 	[CHAN_ENUM_5935] = {5935, 2, 2, 20},
-	[CHAN_ENUM_5955] = {5955, 1, 2, 160},
-	[CHAN_ENUM_5975] = {5975, 5, 2, 160},
-	[CHAN_ENUM_5995] = {5995, 9, 2, 160},
-	[CHAN_ENUM_6015] = {6015, 13, 2, 160},
-	[CHAN_ENUM_6035] = {6035, 17, 2, 160},
-	[CHAN_ENUM_6055] = {6055, 21, 2, 160},
-	[CHAN_ENUM_6075] = {6075, 25, 2, 160},
-	[CHAN_ENUM_6095] = {6095, 29, 2, 160},
-	[CHAN_ENUM_6115] = {6115, 33, 2, 160},
-	[CHAN_ENUM_6135] = {6135, 37, 2, 160},
-	[CHAN_ENUM_6155] = {6155, 41, 2, 160},
-	[CHAN_ENUM_6175] = {6175, 45, 2, 160},
-	[CHAN_ENUM_6195] = {6195, 49, 2, 160},
-	[CHAN_ENUM_6215] = {6215, 53, 2, 160},
-	[CHAN_ENUM_6235] = {6235, 57, 2, 160},
-	[CHAN_ENUM_6255] = {6255, 61, 2, 160},
-	[CHAN_ENUM_6275] = {6275, 65, 2, 160},
-	[CHAN_ENUM_6295] = {6295, 69, 2, 160},
-	[CHAN_ENUM_6315] = {6315, 73, 2, 160},
-	[CHAN_ENUM_6335] = {6335, 77, 2, 160},
-	[CHAN_ENUM_6355] = {6355, 81, 2, 160},
-	[CHAN_ENUM_6375] = {6375, 85, 2, 160},
-	[CHAN_ENUM_6395] = {6395, 89, 2, 160},
-	[CHAN_ENUM_6415] = {6415, 93, 2, 160},
-	[CHAN_ENUM_6435] = {6435, 97, 2, 160},
-	[CHAN_ENUM_6455] = {6455, 101, 2, 160},
-	[CHAN_ENUM_6475] = {6475, 105, 2, 160},
-	[CHAN_ENUM_6495] = {6495, 109, 2, 160},
-	[CHAN_ENUM_6515] = {6515, 113, 2, 160},
-	[CHAN_ENUM_6535] = {6535, 117, 2, 160},
-	[CHAN_ENUM_6555] = {6555, 121, 2, 160},
-	[CHAN_ENUM_6575] = {6575, 125, 2, 160},
-	[CHAN_ENUM_6595] = {6595, 129, 2, 160},
-	[CHAN_ENUM_6615] = {6615, 133, 2, 160},
-	[CHAN_ENUM_6635] = {6635, 137, 2, 160},
-	[CHAN_ENUM_6655] = {6655, 141, 2, 160},
-	[CHAN_ENUM_6675] = {6675, 145, 2, 160},
-	[CHAN_ENUM_6695] = {6695, 149, 2, 160},
-	[CHAN_ENUM_6715] = {6715, 153, 2, 160},
-	[CHAN_ENUM_6735] = {6735, 157, 2, 160},
-	[CHAN_ENUM_6755] = {6755, 161, 2, 160},
-	[CHAN_ENUM_6775] = {6775, 165, 2, 160},
-	[CHAN_ENUM_6795] = {6795, 169, 2, 160},
-	[CHAN_ENUM_6815] = {6815, 173, 2, 160},
-	[CHAN_ENUM_6835] = {6835, 177, 2, 160},
-	[CHAN_ENUM_6855] = {6855, 181, 2, 160},
-	[CHAN_ENUM_6875] = {6875, 185, 2, 160},
-	[CHAN_ENUM_6895] = {6895, 189, 2, 160},
-	[CHAN_ENUM_6915] = {6915, 193, 2, 160},
-	[CHAN_ENUM_6935] = {6935, 197, 2, 160},
-	[CHAN_ENUM_6955] = {6955, 201, 2, 160},
-	[CHAN_ENUM_6975] = {6975, 205, 2, 160},
-	[CHAN_ENUM_6995] = {6995, 209, 2, 160},
-	[CHAN_ENUM_7015] = {7015, 213, 2, 160},
-	[CHAN_ENUM_7035] = {7035, 217, 2, 160},
-	[CHAN_ENUM_7055] = {7055, 221, 2, 160},
+	[CHAN_ENUM_5955] = {5955, 1, 2, 320},
+	[CHAN_ENUM_5975] = {5975, 5, 2, 320},
+	[CHAN_ENUM_5995] = {5995, 9, 2, 320},
+	[CHAN_ENUM_6015] = {6015, 13, 2, 320},
+	[CHAN_ENUM_6035] = {6035, 17, 2, 320},
+	[CHAN_ENUM_6055] = {6055, 21, 2, 320},
+	[CHAN_ENUM_6075] = {6075, 25, 2, 320},
+	[CHAN_ENUM_6095] = {6095, 29, 2, 320},
+	[CHAN_ENUM_6115] = {6115, 33, 2, 320},
+	[CHAN_ENUM_6135] = {6135, 37, 2, 320},
+	[CHAN_ENUM_6155] = {6155, 41, 2, 320},
+	[CHAN_ENUM_6175] = {6175, 45, 2, 320},
+	[CHAN_ENUM_6195] = {6195, 49, 2, 320},
+	[CHAN_ENUM_6215] = {6215, 53, 2, 320},
+	[CHAN_ENUM_6235] = {6235, 57, 2, 320},
+	[CHAN_ENUM_6255] = {6255, 61, 2, 320},
+	[CHAN_ENUM_6275] = {6275, 65, 2, 320},
+	[CHAN_ENUM_6295] = {6295, 69, 2, 320},
+	[CHAN_ENUM_6315] = {6315, 73, 2, 320},
+	[CHAN_ENUM_6335] = {6335, 77, 2, 320},
+	[CHAN_ENUM_6355] = {6355, 81, 2, 320},
+	[CHAN_ENUM_6375] = {6375, 85, 2, 320},
+	[CHAN_ENUM_6395] = {6395, 89, 2, 320},
+	[CHAN_ENUM_6415] = {6415, 93, 2, 320},
+	[CHAN_ENUM_6435] = {6435, 97, 2, 320},
+	[CHAN_ENUM_6455] = {6455, 101, 2, 320},
+	[CHAN_ENUM_6475] = {6475, 105, 2, 320},
+	[CHAN_ENUM_6495] = {6495, 109, 2, 320},
+	[CHAN_ENUM_6515] = {6515, 113, 2, 320},
+	[CHAN_ENUM_6535] = {6535, 117, 2, 320},
+	[CHAN_ENUM_6555] = {6555, 121, 2, 320},
+	[CHAN_ENUM_6575] = {6575, 125, 2, 320},
+	[CHAN_ENUM_6595] = {6595, 129, 2, 320},
+	[CHAN_ENUM_6615] = {6615, 133, 2, 320},
+	[CHAN_ENUM_6635] = {6635, 137, 2, 320},
+	[CHAN_ENUM_6655] = {6655, 141, 2, 320},
+	[CHAN_ENUM_6675] = {6675, 145, 2, 320},
+	[CHAN_ENUM_6695] = {6695, 149, 2, 320},
+	[CHAN_ENUM_6715] = {6715, 153, 2, 320},
+	[CHAN_ENUM_6735] = {6735, 157, 2, 320},
+	[CHAN_ENUM_6755] = {6755, 161, 2, 320},
+	[CHAN_ENUM_6775] = {6775, 165, 2, 320},
+	[CHAN_ENUM_6795] = {6795, 169, 2, 320},
+	[CHAN_ENUM_6815] = {6815, 173, 2, 320},
+	[CHAN_ENUM_6835] = {6835, 177, 2, 320},
+	[CHAN_ENUM_6855] = {6855, 181, 2, 320},
+	[CHAN_ENUM_6875] = {6875, 185, 2, 320},
+	[CHAN_ENUM_6895] = {6895, 189, 2, 320},
+	[CHAN_ENUM_6915] = {6915, 193, 2, 320},
+	[CHAN_ENUM_6935] = {6935, 197, 2, 320},
+	[CHAN_ENUM_6955] = {6955, 201, 2, 320},
+	[CHAN_ENUM_6975] = {6975, 205, 2, 320},
+	[CHAN_ENUM_6995] = {6995, 209, 2, 320},
+	[CHAN_ENUM_7015] = {7015, 213, 2, 320},
+	[CHAN_ENUM_7035] = {7035, 217, 2, 320},
+	[CHAN_ENUM_7055] = {7055, 221, 2, 320},
 	[CHAN_ENUM_7075] = {7075, 225, 2, 160},
 	[CHAN_ENUM_7095] = {7095, 229, 2, 160},
 	[CHAN_ENUM_7115] = {7115, 233, 2, 160}
@@ -758,18 +1063,18 @@ const struct chan_map channel_map_global[NUM_CHANNELS] = {
 	[CHAN_ENUM_5280] = {5280, 56, 2, 160},
 	[CHAN_ENUM_5300] = {5300, 60, 2, 160},
 	[CHAN_ENUM_5320] = {5320, 64, 2, 160},
-	[CHAN_ENUM_5500] = {5500, 100, 2, 160},
-	[CHAN_ENUM_5520] = {5520, 104, 2, 160},
-	[CHAN_ENUM_5540] = {5540, 108, 2, 160},
-	[CHAN_ENUM_5560] = {5560, 112, 2, 160},
-	[CHAN_ENUM_5580] = {5580, 116, 2, 160},
-	[CHAN_ENUM_5600] = {5600, 120, 2, 160},
-	[CHAN_ENUM_5620] = {5620, 124, 2, 160},
-	[CHAN_ENUM_5640] = {5640, 128, 2, 160},
-	[CHAN_ENUM_5660] = {5660, 132, 2, 160},
-	[CHAN_ENUM_5680] = {5680, 136, 2, 160},
-	[CHAN_ENUM_5700] = {5700, 140, 2, 160},
-	[CHAN_ENUM_5720] = {5720, 144, 2, 160},
+	[CHAN_ENUM_5500] = {5500, 100, 2, 240},
+	[CHAN_ENUM_5520] = {5520, 104, 2, 240},
+	[CHAN_ENUM_5540] = {5540, 108, 2, 240},
+	[CHAN_ENUM_5560] = {5560, 112, 2, 240},
+	[CHAN_ENUM_5580] = {5580, 116, 2, 240},
+	[CHAN_ENUM_5600] = {5600, 120, 2, 240},
+	[CHAN_ENUM_5620] = {5620, 124, 2, 240},
+	[CHAN_ENUM_5640] = {5640, 128, 2, 240},
+	[CHAN_ENUM_5660] = {5660, 132, 2, 240},
+	[CHAN_ENUM_5680] = {5680, 136, 2, 240},
+	[CHAN_ENUM_5700] = {5700, 140, 2, 240},
+	[CHAN_ENUM_5720] = {5720, 144, 2, 240},
 	[CHAN_ENUM_5745] = {5745, 149, 2, 160},
 	[CHAN_ENUM_5765] = {5765, 153, 2, 160},
 	[CHAN_ENUM_5785] = {5785, 157, 2, 160},
@@ -799,62 +1104,62 @@ const struct chan_map channel_map_global[NUM_CHANNELS] = {
 #endif /* WLAN_FEATURE_DSRC */
 #ifdef CONFIG_BAND_6GHZ
 	[CHAN_ENUM_5935] = {5935, 2, 2, 20},
-	[CHAN_ENUM_5955] = {5955, 1, 2, 160},
-	[CHAN_ENUM_5975] = {5975, 5, 2, 160},
-	[CHAN_ENUM_5995] = {5995, 9, 2, 160},
-	[CHAN_ENUM_6015] = {6015, 13, 2, 160},
-	[CHAN_ENUM_6035] = {6035, 17, 2, 160},
-	[CHAN_ENUM_6055] = {6055, 21, 2, 160},
-	[CHAN_ENUM_6075] = {6075, 25, 2, 160},
-	[CHAN_ENUM_6095] = {6095, 29, 2, 160},
-	[CHAN_ENUM_6115] = {6115, 33, 2, 160},
-	[CHAN_ENUM_6135] = {6135, 37, 2, 160},
-	[CHAN_ENUM_6155] = {6155, 41, 2, 160},
-	[CHAN_ENUM_6175] = {6175, 45, 2, 160},
-	[CHAN_ENUM_6195] = {6195, 49, 2, 160},
-	[CHAN_ENUM_6215] = {6215, 53, 2, 160},
-	[CHAN_ENUM_6235] = {6235, 57, 2, 160},
-	[CHAN_ENUM_6255] = {6255, 61, 2, 160},
-	[CHAN_ENUM_6275] = {6275, 65, 2, 160},
-	[CHAN_ENUM_6295] = {6295, 69, 2, 160},
-	[CHAN_ENUM_6315] = {6315, 73, 2, 160},
-	[CHAN_ENUM_6335] = {6335, 77, 2, 160},
-	[CHAN_ENUM_6355] = {6355, 81, 2, 160},
-	[CHAN_ENUM_6375] = {6375, 85, 2, 160},
-	[CHAN_ENUM_6395] = {6395, 89, 2, 160},
-	[CHAN_ENUM_6415] = {6415, 93, 2, 160},
-	[CHAN_ENUM_6435] = {6435, 97, 2, 160},
-	[CHAN_ENUM_6455] = {6455, 101, 2, 160},
-	[CHAN_ENUM_6475] = {6475, 105, 2, 160},
-	[CHAN_ENUM_6495] = {6495, 109, 2, 160},
-	[CHAN_ENUM_6515] = {6515, 113, 2, 160},
-	[CHAN_ENUM_6535] = {6535, 117, 2, 160},
-	[CHAN_ENUM_6555] = {6555, 121, 2, 160},
-	[CHAN_ENUM_6575] = {6575, 125, 2, 160},
-	[CHAN_ENUM_6595] = {6595, 129, 2, 160},
-	[CHAN_ENUM_6615] = {6615, 133, 2, 160},
-	[CHAN_ENUM_6635] = {6635, 137, 2, 160},
-	[CHAN_ENUM_6655] = {6655, 141, 2, 160},
-	[CHAN_ENUM_6675] = {6675, 145, 2, 160},
-	[CHAN_ENUM_6695] = {6695, 149, 2, 160},
-	[CHAN_ENUM_6715] = {6715, 153, 2, 160},
-	[CHAN_ENUM_6735] = {6735, 157, 2, 160},
-	[CHAN_ENUM_6755] = {6755, 161, 2, 160},
-	[CHAN_ENUM_6775] = {6775, 165, 2, 160},
-	[CHAN_ENUM_6795] = {6795, 169, 2, 160},
-	[CHAN_ENUM_6815] = {6815, 173, 2, 160},
-	[CHAN_ENUM_6835] = {6835, 177, 2, 160},
-	[CHAN_ENUM_6855] = {6855, 181, 2, 160},
-	[CHAN_ENUM_6875] = {6875, 185, 2, 160},
-	[CHAN_ENUM_6895] = {6895, 189, 2, 160},
-	[CHAN_ENUM_6915] = {6915, 193, 2, 160},
-	[CHAN_ENUM_6935] = {6935, 197, 2, 160},
-	[CHAN_ENUM_6955] = {6955, 201, 2, 160},
-	[CHAN_ENUM_6975] = {6975, 205, 2, 160},
-	[CHAN_ENUM_6995] = {6995, 209, 2, 160},
-	[CHAN_ENUM_7015] = {7015, 213, 2, 160},
-	[CHAN_ENUM_7035] = {7035, 217, 2, 160},
-	[CHAN_ENUM_7055] = {7055, 221, 2, 160},
+	[CHAN_ENUM_5955] = {5955, 1, 2, 320},
+	[CHAN_ENUM_5975] = {5975, 5, 2, 320},
+	[CHAN_ENUM_5995] = {5995, 9, 2, 320},
+	[CHAN_ENUM_6015] = {6015, 13, 2, 320},
+	[CHAN_ENUM_6035] = {6035, 17, 2, 320},
+	[CHAN_ENUM_6055] = {6055, 21, 2, 320},
+	[CHAN_ENUM_6075] = {6075, 25, 2, 320},
+	[CHAN_ENUM_6095] = {6095, 29, 2, 320},
+	[CHAN_ENUM_6115] = {6115, 33, 2, 320},
+	[CHAN_ENUM_6135] = {6135, 37, 2, 320},
+	[CHAN_ENUM_6155] = {6155, 41, 2, 320},
+	[CHAN_ENUM_6175] = {6175, 45, 2, 320},
+	[CHAN_ENUM_6195] = {6195, 49, 2, 320},
+	[CHAN_ENUM_6215] = {6215, 53, 2, 320},
+	[CHAN_ENUM_6235] = {6235, 57, 2, 320},
+	[CHAN_ENUM_6255] = {6255, 61, 2, 320},
+	[CHAN_ENUM_6275] = {6275, 65, 2, 320},
+	[CHAN_ENUM_6295] = {6295, 69, 2, 320},
+	[CHAN_ENUM_6315] = {6315, 73, 2, 320},
+	[CHAN_ENUM_6335] = {6335, 77, 2, 320},
+	[CHAN_ENUM_6355] = {6355, 81, 2, 320},
+	[CHAN_ENUM_6375] = {6375, 85, 2, 320},
+	[CHAN_ENUM_6395] = {6395, 89, 2, 320},
+	[CHAN_ENUM_6415] = {6415, 93, 2, 320},
+	[CHAN_ENUM_6435] = {6435, 97, 2, 320},
+	[CHAN_ENUM_6455] = {6455, 101, 2, 320},
+	[CHAN_ENUM_6475] = {6475, 105, 2, 320},
+	[CHAN_ENUM_6495] = {6495, 109, 2, 320},
+	[CHAN_ENUM_6515] = {6515, 113, 2, 320},
+	[CHAN_ENUM_6535] = {6535, 117, 2, 320},
+	[CHAN_ENUM_6555] = {6555, 121, 2, 320},
+	[CHAN_ENUM_6575] = {6575, 125, 2, 320},
+	[CHAN_ENUM_6595] = {6595, 129, 2, 320},
+	[CHAN_ENUM_6615] = {6615, 133, 2, 320},
+	[CHAN_ENUM_6635] = {6635, 137, 2, 320},
+	[CHAN_ENUM_6655] = {6655, 141, 2, 320},
+	[CHAN_ENUM_6675] = {6675, 145, 2, 320},
+	[CHAN_ENUM_6695] = {6695, 149, 2, 320},
+	[CHAN_ENUM_6715] = {6715, 153, 2, 320},
+	[CHAN_ENUM_6735] = {6735, 157, 2, 320},
+	[CHAN_ENUM_6755] = {6755, 161, 2, 320},
+	[CHAN_ENUM_6775] = {6775, 165, 2, 320},
+	[CHAN_ENUM_6795] = {6795, 169, 2, 320},
+	[CHAN_ENUM_6815] = {6815, 173, 2, 320},
+	[CHAN_ENUM_6835] = {6835, 177, 2, 320},
+	[CHAN_ENUM_6855] = {6855, 181, 2, 320},
+	[CHAN_ENUM_6875] = {6875, 185, 2, 320},
+	[CHAN_ENUM_6895] = {6895, 189, 2, 320},
+	[CHAN_ENUM_6915] = {6915, 193, 2, 320},
+	[CHAN_ENUM_6935] = {6935, 197, 2, 320},
+	[CHAN_ENUM_6955] = {6955, 201, 2, 320},
+	[CHAN_ENUM_6975] = {6975, 205, 2, 320},
+	[CHAN_ENUM_6995] = {6995, 209, 2, 320},
+	[CHAN_ENUM_7015] = {7015, 213, 2, 320},
+	[CHAN_ENUM_7035] = {7035, 217, 2, 320},
+	[CHAN_ENUM_7055] = {7055, 221, 2, 320},
 	[CHAN_ENUM_7075] = {7075, 225, 2, 160},
 	[CHAN_ENUM_7095] = {7095, 229, 2, 160},
 	[CHAN_ENUM_7115] = {7115, 233, 2, 160}
@@ -920,6 +1225,16 @@ const struct chan_map channel_map_china[NUM_CHANNELS] = {
 	[CHAN_ENUM_5060] = {5060, INVALID_CHANNEL_NUM, 2, 20},
 	[CHAN_ENUM_5080] = {5080, INVALID_CHANNEL_NUM, 2, 20},
 #endif /* CONFIG_49GHZ_CHAN */
+#ifdef WLAN_REG_AUTO
+	[CHAN_ENUM_5180] = {5180, INVALID_CHANNEL_NUM, 2, 160},
+	[CHAN_ENUM_5200] = {5200, INVALID_CHANNEL_NUM, 2, 160},
+	[CHAN_ENUM_5220] = {5220, INVALID_CHANNEL_NUM, 2, 160},
+	[CHAN_ENUM_5240] = {5240, INVALID_CHANNEL_NUM, 2, 160},
+	[CHAN_ENUM_5260] = {5260, INVALID_CHANNEL_NUM, 2, 160},
+	[CHAN_ENUM_5280] = {5280, INVALID_CHANNEL_NUM, 2, 160},
+	[CHAN_ENUM_5300] = {5300, INVALID_CHANNEL_NUM, 2, 160},
+	[CHAN_ENUM_5320] = {5320, INVALID_CHANNEL_NUM, 2, 160},
+#else
 	[CHAN_ENUM_5180] = {5180, 36, 2, 160},
 	[CHAN_ENUM_5200] = {5200, 40, 2, 160},
 	[CHAN_ENUM_5220] = {5220, 44, 2, 160},
@@ -928,18 +1243,19 @@ const struct chan_map channel_map_china[NUM_CHANNELS] = {
 	[CHAN_ENUM_5280] = {5280, 56, 2, 160},
 	[CHAN_ENUM_5300] = {5300, 60, 2, 160},
 	[CHAN_ENUM_5320] = {5320, 64, 2, 160},
-	[CHAN_ENUM_5500] = {5500, 100, 2, 160},
-	[CHAN_ENUM_5520] = {5520, 104, 2, 160},
-	[CHAN_ENUM_5540] = {5540, 108, 2, 160},
-	[CHAN_ENUM_5560] = {5560, 112, 2, 160},
-	[CHAN_ENUM_5580] = {5580, 116, 2, 160},
-	[CHAN_ENUM_5600] = {5600, 120, 2, 160},
-	[CHAN_ENUM_5620] = {5620, 124, 2, 160},
-	[CHAN_ENUM_5640] = {5640, 128, 2, 160},
-	[CHAN_ENUM_5660] = {5660, 132, 2, 160},
-	[CHAN_ENUM_5680] = {5680, 136, 2, 160},
-	[CHAN_ENUM_5700] = {5700, 140, 2, 160},
-	[CHAN_ENUM_5720] = {5720, 144, 2, 160},
+#endif
+	[CHAN_ENUM_5500] = {5500, 100, 2, 240},
+	[CHAN_ENUM_5520] = {5520, 104, 2, 240},
+	[CHAN_ENUM_5540] = {5540, 108, 2, 240},
+	[CHAN_ENUM_5560] = {5560, 112, 2, 240},
+	[CHAN_ENUM_5580] = {5580, 116, 2, 240},
+	[CHAN_ENUM_5600] = {5600, 120, 2, 240},
+	[CHAN_ENUM_5620] = {5620, 124, 2, 240},
+	[CHAN_ENUM_5640] = {5640, 128, 2, 240},
+	[CHAN_ENUM_5660] = {5660, 132, 2, 240},
+	[CHAN_ENUM_5680] = {5680, 136, 2, 240},
+	[CHAN_ENUM_5700] = {5700, 140, 2, 240},
+	[CHAN_ENUM_5720] = {5720, 144, 2, 240},
 	[CHAN_ENUM_5745] = {5745, 149, 2, 160},
 	[CHAN_ENUM_5765] = {5765, 153, 2, 160},
 	[CHAN_ENUM_5785] = {5785, 157, 2, 160},
@@ -969,67 +1285,82 @@ const struct chan_map channel_map_china[NUM_CHANNELS] = {
 #endif /* WLAN_FEATURE_DSRC */
 #ifdef CONFIG_BAND_6GHZ
 	[CHAN_ENUM_5935] = {5935, 2, 2, 20},
-	[CHAN_ENUM_5955] = {5955, 1, 2, 160},
-	[CHAN_ENUM_5975] = {5975, 5, 2, 160},
-	[CHAN_ENUM_5995] = {5995, 9, 2, 160},
-	[CHAN_ENUM_6015] = {6015, 13, 2, 160},
-	[CHAN_ENUM_6035] = {6035, 17, 2, 160},
-	[CHAN_ENUM_6055] = {6055, 21, 2, 160},
-	[CHAN_ENUM_6075] = {6075, 25, 2, 160},
-	[CHAN_ENUM_6095] = {6095, 29, 2, 160},
-	[CHAN_ENUM_6115] = {6115, 33, 2, 160},
-	[CHAN_ENUM_6135] = {6135, 37, 2, 160},
-	[CHAN_ENUM_6155] = {6155, 41, 2, 160},
-	[CHAN_ENUM_6175] = {6175, 45, 2, 160},
-	[CHAN_ENUM_6195] = {6195, 49, 2, 160},
-	[CHAN_ENUM_6215] = {6215, 53, 2, 160},
-	[CHAN_ENUM_6235] = {6235, 57, 2, 160},
-	[CHAN_ENUM_6255] = {6255, 61, 2, 160},
-	[CHAN_ENUM_6275] = {6275, 65, 2, 160},
-	[CHAN_ENUM_6295] = {6295, 69, 2, 160},
-	[CHAN_ENUM_6315] = {6315, 73, 2, 160},
-	[CHAN_ENUM_6335] = {6335, 77, 2, 160},
-	[CHAN_ENUM_6355] = {6355, 81, 2, 160},
-	[CHAN_ENUM_6375] = {6375, 85, 2, 160},
-	[CHAN_ENUM_6395] = {6395, 89, 2, 160},
-	[CHAN_ENUM_6415] = {6415, 93, 2, 160},
-	[CHAN_ENUM_6435] = {6435, 97, 2, 160},
-	[CHAN_ENUM_6455] = {6455, 101, 2, 160},
-	[CHAN_ENUM_6475] = {6475, 105, 2, 160},
-	[CHAN_ENUM_6495] = {6495, 109, 2, 160},
-	[CHAN_ENUM_6515] = {6515, 113, 2, 160},
-	[CHAN_ENUM_6535] = {6535, 117, 2, 160},
-	[CHAN_ENUM_6555] = {6555, 121, 2, 160},
-	[CHAN_ENUM_6575] = {6575, 125, 2, 160},
-	[CHAN_ENUM_6595] = {6595, 129, 2, 160},
-	[CHAN_ENUM_6615] = {6615, 133, 2, 160},
-	[CHAN_ENUM_6635] = {6635, 137, 2, 160},
-	[CHAN_ENUM_6655] = {6655, 141, 2, 160},
-	[CHAN_ENUM_6675] = {6675, 145, 2, 160},
-	[CHAN_ENUM_6695] = {6695, 149, 2, 160},
-	[CHAN_ENUM_6715] = {6715, 153, 2, 160},
-	[CHAN_ENUM_6735] = {6735, 157, 2, 160},
-	[CHAN_ENUM_6755] = {6755, 161, 2, 160},
-	[CHAN_ENUM_6775] = {6775, 165, 2, 160},
-	[CHAN_ENUM_6795] = {6795, 169, 2, 160},
-	[CHAN_ENUM_6815] = {6815, 173, 2, 160},
-	[CHAN_ENUM_6835] = {6835, 177, 2, 160},
-	[CHAN_ENUM_6855] = {6855, 181, 2, 160},
-	[CHAN_ENUM_6875] = {6875, 185, 2, 160},
-	[CHAN_ENUM_6895] = {6895, 189, 2, 160},
-	[CHAN_ENUM_6915] = {6915, 193, 2, 160},
-	[CHAN_ENUM_6935] = {6935, 197, 2, 160},
-	[CHAN_ENUM_6955] = {6955, 201, 2, 160},
-	[CHAN_ENUM_6975] = {6975, 205, 2, 160},
-	[CHAN_ENUM_6995] = {6995, 209, 2, 160},
-	[CHAN_ENUM_7015] = {7015, 213, 2, 160},
-	[CHAN_ENUM_7035] = {7035, 217, 2, 160},
-	[CHAN_ENUM_7055] = {7055, 221, 2, 160},
+	[CHAN_ENUM_5955] = {5955, 1, 2, 320},
+	[CHAN_ENUM_5975] = {5975, 5, 2, 320},
+	[CHAN_ENUM_5995] = {5995, 9, 2, 320},
+	[CHAN_ENUM_6015] = {6015, 13, 2, 320},
+	[CHAN_ENUM_6035] = {6035, 17, 2, 320},
+	[CHAN_ENUM_6055] = {6055, 21, 2, 320},
+	[CHAN_ENUM_6075] = {6075, 25, 2, 320},
+	[CHAN_ENUM_6095] = {6095, 29, 2, 320},
+	[CHAN_ENUM_6115] = {6115, 33, 2, 320},
+	[CHAN_ENUM_6135] = {6135, 37, 2, 320},
+	[CHAN_ENUM_6155] = {6155, 41, 2, 320},
+	[CHAN_ENUM_6175] = {6175, 45, 2, 320},
+	[CHAN_ENUM_6195] = {6195, 49, 2, 320},
+	[CHAN_ENUM_6215] = {6215, 53, 2, 320},
+	[CHAN_ENUM_6235] = {6235, 57, 2, 320},
+	[CHAN_ENUM_6255] = {6255, 61, 2, 320},
+	[CHAN_ENUM_6275] = {6275, 65, 2, 320},
+	[CHAN_ENUM_6295] = {6295, 69, 2, 320},
+	[CHAN_ENUM_6315] = {6315, 73, 2, 320},
+	[CHAN_ENUM_6335] = {6335, 77, 2, 320},
+	[CHAN_ENUM_6355] = {6355, 81, 2, 320},
+	[CHAN_ENUM_6375] = {6375, 85, 2, 320},
+	[CHAN_ENUM_6395] = {6395, 89, 2, 320},
+	[CHAN_ENUM_6415] = {6415, 93, 2, 320},
+	[CHAN_ENUM_6435] = {6435, 97, 2, 320},
+	[CHAN_ENUM_6455] = {6455, 101, 2, 320},
+	[CHAN_ENUM_6475] = {6475, 105, 2, 320},
+	[CHAN_ENUM_6495] = {6495, 109, 2, 320},
+	[CHAN_ENUM_6515] = {6515, 113, 2, 320},
+	[CHAN_ENUM_6535] = {6535, 117, 2, 320},
+	[CHAN_ENUM_6555] = {6555, 121, 2, 320},
+	[CHAN_ENUM_6575] = {6575, 125, 2, 320},
+	[CHAN_ENUM_6595] = {6595, 129, 2, 320},
+	[CHAN_ENUM_6615] = {6615, 133, 2, 320},
+	[CHAN_ENUM_6635] = {6635, 137, 2, 320},
+	[CHAN_ENUM_6655] = {6655, 141, 2, 320},
+	[CHAN_ENUM_6675] = {6675, 145, 2, 320},
+	[CHAN_ENUM_6695] = {6695, 149, 2, 320},
+	[CHAN_ENUM_6715] = {6715, 153, 2, 320},
+	[CHAN_ENUM_6735] = {6735, 157, 2, 320},
+	[CHAN_ENUM_6755] = {6755, 161, 2, 320},
+	[CHAN_ENUM_6775] = {6775, 165, 2, 320},
+	[CHAN_ENUM_6795] = {6795, 169, 2, 320},
+	[CHAN_ENUM_6815] = {6815, 173, 2, 320},
+	[CHAN_ENUM_6835] = {6835, 177, 2, 320},
+	[CHAN_ENUM_6855] = {6855, 181, 2, 320},
+	[CHAN_ENUM_6875] = {6875, 185, 2, 320},
+	[CHAN_ENUM_6895] = {6895, 189, 2, 320},
+	[CHAN_ENUM_6915] = {6915, 193, 2, 320},
+	[CHAN_ENUM_6935] = {6935, 197, 2, 320},
+	[CHAN_ENUM_6955] = {6955, 201, 2, 320},
+	[CHAN_ENUM_6975] = {6975, 205, 2, 320},
+	[CHAN_ENUM_6995] = {6995, 209, 2, 320},
+	[CHAN_ENUM_7015] = {7015, 213, 2, 320},
+	[CHAN_ENUM_7035] = {7035, 217, 2, 320},
+	[CHAN_ENUM_7055] = {7055, 221, 2, 320},
 	[CHAN_ENUM_7075] = {7075, 225, 2, 160},
 	[CHAN_ENUM_7095] = {7095, 229, 2, 160},
 	[CHAN_ENUM_7115] = {7115, 233, 2, 160}
 #endif /* CONFIG_BAND_6GHZ */
 };
+
+static uint8_t reg_calculate_max_5gh_enum(void)
+{
+	int16_t idx;
+	uint8_t max_valid_ieee_chan = INVALID_CHANNEL_NUM;
+
+	for (idx = MAX_5GHZ_CHANNEL; idx >= 0; idx--) {
+		if (channel_map[idx].chan_num != INVALID_CHANNEL_NUM) {
+			max_valid_ieee_chan = channel_map[idx].chan_num;
+			break;
+		}
+	}
+
+	return max_valid_ieee_chan;
+}
 
 void reg_init_channel_map(enum dfs_reg dfs_region)
 {
@@ -1055,8 +1386,39 @@ void reg_init_channel_map(enum dfs_reg dfs_region)
 		channel_map = channel_map_global;
 		break;
 	}
+
+	g_reg_max_5g_chan_num = reg_calculate_max_5gh_enum();
 }
 
+#ifdef WLAN_FEATURE_11BE
+uint16_t reg_get_bw_value(enum phy_ch_width bw)
+{
+	switch (bw) {
+	case CH_WIDTH_20MHZ:
+		return 20;
+	case CH_WIDTH_40MHZ:
+		return 40;
+	case CH_WIDTH_80MHZ:
+		return 80;
+	case CH_WIDTH_160MHZ:
+		return 160;
+	case CH_WIDTH_80P80MHZ:
+		return 160;
+	case CH_WIDTH_INVALID:
+		return 0;
+	case CH_WIDTH_5MHZ:
+		return 5;
+	case CH_WIDTH_10MHZ:
+		return 10;
+	case CH_WIDTH_320MHZ:
+	case CH_WIDTH_MAX:
+		return 320;
+	default:
+		return 0;
+	}
+}
+
+#else
 uint16_t reg_get_bw_value(enum phy_ch_width bw)
 {
 	switch (bw) {
@@ -1082,6 +1444,7 @@ uint16_t reg_get_bw_value(enum phy_ch_width bw)
 		return 0;
 	}
 }
+#endif
 
 struct wlan_lmac_if_reg_tx_ops *reg_get_psoc_tx_ops(
 		struct wlan_objmgr_psoc *psoc)
@@ -1097,240 +1460,19 @@ struct wlan_lmac_if_reg_tx_ops *reg_get_psoc_tx_ops(
 	return &tx_ops->reg_ops;
 }
 
-#ifdef CONFIG_CHAN_NUM_API
-enum channel_enum reg_get_chan_enum(uint8_t chan_num)
+struct wlan_lmac_if_afc_tx_ops *afc_get_psoc_tx_ops(
+		struct wlan_objmgr_psoc *psoc)
 {
-	uint32_t count;
+	struct wlan_lmac_if_tx_ops *tx_ops;
 
-	for (count = 0; count < NUM_CHANNELS; count++)
-		if (channel_map[count].chan_num == chan_num)
-			return count;
+	tx_ops = wlan_psoc_get_lmac_if_txops(psoc);
+	if (!tx_ops) {
+		reg_err("tx_ops is NULL");
+		return NULL;
+	}
 
-	reg_err_rl("invalid channel number %d", chan_num);
-
-	return INVALID_CHANNEL;
+	return &tx_ops->afc_ops;
 }
-
-enum channel_state reg_get_channel_state(struct wlan_objmgr_pdev *pdev,
-					 uint8_t ch)
-{
-	enum channel_enum ch_idx;
-	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
-
-	ch_idx = reg_get_chan_enum(ch);
-
-	if (ch_idx == INVALID_CHANNEL)
-		return CHANNEL_STATE_INVALID;
-
-	pdev_priv_obj = reg_get_pdev_obj(pdev);
-
-	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
-		reg_err("pdev reg obj is NULL");
-		return CHANNEL_STATE_INVALID;
-	}
-
-	return pdev_priv_obj->cur_chan_list[ch_idx].state;
-}
-
-/**
- * reg_get_5g_bonded_chan_array() - get ptr to bonded channel
- * @pdev: Pointer to pdev structure
- * @oper_ch: operating channel number
- * @bonded_chan_ar: bonded channel array
- * @array_size; Array size
- * @bonded_chan_ptr_ptr: bonded channel ptr ptr
- *
- * Return: bonded channel state
- */
-static enum channel_state reg_get_5g_bonded_chan_array(
-		struct wlan_objmgr_pdev *pdev,
-		uint8_t oper_chan,
-		const struct bonded_channel bonded_chan_ar[],
-		uint16_t array_size,
-		const struct bonded_channel **bonded_chan_ptr_ptr)
-{
-	int i;
-	uint8_t chan_num;
-	const struct bonded_channel *bonded_chan_ptr = NULL;
-	enum channel_state chan_state = CHANNEL_STATE_INVALID;
-	enum channel_state temp_chan_state;
-
-	for (i = 0; i < array_size; i++) {
-		if ((oper_chan >= bonded_chan_ar[i].start_ch) &&
-		    (oper_chan <= bonded_chan_ar[i].end_ch)) {
-			bonded_chan_ptr = &bonded_chan_ar[i];
-			break;
-		}
-	}
-
-	if (!bonded_chan_ptr)
-		return chan_state;
-
-	*bonded_chan_ptr_ptr = bonded_chan_ptr;
-	chan_num =  bonded_chan_ptr->start_ch;
-	while (chan_num <= bonded_chan_ptr->end_ch) {
-		temp_chan_state = reg_get_channel_state(pdev, chan_num);
-		if (temp_chan_state < chan_state)
-			chan_state = temp_chan_state;
-		chan_num = chan_num + 4;
-	}
-
-	return chan_state;
-}
-
-enum channel_state reg_get_5g_bonded_channel(
-		struct wlan_objmgr_pdev *pdev, uint8_t chan_num,
-		enum phy_ch_width ch_width,
-		const struct bonded_channel **bonded_chan_ptr_ptr)
-{
-	if (ch_width == CH_WIDTH_80P80MHZ)
-		return reg_get_5g_bonded_chan_array(pdev, chan_num,
-				bonded_chan_80mhz_list,
-				QDF_ARRAY_SIZE(bonded_chan_80mhz_list),
-				bonded_chan_ptr_ptr);
-	else if (ch_width == CH_WIDTH_160MHZ)
-		return reg_get_5g_bonded_chan_array(pdev, chan_num,
-				bonded_chan_160mhz_list,
-				QDF_ARRAY_SIZE(bonded_chan_160mhz_list),
-				bonded_chan_ptr_ptr);
-	else if (ch_width == CH_WIDTH_80MHZ)
-		return reg_get_5g_bonded_chan_array(pdev, chan_num,
-				bonded_chan_80mhz_list,
-				QDF_ARRAY_SIZE(bonded_chan_80mhz_list),
-				bonded_chan_ptr_ptr);
-	else if (ch_width == CH_WIDTH_40MHZ)
-		return reg_get_5g_bonded_chan_array(pdev, chan_num,
-				bonded_chan_40mhz_list,
-				QDF_ARRAY_SIZE(bonded_chan_40mhz_list),
-				bonded_chan_ptr_ptr);
-	else
-		return reg_get_channel_state(pdev, chan_num);
-}
-
-enum channel_state reg_get_5g_bonded_channel_state(
-		struct wlan_objmgr_pdev *pdev,
-		uint8_t ch, enum phy_ch_width bw)
-{
-	enum channel_enum ch_indx;
-	enum channel_state chan_state;
-	struct regulatory_channel *reg_channels;
-	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
-	bool bw_enabled = false;
-	const struct bonded_channel *bonded_chan_ptr = NULL;
-
-	if (bw > CH_WIDTH_80P80MHZ) {
-		reg_err("bw passed is not good");
-		return CHANNEL_STATE_INVALID;
-	}
-
-	chan_state = reg_get_5g_bonded_channel(pdev, ch, bw, &bonded_chan_ptr);
-
-	if ((chan_state == CHANNEL_STATE_INVALID) ||
-	    (chan_state == CHANNEL_STATE_DISABLE))
-		return chan_state;
-
-	pdev_priv_obj = reg_get_pdev_obj(pdev);
-
-	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
-		reg_err("pdev reg obj is NULL");
-		return CHANNEL_STATE_INVALID;
-	}
-	reg_channels = pdev_priv_obj->cur_chan_list;
-
-	ch_indx = reg_get_chan_enum(ch);
-	if (ch_indx == INVALID_CHANNEL)
-		return CHANNEL_STATE_INVALID;
-	if (bw == CH_WIDTH_5MHZ)
-		bw_enabled = true;
-	else if (bw == CH_WIDTH_10MHZ)
-		bw_enabled = (reg_channels[ch_indx].min_bw <= 10) &&
-			(reg_channels[ch_indx].max_bw >= 10);
-	else if (bw == CH_WIDTH_20MHZ)
-		bw_enabled = (reg_channels[ch_indx].min_bw <= 20) &&
-			(reg_channels[ch_indx].max_bw >= 20);
-	else if (bw == CH_WIDTH_40MHZ)
-		bw_enabled = (reg_channels[ch_indx].min_bw <= 40) &&
-			(reg_channels[ch_indx].max_bw >= 40);
-	else if (bw == CH_WIDTH_80MHZ)
-		bw_enabled = (reg_channels[ch_indx].min_bw <= 80) &&
-			(reg_channels[ch_indx].max_bw >= 80);
-	else if (bw == CH_WIDTH_160MHZ)
-		bw_enabled = (reg_channels[ch_indx].min_bw <= 160) &&
-			(reg_channels[ch_indx].max_bw >= 160);
-	else if (bw == CH_WIDTH_80P80MHZ)
-		bw_enabled = (reg_channels[ch_indx].min_bw <= 80) &&
-			(reg_channels[ch_indx].max_bw >= 80);
-
-	if (bw_enabled)
-		return chan_state;
-	else
-		return CHANNEL_STATE_DISABLE;
-}
-
-enum channel_state reg_get_2g_bonded_channel_state(
-		struct wlan_objmgr_pdev *pdev,
-		uint8_t oper_ch, uint8_t sec_ch,
-		enum phy_ch_width bw)
-{
-	enum channel_enum chan_idx;
-	enum channel_state chan_state;
-	struct regulatory_channel *reg_channels;
-	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
-	bool bw_enabled = false;
-	enum channel_state chan_state2 = CHANNEL_STATE_INVALID;
-
-	if (bw > CH_WIDTH_40MHZ)
-		return CHANNEL_STATE_INVALID;
-
-	if (bw == CH_WIDTH_40MHZ) {
-		if ((sec_ch + 4 != oper_ch) &&
-		    (oper_ch + 4 != sec_ch))
-			return CHANNEL_STATE_INVALID;
-		chan_state2 = reg_get_channel_state(pdev, sec_ch);
-		if (chan_state2 == CHANNEL_STATE_INVALID)
-			return chan_state2;
-	}
-
-	pdev_priv_obj = reg_get_pdev_obj(pdev);
-
-	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
-		reg_err("reg pdev priv obj is NULL");
-		return CHANNEL_STATE_INVALID;
-	}
-
-	reg_channels = pdev_priv_obj->cur_chan_list;
-
-	chan_state = reg_get_channel_state(pdev, oper_ch);
-	if (chan_state2 < chan_state)
-		chan_state = chan_state2;
-
-	if ((chan_state == CHANNEL_STATE_INVALID) ||
-	    (chan_state == CHANNEL_STATE_DISABLE))
-		return chan_state;
-
-	chan_idx = reg_get_chan_enum(oper_ch);
-	if (chan_idx == INVALID_CHANNEL)
-		return CHANNEL_STATE_INVALID;
-	if (bw == CH_WIDTH_5MHZ)
-		bw_enabled = true;
-	else if (bw == CH_WIDTH_10MHZ)
-		bw_enabled = (reg_channels[chan_idx].min_bw <= 10) &&
-			(reg_channels[chan_idx].max_bw >= 10);
-	else if (bw == CH_WIDTH_20MHZ)
-		bw_enabled = (reg_channels[chan_idx].min_bw <= 20) &&
-			(reg_channels[chan_idx].max_bw >= 20);
-	else if (bw == CH_WIDTH_40MHZ)
-		bw_enabled = (reg_channels[chan_idx].min_bw <= 40) &&
-			(reg_channels[chan_idx].max_bw >= 40);
-
-	if (bw_enabled)
-		return chan_state;
-	else
-		return CHANNEL_STATE_DISABLE;
-
-	return CHANNEL_STATE_ENABLE;
-}
-#endif /* CONFIG_CHAN_NUM_API */
 
 /**
  * reg_combine_channel_states() - Get minimum of channel state1 and state2
@@ -1339,9 +1481,8 @@ enum channel_state reg_get_2g_bonded_channel_state(
  *
  * Return: Channel state
  */
-static enum channel_state reg_combine_channel_states(
-	enum channel_state chan_state1,
-	enum channel_state chan_state2)
+enum channel_state reg_combine_channel_states(enum channel_state chan_state1,
+					      enum channel_state chan_state2)
 {
 	if ((chan_state1 == CHANNEL_STATE_INVALID) ||
 	    (chan_state2 == CHANNEL_STATE_INVALID))
@@ -1349,169 +1490,6 @@ static enum channel_state reg_combine_channel_states(
 	else
 		return min(chan_state1, chan_state2);
 }
-
-#ifdef CONFIG_CHAN_NUM_API
-/**
- * reg_set_5g_channel_params () - Sets channel parameteres for given bandwidth
- * @ch: channel number.
- * @ch_params: pointer to the channel parameters.
- *
- * Return: None
- */
-static void reg_set_5g_channel_params(struct wlan_objmgr_pdev *pdev,
-				      uint8_t ch,
-				      struct ch_params *ch_params)
-{
-	/*
-	 * Set channel parameters like center frequency for a bonded channel
-	 * state. Also return the maximum bandwidth supported by the channel.
-	 */
-
-	enum channel_state chan_state = CHANNEL_STATE_ENABLE;
-	enum channel_state chan_state2 = CHANNEL_STATE_ENABLE;
-	const struct bonded_channel *bonded_chan_ptr = NULL;
-	const struct bonded_channel *bonded_chan_ptr2 = NULL;
-
-	if (!ch_params) {
-		reg_err("ch_params is NULL");
-		return;
-	}
-
-	if (ch_params->ch_width >= CH_WIDTH_MAX) {
-		if (ch_params->center_freq_seg1 != 0)
-			ch_params->ch_width = CH_WIDTH_80P80MHZ;
-		else
-			ch_params->ch_width = CH_WIDTH_160MHZ;
-	}
-
-	while (ch_params->ch_width != CH_WIDTH_INVALID) {
-		bonded_chan_ptr = NULL;
-		bonded_chan_ptr2 = NULL;
-		chan_state = reg_get_5g_bonded_channel(
-				pdev, ch, ch_params->ch_width,
-				&bonded_chan_ptr);
-
-		chan_state = reg_get_5g_bonded_channel_state(
-				pdev, ch, ch_params->ch_width);
-
-		if (ch_params->ch_width == CH_WIDTH_80P80MHZ) {
-			chan_state2 = reg_get_5g_bonded_channel_state(
-					pdev, ch_params->center_freq_seg1 - 2,
-					CH_WIDTH_80MHZ);
-
-			chan_state = reg_combine_channel_states(
-					chan_state, chan_state2);
-		}
-
-		if ((chan_state != CHANNEL_STATE_ENABLE) &&
-		    (chan_state != CHANNEL_STATE_DFS))
-			goto update_bw;
-
-		if (ch_params->ch_width <= CH_WIDTH_20MHZ) {
-			ch_params->sec_ch_offset = NO_SEC_CH;
-			ch_params->center_freq_seg0 = ch;
-			break;
-		} else if (ch_params->ch_width >= CH_WIDTH_40MHZ) {
-			reg_get_5g_bonded_chan_array(
-					pdev, ch, bonded_chan_40mhz_list,
-					QDF_ARRAY_SIZE(bonded_chan_40mhz_list),
-					&bonded_chan_ptr2);
-			if (!bonded_chan_ptr || !bonded_chan_ptr2)
-				goto update_bw;
-			if (ch == bonded_chan_ptr2->start_ch)
-				ch_params->sec_ch_offset = LOW_PRIMARY_CH;
-			else
-				ch_params->sec_ch_offset = HIGH_PRIMARY_CH;
-
-			ch_params->center_freq_seg0 =
-				(bonded_chan_ptr->start_ch +
-				 bonded_chan_ptr->end_ch) / 2;
-			break;
-		}
-update_bw:
-		ch_params->ch_width = get_next_lower_bw[ch_params->ch_width];
-	}
-
-	if (ch_params->ch_width == CH_WIDTH_160MHZ) {
-		ch_params->center_freq_seg1 = ch_params->center_freq_seg0;
-		chan_state = reg_get_5g_bonded_channel(
-				pdev, ch, CH_WIDTH_80MHZ, &bonded_chan_ptr);
-		if (bonded_chan_ptr)
-			ch_params->center_freq_seg0 =
-				(bonded_chan_ptr->start_ch +
-				 bonded_chan_ptr->end_ch) / 2;
-	}
-
-	/* Overwrite center_freq_seg1 to 0 for non 160 and 80+80 width */
-	if (!(ch_params->ch_width == CH_WIDTH_160MHZ ||
-	      ch_params->ch_width == CH_WIDTH_80P80MHZ))
-		ch_params->center_freq_seg1 = 0;
-
-	reg_nofl_debug("ch %d ch_wd %d freq0 %d freq1 %d", ch,
-		       ch_params->ch_width, ch_params->center_freq_seg0,
-		       ch_params->center_freq_seg1);
-}
-
-/**
- * reg_set_2g_channel_params() - set the 2.4G bonded channel parameters
- * @oper_ch: operating channel
- * @ch_params: channel parameters
- * @sec_ch_2g: 2.4G secondary channel
- *
- * Return: void
- */
-static void reg_set_2g_channel_params(struct wlan_objmgr_pdev *pdev,
-				      uint16_t oper_ch,
-				      struct ch_params *ch_params,
-				      uint16_t sec_ch_2g)
-{
-	enum channel_state chan_state = CHANNEL_STATE_ENABLE;
-
-	if (ch_params->ch_width >= CH_WIDTH_MAX)
-		ch_params->ch_width = CH_WIDTH_40MHZ;
-	if ((reg_get_bw_value(ch_params->ch_width) > 20) && !sec_ch_2g) {
-		if (oper_ch >= 1 && oper_ch <= 5)
-			sec_ch_2g = oper_ch + 4;
-		else if (oper_ch >= 6 && oper_ch <= 13)
-			sec_ch_2g = oper_ch - 4;
-	}
-
-	while (ch_params->ch_width != CH_WIDTH_INVALID) {
-		chan_state = reg_get_2g_bonded_channel_state(
-				pdev, oper_ch, sec_ch_2g, ch_params->ch_width);
-		if (chan_state == CHANNEL_STATE_ENABLE) {
-			if (ch_params->ch_width == CH_WIDTH_40MHZ) {
-				if (oper_ch < sec_ch_2g)
-					ch_params->sec_ch_offset =
-						LOW_PRIMARY_CH;
-				else
-					ch_params->sec_ch_offset =
-						HIGH_PRIMARY_CH;
-				ch_params->center_freq_seg0 =
-					(oper_ch + sec_ch_2g) / 2;
-			} else {
-				ch_params->sec_ch_offset = NO_SEC_CH;
-				ch_params->center_freq_seg0 = oper_ch;
-			}
-			break;
-		}
-
-		ch_params->ch_width = get_next_lower_bw[ch_params->ch_width];
-	}
-	/* Overwrite center_freq_seg1 to 0 for 2.4 Ghz */
-	ch_params->center_freq_seg1 = 0;
-}
-
-void reg_set_channel_params(struct wlan_objmgr_pdev *pdev,
-			    uint8_t ch, uint8_t sec_ch_2g,
-			    struct ch_params *ch_params)
-{
-	if (REG_IS_5GHZ_CH(ch))
-		reg_set_5g_channel_params(pdev, ch, ch_params);
-	else if  (REG_IS_24GHZ_CH(ch))
-		reg_set_2g_channel_params(pdev, ch, ch_params, sec_ch_2g);
-}
-#endif /* CONFIG_CHAN_NUM_API */
 
 QDF_STATUS reg_read_default_country(struct wlan_objmgr_psoc *psoc,
 				    uint8_t *country_code)
@@ -1535,7 +1513,9 @@ QDF_STATUS reg_read_default_country(struct wlan_objmgr_psoc *psoc,
 	return QDF_STATUS_SUCCESS;
 }
 
-QDF_STATUS reg_get_max_5g_bw_from_country_code(uint16_t cc,
+#ifdef WLAN_REG_PARTIAL_OFFLOAD
+QDF_STATUS reg_get_max_5g_bw_from_country_code(struct wlan_objmgr_pdev *pdev,
+					       uint16_t cc,
 					       uint16_t *max_bw_5g)
 {
 	uint16_t i;
@@ -1557,7 +1537,8 @@ QDF_STATUS reg_get_max_5g_bw_from_country_code(uint16_t cc,
 	return QDF_STATUS_SUCCESS;
 }
 
-QDF_STATUS reg_get_max_5g_bw_from_regdomain(uint16_t regdmn,
+QDF_STATUS reg_get_max_5g_bw_from_regdomain(struct wlan_objmgr_pdev *pdev,
+					    uint16_t regdmn,
 					    uint16_t *max_bw_5g)
 {
 	uint16_t i;
@@ -1577,6 +1558,57 @@ QDF_STATUS reg_get_max_5g_bw_from_regdomain(uint16_t regdmn,
 	*max_bw_5g = regdomains_5g[g_reg_dmn_pairs[i].dmn_id_5g].max_bw;
 
 	return QDF_STATUS_SUCCESS;
+}
+#else
+
+QDF_STATUS reg_get_max_5g_bw_from_country_code(struct wlan_objmgr_pdev *pdev,
+					       uint16_t cc,
+					       uint16_t *max_bw_5g)
+{
+	*max_bw_5g = reg_get_max_bw_5G_for_fo(pdev);
+	if (!(*max_bw_5g))
+		return QDF_STATUS_E_FAILURE
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS reg_get_max_5g_bw_from_regdomain(struct wlan_objmgr_pdev *pdev,
+					    uint16_t regdmn,
+					    uint16_t *max_bw_5g)
+{
+	*max_bw_5g = reg_get_max_bw_5G_for_fo(pdev);
+	if (!(*max_bw_5g))
+		return QDF_STATUS_E_FAILURE;
+
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
+uint16_t reg_get_max_bw_5G_for_fo(struct wlan_objmgr_pdev *pdev)
+{
+	struct wlan_objmgr_psoc *psoc = wlan_pdev_get_psoc(pdev);
+	struct wlan_regulatory_psoc_priv_obj *soc_reg;
+	uint8_t pdev_id;
+	uint8_t phy_id;
+	struct wlan_lmac_if_reg_tx_ops *reg_tx_ops;
+
+	soc_reg = reg_get_psoc_obj(psoc);
+	if (!soc_reg) {
+		reg_err("soc_reg is NULL");
+		return 0;
+	}
+
+	pdev_id = wlan_objmgr_pdev_get_pdev_id(pdev);
+	reg_tx_ops = reg_get_psoc_tx_ops(psoc);
+	if (!reg_tx_ops)
+		return 0;
+
+	if (reg_tx_ops->get_phy_id_from_pdev_id)
+		reg_tx_ops->get_phy_id_from_pdev_id(psoc, pdev_id, &phy_id);
+	else
+		phy_id = pdev_id;
+
+	return soc_reg->mas_chan_params[phy_id].max_bw_5g;
 }
 
 void reg_get_current_dfs_region(struct wlan_objmgr_pdev *pdev,
@@ -1609,103 +1641,52 @@ void reg_set_dfs_region(struct wlan_objmgr_pdev *pdev,
 	reg_init_channel_map(dfs_reg);
 }
 
-#ifdef CONFIG_CHAN_NUM_API
-uint32_t reg_get_channel_reg_power(struct wlan_objmgr_pdev *pdev,
-				   uint8_t chan_num)
+static uint8_t reg_freq_to_chan_direct(qdf_freq_t freq)
 {
-	enum channel_enum chan_enum;
-	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
-	struct regulatory_channel *reg_channels;
+	if (freq >= TWOG_CHAN_1_IN_MHZ && freq <= TWOG_CHAN_13_IN_MHZ)
+		return IEEE_2GHZ_CH1 +
+			(freq - TWOG_CHAN_1_IN_MHZ) / IEEE_CH_SEP;
 
-	chan_enum = reg_get_chan_enum(chan_num);
+	if (freq == TWOG_CHAN_14_IN_MHZ)
+		return IEEE_2GHZ_CH14;
 
-	if (chan_enum == INVALID_CHANNEL) {
-		reg_err("channel is invalid");
-		return QDF_STATUS_E_FAILURE;
-	}
+	if (freq >= FIVEG_CHAN_36_IN_MHZ && freq <= FIVEG_CHAN_177_IN_MHZ)
+		return IEEE_5GHZ_CH36 +
+			(freq - FIVEG_CHAN_36_IN_MHZ) / IEEE_CH_SEP;
 
-	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (freq == SIXG_CHAN_2_IN_MHZ)
+		return IEEE_6GHZ_CH2;
 
-	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
-		reg_err("reg pdev priv obj is NULL");
-		return QDF_STATUS_E_FAILURE;
-	}
+	if (freq >= SIXG_CHAN_1_IN_MHZ && freq <= SIXG_CHAN_233_IN_MHZ)
+		return IEEE_6GHZ_CH1 +
+			(freq - SIXG_CHAN_1_IN_MHZ) / IEEE_CH_SEP;
 
-	reg_channels = pdev_priv_obj->cur_chan_list;
-
-	return reg_channels[chan_enum].tx_power;
+	return 0;
 }
 
-qdf_freq_t reg_get_channel_freq(struct wlan_objmgr_pdev *pdev,
-				uint8_t chan_num)
-{
-	enum channel_enum chan_enum;
-	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
-	struct regulatory_channel *reg_channels;
-
-	chan_enum = reg_get_chan_enum(chan_num);
-
-	if (chan_enum == INVALID_CHANNEL)
-		return CHANNEL_STATE_INVALID;
-
-	pdev_priv_obj = reg_get_pdev_obj(pdev);
-
-	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
-		reg_err("reg pdev priv obj is NULL");
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	reg_channels = pdev_priv_obj->cur_chan_list;
-
-	return reg_channels[chan_enum].center_freq;
-}
-
-bool reg_is_dfs_ch(struct wlan_objmgr_pdev *pdev,
-		   uint8_t chan)
-{
-	enum channel_state ch_state;
-
-	ch_state = reg_get_channel_state(pdev, chan);
-
-	return ch_state == CHANNEL_STATE_DFS;
-}
-
-bool reg_is_disable_ch(struct wlan_objmgr_pdev *pdev, uint8_t chan)
-{
-	enum channel_state ch_state;
-
-	ch_state = reg_get_channel_state(pdev, chan);
-
-	return ch_state == CHANNEL_STATE_DISABLE;
-}
-#endif /* CONFIG_CHAN_NUM_API */
-
-uint8_t reg_freq_to_chan(struct wlan_objmgr_pdev *pdev,
-			 qdf_freq_t freq)
+static uint8_t
+reg_freq_to_chan_for_chlist(struct regulatory_channel *chan_list,
+			    qdf_freq_t freq,
+			    enum channel_enum num_chans)
 {
 	uint32_t count;
-	struct regulatory_channel *chan_list;
-	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	uint8_t chan_ieee;
 
-	if (freq == 0) {
-		reg_debug_rl("Invalid freq %d", freq);
+	if (num_chans > NUM_CHANNELS) {
+		reg_err_rl("invalid num_chans");
 		return 0;
 	}
 
-	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	chan_ieee = reg_freq_to_chan_direct(freq);
+	if (chan_ieee)
+		return chan_ieee;
 
-	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
-		reg_err("reg pdev priv obj is NULL");
-		return 0;
-	}
-
-	chan_list = pdev_priv_obj->mas_chan_list;
-	for (count = 0; count < NUM_CHANNELS; count++) {
+	for (count = 0; count < num_chans; count++) {
 		if (chan_list[count].center_freq >= freq)
 			break;
 	}
 
-	if (count == NUM_CHANNELS)
+	if (count == num_chans)
 		goto end;
 
 	if (chan_list[count].center_freq == freq)
@@ -1728,14 +1709,18 @@ end:
 	return 0;
 }
 
-static uint16_t reg_compute_chan_to_freq(struct wlan_objmgr_pdev *pdev,
-					 uint8_t chan_num,
-					 enum channel_enum min_chan_range,
-					 enum channel_enum max_chan_range)
+uint8_t reg_freq_to_chan(struct wlan_objmgr_pdev *pdev,
+			 qdf_freq_t freq)
 {
-	uint16_t count;
 	struct regulatory_channel *chan_list;
 	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	uint8_t chan;
+	enum supported_6g_pwr_types input_6g_pwr_mode = REG_AP_LPI;
+
+	if (freq == 0) {
+		reg_debug_rl("Invalid freq %d", freq);
+		return 0;
+	}
 
 	pdev_priv_obj = reg_get_pdev_obj(pdev);
 
@@ -1744,12 +1729,49 @@ static uint16_t reg_compute_chan_to_freq(struct wlan_objmgr_pdev *pdev,
 		return 0;
 	}
 
-	if (min_chan_range < MIN_CHANNEL || max_chan_range > MAX_CHANNEL) {
-		reg_err_rl("Channel range is invalid");
-		return 0;
+	chan_list = pdev_priv_obj->mas_chan_list;
+	chan = reg_freq_to_chan_for_chlist(chan_list, freq, NUM_CHANNELS);
+
+	if (chan)
+		return chan;
+
+	if (!REG_IS_6GHZ_FREQ(freq))
+		return chan;
+
+	input_6g_pwr_mode = REG_AP_LPI;
+
+	while (input_6g_pwr_mode < REG_INVALID_PWR_MODE) {
+		chan_list = reg_get_reg_maschan_lst_frm_6g_pwr_mode(
+							input_6g_pwr_mode,
+							pdev_priv_obj, 0);
+		if (!chan_list)
+			return 0;
+
+		chan = reg_freq_to_chan_for_chlist(chan_list, freq,
+						   NUM_6GHZ_CHANNELS);
+		if (chan)
+			break;
+		input_6g_pwr_mode++;
 	}
 
-	chan_list = pdev_priv_obj->mas_chan_list;
+	return chan;
+}
+
+static uint16_t
+reg_compute_chan_to_freq_for_chlist(struct regulatory_channel *chan_list,
+				    uint8_t chan_num,
+				    enum channel_enum min_chan_range,
+				    enum channel_enum max_chan_range)
+{
+	uint16_t count;
+
+	if (reg_is_chan_enum_invalid(min_chan_range) ||
+	    reg_is_chan_enum_invalid(max_chan_range)) {
+		reg_debug_rl("Invalid channel range: min_chan_range: 0x%X max_chan_range: 0x%X",
+			     min_chan_range,
+			     max_chan_range);
+		return 0;
+	}
 
 	for (count = min_chan_range; count <= max_chan_range; count++) {
 		if ((chan_list[count].state != CHANNEL_STATE_DISABLE) &&
@@ -1795,33 +1817,15 @@ end:
 	return 0;
 }
 
-uint16_t reg_legacy_chan_to_freq(struct wlan_objmgr_pdev *pdev,
-				 uint8_t chan_num)
+static uint16_t reg_compute_chan_to_freq(struct wlan_objmgr_pdev *pdev,
+					 uint8_t chan_num,
+					 enum channel_enum min_chan_range,
+					 enum channel_enum max_chan_range)
 {
-	uint16_t min_chan_range = MIN_24GHZ_CHANNEL;
-	uint16_t max_chan_range = MAX_5GHZ_CHANNEL;
-
-	if (chan_num == 0) {
-		reg_err_rl("Invalid channel %d", chan_num);
-		return 0;
-	}
-
-	return reg_compute_chan_to_freq(pdev, chan_num,
-					min_chan_range,
-					max_chan_range);
-}
-
-qdf_freq_t reg_chan_to_freq(struct wlan_objmgr_pdev *pdev,
-			    uint8_t chan_num)
-{
-	uint32_t count;
 	struct regulatory_channel *chan_list;
 	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
-
-	if (chan_num == 0) {
-		reg_err_rl("Invalid channel %d", chan_num);
-		return 0;
-	}
+	uint16_t freq;
+	enum supported_6g_pwr_types input_6g_pwr_mode;
 
 	pdev_priv_obj = reg_get_pdev_obj(pdev);
 
@@ -1830,77 +1834,70 @@ qdf_freq_t reg_chan_to_freq(struct wlan_objmgr_pdev *pdev,
 		return 0;
 	}
 
-	chan_list = pdev_priv_obj->cur_chan_list;
-	for (count = 0; count < NUM_CHANNELS; count++)
-		if (chan_list[count].chan_num == chan_num) {
-			if (reg_chan_in_range(chan_list,
-					      pdev_priv_obj->range_2g_low,
-					      pdev_priv_obj->range_2g_high,
-					      pdev_priv_obj->range_5g_low,
-					      pdev_priv_obj->range_5g_high,
-					      count)) {
-				return chan_list[count].center_freq;
-			}
-		}
-
-	reg_debug_rl("invalid channel %d", chan_num);
-	return 0;
-}
-
-#ifdef CONFIG_CHAN_NUM_API
-bool reg_chan_is_49ghz(struct wlan_objmgr_pdev *pdev, uint8_t chan_num)
-{
-	qdf_freq_t freq = 0;
-
-	freq = reg_chan_to_freq(pdev, chan_num);
-
-	return REG_IS_49GHZ_FREQ(freq) ? true : false;
-}
-
-enum band_info reg_chan_to_band(uint8_t chan_num)
-{
-	if (chan_num <= 14)
-		return BAND_2G;
-
-	return BAND_5G;
-}
-
-void reg_update_nol_ch(struct wlan_objmgr_pdev *pdev,
-		       uint8_t *chan_list,
-		       uint8_t num_chan,
-		       bool nol_chan)
-{
-	enum channel_enum chan_enum;
-	struct regulatory_channel *mas_chan_list;
-	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
-	uint16_t i;
-
-	if (!num_chan || !chan_list) {
-		reg_err("chan_list or num_ch is NULL");
-		return;
+	if (min_chan_range < MIN_CHANNEL || max_chan_range > MAX_CHANNEL) {
+		reg_err_rl("Channel range is invalid");
+		return 0;
 	}
 
-	pdev_priv_obj = reg_get_pdev_obj(pdev);
-	if (!pdev_priv_obj) {
-		reg_err("reg psoc private obj is NULL");
-		return;
+	chan_list = pdev_priv_obj->mas_chan_list;
+
+	freq = reg_compute_chan_to_freq_for_chlist(chan_list, chan_num,
+						   min_chan_range,
+						   max_chan_range);
+
+	/* If the frequency is a 2G or 5G frequency, then it should be found
+	 * in the regulatory mas_chan_list.
+	 * If a valid 6G frequency has been returned with the current power mode
+	 * itself, then return the freq computed.
+	 */
+	if (freq)
+		return freq;
+
+	min_chan_range = reg_convert_enum_to_6g_idx(min_chan_range);
+	max_chan_range = reg_convert_enum_to_6g_idx(max_chan_range);
+	if (reg_is_chan_enum_invalid(min_chan_range) ||
+	    reg_is_chan_enum_invalid(max_chan_range))
+		return freq;
+
+	/* If a valid 6G frequency has not been found, then search in a
+	 * power mode's master channel list.
+	 */
+	input_6g_pwr_mode = REG_AP_LPI;
+	while (input_6g_pwr_mode < REG_MAX_POWER_MODE) {
+		chan_list = reg_get_reg_maschan_lst_frm_6g_pwr_mode(
+							input_6g_pwr_mode,
+							pdev_priv_obj, 0);
+		if (!chan_list)
+			return 0;
+
+		freq = reg_compute_chan_to_freq_for_chlist(chan_list, chan_num,
+							   min_chan_range,
+							   max_chan_range);
+		if (freq)
+			break;
+		input_6g_pwr_mode++;
 	}
 
-	mas_chan_list = pdev_priv_obj->mas_chan_list;
-	for (i = 0; i < num_chan; i++) {
-		chan_enum = reg_get_chan_enum(chan_list[i]);
-		if (chan_enum == INVALID_CHANNEL) {
-			reg_err("Invalid ch in nol list, chan %d",
-				chan_list[i]);
-			continue;
-		}
-		mas_chan_list[chan_enum].nol_chan = nol_chan;
-	}
-
-	reg_compute_pdev_current_chan_list(pdev_priv_obj);
+	return freq;
 }
-#endif /* CONFIG_CHAN_NUM_API */
 
+uint16_t reg_legacy_chan_to_freq(struct wlan_objmgr_pdev *pdev,
+				 uint8_t chan_num)
+{
+	uint16_t min_chan_range = MIN_24GHZ_CHANNEL;
+	uint16_t max_chan_range = MAX_5GHZ_CHANNEL;
+
+	if (chan_num == 0) {
+		reg_debug_rl("Invalid channel %d", chan_num);
+		return 0;
+	}
+
+	return reg_compute_chan_to_freq(pdev, chan_num,
+					min_chan_range,
+					max_chan_range);
+}
+
+#ifdef WLAN_REG_PARTIAL_OFFLOAD
 QDF_STATUS reg_program_default_cc(struct wlan_objmgr_pdev *pdev,
 				  uint16_t regdmn)
 {
@@ -1956,7 +1953,15 @@ QDF_STATUS reg_program_default_cc(struct wlan_objmgr_pdev *pdev,
 		pdev_priv_obj->ctry_code = cc;
 
 	} else {
-		reg_get_rdpair_from_regdmn_id(regdmn, &regdmn_pair);
+		err = reg_get_rdpair_from_regdmn_id(regdmn, &regdmn_pair);
+		if (err == QDF_STATUS_E_FAILURE) {
+			reg_err("Failed to get regdmn idx for regdmn pair: %x",
+				regdmn);
+			qdf_mem_free(reg_info->reg_rules_2g_ptr);
+			qdf_mem_free(reg_info->reg_rules_5g_ptr);
+			qdf_mem_free(reg_info);
+			return QDF_STATUS_E_FAILURE;
+		}
 
 		err = reg_get_cur_reginfo(reg_info, country_index, regdmn_pair);
 		if (err == QDF_STATUS_E_FAILURE) {
@@ -1980,18 +1985,88 @@ QDF_STATUS reg_program_default_cc(struct wlan_objmgr_pdev *pdev,
 	return QDF_STATUS_SUCCESS;
 }
 
+/**
+ * reg_program_chan_list_po() - API to program channel list in Partial Offload
+ * @psoc: Pointer to psoc object manager
+ * @pdev: Pointer to pdev object
+ * @rd: Pointer to cc_regdmn_s structure
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS reg_program_chan_list_po(struct wlan_objmgr_psoc *psoc,
+					   struct wlan_objmgr_pdev *pdev,
+					   struct cc_regdmn_s *rd)
+{
+	struct cur_regulatory_info *reg_info;
+	uint16_t country_index = -1, regdmn_pair = -1;
+	QDF_STATUS err;
+
+	reg_info = (struct cur_regulatory_info *)qdf_mem_malloc
+		(sizeof(struct cur_regulatory_info));
+	if (!reg_info)
+		return QDF_STATUS_E_NOMEM;
+
+	reg_info->psoc = psoc;
+	reg_info->phy_id = wlan_objmgr_pdev_get_pdev_id(pdev);
+
+	if (rd->flags == CC_IS_SET) {
+		reg_get_rdpair_from_country_code(rd->cc.country_code,
+						 &country_index,
+						 &regdmn_pair);
+	} else if (rd->flags == ALPHA_IS_SET) {
+		reg_get_rdpair_from_country_iso(rd->cc.alpha,
+						&country_index,
+						&regdmn_pair);
+	} else if (rd->flags == REGDMN_IS_SET) {
+		err = reg_get_rdpair_from_regdmn_id(
+				rd->cc.regdmn.reg_2g_5g_pair_id,
+				&regdmn_pair);
+		if (err == QDF_STATUS_E_FAILURE) {
+			reg_err("Failed to get regdmn idx for regdmn pair: %x",
+				rd->cc.regdmn.reg_2g_5g_pair_id);
+			qdf_mem_free(reg_info->reg_rules_2g_ptr);
+			qdf_mem_free(reg_info->reg_rules_5g_ptr);
+			qdf_mem_free(reg_info);
+			return QDF_STATUS_E_FAILURE;
+		}
+	}
+
+	err = reg_get_cur_reginfo(reg_info, country_index, regdmn_pair);
+	if (err == QDF_STATUS_E_FAILURE) {
+		reg_err("Unable to set country code\n");
+		qdf_mem_free(reg_info->reg_rules_2g_ptr);
+		qdf_mem_free(reg_info->reg_rules_5g_ptr);
+		qdf_mem_free(reg_info);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	reg_info->offload_enabled = false;
+	reg_process_master_chan_list(reg_info);
+
+	qdf_mem_free(reg_info->reg_rules_2g_ptr);
+	qdf_mem_free(reg_info->reg_rules_5g_ptr);
+	qdf_mem_free(reg_info);
+
+	return QDF_STATUS_SUCCESS;
+}
+#else
+static QDF_STATUS reg_program_chan_list_po(struct wlan_objmgr_psoc *psoc,
+					   struct wlan_objmgr_pdev *pdev,
+					   struct cc_regdmn_s *rd)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* WLAN_REG_PARTIAL_OFFLOAD */
+
 QDF_STATUS reg_program_chan_list(struct wlan_objmgr_pdev *pdev,
 				 struct cc_regdmn_s *rd)
 {
-	struct cur_regulatory_info *reg_info;
 	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
-	uint16_t country_index = -1, regdmn_pair = -1;
 	struct wlan_objmgr_psoc *psoc;
 	struct wlan_lmac_if_reg_tx_ops *tx_ops;
 	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
 	uint8_t pdev_id;
 	uint8_t phy_id;
-	QDF_STATUS err;
 
 	pdev_priv_obj = reg_get_pdev_obj(pdev);
 	if (!pdev_priv_obj) {
@@ -2019,6 +2094,8 @@ QDF_STATUS reg_program_chan_list(struct wlan_objmgr_pdev *pdev,
 
 		pdev_id = wlan_objmgr_pdev_get_pdev_id(pdev);
 		tx_ops = reg_get_psoc_tx_ops(psoc);
+		if (!tx_ops)
+			return QDF_STATUS_E_FAILURE;
 
 		if (tx_ops->get_phy_id_from_pdev_id)
 			tx_ops->get_phy_id_from_pdev_id(psoc, pdev_id, &phy_id);
@@ -2033,44 +2110,7 @@ QDF_STATUS reg_program_chan_list(struct wlan_objmgr_pdev *pdev,
 		return QDF_STATUS_E_FAILURE;
 	}
 
-	reg_info = (struct cur_regulatory_info *)qdf_mem_malloc
-		(sizeof(struct cur_regulatory_info));
-	if (!reg_info)
-		return QDF_STATUS_E_NOMEM;
-
-	reg_info->psoc = psoc;
-	reg_info->phy_id = wlan_objmgr_pdev_get_pdev_id(pdev);
-
-	if (rd->flags == CC_IS_SET) {
-		reg_get_rdpair_from_country_code(rd->cc.country_code,
-						 &country_index,
-						 &regdmn_pair);
-	} else if (rd->flags == ALPHA_IS_SET) {
-		reg_get_rdpair_from_country_iso(rd->cc.alpha,
-						&country_index,
-						&regdmn_pair);
-	} else if (rd->flags == REGDMN_IS_SET) {
-		reg_get_rdpair_from_regdmn_id(rd->cc.regdmn.reg_2g_5g_pair_id,
-					      &regdmn_pair);
-	}
-
-	err = reg_get_cur_reginfo(reg_info, country_index, regdmn_pair);
-	if (err == QDF_STATUS_E_FAILURE) {
-		reg_err("Unable to set country code\n");
-		qdf_mem_free(reg_info->reg_rules_2g_ptr);
-		qdf_mem_free(reg_info->reg_rules_5g_ptr);
-		qdf_mem_free(reg_info);
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	reg_info->offload_enabled = false;
-	reg_process_master_chan_list(reg_info);
-
-	qdf_mem_free(reg_info->reg_rules_2g_ptr);
-	qdf_mem_free(reg_info->reg_rules_5g_ptr);
-	qdf_mem_free(reg_info);
-
-	return QDF_STATUS_SUCCESS;
+	return reg_program_chan_list_po(psoc, pdev, rd);
 }
 
 QDF_STATUS reg_get_current_cc(struct wlan_objmgr_pdev *pdev,
@@ -2134,6 +2174,9 @@ QDF_STATUS reg_get_curr_regdomain(struct wlan_objmgr_pdev *pdev,
 	pdev_id = wlan_objmgr_pdev_get_pdev_id(pdev);
 
 	tx_ops = reg_get_psoc_tx_ops(psoc);
+	if (!tx_ops)
+		return QDF_STATUS_E_FAILURE;
+
 	if (tx_ops->get_phy_id_from_pdev_id)
 		tx_ops->get_phy_id_from_pdev_id(psoc, pdev_id, &phy_id);
 	else
@@ -2203,6 +2246,9 @@ QDF_STATUS reg_modify_chan_144(struct wlan_objmgr_pdev *pdev,
 	reg_compute_pdev_current_chan_list(pdev_priv_obj);
 
 	reg_tx_ops = reg_get_psoc_tx_ops(psoc);
+	if (!reg_tx_ops)
+		return QDF_STATUS_E_FAILURE;
+
 	if (reg_tx_ops->fill_umac_legacy_chanlist)
 		reg_tx_ops->fill_umac_legacy_chanlist(pdev,
 				pdev_priv_obj->cur_chan_list);
@@ -2267,8 +2313,8 @@ QDF_STATUS reg_set_hal_reg_cap(
 	return QDF_STATUS_SUCCESS;
 }
 
-QDF_STATUS reg_update_hal_reg_cap(struct wlan_objmgr_psoc *psoc,
-				  uint32_t wireless_modes, uint8_t phy_id)
+QDF_STATUS reg_update_hal_cap_wireless_modes(struct wlan_objmgr_psoc *psoc,
+					uint64_t wireless_modes, uint8_t phy_id)
 {
 	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
 
@@ -2288,6 +2334,154 @@ QDF_STATUS reg_update_hal_reg_cap(struct wlan_objmgr_psoc *psoc,
 
 	return QDF_STATUS_SUCCESS;
 }
+
+QDF_STATUS reg_update_hal_reg_range_caps(struct wlan_objmgr_psoc *psoc,
+					 uint32_t low_2g_chan,
+					 uint32_t high_2g_chan,
+					 uint32_t low_5g_chan,
+					 uint32_t high_5g_chan,
+					 uint8_t phy_id)
+{
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+	struct wlan_psoc_host_hal_reg_capabilities_ext *reg_cap;
+
+	if (!psoc) {
+		reg_err("psoc is null");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+
+	if (!IS_VALID_PSOC_REG_OBJ(psoc_priv_obj)) {
+		reg_err("psoc reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	reg_cap = &psoc_priv_obj->reg_cap[phy_id];
+	reg_cap->low_2ghz_chan = low_2g_chan;
+	reg_cap->high_2ghz_chan = high_2g_chan;
+	reg_cap->low_5ghz_chan = low_5g_chan;
+	reg_cap->high_5ghz_chan = high_5g_chan;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+#if defined(CONFIG_BAND_6GHZ) && defined(CONFIG_AFC_SUPPORT)
+bool reg_get_enable_6ghz_sp_mode_support(struct wlan_objmgr_psoc *psoc)
+{
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+
+	if (!IS_VALID_PSOC_REG_OBJ(psoc_priv_obj)) {
+		reg_err("psoc reg component is NULL");
+		return false;
+	}
+
+	return psoc_priv_obj->enable_6ghz_sp_pwrmode_supp;
+}
+
+void reg_set_enable_6ghz_sp_mode_support(struct wlan_objmgr_psoc *psoc,
+					 bool value)
+{
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+
+	if (!IS_VALID_PSOC_REG_OBJ(psoc_priv_obj)) {
+		reg_err("psoc reg component is NULL");
+		return;
+	}
+
+	psoc_priv_obj->enable_6ghz_sp_pwrmode_supp = value;
+}
+
+bool reg_get_afc_disable_timer_check(struct wlan_objmgr_psoc *psoc)
+{
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+
+	if (!IS_VALID_PSOC_REG_OBJ(psoc_priv_obj)) {
+		reg_err("psoc reg component is NULL");
+		return false;
+	}
+
+	return psoc_priv_obj->afc_disable_timer_check;
+}
+
+void reg_set_afc_disable_timer_check(struct wlan_objmgr_psoc *psoc,
+				     bool value)
+{
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+
+	if (!IS_VALID_PSOC_REG_OBJ(psoc_priv_obj)) {
+		reg_err("psoc reg component is NULL");
+		return;
+	}
+
+	psoc_priv_obj->afc_disable_timer_check = value;
+}
+
+bool reg_get_afc_disable_request_id_check(struct wlan_objmgr_psoc *psoc)
+{
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+
+	if (!IS_VALID_PSOC_REG_OBJ(psoc_priv_obj)) {
+		reg_err("psoc reg component is NULL");
+		return false;
+	}
+
+	return psoc_priv_obj->afc_disable_request_id_check;
+}
+
+void reg_set_afc_disable_request_id_check(struct wlan_objmgr_psoc *psoc,
+					  bool value)
+{
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+
+	if (!IS_VALID_PSOC_REG_OBJ(psoc_priv_obj)) {
+		reg_err("psoc reg component is NULL");
+		return;
+	}
+
+	psoc_priv_obj->afc_disable_request_id_check = value;
+}
+
+bool reg_get_afc_noaction(struct wlan_objmgr_psoc *psoc)
+{
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+
+	if (!IS_VALID_PSOC_REG_OBJ(psoc_priv_obj)) {
+		reg_err("psoc reg component is NULL");
+		return false;
+	}
+
+	return psoc_priv_obj->is_afc_reg_noaction;
+}
+
+void reg_set_afc_noaction(struct wlan_objmgr_psoc *psoc, bool value)
+{
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+
+	if (!IS_VALID_PSOC_REG_OBJ(psoc_priv_obj)) {
+		reg_err("psoc reg component is NULL");
+		return;
+	}
+
+	psoc_priv_obj->is_afc_reg_noaction = value;
+}
+#endif
 
 bool reg_chan_in_range(struct regulatory_channel *chan_list,
 		       qdf_freq_t low_freq_2g, qdf_freq_t high_freq_2g,
@@ -2365,56 +2559,6 @@ bool reg_chan_in_range(struct regulatory_channel *chan_list,
 		return false;
 }
 
-#ifdef CONFIG_CHAN_NUM_API
-void reg_update_nol_history_ch(struct wlan_objmgr_pdev *pdev,
-			       uint8_t *chan_list, uint8_t num_chan,
-			       bool nol_history_chan)
-{
-	enum channel_enum chan_enum;
-	struct regulatory_channel *mas_chan_list;
-	struct regulatory_channel *cur_chan_list;
-	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
-	uint16_t i;
-
-	if (!num_chan || !chan_list) {
-		reg_err("chan_list or num_ch is NULL");
-		return;
-	}
-
-	pdev_priv_obj = wlan_objmgr_pdev_get_comp_private_obj(
-			pdev, WLAN_UMAC_COMP_REGULATORY);
-
-	if (!pdev_priv_obj) {
-		reg_err("reg psoc private obj is NULL");
-		return;
-	}
-
-	mas_chan_list = pdev_priv_obj->mas_chan_list;
-	cur_chan_list = pdev_priv_obj->cur_chan_list;
-
-	for (i = 0; i < num_chan; i++) {
-		chan_enum = reg_get_chan_enum(chan_list[i]);
-		if (chan_enum == INVALID_CHANNEL) {
-			reg_err("Invalid ch in nol list, chan %d",
-				chan_list[i]);
-			continue;
-		}
-		mas_chan_list[chan_enum].nol_history = nol_history_chan;
-		cur_chan_list[chan_enum].nol_history = nol_history_chan;
-	}
-}
-
-bool reg_is_24ghz_ch(uint32_t chan)
-{
-	return REG_IS_24GHZ_CH(chan);
-}
-
-bool reg_is_5ghz_ch(uint32_t chan)
-{
-	return REG_IS_5GHZ_CH(chan);
-}
-#endif /* CONFIG_CHAN_NUM_API */
-
 bool reg_is_24ghz_ch_freq(uint32_t freq)
 {
 	return REG_IS_24GHZ_CH_FREQ(freq);
@@ -2423,6 +2567,19 @@ bool reg_is_24ghz_ch_freq(uint32_t freq)
 bool reg_is_5ghz_ch_freq(uint32_t freq)
 {
 	return REG_IS_5GHZ_FREQ(freq);
+}
+
+#define MIN_UNII_3_BAND_CHANNEL 5725
+#define MAX_UNII_3_BAND_CHANNEL 5850
+bool reg_is_5ghz_unii3_chan_freq(qdf_freq_t freq)
+{
+	if (!REG_IS_5GHZ_FREQ(freq))
+		return false;
+
+	if (freq >= MIN_UNII_3_BAND_CHANNEL && freq <= MAX_UNII_3_BAND_CHANNEL)
+		return true;
+
+	return false;
 }
 
 /**
@@ -2450,9 +2607,9 @@ static inline bool BAND_5G_PRESENT(uint8_t band_mask)
 /**
  * reg_is_freq_in_between() - Check whether freq falls within low_freq and
  * high_freq, inclusively.
- * @low_freq - Low frequency.
- * @high_freq - High frequency.
- * @freq - Frequency to be checked.
+ * @low_freq: Low frequency.
+ * @high_freq: High frequency.
+ * @freq: Frequency to be checked.
  *
  * Return: True if freq falls within low_freq and high_freq, else false.
  */
@@ -2494,30 +2651,75 @@ bool reg_is_range_overlap_5g(qdf_freq_t low_freq, qdf_freq_t high_freq)
 				     FIVE_GIG_ENDING_EDGE_FREQ);
 }
 
-bool reg_is_freq_indoor(struct wlan_objmgr_pdev *pdev, qdf_freq_t freq)
+static struct regulatory_channel *
+reg_get_reg_chan(struct wlan_objmgr_pdev *pdev, qdf_freq_t freq)
 {
 	struct regulatory_channel *cur_chan_list;
 	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
 	enum channel_enum chan_enum;
 
 	pdev_priv_obj = reg_get_pdev_obj(pdev);
-
 	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
 		reg_err("reg pdev priv obj is NULL");
-		return false;
+		return NULL;
 	}
 
 	chan_enum = reg_get_chan_enum_for_freq(freq);
-
-	if (chan_enum == INVALID_CHANNEL) {
+	if (reg_is_chan_enum_invalid(chan_enum)) {
 		reg_err_rl("Invalid chan enum %d", chan_enum);
-		return false;
+		return NULL;
 	}
 
 	cur_chan_list = pdev_priv_obj->cur_chan_list;
+	if (cur_chan_list[chan_enum].state == CHANNEL_STATE_DISABLE) {
+		reg_err("Channel %u is not enabled for this pdev", freq);
+		return NULL;
+	}
 
-	return (cur_chan_list[chan_enum].chan_flags &
+	return &cur_chan_list[chan_enum];
+}
+
+bool reg_is_freq_indoor(struct wlan_objmgr_pdev *pdev, qdf_freq_t freq)
+{
+	struct regulatory_channel *reg_chan;
+
+	reg_chan = reg_get_reg_chan(pdev, freq);
+
+	if (!reg_chan) {
+		reg_err("reg channel is NULL");
+		return false;
+	}
+
+	return (reg_chan->chan_flags &
 		REGULATORY_CHAN_INDOOR_ONLY);
+}
+
+uint16_t reg_get_min_chwidth(struct wlan_objmgr_pdev *pdev, qdf_freq_t freq)
+{
+	struct regulatory_channel *reg_chan;
+
+	reg_chan = reg_get_reg_chan(pdev, freq);
+
+	if (!reg_chan) {
+		reg_err("reg channel is NULL");
+		return 0;
+	}
+
+	return reg_chan->min_bw;
+}
+
+uint16_t reg_get_max_chwidth(struct wlan_objmgr_pdev *pdev, qdf_freq_t freq)
+{
+	struct regulatory_channel *reg_chan;
+
+	reg_chan = reg_get_reg_chan(pdev, freq);
+
+	if (!reg_chan) {
+		reg_err("reg channel is NULL");
+		return 0;
+	}
+
+	return reg_chan->max_bw;
 }
 
 #ifdef CONFIG_REG_CLIENT
@@ -2537,7 +2739,7 @@ bool reg_is_freq_indoor_in_secondary_list(struct wlan_objmgr_pdev *pdev,
 
 	chan_enum = reg_get_chan_enum_for_freq(freq);
 
-	if (chan_enum == INVALID_CHANNEL) {
+	if (reg_is_chan_enum_invalid(chan_enum)) {
 		reg_err_rl("Invalid chan enum %d", chan_enum);
 		return false;
 	}
@@ -2631,7 +2833,9 @@ static QDF_STATUS reg_get_max_psd(qdf_freq_t freq,
 				  enum reg_6g_client_type reg_client,
 				  uint8_t *tx_power)
 {
-	if (reg_ap == REG_INDOOR_AP) {
+	if (reg_ap == REG_INDOOR_AP ||
+	    reg_ap == REG_VERY_LOW_POWER_AP ||
+	    reg_is_ap_power_type_c2c(reg_ap)) {
 		switch (reg_client) {
 		case REG_DEFAULT_CLIENT:
 			*tx_power = REG_PSD_MAX_TXPOWER_FOR_DEFAULT_CLIENT;
@@ -2649,7 +2853,7 @@ static QDF_STATUS reg_get_max_psd(qdf_freq_t freq,
 }
 
 /**
- * reg_get_max_txpower_for_eirp() - Get max EIRP.
+ * reg_get_max_eirp() - Get max EIRP.
  * @pdev: Pointer to pdev.
  * @freq: Channel frequency.
  * @bw: Channel bandwidth.
@@ -2667,7 +2871,9 @@ static QDF_STATUS reg_get_max_eirp(struct wlan_objmgr_pdev *pdev,
 				   enum reg_6g_client_type reg_client,
 				   uint8_t *tx_power)
 {
-	if (reg_ap == REG_INDOOR_AP) {
+	if (reg_ap == REG_INDOOR_AP ||
+	    reg_ap == REG_VERY_LOW_POWER_AP ||
+	    reg_is_ap_power_type_c2c(reg_ap)) {
 		switch (reg_client) {
 		case REG_DEFAULT_CLIENT:
 			*tx_power = reg_get_channel_reg_power_for_freq(pdev,
@@ -2707,6 +2913,19 @@ QDF_STATUS reg_get_max_txpower_for_6g_tpe(struct wlan_objmgr_pdev *pdev,
 	return reg_get_max_eirp(pdev, freq, bw, reg_ap, reg_client, tx_power);
 }
 
+#define MIN_UNII_5_BAND_CHANNEL 5935
+#define MAX_UNII_5_BAND_CHANNEL 6415
+bool reg_is_6ghz_unii5_chan_freq(qdf_freq_t freq)
+{
+	if (!REG_IS_6GHZ_FREQ(freq))
+		return false;
+
+	if (freq >= MIN_UNII_5_BAND_CHANNEL && freq <= MAX_UNII_5_BAND_CHANNEL)
+		return true;
+
+	return false;
+}
+
 /**
  * BAND_6G_PRESENT() - Check if REG_BAND_6G is set in the band_mask
  * @band_mask: Bitmask for bands
@@ -2725,13 +2944,33 @@ static inline bool BAND_6G_PRESENT(uint8_t band_mask)
 #endif /* CONFIG_BAND_6GHZ */
 
 /**
+ * IS_5GHZ_CHAN_ENABLED() - Check if the 5GHz channel is enabled or disabled.
+ *
+ * @chan: Pointer to the regulatory channel to check.
+ * @treat_nol_as_enabled: Flag to determine whether to treat NOL channels as
+ * disabled or enabled.
+ *
+ * Return: True if the channel is enabled. Else false
+ */
+static inline bool
+IS_5GHZ_CHAN_ENABLED(struct regulatory_channel *chan, bool treat_nol_as_enabled)
+{
+	if (treat_nol_as_enabled)
+		return !reg_is_chan_disabled_and_not_nol(chan);
+
+	return !reg_is_chan_disabled(chan->chan_flags, chan->state);
+}
+
+/**
  * reg_get_band_from_cur_chan_list() - Get channel list and number of channels
  * @pdev: pdev ptr
  * @band_mask: Input bitmap with band set
  * @channel_list: Pointer to Channel List
  * @cur_chan_list: Pointer to primary current channel list for non-beaconing
- * entites (STA, p2p client) and secondary channel list for beaconing entities
+ * entities (STA, p2p client) and secondary channel list for beaconing entities
  * (SAP, p2p GO)
+ * @treat_nol_as_enabled: Flag to determine whether to treat NOL channels as
+ * disabled or enabled.
  *
  * Get the given channel list and number of channels from the current channel
  * list based on input band bitmap.
@@ -2742,15 +2981,15 @@ static uint16_t
 reg_get_band_from_cur_chan_list(struct wlan_objmgr_pdev *pdev,
 				uint8_t band_mask,
 				struct regulatory_channel *channel_list,
-				struct regulatory_channel *cur_chan_list)
+				struct regulatory_channel *cur_chan_list,
+				bool treat_nol_as_enabled)
 {
 	uint16_t i, num_channels = 0;
 
 	if (BAND_2G_PRESENT(band_mask)) {
 		for (i = MIN_24GHZ_CHANNEL; i <= MAX_24GHZ_CHANNEL; i++) {
-			if ((cur_chan_list[i].state != CHANNEL_STATE_DISABLE) &&
-			    !(cur_chan_list[i].chan_flags &
-			      REGULATORY_CHAN_DISABLED)) {
+			if (!reg_is_chan_disabled(cur_chan_list[i].chan_flags,
+						  cur_chan_list[i].state)) {
 				channel_list[num_channels] = cur_chan_list[i];
 				num_channels++;
 			}
@@ -2758,9 +2997,8 @@ reg_get_band_from_cur_chan_list(struct wlan_objmgr_pdev *pdev,
 	}
 	if (BAND_5G_PRESENT(band_mask)) {
 		for (i = BAND_5GHZ_START_CHANNEL; i <= MAX_5GHZ_CHANNEL; i++) {
-			if ((cur_chan_list[i].state != CHANNEL_STATE_DISABLE) &&
-			    !(cur_chan_list[i].chan_flags &
-			      REGULATORY_CHAN_DISABLED)) {
+			if (IS_5GHZ_CHAN_ENABLED(&cur_chan_list[i],
+						 treat_nol_as_enabled)) {
 				channel_list[num_channels] = cur_chan_list[i];
 				num_channels++;
 			}
@@ -2768,9 +3006,8 @@ reg_get_band_from_cur_chan_list(struct wlan_objmgr_pdev *pdev,
 	}
 	if (BAND_6G_PRESENT(band_mask)) {
 		for (i = MIN_6GHZ_CHANNEL; i <= MAX_6GHZ_CHANNEL; i++) {
-			if ((cur_chan_list[i].state != CHANNEL_STATE_DISABLE) &&
-			    !(cur_chan_list[i].chan_flags &
-			      REGULATORY_CHAN_DISABLED)) {
+			if (!reg_is_chan_disabled(cur_chan_list[i].chan_flags,
+						  cur_chan_list[i].state)) {
 				channel_list[num_channels] = cur_chan_list[i];
 				num_channels++;
 			}
@@ -2799,8 +3036,49 @@ reg_get_band_channel_list(struct wlan_objmgr_pdev *pdev,
 	}
 
 	return reg_get_band_from_cur_chan_list(pdev, band_mask, channel_list,
-					       pdev_priv_obj->cur_chan_list);
+					       pdev_priv_obj->cur_chan_list,
+					       false);
 }
+
+#ifdef CONFIG_REG_6G_PWRMODE
+uint16_t
+reg_get_band_channel_list_for_pwrmode(struct wlan_objmgr_pdev *pdev,
+				      uint8_t band_mask,
+				      struct regulatory_channel *channel_list,
+				      enum supported_6g_pwr_types
+				      in_6g_pwr_mode,
+				      bool treat_nol_as_enabled)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	struct regulatory_channel *reg_chan_list;
+	uint16_t nchan = 0;
+
+	reg_chan_list = qdf_mem_malloc(NUM_CHANNELS * sizeof(*reg_chan_list));
+
+	if (!reg_chan_list)
+		return 0;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("reg pdev priv obj is NULL");
+		goto err;
+	}
+
+	if (reg_get_pwrmode_chan_list(pdev, reg_chan_list, in_6g_pwr_mode)) {
+		reg_debug_rl("Unable to get powermode channel list");
+		goto err;
+	}
+
+	nchan = reg_get_band_from_cur_chan_list(pdev,
+						band_mask,
+						channel_list,
+						reg_chan_list,
+						treat_nol_as_enabled);
+err:
+	qdf_mem_free(reg_chan_list);
+	return nchan;
+}
+#endif
 
 #ifdef CONFIG_REG_CLIENT
 uint16_t
@@ -2818,7 +3096,7 @@ reg_get_secondary_band_channel_list(struct wlan_objmgr_pdev *pdev,
 
 	return reg_get_band_from_cur_chan_list(
 				pdev, band_mask, channel_list,
-				pdev_priv_obj->secondary_cur_chan_list);
+				pdev_priv_obj->secondary_cur_chan_list, false);
 }
 #endif
 
@@ -2831,7 +3109,7 @@ qdf_freq_t reg_chan_band_to_freq(struct wlan_objmgr_pdev *pdev,
 	uint16_t freq;
 
 	if (chan_num == 0) {
-		reg_err_rl("Invalid channel %d", chan_num);
+		reg_debug_rl("Invalid channel %d", chan_num);
 		return 0;
 	}
 
@@ -2848,7 +3126,28 @@ qdf_freq_t reg_chan_band_to_freq(struct wlan_objmgr_pdev *pdev,
 				return 0;
 		}
 
-		min_chan = MIN_6GHZ_CHANNEL;
+		/* Handle 6G channel 2 as a special case as it does not follow
+		 * the regular increasing order of channel numbers
+		 */
+		if (chan_num == SIXG_CHAN_2) {
+			struct regulatory_channel *mas_chan_list;
+
+			mas_chan_list = pdev_priv_obj->mas_chan_list;
+			/* Check if chan 2 is in the master list */
+			if ((mas_chan_list[CHAN_ENUM_SIXG_2].state !=
+			     CHANNEL_STATE_DISABLE) &&
+			    !(mas_chan_list[CHAN_ENUM_SIXG_2].chan_flags &
+			     REGULATORY_CHAN_DISABLED))
+				return mas_chan_list[CHAN_ENUM_SIXG_2].
+								center_freq;
+			else
+				return 0;
+		}
+
+		/* MIN_6GHZ_CHANNEL corresponds to CHAN_ENUM_5935
+		 * ( a.k.a SIXG_CHAN_2). Skip it from the search space
+		 */
+		min_chan = MIN_6GHZ_CHANNEL + 1;
 		max_chan = MAX_6GHZ_CHANNEL;
 		return reg_compute_chan_to_freq(pdev, chan_num,
 						min_chan,
@@ -2895,38 +3194,10 @@ qdf_freq_t reg_ch_to_freq(uint32_t ch_enum)
 	return REG_CH_TO_FREQ(ch_enum);
 }
 
-#ifdef CONFIG_CHAN_NUM_API
-bool reg_is_same_band_channels(uint8_t chan_num1, uint8_t chan_num2)
-{
-	return (chan_num1 && chan_num2 &&
-		(REG_IS_5GHZ_CH(chan_num1) == REG_IS_5GHZ_CH(chan_num2)));
-}
-
-bool reg_is_channel_valid_5g_sbs(uint8_t curchan, uint8_t newchan)
-{
-	return REG_IS_CHANNEL_VALID_5G_SBS(curchan, newchan);
-}
-
-uint8_t reg_min_24ghz_ch_num(void)
-{
-	return REG_MIN_24GHZ_CH_NUM;
-}
-
-uint8_t reg_max_24ghz_ch_num(void)
-{
-	return REG_MAX_24GHZ_CH_NUM;
-}
-
-uint8_t reg_min_5ghz_ch_num(void)
-{
-	return REG_MIN_5GHZ_CH_NUM;
-}
-
 uint8_t reg_max_5ghz_ch_num(void)
 {
-	return REG_MAX_5GHZ_CH_NUM;
+	return g_reg_max_5g_chan_num;
 }
-#endif /* CONFIG_CHAN_NUM_API */
 
 #ifdef CONFIG_CHAN_FREQ_API
 qdf_freq_t reg_min_24ghz_chan_freq(void)
@@ -2989,6 +3260,8 @@ QDF_STATUS reg_enable_dfs_channels(struct wlan_objmgr_pdev *pdev,
 	reg_compute_pdev_current_chan_list(pdev_priv_obj);
 
 	reg_tx_ops = reg_get_psoc_tx_ops(psoc);
+	if (!reg_tx_ops)
+		return QDF_STATUS_E_FAILURE;
 
 	/* Fill the ic channel list with the updated current channel
 	 * chan list.
@@ -3002,6 +3275,7 @@ QDF_STATUS reg_enable_dfs_channels(struct wlan_objmgr_pdev *pdev,
 	return status;
 }
 
+#ifdef WLAN_REG_PARTIAL_OFFLOAD
 bool reg_is_regdmn_en302502_applicable(struct wlan_objmgr_pdev *pdev)
 {
 	struct cur_regdmn_info cur_reg_dmn;
@@ -3015,6 +3289,7 @@ bool reg_is_regdmn_en302502_applicable(struct wlan_objmgr_pdev *pdev)
 
 	return reg_en302_502_regdmn(cur_reg_dmn.regdmn_pair_id);
 }
+#endif
 
 QDF_STATUS reg_get_phybitmap(struct wlan_objmgr_pdev *pdev,
 			     uint16_t *phybitmap)
@@ -3033,7 +3308,7 @@ QDF_STATUS reg_get_phybitmap(struct wlan_objmgr_pdev *pdev,
 	return QDF_STATUS_SUCCESS;
 }
 
-QDF_STATUS reg_modify_pdev_chan_range(struct wlan_objmgr_pdev *pdev)
+QDF_STATUS reg_update_channel_ranges(struct wlan_objmgr_pdev *pdev)
 {
 	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
 	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
@@ -3041,13 +3316,72 @@ QDF_STATUS reg_modify_pdev_chan_range(struct wlan_objmgr_pdev *pdev)
 	struct wlan_lmac_if_reg_tx_ops *reg_tx_ops;
 	struct wlan_psoc_host_hal_reg_capabilities_ext *reg_cap_ptr;
 	uint32_t cnt;
-	uint32_t phy_id;
-	enum direction dir;
+	uint8_t phy_id;
+	uint8_t pdev_id;
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
-	struct target_pdev_info *tgt_pdev;
 
-	tgt_pdev = wlan_pdev_get_tgt_if_handle(pdev);
-	phy_id = (uint32_t)target_pdev_get_phy_idx(tgt_pdev);
+	pdev_id = wlan_objmgr_pdev_get_pdev_id(pdev);
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("pdev reg component is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc) {
+		reg_err("psoc is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	reg_tx_ops = reg_get_psoc_tx_ops(psoc);
+	if (!reg_tx_ops)
+		return QDF_STATUS_E_FAILURE;
+
+	if (reg_tx_ops->get_phy_id_from_pdev_id)
+		reg_tx_ops->get_phy_id_from_pdev_id(psoc, pdev_id, &phy_id);
+	else
+		phy_id = pdev_id;
+
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+	if (!IS_VALID_PSOC_REG_OBJ(psoc_priv_obj)) {
+		reg_err("psoc reg component is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	reg_cap_ptr = psoc_priv_obj->reg_cap;
+	for (cnt = 0; cnt < PSOC_MAX_PHY_REG_CAP; cnt++) {
+		if (reg_cap_ptr->phy_id == phy_id)
+			break;
+		reg_cap_ptr++;
+	}
+
+	if (cnt == PSOC_MAX_PHY_REG_CAP) {
+		reg_err("extended capabilities not found for pdev");
+		return QDF_STATUS_E_FAULT;
+	}
+	pdev_priv_obj->range_2g_low = reg_cap_ptr->low_2ghz_chan;
+	pdev_priv_obj->range_2g_high = reg_cap_ptr->high_2ghz_chan;
+	pdev_priv_obj->range_5g_low = reg_cap_ptr->low_5ghz_chan;
+	pdev_priv_obj->range_5g_high = reg_cap_ptr->high_5ghz_chan;
+	pdev_priv_obj->wireless_modes = reg_cap_ptr->wireless_modes;
+
+	return status;
+}
+
+QDF_STATUS reg_modify_pdev_chan_range(struct wlan_objmgr_pdev *pdev)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+	struct wlan_objmgr_psoc *psoc;
+	struct wlan_lmac_if_reg_tx_ops *reg_tx_ops;
+	enum direction dir;
+	QDF_STATUS status;
+
+	status = reg_update_channel_ranges(pdev);
+	if (status != QDF_STATUS_SUCCESS)
+		return status;
+
 	pdev_priv_obj = reg_get_pdev_obj(pdev);
 	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
 		reg_err("pdev reg component is NULL");
@@ -3066,41 +3400,17 @@ QDF_STATUS reg_modify_pdev_chan_range(struct wlan_objmgr_pdev *pdev)
 		return QDF_STATUS_E_INVAL;
 	}
 
-	reg_cap_ptr = psoc_priv_obj->reg_cap;
-
-	for (cnt = 0; cnt < PSOC_MAX_PHY_REG_CAP; cnt++) {
-		if (!reg_cap_ptr) {
-			qdf_mem_free(pdev_priv_obj);
-			reg_err("reg cap ptr is NULL");
-			return QDF_STATUS_E_FAULT;
-		}
-
-		if (reg_cap_ptr->phy_id == phy_id)
-			break;
-		reg_cap_ptr++;
-	}
-
-	if (cnt == PSOC_MAX_PHY_REG_CAP) {
-		qdf_mem_free(pdev_priv_obj);
-		reg_err("extended capabilities not found for pdev");
-		return QDF_STATUS_E_FAULT;
-	}
-
 	if (psoc_priv_obj->offload_enabled) {
 		dir = NORTHBOUND;
 	} else {
 		dir = SOUTHBOUND;
 	}
 
-	pdev_priv_obj->range_2g_low = reg_cap_ptr->low_2ghz_chan;
-	pdev_priv_obj->range_2g_high = reg_cap_ptr->high_2ghz_chan;
-	pdev_priv_obj->range_5g_low = reg_cap_ptr->low_5ghz_chan;
-	pdev_priv_obj->range_5g_high = reg_cap_ptr->high_5ghz_chan;
-	pdev_priv_obj->wireless_modes = reg_cap_ptr->wireless_modes;
-
 	reg_compute_pdev_current_chan_list(pdev_priv_obj);
 
 	reg_tx_ops = reg_get_psoc_tx_ops(psoc);
+	if (!reg_tx_ops)
+		return QDF_STATUS_E_FAILURE;
 
 	/* Fill the ic channel list with the updated current channel
 	 * chan list.
@@ -3120,7 +3430,7 @@ QDF_STATUS reg_modify_pdev_chan_range(struct wlan_objmgr_pdev *pdev)
 }
 
 QDF_STATUS reg_update_pdev_wireless_modes(struct wlan_objmgr_pdev *pdev,
-					  uint32_t wireless_modes)
+					  uint64_t wireless_modes)
 {
 	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
 
@@ -3196,11 +3506,123 @@ QDF_STATUS reg_disable_chan_coex(struct wlan_objmgr_pdev *pdev,
 	reg_compute_pdev_current_chan_list(pdev_priv_obj);
 
 	reg_tx_ops = reg_get_psoc_tx_ops(psoc);
+	if (!reg_tx_ops)
+		return QDF_STATUS_E_FAILURE;
 
 	if (reg_tx_ops->fill_umac_legacy_chanlist) {
 		reg_tx_ops->fill_umac_legacy_chanlist(pdev,
 				pdev_priv_obj->cur_chan_list);
 	}
+
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
+bool reg_is_chan_disabled(uint32_t chan_flags, enum channel_state chan_state)
+{
+	return (REGULATORY_CHAN_DISABLED & chan_flags ||
+		chan_state == CHANNEL_STATE_DISABLE);
+}
+
+#ifdef CONFIG_REG_CLIENT
+#ifdef CONFIG_BAND_6GHZ
+static void reg_append_6g_channel_list_with_power(
+			struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj,
+			struct channel_power *ch_list,
+			uint8_t *count,
+			enum supported_6g_pwr_types in_6g_pwr_type)
+{
+	struct super_chan_info *sc_entry;
+	enum supported_6g_pwr_types pwr_type;
+	uint8_t i, count_6g = *count;
+
+	pwr_type = in_6g_pwr_type;
+	for (i = 0; i < NUM_6GHZ_CHANNELS; i++) {
+		sc_entry = &pdev_priv_obj->super_chan_list[i];
+
+		if (in_6g_pwr_type == REG_BEST_PWR_MODE)
+			pwr_type = sc_entry->best_power_mode;
+
+		if (reg_is_supp_pwr_mode_invalid(pwr_type))
+			continue;
+
+		if (!reg_is_chan_disabled(sc_entry->chan_flags_arr[pwr_type],
+					  sc_entry->state_arr[pwr_type])) {
+			ch_list[count_6g].center_freq =
+					reg_ch_to_freq(i + MIN_6GHZ_CHANNEL);
+			ch_list[count_6g].chan_num =
+					reg_ch_num(i + MIN_6GHZ_CHANNEL);
+			ch_list[count_6g++].tx_power =
+				sc_entry->reg_chan_pwr[pwr_type].tx_power;
+		}
+	}
+	*count = count_6g;
+}
+#else
+static inline void reg_append_6g_channel_list_with_power(
+			struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj,
+			struct channel_power *ch_list,
+			uint8_t *count,
+			enum supported_6g_pwr_types in_6g_pwr_type)
+{
+}
+#endif
+
+QDF_STATUS reg_get_channel_list_with_power(
+				struct wlan_objmgr_pdev *pdev,
+				struct channel_power *ch_list,
+				uint8_t *num_chan,
+				enum supported_6g_pwr_types in_6g_pwr_type)
+{
+	uint8_t i, count;
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	uint8_t max_curr_num_chan;
+
+	if (!pdev) {
+		reg_err_rl("invalid pdev");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err_rl("reg pdev priv obj is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (!num_chan || !ch_list) {
+		reg_err("chan_list or num_ch is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	*num_chan = 0;
+
+	if (in_6g_pwr_type == REG_CURRENT_PWR_MODE)
+		max_curr_num_chan = NUM_CHANNELS;
+	else
+		max_curr_num_chan = MAX_5GHZ_CHANNEL;
+
+	for (i = 0, count = 0; i < max_curr_num_chan; i++) {
+		if (!reg_is_chan_disabled(
+				pdev_priv_obj->cur_chan_list[i].chan_flags,
+				pdev_priv_obj->cur_chan_list[i].state)) {
+			ch_list[count].center_freq =
+				pdev_priv_obj->cur_chan_list[i].center_freq;
+			ch_list[count].chan_num =
+				pdev_priv_obj->cur_chan_list[i].chan_num;
+			ch_list[count++].tx_power =
+				pdev_priv_obj->cur_chan_list[i].tx_power;
+		}
+	}
+
+	if (in_6g_pwr_type == REG_CURRENT_PWR_MODE) {
+		*num_chan = count;
+		return QDF_STATUS_SUCCESS;
+	}
+
+	reg_append_6g_channel_list_with_power(pdev_priv_obj, ch_list, &count,
+					      in_6g_pwr_type);
+	*num_chan = count;
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -3250,13 +3672,22 @@ QDF_STATUS reg_get_channel_list_with_power_for_freq(struct wlan_objmgr_pdev
 
 enum channel_enum reg_get_chan_enum_for_freq(qdf_freq_t freq)
 {
-	uint32_t count;
+	int16_t start = 0;
+	int16_t end = NUM_CHANNELS - 1;
 
-	for (count = 0; count < NUM_CHANNELS; count++)
-		if (channel_map[count].center_freq == freq)
-			return count;
+	while (start <= end) {
+		int16_t middle = (start + end) / 2;
+		qdf_freq_t mid_freq_elem = channel_map[middle].center_freq;
 
-	reg_err_rl("invalid channel center frequency %d", freq);
+		if (freq == mid_freq_elem)
+			return middle;
+		if (freq > mid_freq_elem)
+			start = middle + 1;
+		else
+			end = middle - 1;
+	}
+
+	reg_debug_rl("invalid channel center frequency %d", freq);
 
 	return INVALID_CHANNEL;
 }
@@ -3324,6 +3755,7 @@ is_freq_present_in_resp_list(uint32_t pcl_ch,
  * @iface_mode_mask: interface type
  * @band_mask: requested band mask
  * @count: no of usable channels
+ * @in_6g_pwr_mode: Input 6GHz power mode
  *
  * Return: void
  */
@@ -3332,7 +3764,8 @@ reg_update_usable_chan_resp(struct wlan_objmgr_pdev *pdev,
 			    struct get_usable_chan_res_params *res_msg,
 			    uint32_t *pcl_ch, uint32_t len,
 			    uint32_t iface_mode_mask,
-			    uint32_t band_mask, int *count)
+			    uint32_t band_mask, int *count,
+			    enum supported_6g_pwr_types in_6g_pwr_mode)
 {
 	int i;
 	struct ch_params ch_params = {0};
@@ -3342,7 +3775,7 @@ reg_update_usable_chan_resp(struct wlan_objmgr_pdev *pdev,
 		/* In case usable channels are required for multiple filter
 		 * mask, Some frequencies may present in res_msg . To avoid
 		 * frequency duplication, only mode mask is updated for
-		 * existing freqency.
+		 * existing frequency.
 		 */
 		if (is_freq_present_in_resp_list(pcl_ch[i], res_msg, *count))
 			continue;
@@ -3351,10 +3784,10 @@ reg_update_usable_chan_resp(struct wlan_objmgr_pdev *pdev,
 			continue;
 
 		ch_params.ch_width = CH_WIDTH_MAX;
-		reg_set_channel_params_for_freq(
+		reg_set_channel_params_for_pwrmode(
 				pdev,
 				pcl_ch[i],
-				0, &ch_params);
+				0, &ch_params, in_6g_pwr_mode, true);
 		res_msg[index].freq = (qdf_freq_t)pcl_ch[i];
 		res_msg[index].iface_mode_mask |= 1 << iface_mode_mask;
 		res_msg[index].bw = ch_params.ch_width;
@@ -3375,10 +3808,11 @@ reg_update_usable_chan_resp(struct wlan_objmgr_pdev *pdev,
  *				 and policy mgr mask
  * @pdev: Pointer to pdev
  * @res_msg: Response msg
- * @policy_mgr_con_mode: policy mgr mode
+ * @mode: policy mgr mode
  * @iftype: interface type
  * @band_mask: requested band mask
  * @count: no of usable channels
+ * @in_6g_pwr_mode: Input 6GHz power mode
  *
  * Return: qdf status
  */
@@ -3388,7 +3822,8 @@ reg_update_conn_chan_list(struct wlan_objmgr_pdev *pdev,
 			  enum policy_mgr_con_mode mode,
 			  uint32_t iftype,
 			  uint32_t band_mask,
-			  uint32_t *count)
+			  uint32_t *count,
+			  enum supported_6g_pwr_types in_6g_pwr_mode)
 {
 	uint32_t *pcl_ch;
 	uint8_t *weight_list;
@@ -3425,13 +3860,15 @@ reg_update_conn_chan_list(struct wlan_objmgr_pdev *pdev,
 	weight_len = NUM_CHANNELS;
 
 	status = policy_mgr_get_pcl(psoc, mode, pcl_ch, &len,
-				    weight_list, weight_len);
+				    weight_list, weight_len,
+				    WLAN_INVALID_VDEV_ID);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		reg_err("get pcl failed for mode: %d", mode);
 		goto err;
 	}
 	reg_update_usable_chan_resp(pdev, res_msg, pcl_ch, len,
-				    iftype, band_mask, count);
+				    iftype, band_mask, count,
+				    in_6g_pwr_mode);
 err:
 	qdf_mem_free(pcl_ch);
 	qdf_mem_free(weight_list);
@@ -3443,8 +3880,8 @@ err:
  * @pdev: Pointer to pdev
  * @req_msg: Request msg
  * @res_msg: Response msg
- * @chan_list: reg channel list
  * @count: no of usable channels
+ * @in_6g_pwr_mode: Input 6GHz power mode
  *
  * Return: qdf status
  */
@@ -3452,7 +3889,8 @@ static QDF_STATUS
 reg_get_usable_channel_con_filter(struct wlan_objmgr_pdev *pdev,
 				  struct get_usable_chan_req_params req_msg,
 				  struct get_usable_chan_res_params *res_msg,
-				  int *count)
+				  int *count,
+				  enum supported_6g_pwr_types in_6g_pwr_mode)
 {
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 	uint32_t iface_mode_mask = req_msg.iface_mode_mask;
@@ -3462,32 +3900,36 @@ reg_get_usable_channel_con_filter(struct wlan_objmgr_pdev *pdev,
 			status =
 			reg_update_conn_chan_list(pdev, res_msg, PM_SAP_MODE,
 						  IFTYPE_AP, req_msg.band_mask,
-						  count);
+						  count, in_6g_pwr_mode);
 			iface_mode_mask &= ~(1 << IFTYPE_AP);
 		} else if (iface_mode_mask & 1 << IFTYPE_STATION) {
 			status =
 			reg_update_conn_chan_list(pdev, res_msg, PM_STA_MODE,
 						  IFTYPE_STATION,
-						  req_msg.band_mask, count);
+						  req_msg.band_mask, count,
+						  in_6g_pwr_mode);
 			iface_mode_mask &= ~(1 << IFTYPE_STATION);
 		} else if (iface_mode_mask & 1 << IFTYPE_P2P_GO) {
 			status =
 			reg_update_conn_chan_list(pdev, res_msg, PM_P2P_GO_MODE,
 						  IFTYPE_P2P_GO,
-						  req_msg.band_mask, count);
+						  req_msg.band_mask, count,
+						  in_6g_pwr_mode);
 			iface_mode_mask &= ~(1 << IFTYPE_P2P_GO);
 		} else if (iface_mode_mask & 1 << IFTYPE_P2P_CLIENT) {
 			status =
 			reg_update_conn_chan_list(pdev, res_msg,
 						  PM_P2P_CLIENT_MODE,
 						  IFTYPE_P2P_CLIENT,
-						  req_msg.band_mask, count);
+						  req_msg.band_mask, count,
+						  in_6g_pwr_mode);
 			iface_mode_mask &= ~(1 << IFTYPE_P2P_CLIENT);
 		} else if (iface_mode_mask & 1 << IFTYPE_NAN) {
 			status =
 			reg_update_conn_chan_list(pdev, res_msg,
 						  PM_NAN_DISC_MODE, IFTYPE_NAN,
-						  req_msg.band_mask, count);
+						  req_msg.band_mask, count,
+						  in_6g_pwr_mode);
 			iface_mode_mask &= ~(1 << IFTYPE_NAN);
 		} else {
 			reg_err("invalid mode");
@@ -3513,12 +3955,142 @@ reg_remove_freq(struct get_usable_chan_res_params *res_msg,
 		     sizeof(struct get_usable_chan_res_params));
 }
 
+static void
+reg_update_list_for_passive_channel(struct wlan_objmgr_pdev *pdev,
+				    struct get_usable_chan_res_params *res_msg,
+				    uint32_t chan_enum, uint32_t iface_mode)
+{
+	struct wlan_objmgr_psoc *psoc;
+	QDF_STATUS status;
+	uint8_t passive_discard_for_mode;
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc) {
+		reg_err("invalid psoc");
+		return;
+	}
+
+	if (!wlan_reg_is_passive_for_freq(pdev, res_msg[chan_enum].freq))
+		return;
+
+	status = ucfg_mlme_get_passive_discard_mode(psoc,
+						    &passive_discard_for_mode);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		reg_err("failed to get passive discard mode");
+		return;
+	}
+	switch (passive_discard_for_mode) {
+	case DISCARD_PASSIVE_FOR_P2P_GO_AND_SAP:
+		res_msg[chan_enum].iface_mode_mask &= ~(iface_mode);
+		if (!res_msg[chan_enum].iface_mode_mask)
+			reg_remove_freq(res_msg, chan_enum);
+		break;
+	case DISCARD_PASSIVE_FOR_P2P_GO:
+		if (iface_mode & (1 << IFTYPE_P2P_GO)) {
+			res_msg[chan_enum].iface_mode_mask &= ~(iface_mode);
+			if (!res_msg[chan_enum].iface_mode_mask)
+				reg_remove_freq(res_msg, chan_enum);
+		}
+		break;
+	case DISCARD_PASSIVE_FOR_SAP:
+		if (iface_mode & (1 << IFTYPE_AP)) {
+			res_msg[chan_enum].iface_mode_mask &= ~(iface_mode);
+			if (!res_msg[chan_enum].iface_mode_mask)
+				reg_remove_freq(res_msg, chan_enum);
+		}
+		break;
+	default:
+		reg_debug("mode not handled %d", passive_discard_for_mode);
+		break;
+	}
+}
+
+static void
+reg_update_list_for_dfs_channel(struct wlan_objmgr_pdev *pdev,
+			        struct get_usable_chan_res_params *res_msg,
+				uint32_t chan_enum, uint32_t iface_mode)
+{
+	struct wlan_objmgr_psoc *psoc;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	bool dfs_master_capable;
+	uint8_t dfs_discard_for_mode;
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc) {
+		reg_err("invalid psoc");
+		return;
+	}
+
+	status = ucfg_mlme_get_dfs_master_capability(psoc, &dfs_master_capable);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		reg_err("failed to get dfs master capable");
+		return;
+	}
+	status = ucfg_mlme_get_dfs_discard_mode(psoc, &dfs_discard_for_mode);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		reg_err("failed to get dfs discard mode");
+		return;
+	}
+
+	if (!wlan_reg_is_dfs_for_freq(pdev, res_msg[chan_enum].freq))
+		return;
+
+	if (!dfs_master_capable ||
+	     dfs_discard_for_mode == DISCARD_DFS_FOR_P2P_GO_AND_SAP) {
+		res_msg[chan_enum].iface_mode_mask &= ~(iface_mode);
+		if (!res_msg[chan_enum].iface_mode_mask)
+			reg_remove_freq(res_msg, chan_enum);
+	} else if (dfs_discard_for_mode == DISCARD_DFS_FOR_P2P_GO &&
+		   (iface_mode & (1 << IFTYPE_P2P_GO))) {
+		res_msg[chan_enum].iface_mode_mask &= ~(iface_mode);
+		if (!res_msg[chan_enum].iface_mode_mask)
+			reg_remove_freq(res_msg, chan_enum);
+	} else if (dfs_discard_for_mode == DISCARD_DFS_FOR_SAP &&
+		   (iface_mode & (1 << IFTYPE_AP))) {
+		res_msg[chan_enum].iface_mode_mask &= ~(iface_mode);
+		if (!res_msg[chan_enum].iface_mode_mask)
+			reg_remove_freq(res_msg, chan_enum);
+	}
+}
+
+/*
+ * reg_check_p2p_go_indoor_allowed() - P2P GO allowed on indoor channel or not
+ * @psoc: psoc
+ * @res_msg: Response msg
+ * @chan_state: Channel state
+ * @chan_enum: Channel enum
+ * @iface_mode: interface mode
+ */
+static bool
+reg_check_p2p_go_indoor_allowed(struct wlan_objmgr_psoc *psoc,
+				struct get_usable_chan_res_params *res_msg,
+				enum channel_state chan_state,
+				uint32_t chan_enum, uint32_t iface_mode)
+{
+	/*
+	 * Don't remove indoor frequency for P2P GO
+	 * if indoor support "p2p_go_on_5ghz_indoor_chan"
+	 * ini is enabled.
+	 */
+	if (!ucfg_p2p_get_indoor_ch_support(psoc) ||
+	    !reg_is_state_allowed(chan_state)) {
+		res_msg[chan_enum].iface_mode_mask &=
+			 ~(iface_mode);
+		if (!res_msg[chan_enum].iface_mode_mask)
+			reg_remove_freq(res_msg, chan_enum);
+
+		return false;
+	}
+
+	return true;
+}
+
 /**
  * reg_skip_invalid_chan_freq() - Remove invalid freq for SAP, P2P GO
  *				  and NAN
  * @pdev: Pointer to pdev
  * @res_msg: Response msg
- * @count: no of usable channels
+ * @no_usable_channels: no of usable channels
  * @iface_mode_mask: interface mode mask
  *
  * Return: qdf status
@@ -3534,6 +4106,11 @@ reg_skip_invalid_chan_freq(struct wlan_objmgr_pdev *pdev,
 	bool include_indoor_channel, dfs_master_capable;
 	uint8_t enable_srd_chan, srd_mask = 0;
 	struct wlan_objmgr_psoc *psoc;
+	enum reg_6g_ap_type ap_pwr_type;
+	enum supported_6g_pwr_types ap_pwr_mode;
+	enum channel_state chan_state;
+	bool is_allowed;
+
 	psoc = wlan_pdev_get_psoc(pdev);
 	if (!psoc) {
 		reg_err("invalid psoc");
@@ -3560,6 +4137,19 @@ reg_skip_invalid_chan_freq(struct wlan_objmgr_pdev *pdev,
 		return status;
 	}
 
+	wlan_reg_get_cur_6g_ap_pwr_type(pdev, &ap_pwr_type);
+
+	if (ap_pwr_type == REG_INDOOR_AP)
+		ap_pwr_mode = REG_AP_LPI;
+	else if (ap_pwr_type == REG_STANDARD_POWER_AP)
+		ap_pwr_mode = REG_AP_SP;
+	else if (ap_pwr_type == REG_VERY_LOW_POWER_AP)
+		ap_pwr_mode = REG_AP_VLP;
+	else if (ap_pwr_type == REG_INDOOR_ENABLED_AP)
+		ap_pwr_mode = REG_AP_C2C;
+	else
+		ap_pwr_mode = REG_INVALID_PWR_MODE;
+
 	while (iface_mode_mask) {
 		if (iface_mode_mask & (1 << IFTYPE_AP)) {
 			srd_mask = 1;
@@ -3572,6 +4162,7 @@ reg_skip_invalid_chan_freq(struct wlan_objmgr_pdev *pdev,
 		} else {
 			break;
 		}
+
 		for (chan_enum = 0; chan_enum < *no_usable_channels;
 		     chan_enum++) {
 			if (iface_mode_mask & (1 << IFTYPE_NAN)) {
@@ -3582,18 +4173,48 @@ reg_skip_invalid_chan_freq(struct wlan_objmgr_pdev *pdev,
 				if (!res_msg[chan_enum].iface_mode_mask)
 					reg_remove_freq(res_msg, chan_enum);
 			} else {
+				chan_state = reg_get_channel_state_for_pwrmode(
+						pdev, res_msg[chan_enum].freq,
+						ap_pwr_mode);
 				if (wlan_reg_is_freq_indoor(
-					pdev, res_msg[chan_enum].freq) &&
-					!include_indoor_channel) {
+				     pdev, res_msg[chan_enum].freq)) {
+					if (iface_mode_mask &
+						(1 << IFTYPE_P2P_GO)) {
+						is_allowed =
+							reg_check_p2p_go_indoor_allowed(
+								psoc,
+								res_msg,
+								chan_state,
+								chan_enum,
+								iface_mode);
+
+						/*
+						 * Don't remove indoor frequency for
+						 * P2P, if indoor support for P2P is
+						 * enabled.
+						 */
+						if (is_allowed)
+							goto srd_check;
+					} else if (!reg_is_state_allowed(
+								chan_state) ||
+						   !include_indoor_channel) {
+						res_msg[chan_enum].iface_mode_mask &=
+							~(iface_mode);
+						if (!res_msg[chan_enum].iface_mode_mask)
+							reg_remove_freq(
+								res_msg,
+								chan_enum);
+					}
+				} else if (!reg_is_state_allowed(chan_state)) {
 					res_msg[chan_enum].iface_mode_mask &=
 							~(iface_mode);
 					if (!res_msg[chan_enum].iface_mode_mask)
 						reg_remove_freq(res_msg,
 								chan_enum);
 				}
-
+srd_check:
 				if (!(enable_srd_chan & srd_mask) &&
-				    reg_is_etsi13_srd_chan_for_freq(
+				    reg_is_etsi_srd_chan_for_freq(
 					pdev, res_msg[chan_enum].freq)) {
 					res_msg[chan_enum].iface_mode_mask &=
 						~(iface_mode);
@@ -3601,16 +4222,13 @@ reg_skip_invalid_chan_freq(struct wlan_objmgr_pdev *pdev,
 						reg_remove_freq(res_msg,
 								chan_enum);
 				}
-
-				if (!dfs_master_capable &&
-				    wlan_reg_is_dfs_for_freq(pdev,
-				    res_msg[chan_enum].freq)) {
-					res_msg[chan_enum].iface_mode_mask &=
-						~(iface_mode);
-					if (!res_msg[chan_enum].iface_mode_mask)
-						reg_remove_freq(res_msg,
-								chan_enum);
-				}
+				reg_update_list_for_dfs_channel(pdev, res_msg,
+								chan_enum,
+								iface_mode);
+				reg_update_list_for_passive_channel(
+								pdev, res_msg,
+								chan_enum,
+								iface_mode);
 			}
 		}
 
@@ -3733,6 +4351,7 @@ reg_calculate_mode_mask(uint32_t iface_mode_mask)
  * @iface_mode_mask: interface mode mask
  * @chan_list: reg channel list
  * @count: no of usable channels
+ * @in_6g_pwr_mode: Input 6GHz power mode
  *
  * Return: qdf status
  */
@@ -3741,7 +4360,8 @@ reg_add_usable_channel_to_resp(struct wlan_objmgr_pdev *pdev,
 			       struct get_usable_chan_res_params *res_msg,
 			       uint32_t iface_mode_mask,
 			       struct regulatory_channel *chan_list,
-			       int *count)
+			       int *count,
+			       enum supported_6g_pwr_types in_6g_pwr_mode)
 {
 	enum channel_enum chan_enum;
 	struct ch_params ch_params = {0};
@@ -3753,10 +4373,11 @@ reg_add_usable_channel_to_resp(struct wlan_objmgr_pdev *pdev,
 	for (chan_enum = 0; chan_enum < *count &&
 	     chan_enum < NUM_CHANNELS; chan_enum++) {
 		ch_params.ch_width = CH_WIDTH_MAX;
-		reg_set_channel_params_for_freq(
+		reg_set_channel_params_for_pwrmode(
 				pdev,
 				chan_list[chan_enum].center_freq,
-				chan_list[chan_enum].max_bw, &ch_params);
+				chan_list[chan_enum].max_bw, &ch_params,
+				in_6g_pwr_mode, true);
 
 		res_msg[chan_enum].freq = chan_list[chan_enum].center_freq;
 		res_msg[chan_enum].iface_mode_mask = mode_mask;
@@ -3781,7 +4402,8 @@ QDF_STATUS
 wlan_reg_get_usable_channel(struct wlan_objmgr_pdev *pdev,
 			    struct get_usable_chan_req_params req_msg,
 			    struct get_usable_chan_res_params *res_msg,
-			    uint32_t *usable_channels)
+			    uint32_t *usable_channels,
+			    enum supported_6g_pwr_types in_6g_pwr_mode)
 {
 	struct regulatory_channel *chan_list;
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
@@ -3803,7 +4425,8 @@ wlan_reg_get_usable_channel(struct wlan_objmgr_pdev *pdev,
 		status =
 		reg_add_usable_channel_to_resp(pdev, res_msg,
 					       req_msg.iface_mode_mask,
-					       chan_list, usable_channels);
+					       chan_list, usable_channels,
+					       in_6g_pwr_mode);
 		if (QDF_IS_STATUS_ERROR(status)) {
 			qdf_mem_free(chan_list);
 			return status;
@@ -3813,7 +4436,8 @@ wlan_reg_get_usable_channel(struct wlan_objmgr_pdev *pdev,
 	if (req_msg.filter_mask & 1 << FILTER_WLAN_CONCURRENCY)
 		status =
 		reg_get_usable_channel_con_filter(pdev, req_msg, res_msg,
-						  usable_channels);
+						  usable_channels,
+						  in_6g_pwr_mode);
 
 	if (req_msg.filter_mask & 1 << FILTER_CELLULAR_COEX)
 		status =
@@ -3831,15 +4455,190 @@ wlan_reg_get_usable_channel(struct wlan_objmgr_pdev *pdev,
 }
 #endif
 
-enum channel_state reg_get_channel_state_for_freq(struct wlan_objmgr_pdev *pdev,
-						  qdf_freq_t freq)
+/**
+ * reg_get_nol_channel_state() - Get channel state from regulatory
+ * and treat NOL channels as enabled channels
+ * @pdev: Pointer to pdev
+ * @freq: channel center frequency.
+ * @in_6g_pwr_mode: Input 6 GHz power mode
+ *
+ * Return: channel state
+ */
+static enum channel_state
+reg_get_nol_channel_state(struct wlan_objmgr_pdev *pdev,
+			  qdf_freq_t freq,
+			  enum supported_6g_pwr_types in_6g_pwr_mode)
 {
 	enum channel_enum ch_idx;
-	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	enum channel_state chan_state;
 
 	ch_idx = reg_get_chan_enum_for_freq(freq);
 
-	if (ch_idx == INVALID_CHANNEL)
+	if (reg_is_chan_enum_invalid(ch_idx))
+		return CHANNEL_STATE_INVALID;
+
+	chan_state = reg_get_chan_state(pdev, ch_idx, in_6g_pwr_mode, false);
+
+	return chan_state;
+}
+
+/**
+ * reg_get_5g_bonded_chan_state()- Return the channel state for a
+ * 5G or 6G channel frequency based on the bonded channel.
+ * @pdev: Pointer to pdev.
+ * @freq: Channel center frequency.
+ * @bonded_chan_ptr: Pointer to bonded_channel_freq.
+ * @in_6g_pwr_mode: Input 6 GHz power mode
+ * @input_punc_bitmap: input puncture bitmap
+ *
+ * Return: Channel State
+ */
+static enum channel_state
+reg_get_5g_bonded_chan_state(struct wlan_objmgr_pdev *pdev,
+			     uint16_t freq,
+			     const struct bonded_channel_freq *bonded_chan_ptr,
+			     enum supported_6g_pwr_types in_6g_pwr_mode,
+			     uint16_t input_punc_bitmap)
+{
+	uint16_t chan_cfreq;
+	enum channel_state chan_state = CHANNEL_STATE_INVALID;
+	enum channel_state temp_chan_state;
+	uint8_t i = 0;
+
+	chan_cfreq =  bonded_chan_ptr->start_freq;
+	while (chan_cfreq <= bonded_chan_ptr->end_freq) {
+		if (!reg_is_chan_bit_punctured(input_punc_bitmap, i)) {
+			temp_chan_state =
+				reg_get_nol_channel_state(pdev, chan_cfreq,
+							  in_6g_pwr_mode);
+			if (temp_chan_state < chan_state)
+				chan_state = temp_chan_state;
+		}
+		chan_cfreq = chan_cfreq + 20;
+		i++;
+	}
+
+	return chan_state;
+}
+
+enum channel_state
+reg_get_5g_chan_state(struct wlan_objmgr_pdev *pdev, qdf_freq_t freq,
+		      enum phy_ch_width bw,
+		      enum supported_6g_pwr_types in_6g_pwr_mode,
+		      uint16_t input_punc_bitmap)
+{
+	enum channel_enum ch_indx;
+	enum channel_state chan_state;
+	bool bw_enabled = false;
+	const struct bonded_channel_freq *bonded_chan_ptr = NULL;
+	uint16_t min_bw, max_bw;
+
+	if (bw > CH_WIDTH_80P80MHZ) {
+		reg_err_rl("bw passed is not good");
+		return CHANNEL_STATE_INVALID;
+	}
+
+	if (bw == CH_WIDTH_20MHZ)
+		return reg_get_nol_channel_state(pdev, freq, in_6g_pwr_mode);
+
+	/* Fetch the bonded_chan_ptr for width greater than 20MHZ. */
+	bonded_chan_ptr = reg_get_bonded_chan_entry(freq, bw, 0);
+
+	if (!bonded_chan_ptr)
+		return CHANNEL_STATE_INVALID;
+
+	chan_state = reg_get_5g_bonded_chan_state(pdev, freq, bonded_chan_ptr,
+						  in_6g_pwr_mode,
+						  input_punc_bitmap);
+
+	if ((chan_state == CHANNEL_STATE_INVALID) ||
+	    (chan_state == CHANNEL_STATE_DISABLE))
+		return chan_state;
+
+	ch_indx = reg_get_chan_enum_for_freq(freq);
+	if (reg_is_chan_enum_invalid(ch_indx))
+		return CHANNEL_STATE_INVALID;
+
+	if (reg_get_min_max_bw_reg_chan_list(pdev, ch_indx, in_6g_pwr_mode,
+					     &min_bw, &max_bw)) {
+		return CHANNEL_STATE_INVALID;
+	}
+
+	if (bw == CH_WIDTH_5MHZ)
+		bw_enabled = true;
+	else if (bw == CH_WIDTH_10MHZ)
+		bw_enabled = (min_bw <= 10) &&
+			(max_bw >= 10);
+	else if (bw == CH_WIDTH_20MHZ)
+		bw_enabled = (min_bw <= 20) &&
+			(max_bw >= 20);
+	else if (bw == CH_WIDTH_40MHZ)
+		bw_enabled = (min_bw <= 40) &&
+			(max_bw >= 40);
+	else if (bw == CH_WIDTH_80MHZ)
+		bw_enabled = (min_bw <= 80) &&
+			(max_bw >= 80);
+	else if (bw == CH_WIDTH_160MHZ)
+		bw_enabled = (min_bw <= 160) &&
+			(max_bw >= 160);
+	else if (bw == CH_WIDTH_80P80MHZ)
+		bw_enabled = (min_bw <= 80) &&
+			(max_bw >= 80);
+
+	if (bw_enabled)
+		return chan_state;
+	else
+		return CHANNEL_STATE_DISABLE;
+}
+
+enum channel_state
+reg_get_ch_state_based_on_nol_flag(struct wlan_objmgr_pdev *pdev,
+				   qdf_freq_t freq,
+				   struct ch_params *ch_params,
+				   enum supported_6g_pwr_types
+				   in_6g_pwr_mode,
+				   bool treat_nol_chan_as_disabled)
+{
+	uint16_t input_punc_bitmap = reg_fetch_punc_bitmap(ch_params);
+
+	if (treat_nol_chan_as_disabled)
+		return wlan_reg_get_5g_bonded_channel_state_for_pwrmode(pdev,
+									freq,
+									ch_params,
+									in_6g_pwr_mode);
+
+	return reg_get_5g_chan_state(pdev, freq, ch_params->ch_width,
+				     in_6g_pwr_mode,
+				     input_punc_bitmap);
+}
+
+#ifdef WLAN_FEATURE_11BE
+bool reg_is_ch_width_320(enum phy_ch_width ch_width)
+{
+	if (ch_width == CH_WIDTH_320MHZ)
+		return true;
+	return false;
+}
+#else
+bool reg_is_ch_width_320(enum phy_ch_width ch_width)
+{
+	return false;
+}
+#endif
+
+#ifdef CONFIG_REG_6G_PWRMODE
+enum channel_state
+reg_get_channel_state_for_pwrmode(struct wlan_objmgr_pdev *pdev,
+				  qdf_freq_t freq,
+				  enum supported_6g_pwr_types in_6g_pwr_type)
+{
+	enum channel_enum ch_idx;
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	enum channel_state state;
+
+	ch_idx = reg_get_chan_enum_for_freq(freq);
+
+	if (reg_is_chan_enum_invalid(ch_idx))
 		return CHANNEL_STATE_INVALID;
 
 	pdev_priv_obj = reg_get_pdev_obj(pdev);
@@ -3849,8 +4648,10 @@ enum channel_state reg_get_channel_state_for_freq(struct wlan_objmgr_pdev *pdev,
 		return CHANNEL_STATE_INVALID;
 	}
 
-	return pdev_priv_obj->cur_chan_list[ch_idx].state;
+	state = reg_get_chan_state(pdev, ch_idx, in_6g_pwr_type, true);
+	return state;
 }
+#endif
 
 static uint32_t reg_get_channel_flags_for_freq(struct wlan_objmgr_pdev *pdev,
 					       qdf_freq_t freq)
@@ -3860,15 +4661,15 @@ static uint32_t reg_get_channel_flags_for_freq(struct wlan_objmgr_pdev *pdev,
 
 	chan_enum = reg_get_chan_enum_for_freq(freq);
 
-	if (chan_enum == INVALID_CHANNEL) {
-		reg_err("chan freq is not valid");
+	if (reg_is_chan_enum_invalid(chan_enum)) {
+		reg_debug("chan freq is not valid %d", freq);
 		return REGULATORY_CHAN_INVALID;
 	}
 
 	pdev_priv_obj = reg_get_pdev_obj(pdev);
 
 	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
-		reg_err("pdev reg obj is NULL");
+		reg_debug("pdev reg obj is NULL");
 		return REGULATORY_CHAN_INVALID;
 	}
 
@@ -3885,7 +4686,7 @@ enum channel_state reg_get_channel_state_from_secondary_list_for_freq(
 
 	ch_idx = reg_get_chan_enum_for_freq(freq);
 
-	if (ch_idx == INVALID_CHANNEL)
+	if (reg_is_chan_enum_invalid(ch_idx))
 		return CHANNEL_STATE_INVALID;
 
 	pdev_priv_obj = reg_get_pdev_obj(pdev);
@@ -3907,8 +4708,8 @@ static uint32_t reg_get_channel_flags_from_secondary_list_for_freq(
 
 	chan_enum = reg_get_chan_enum_for_freq(freq);
 
-	if (chan_enum == INVALID_CHANNEL) {
-		reg_err("chan freq is not valid");
+	if (reg_is_chan_enum_invalid(chan_enum)) {
+		reg_err_rl("chan freq %u is not valid", freq);
 		return REGULATORY_CHAN_INVALID;
 	}
 
@@ -3921,119 +4722,539 @@ static uint32_t reg_get_channel_flags_from_secondary_list_for_freq(
 
 	return pdev_priv_obj->secondary_cur_chan_list[chan_enum].chan_flags;
 }
+
+#ifdef CONFIG_BAND_6GHZ
+/**
+ * reg_get_psd_power() - Function to get PSD power for 6 GHz channel
+ * @chan: Pointer to channel object
+ * @is_psd: Pointer to whether it is PSD power
+ *
+ * Return: Channel PSD power value if it is PSD type.
+ */
+static uint16_t reg_get_psd_power(struct regulatory_channel *chan, bool *is_psd)
+{
+	if (is_psd)
+		*is_psd = chan->psd_flag;
+	return chan->psd_eirp;
+}
+#else
+static uint16_t reg_get_psd_power(struct regulatory_channel *chan, bool *is_psd)
+{
+	if (is_psd)
+		*is_psd = false;
+	return 0;
+}
+#endif
+
+QDF_STATUS
+reg_get_channel_power_attr_from_secondary_list_for_freq(
+		struct wlan_objmgr_pdev *pdev,
+		qdf_freq_t freq, bool *is_psd,
+		uint16_t *tx_power, uint16_t *psd_eirp, uint32_t *flags)
+{
+	enum channel_enum chan_enum;
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	struct regulatory_channel *chan;
+
+	if (!is_psd && !tx_power && !psd_eirp && !flags) {
+		reg_err("all pointers null");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!pdev_priv_obj) {
+		reg_err("pdev priv obj is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	chan_enum = reg_get_chan_enum_for_freq(freq);
+	if (chan_enum == INVALID_CHANNEL) {
+		reg_err_rl("chan freq %u is not valid", freq);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	chan = &pdev_priv_obj->secondary_cur_chan_list[chan_enum];
+
+	if (chan->state == CHANNEL_STATE_DISABLE ||
+	    chan->state == CHANNEL_STATE_INVALID) {
+		reg_err_rl("invalid channel state %d", chan->state);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (tx_power)
+		*tx_power = chan->tx_power;
+	if (psd_eirp)
+		*psd_eirp = reg_get_psd_power(chan, is_psd);
+	if (flags)
+		*flags = chan->chan_flags;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+#ifdef CONFIG_BAND_6GHZ
+QDF_STATUS
+reg_decide_6ghz_power_within_bw_for_freq(struct wlan_objmgr_pdev *pdev,
+					 qdf_freq_t freq, enum phy_ch_width bw,
+					 bool *is_psd, uint16_t *min_tx_power,
+					 int16_t *min_psd_eirp,
+					 enum reg_6g_ap_type *power_type,
+					 enum supported_6g_pwr_types pwr_mode,
+					 uint16_t input_punc_bitmap)
+{
+	const struct bonded_channel_freq *bonded_chan_ptr = NULL;
+	enum channel_state state;
+	qdf_freq_t start_freq;
+	uint16_t tx_power, psd_eirp;
+	uint32_t chan_flags, min_chan_flags = 0;
+	bool first_time = true;
+
+	if (!reg_is_6ghz_chan_freq(freq))
+		return QDF_STATUS_E_INVAL;
+
+	if (!is_psd) {
+		reg_err("is_psd pointer null");
+		return QDF_STATUS_E_INVAL;
+	}
+	if (!min_tx_power) {
+		reg_err("min_tx_power pointer null");
+		return QDF_STATUS_E_INVAL;
+	}
+	if (!min_psd_eirp) {
+		reg_err("min_psd_eirp pointer null");
+		return QDF_STATUS_E_INVAL;
+	}
+	if (!power_type) {
+		reg_err("power_type pointer null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	state = reg_get_5g_bonded_channel_for_pwrmode(pdev,
+						      freq,
+						      bw,
+						      &bonded_chan_ptr,
+						      pwr_mode,
+						      input_punc_bitmap);
+	if (state != CHANNEL_STATE_ENABLE &&
+	    state != CHANNEL_STATE_DFS) {
+		reg_err("invalid channel state %d", state);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (bw <= CH_WIDTH_20MHZ) {
+		if (reg_get_channel_power_attr_from_secondary_list_for_freq(
+			pdev, freq, is_psd, &tx_power,
+			&psd_eirp, &chan_flags) != QDF_STATUS_SUCCESS)
+			return QDF_STATUS_E_INVAL;
+		*min_psd_eirp = (int16_t)psd_eirp;
+		*min_tx_power = tx_power;
+		min_chan_flags = chan_flags;
+		goto decide_power_type;
+	}
+
+	start_freq = bonded_chan_ptr->start_freq;
+	while (start_freq <= bonded_chan_ptr->end_freq) {
+		if (reg_get_channel_power_attr_from_secondary_list_for_freq(
+			pdev, start_freq, is_psd, &tx_power,
+			&psd_eirp, &chan_flags) != QDF_STATUS_SUCCESS)
+			return QDF_STATUS_E_INVAL;
+
+		if (first_time) {
+			*min_psd_eirp = (int16_t)psd_eirp;
+			*min_tx_power = tx_power;
+			min_chan_flags = chan_flags;
+			first_time = false;
+		}
+		if ((int16_t)psd_eirp < *min_psd_eirp)
+			*min_psd_eirp = (int16_t)psd_eirp;
+		if (tx_power < *min_tx_power)
+			*min_tx_power = tx_power;
+		min_chan_flags |= (chan_flags & REGULATORY_CHAN_AFC);
+		min_chan_flags |= (chan_flags & REGULATORY_CHAN_INDOOR_ONLY);
+		start_freq += 20;
+	}
+
+decide_power_type:
+	if ((min_chan_flags & REGULATORY_CHAN_AFC) &&
+	    (min_chan_flags & REGULATORY_CHAN_INDOOR_ONLY))
+		*power_type = REG_INDOOR_AP;
+	else if (min_chan_flags & REGULATORY_CHAN_AFC)
+		*power_type = REG_STANDARD_POWER_AP;
+	else
+		reg_get_cur_6g_ap_pwr_type(pdev, power_type);
+
+	return QDF_STATUS_SUCCESS;
+}
+#endif
 #endif
 
 /**
- * reg_get_5g_bonded_chan_array_for_freq()- Return the channel state for a
+ * reg_get_5g_bonded_chan_array_for_pwrmode()- Return the channel state for a
  * 5G or 6G channel frequency based on the bonded channel.
  * @pdev: Pointer to pdev.
  * @freq: Channel center frequency.
- * @bonded_chan_ar: Array of bonded channel frequencies.
- * @array_size: Array size.
- * @bonded_chan_ptr_ptr: Pointer to bonded_channel_freq.
+ * @bonded_chan_ptr: Pointer to bonded_channel_freq.
+ * @in_6g_pwr_type: Input 6g power mode which decides the which power mode based
+ * channel list will be chosen.
+ * @input_punc_bitmap: Input puncture bitmap
  *
  * Return: Channel State
  */
 static enum channel_state
-reg_get_5g_bonded_chan_array_for_freq(struct wlan_objmgr_pdev *pdev,
-				      uint16_t freq,
-				      const struct bonded_channel_freq
-				      bonded_chan_ar[],
-				      uint16_t array_size,
-				      const struct bonded_channel_freq
-				      **bonded_chan_ptr_ptr)
+reg_get_5g_bonded_chan_array_for_pwrmode(struct wlan_objmgr_pdev *pdev,
+					 uint16_t freq,
+					 const struct bonded_channel_freq *
+					 bonded_chan_ptr,
+					 enum supported_6g_pwr_types
+					 in_6g_pwr_type,
+					 uint16_t input_punc_bitmap)
 {
-	int i;
 	uint16_t chan_cfreq;
-	const struct bonded_channel_freq *bonded_chan_ptr = NULL;
 	enum channel_state chan_state = CHANNEL_STATE_INVALID;
 	enum channel_state temp_chan_state;
+	uint8_t i = 0;
 
-	for (i = 0; i < array_size; i++) {
-		if ((freq >= bonded_chan_ar[i].start_freq) &&
-		    (freq <= bonded_chan_ar[i].end_freq)) {
-			bonded_chan_ptr = &bonded_chan_ar[i];
-			break;
-		}
+	if (!bonded_chan_ptr) {
+		reg_debug("bonded chan ptr is NULL");
+		return chan_state;
 	}
 
-	if (!bonded_chan_ptr)
-		return chan_state;
-
-	*bonded_chan_ptr_ptr = bonded_chan_ptr;
 	chan_cfreq =  bonded_chan_ptr->start_freq;
 	while (chan_cfreq <= bonded_chan_ptr->end_freq) {
-		temp_chan_state = reg_get_channel_state_for_freq(pdev,
-								 chan_cfreq);
-		if (temp_chan_state < chan_state)
-			chan_state = temp_chan_state;
+		if (!reg_is_chan_bit_punctured(input_punc_bitmap, i)) {
+			temp_chan_state =
+				reg_get_channel_state_for_pwrmode(pdev,
+								  chan_cfreq,
+								  in_6g_pwr_type);
+			if (temp_chan_state < chan_state)
+				chan_state = temp_chan_state;
+		}
 		chan_cfreq = chan_cfreq + 20;
+		i++;
 	}
 
 	return chan_state;
 }
 
-/**
- * reg_get_5g_bonded_channel_for_freq()- Return the channel state for a
- * 5G or 6G channel frequency based on the channel width and bonded channel
- * @pdev: Pointer to pdev.
- * @freq: Channel center frequency.
- * @ch_width: Channel Width.
- * @bonded_chan_ptr_ptr: Pointer to bonded_channel_freq.
- *
- * Return: Channel State
- */
-enum channel_state
-reg_get_5g_bonded_channel_for_freq(struct wlan_objmgr_pdev *pdev,
-				   uint16_t freq,
-				   enum phy_ch_width ch_width,
-				   const struct bonded_channel_freq
-				   **bonded_chan_ptr_ptr)
+#ifdef WLAN_FEATURE_11BE
 
+QDF_STATUS reg_extract_puncture_by_bw(enum phy_ch_width ori_bw,
+				      uint16_t ori_puncture_bitmap,
+				      qdf_freq_t freq,
+				      qdf_freq_t cen320_freq,
+				      enum phy_ch_width new_bw,
+				      uint16_t *new_puncture_bitmap)
 {
-	if (ch_width == CH_WIDTH_80P80MHZ)
-		return reg_get_5g_bonded_chan_array_for_freq(pdev, freq,
-				bonded_chan_80mhz_list_freq,
-				QDF_ARRAY_SIZE(bonded_chan_80mhz_list_freq),
-				bonded_chan_ptr_ptr);
-	else if (ch_width == CH_WIDTH_160MHZ)
-		return reg_get_5g_bonded_chan_array_for_freq(pdev, freq,
-				bonded_chan_160mhz_list_freq,
-				QDF_ARRAY_SIZE(bonded_chan_160mhz_list_freq),
-				bonded_chan_ptr_ptr);
-	else if (ch_width == CH_WIDTH_80MHZ)
-		return reg_get_5g_bonded_chan_array_for_freq(pdev, freq,
-				bonded_chan_80mhz_list_freq,
-				QDF_ARRAY_SIZE(bonded_chan_80mhz_list_freq),
-				bonded_chan_ptr_ptr);
-	else if (ch_width == CH_WIDTH_40MHZ)
-		return reg_get_5g_bonded_chan_array_for_freq(pdev, freq,
-				bonded_chan_40mhz_list_freq,
-				QDF_ARRAY_SIZE(bonded_chan_40mhz_list_freq),
-				bonded_chan_ptr_ptr);
-	else
-		return reg_get_channel_state_for_freq(pdev, freq);
+	const struct bonded_channel_freq *ori_bonded_chan;
+	const struct bonded_channel_freq *new_bonded_chan;
+	uint16_t chan_cfreq;
+	uint16_t new_bit;
+
+	if (ori_bw < new_bw) {
+		reg_err_rl("freq %d, ori bw %d can't be smaller than new bw %d",
+			   freq, ori_bw, new_bw);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (ori_bw == new_bw) {
+		*new_puncture_bitmap = ori_puncture_bitmap;
+		return QDF_STATUS_SUCCESS;
+	}
+
+	ori_bonded_chan = reg_get_bonded_chan_entry(freq, ori_bw, cen320_freq);
+	new_bonded_chan = reg_get_bonded_chan_entry(freq, new_bw, 0);
+	if (!ori_bonded_chan) {
+		reg_err_rl("bonded chan fails, freq %d, ori bw %d, new bw %d",
+			   freq, ori_bw, new_bw);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	new_bit = 0;
+	*new_puncture_bitmap = 0;
+	chan_cfreq =  ori_bonded_chan->start_freq;
+	while (chan_cfreq <= ori_bonded_chan->end_freq) {
+		/*
+		 * If the "new_bw" is 20, then new_bonded_chan = NULL and the
+		 * output puncturing bitmap (*new_puncture_bitmap) as per spec
+		 * should be 0. However, if the "ori_puncture_bitmap" has
+		 * punctured the primary channel (the only channel in 20Mhz
+		 * case), then the output "(*ori_puncture_bitmap) should contain
+		 * the same so that the caller can recognize the error in the
+		 * input pattern.
+		 */
+		if (freq == chan_cfreq ||
+		    (new_bonded_chan &&
+		     chan_cfreq >= new_bonded_chan->start_freq &&
+		     chan_cfreq <= new_bonded_chan->end_freq)) {
+			/* this frequency is in new bw */
+			*new_puncture_bitmap |=
+					(ori_puncture_bitmap & 1) << new_bit;
+			new_bit++;
+		}
+
+		ori_puncture_bitmap >>= 1;
+		chan_cfreq = chan_cfreq + BW_20_MHZ;
+	}
+
+	return QDF_STATUS_SUCCESS;
 }
 
-enum channel_state
-reg_get_5g_bonded_channel_state_for_freq(struct wlan_objmgr_pdev *pdev,
-					 qdf_freq_t freq,
-					 enum phy_ch_width bw)
+void reg_set_create_punc_bitmap(struct ch_params *ch_params,
+				bool is_create_punc_bitmap)
 {
+	ch_params->is_create_punc_bitmap = is_create_punc_bitmap;
+}
+
+bool reg_is_punc_bitmap_valid(enum phy_ch_width bw, uint16_t puncture_bitmap)
+{
+	int i, num_bws;
+	const uint16_t *bonded_puncture_bitmap = NULL;
+	uint16_t array_size = 0;
+	bool is_punc_bitmap_valid = false;
+
+	num_bws = QDF_ARRAY_SIZE(bw_puncture_bitmap_pair_map);
+	for (i = 0; i < num_bws; i++) {
+		if (bw == bw_puncture_bitmap_pair_map[i].chwidth) {
+			bonded_puncture_bitmap =
+			    bw_puncture_bitmap_pair_map[i].puncture_bitmap_arr;
+			array_size = bw_puncture_bitmap_pair_map[i].array_size;
+			break;
+		}
+	}
+
+	if (array_size && bonded_puncture_bitmap) {
+		for (i = 0; i < array_size; i++) {
+			if (puncture_bitmap == bonded_puncture_bitmap[i]) {
+				is_punc_bitmap_valid = true;
+				break;
+			}
+		}
+	}
+
+	return is_punc_bitmap_valid;
+}
+
+uint16_t reg_find_nearest_puncture_pattern(enum phy_ch_width bw,
+					   uint16_t proposed_bitmap)
+{
+	int i, num_bws;
+	const uint16_t *bonded_puncture_bitmap = NULL;
+	uint16_t array_size;
+	uint16_t final_bitmap;
+
+	/* An input pattern = 0 will match any pattern
+	 * Therefore, ignore '0' pattern and return '0', as '0' matches '0'.
+	 */
+	if (!proposed_bitmap)
+		return 0;
+
+	array_size = 0;
+	final_bitmap = 0;
+
+	num_bws = QDF_ARRAY_SIZE(bw_puncture_bitmap_pair_map);
+	for (i = 0; i < num_bws; i++) {
+		if (bw == bw_puncture_bitmap_pair_map[i].chwidth) {
+			bonded_puncture_bitmap =
+			    bw_puncture_bitmap_pair_map[i].puncture_bitmap_arr;
+			array_size = bw_puncture_bitmap_pair_map[i].array_size;
+			break;
+		}
+	}
+
+	if (array_size && bonded_puncture_bitmap) {
+		for (i = 0; i < array_size; i++) {
+			uint16_t valid_bitmap = bonded_puncture_bitmap[i];
+
+			if ((proposed_bitmap | valid_bitmap) == valid_bitmap) {
+				final_bitmap = valid_bitmap;
+				break;
+			}
+		}
+	}
+
+	return final_bitmap;
+}
+
+/**
+ * reg_update_5g_bonded_channel_state_punc_for_pwrmode() - update channel state
+ * with static puncturing feature
+ * @pdev: pointer to pdev
+ * @bonded_chan_ptr: Pointer to bonded_channel_freq.
+ * @ch_params: pointer to ch_params
+ * @chan_state: chan_state to be updated
+ * @in_6g_pwr_mode: Input 6 GHz power mode
+ *
+ * Return: void
+ */
+static void reg_update_5g_bonded_channel_state_punc_for_pwrmode(
+			struct wlan_objmgr_pdev *pdev,
+			const struct bonded_channel_freq *bonded_chan_ptr,
+			struct ch_params *ch_params,
+			enum channel_state *chan_state,
+			enum supported_6g_pwr_types in_6g_pwr_mode)
+{
+	qdf_freq_t chan_cfreq;
+	enum channel_state temp_chan_state;
+	uint16_t puncture_bitmap = 0;
+	uint16_t final_bitmap;
+	int i = 0;
+	enum channel_state update_state = CHANNEL_STATE_ENABLE;
+
+	if (!pdev || !bonded_chan_ptr || !ch_params || !chan_state ||
+	    !ch_params->is_create_punc_bitmap)
+		return;
+
+	chan_cfreq =  bonded_chan_ptr->start_freq;
+	while (chan_cfreq <= bonded_chan_ptr->end_freq) {
+		temp_chan_state =
+			reg_get_channel_state_for_pwrmode(pdev, chan_cfreq,
+							  in_6g_pwr_mode);
+		if (!reg_is_state_allowed(temp_chan_state))
+			puncture_bitmap |= BIT(i);
+		/* Remember of any of the sub20 channel is a DFS channel */
+		if (temp_chan_state == CHANNEL_STATE_DFS)
+			update_state = CHANNEL_STATE_DFS;
+		chan_cfreq = chan_cfreq + BW_20_MHZ;
+		i++;
+	}
+	/* Validate puncture bitmap. Update channel state. */
+	final_bitmap = reg_find_nearest_puncture_pattern(ch_params->ch_width,
+							 puncture_bitmap);
+	if (!puncture_bitmap || final_bitmap) {
+		*chan_state = update_state;
+		ch_params->reg_punc_bitmap = final_bitmap;
+	}
+}
+
+#ifdef CONFIG_REG_CLIENT
+QDF_STATUS reg_apply_puncture(struct wlan_objmgr_pdev *pdev,
+			      uint16_t puncture_bitmap,
+			      qdf_freq_t freq,
+			      enum phy_ch_width bw,
+			      qdf_freq_t cen320_freq)
+{
+	const struct bonded_channel_freq *bonded_chan;
+	qdf_freq_t chan_cfreq;
+	enum channel_enum chan_enum;
+	struct regulatory_channel *mas_chan_list;
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	bool is_puncture;
+	uint16_t i = 0;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err_rl("pdev reg obj is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	mas_chan_list = pdev_priv_obj->mas_chan_list;
+	if (!mas_chan_list) {
+		reg_err_rl("mas chan_list is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+	bonded_chan = reg_get_bonded_chan_entry(freq, bw, cen320_freq);
+	if (!bonded_chan) {
+		reg_err_rl("bonded chan fails, freq %d, bw %d, cen320_freq %d",
+			   freq, bw, cen320_freq);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	chan_cfreq = bonded_chan->start_freq;
+	while (chan_cfreq <= bonded_chan->end_freq) {
+		is_puncture = BIT(i) & puncture_bitmap;
+		if (is_puncture) {
+			chan_enum = reg_get_chan_enum_for_freq(chan_cfreq);
+			if (reg_is_chan_enum_invalid(chan_enum)) {
+				reg_debug_rl("Invalid chan enum %d", chan_enum);
+				return QDF_STATUS_E_FAILURE;
+			}
+			mas_chan_list[chan_enum].is_static_punctured = true;
+		}
+		i++;
+		chan_cfreq = chan_cfreq + BW_20_MHZ;
+	}
+
+	reg_compute_pdev_current_chan_list(pdev_priv_obj);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS reg_remove_puncture(struct wlan_objmgr_pdev *pdev)
+{
+	enum channel_enum chan_enum;
+	struct regulatory_channel *mas_chan_list;
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err_rl("pdev reg obj is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	mas_chan_list = pdev_priv_obj->mas_chan_list;
+	if (!mas_chan_list) {
+		reg_err_rl("mas chan_list is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	for (chan_enum = 0; chan_enum < NUM_CHANNELS; chan_enum++)
+		if (mas_chan_list[chan_enum].is_static_punctured)
+			mas_chan_list[chan_enum].is_static_punctured = false;
+
+	reg_compute_pdev_current_chan_list(pdev_priv_obj);
+
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
+#else
+static void reg_update_5g_bonded_channel_state_punc_for_pwrmode(
+			struct wlan_objmgr_pdev *pdev,
+			const struct bonded_channel_freq *bonded_chan_ptr,
+			struct ch_params *ch_params,
+			enum channel_state *chan_state,
+			enum supported_6g_pwr_types in_6g_pwr_mode)
+{
+}
+#endif
+
+#ifdef CONFIG_REG_6G_PWRMODE
+enum channel_state
+reg_get_5g_bonded_channel_state_for_pwrmode(struct wlan_objmgr_pdev *pdev,
+					    qdf_freq_t freq,
+					    struct ch_params *ch_params,
+					    enum supported_6g_pwr_types
+					    in_6g_pwr_mode)
+{
+	enum phy_ch_width bw;
 	enum channel_enum ch_indx;
 	enum channel_state chan_state;
-	struct regulatory_channel *reg_channels;
 	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
 	bool bw_enabled = false;
 	const struct bonded_channel_freq *bonded_chan_ptr = NULL;
+	uint16_t min_bw, max_bw;
+	uint16_t in_punc_bitmap = reg_fetch_punc_bitmap(ch_params);
 
+	if (!ch_params) {
+		reg_err_rl("Invalid ch_params");
+		return CHANNEL_STATE_INVALID;
+	}
+	bw = ch_params->ch_width;
 	if (bw > CH_WIDTH_80P80MHZ) {
-		reg_err_rl("bw passed is not good");
+		reg_err_rl("bw (%d) passed is not good", bw);
 		return CHANNEL_STATE_INVALID;
 	}
 
-	chan_state = reg_get_5g_bonded_channel_for_freq(pdev, freq, bw,
-							&bonded_chan_ptr);
+	chan_state = reg_get_5g_bonded_channel_for_pwrmode(pdev, freq, bw,
+							   &bonded_chan_ptr,
+							   in_6g_pwr_mode,
+							   in_punc_bitmap);
+
+	reg_update_5g_bonded_channel_state_punc_for_pwrmode(
+						pdev, bonded_chan_ptr,
+						ch_params, &chan_state,
+						in_6g_pwr_mode);
 
 	if ((chan_state == CHANNEL_STATE_INVALID) ||
 	    (chan_state == CHANNEL_STATE_DISABLE))
@@ -4045,37 +5266,41 @@ reg_get_5g_bonded_channel_state_for_freq(struct wlan_objmgr_pdev *pdev,
 		reg_err("pdev reg obj is NULL");
 		return CHANNEL_STATE_INVALID;
 	}
-	reg_channels = pdev_priv_obj->cur_chan_list;
 
 	ch_indx = reg_get_chan_enum_for_freq(freq);
-	if (ch_indx == INVALID_CHANNEL)
+	if (reg_is_chan_enum_invalid(ch_indx))
 		return CHANNEL_STATE_INVALID;
+
+	if (reg_get_min_max_bw_reg_chan_list(pdev, ch_indx, in_6g_pwr_mode,
+					     &min_bw, &max_bw))
+		return CHANNEL_STATE_INVALID;
+
 	if (bw == CH_WIDTH_5MHZ)
 		bw_enabled = true;
 	else if (bw == CH_WIDTH_10MHZ)
-		bw_enabled = (reg_channels[ch_indx].min_bw <= 10) &&
-			(reg_channels[ch_indx].max_bw >= 10);
+		bw_enabled = (min_bw <= 10) &&
+			(max_bw >= 10);
 	else if (bw == CH_WIDTH_20MHZ)
-		bw_enabled = (reg_channels[ch_indx].min_bw <= 20) &&
-			(reg_channels[ch_indx].max_bw >= 20);
+		bw_enabled = (min_bw <= 20) &&
+			(max_bw >= 20);
 	else if (bw == CH_WIDTH_40MHZ)
-		bw_enabled = (reg_channels[ch_indx].min_bw <= 40) &&
-			(reg_channels[ch_indx].max_bw >= 40);
+		bw_enabled = (min_bw <= 40) &&
+			(max_bw >= 40);
 	else if (bw == CH_WIDTH_80MHZ)
-		bw_enabled = (reg_channels[ch_indx].min_bw <= 80) &&
-			(reg_channels[ch_indx].max_bw >= 80);
+		bw_enabled = (min_bw <= 80) &&
+			(max_bw >= 80);
 	else if (bw == CH_WIDTH_160MHZ)
-		bw_enabled = (reg_channels[ch_indx].min_bw <= 160) &&
-			(reg_channels[ch_indx].max_bw >= 160);
+		bw_enabled = (min_bw <= 160) &&
+			(max_bw >= 160);
 	else if (bw == CH_WIDTH_80P80MHZ)
-		bw_enabled = (reg_channels[ch_indx].min_bw <= 80) &&
-			(reg_channels[ch_indx].max_bw >= 80);
+		bw_enabled = (min_bw <= 80) &&
+			(max_bw >= 80);
 
 	if (bw_enabled)
 		return chan_state;
-	else
-		return CHANNEL_STATE_DISABLE;
+	return CHANNEL_STATE_DISABLE;
 }
+#endif
 
 enum channel_state
 reg_get_2g_bonded_channel_state_for_freq(struct wlan_objmgr_pdev *pdev,
@@ -4097,11 +5322,13 @@ reg_get_2g_bonded_channel_state_for_freq(struct wlan_objmgr_pdev *pdev,
 		if ((sec_ch_freq + 20 != oper_ch_freq) &&
 		    (oper_ch_freq + 20 != sec_ch_freq))
 			return CHANNEL_STATE_INVALID;
-		chan_state2 = reg_get_channel_state_for_freq(pdev, sec_ch_freq);
+		chan_state2 =
+		    reg_get_channel_state_for_pwrmode(pdev,
+						      sec_ch_freq,
+						      REG_CURRENT_PWR_MODE);
 		if (chan_state2 == CHANNEL_STATE_INVALID)
 			return chan_state2;
 	}
-
 	pdev_priv_obj = reg_get_pdev_obj(pdev);
 
 	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
@@ -4111,7 +5338,9 @@ reg_get_2g_bonded_channel_state_for_freq(struct wlan_objmgr_pdev *pdev,
 
 	reg_channels = pdev_priv_obj->cur_chan_list;
 
-	chan_state = reg_get_channel_state_for_freq(pdev, oper_ch_freq);
+	chan_state = reg_get_channel_state_for_pwrmode(pdev,
+						       oper_ch_freq,
+						       REG_CURRENT_PWR_MODE);
 	if (chan_state2 < chan_state)
 		chan_state = chan_state2;
 
@@ -4120,7 +5349,7 @@ reg_get_2g_bonded_channel_state_for_freq(struct wlan_objmgr_pdev *pdev,
 		return chan_state;
 
 	chan_idx = reg_get_chan_enum_for_freq(oper_ch_freq);
-	if (chan_idx == INVALID_CHANNEL)
+	if (reg_is_chan_enum_invalid(chan_idx))
 		return CHANNEL_STATE_INVALID;
 	if (bw == CH_WIDTH_5MHZ)
 		bw_enabled = true;
@@ -4142,19 +5371,586 @@ reg_get_2g_bonded_channel_state_for_freq(struct wlan_objmgr_pdev *pdev,
 	return CHANNEL_STATE_ENABLE;
 }
 
+#ifdef WLAN_FEATURE_11BE
+
 /**
- * reg_set_5g_channel_params_for_freq()- Set channel parameters like center
+ * reg_get_20mhz_channel_state_based_on_nol() - Get channel state of the
+ * given 20MHZ channel. If the freq is in NOL/NOL history, it is considered
+ * as enabled if "treat_nol_chan_as_disabled" is false, else the state is
+ * considered as "disabled".
+ * @pdev: Pointer to struct wlan_objmgr_pdev
+ * @freq: Primary frequency
+ * @treat_nol_chan_as_disabled: Flag to treat nol chan as enabled/disabled
+ * @in_6g_pwr_type: Input 6g power type
+ *
+ * Return - Channel state
+ */
+static enum channel_state
+reg_get_20mhz_channel_state_based_on_nol(struct wlan_objmgr_pdev *pdev,
+					 qdf_freq_t freq,
+					 bool treat_nol_chan_as_disabled,
+					 enum supported_6g_pwr_types in_6g_pwr_type)
+{
+	if (treat_nol_chan_as_disabled)
+		return  reg_get_channel_state_for_pwrmode(pdev, freq,
+							  in_6g_pwr_type);
+	return reg_get_nol_channel_state(pdev, freq,
+					 in_6g_pwr_type);
+}
+
+#define MAX_NUM_BONDED_PAIR 2
+
+/**
+ * reg_get_320_bonded_chan_array() - Fetches a list of bonded channel pointers
+ * for the given bonded channel array. If 320 band center is specified,
+ * return the bonded channel pointer comprising of given band center else
+ * return list of all available bonded channel pair.
+ *
+ * @pdev: Pointer to struct wlan_objmgr_pdev.
+ * @freq: Input frequency in MHZ whose bonded channel pointer must be fetched.
+ * @band_center_320: Channel center frequency of 320MHZ channel.
+ * @bonded_chan_ar: Array of bonded channel list.
+ * @array_size: Size of bonded channel array.
+ * @bonded_chan_ptr: Pointer to hold the address of bonded_channel_freq index.
+ *
+ * Return: number of bonded channel arrays fetched.
+ */
+static uint8_t
+reg_get_320_bonded_chan_array(struct wlan_objmgr_pdev *pdev,
+			      qdf_freq_t freq,
+			      qdf_freq_t band_center_320,
+			      const struct bonded_channel_freq bonded_chan_ar[],
+			      uint16_t array_size,
+			      const struct bonded_channel_freq
+			      *bonded_chan_ptr[])
+{
+	int i;
+	uint8_t num_bonded_pairs = 0;
+
+	/* Fetch all possible bonded channel pointers for the given freq */
+	if (!band_center_320) {
+		for (i = 0 ; i < array_size &&
+		     num_bonded_pairs < MAX_NUM_BONDED_PAIR; i++) {
+			if ((freq >= bonded_chan_ar[i].start_freq) &&
+			    (freq <= bonded_chan_ar[i].end_freq)) {
+				bonded_chan_ptr[num_bonded_pairs] =
+					&bonded_chan_ar[i];
+				num_bonded_pairs++;
+			}
+		}
+	} else {
+		/* Fetch the bonded channel pointer for the given band_center */
+		for (i = 0; i < array_size; i++) {
+			qdf_freq_t bandstart = bonded_chan_ar[i].start_freq;
+
+			if (band_center_320 ==
+			    reg_get_band_cen_from_bandstart(BW_320_MHZ,
+							    bandstart)) {
+				bonded_chan_ptr[num_bonded_pairs] =
+					&bonded_chan_ar[i];
+				num_bonded_pairs++;
+				break;
+			}
+		}
+	}
+	return num_bonded_pairs;
+}
+
+#define SUB_CHAN_BW 20 /* 20 MHZ */
+#define BW_160MHZ 160
+#define  REG_IS_TOT_CHAN_BW_BELOW_160(_x, _y) \
+	(reg_is_state_allowed((_x)) && (_y) < BW_160MHZ)
+#endif
+
+#if defined(WLAN_FEATURE_11BE) && defined(CONFIG_REG_CLIENT)
+uint8_t
+reg_get_bonded_chan_arr_for_320(struct wlan_objmgr_pdev *pdev,
+				qdf_freq_t freq,
+				qdf_freq_t band_center_320,
+				const struct bonded_channel_freq
+				*bonded_chan_ptr[])
+{
+	uint16_t array_size = QDF_ARRAY_SIZE(bonded_chan_320mhz_list_freq);
+
+	return reg_get_320_bonded_chan_array(pdev, freq, band_center_320,
+					     bonded_chan_320mhz_list_freq,
+					     array_size, bonded_chan_ptr);
+}
+#endif
+
+qdf_freq_t
+reg_get_endchan_cen_from_bandstart(qdf_freq_t band_start,
+				   uint16_t bw)
+{
+	uint16_t left_edge_freq = band_start - BW_10_MHZ;
+
+	return left_edge_freq + bw - BW_10_MHZ;
+}
+
+#ifdef WLAN_FEATURE_11BE
+enum channel_state
+reg_get_chan_state_for_320(struct wlan_objmgr_pdev *pdev,
+			   uint16_t freq,
+			   qdf_freq_t band_center_320,
+			   enum phy_ch_width ch_width,
+			   const struct bonded_channel_freq
+			   **bonded_chan_ptr_ptr,
+			   enum supported_6g_pwr_types in_6g_pwr_type,
+			   bool treat_nol_chan_as_disabled,
+			   uint16_t input_punc_bitmap)
+{
+	uint8_t num_bonded_pairs;
+	uint16_t array_size =
+		QDF_ARRAY_SIZE(bonded_chan_320mhz_list_freq);
+	const struct bonded_channel_freq *bonded_ch_ptr[2] = {
+		NULL, NULL};
+	uint16_t punct_pattern;
+
+	/* For now sending band center freq as 0 */
+	num_bonded_pairs =
+		reg_get_320_bonded_chan_array(pdev, freq, band_center_320,
+					      bonded_chan_320mhz_list_freq,
+					      array_size, bonded_ch_ptr);
+	if (!num_bonded_pairs) {
+		reg_info("No 320MHz bonded pair for freq %d", freq);
+		return CHANNEL_STATE_INVALID;
+	}
+	/* Taking only first bonded pair */
+	*bonded_chan_ptr_ptr = bonded_ch_ptr[0];
+
+	return reg_get_320_bonded_channel_state_for_pwrmode(pdev, freq,
+							    bonded_ch_ptr[0],
+							    ch_width,
+							    &punct_pattern,
+							    in_6g_pwr_type,
+							    treat_nol_chan_as_disabled,
+							    input_punc_bitmap);
+}
+#endif
+
+#ifdef WLAN_FEATURE_11BE
+#ifdef CONFIG_REG_CLIENT
+static void
+reg_verify_punc_for_320_and_set_channel_state(uint16_t punc_bitmap,
+					      enum channel_state *chan_state,
+					      enum channel_state update_state)
+{
+	if (reg_is_punc_bitmap_valid(CH_WIDTH_320MHZ, punc_bitmap)) {
+		*chan_state = update_state;
+	}
+}
+#else /* CONFIG_REG_CLIENT */
+static inline void
+reg_verify_punc_for_320_and_set_channel_state(uint16_t punc_bitmap,
+					      enum channel_state *chan_state,
+					      enum channel_state update_state)
+{
+}
+#endif /* CONFIG_REG_CLIENT */
+
+enum channel_state
+reg_get_320_bonded_channel_state_for_pwrmode(struct wlan_objmgr_pdev *pdev,
+					     qdf_freq_t freq,
+					     const struct bonded_channel_freq
+					     *bonded_chan_ptr,
+					     enum phy_ch_width bw,
+					     uint16_t *out_punc_bitmap,
+					     enum supported_6g_pwr_types
+					     in_6g_pwr_type,
+					     bool treat_nol_chan_as_disabled,
+					     uint16_t input_punc_bitmap)
+{
+	enum channel_state chan_state = CHANNEL_STATE_INVALID;
+	enum channel_state temp_chan_state, prim_chan_state;
+	uint16_t startchan_cfreq, endchan_cfreq;
+	uint16_t max_cont_bw, i;
+	enum channel_state update_state = CHANNEL_STATE_ENABLE;
+
+	*out_punc_bitmap = ALL_SCHANS_PUNC;
+
+	if (!bonded_chan_ptr)
+		return chan_state;
+
+	startchan_cfreq =  bonded_chan_ptr->start_freq;
+	endchan_cfreq =
+		reg_get_endchan_cen_from_bandstart(startchan_cfreq,
+						   BW_320_MHZ);
+	max_cont_bw = 0;
+	i = 0;
+
+	while (startchan_cfreq <= endchan_cfreq) {
+		if (!reg_is_chan_bit_punctured(input_punc_bitmap, i)) {
+			temp_chan_state =
+				reg_get_20mhz_channel_state_based_on_nol(pdev,
+									 startchan_cfreq,
+									 treat_nol_chan_as_disabled,
+									 in_6g_pwr_type);
+
+			if (reg_is_state_allowed(temp_chan_state)) {
+				max_cont_bw += SUB_CHAN_BW;
+				*out_punc_bitmap &= ~BIT(i);
+				/* Remember if sub20 channel is DFS channel */
+				if (temp_chan_state == CHANNEL_STATE_DFS)
+					update_state = CHANNEL_STATE_DFS;
+			}
+
+			if (temp_chan_state < chan_state)
+				chan_state = temp_chan_state;
+		}
+		startchan_cfreq = startchan_cfreq + SUB_CHAN_BW;
+		i++;
+	}
+
+	/* Validate puncture bitmap. Update channel state. */
+	reg_verify_punc_for_320_and_set_channel_state(*out_punc_bitmap,
+						      &chan_state,
+						      update_state);
+
+	prim_chan_state =
+		reg_get_20mhz_channel_state_based_on_nol(pdev, freq,
+							 treat_nol_chan_as_disabled,
+							 in_6g_pwr_type);
+
+	/* After iterating through all the subchannels, if the final channel
+	 * state is invalid/disable, it means all our subchannels are not
+	 * valid and we could not find a 320 MHZ channel.
+	 * If we have found a channel where the max width is:
+	 * 1. Less than 160: there is no puncturing needed. Hence return
+	 * the chan state as invalid. Or if the primary freq given is not
+	 * supported by regulatory, the channel cannot be enabled as a
+	 * punctured channel. So return channel state as invalid.
+	 * 2. If greater than 160: Mark the invalid channels as punctured.
+	 * and return channel state as ENABLE.
+	 */
+	if (REG_IS_TOT_CHAN_BW_BELOW_160(chan_state, max_cont_bw) ||
+		!reg_is_state_allowed(prim_chan_state))
+		return CHANNEL_STATE_INVALID;
+
+	return chan_state;
+}
+
+static inline bool reg_is_pri_within_240mhz_chan(qdf_freq_t freq)
+{
+	return (freq >= CHAN_FREQ_5660 && freq <= CHAN_FREQ_5720);
+}
+
+/**
+ * reg_fill_chan320mhz_seg0_center() - Fill the primary segment center
+ * for a 320MHz channel in the given channel param. Primary segment center
+ * of a 320MHZ is the 160MHZ segment center of the given freq.
+ * @pdev: Pointer to struct wlan_objmgr_pdev.
+ * @ch_param: channel params to be filled.
+ * @freq: Input primary frequency in MHZ.
+ *
+ * Return: void.
+ */
+static void
+reg_fill_chan320mhz_seg0_center(struct wlan_objmgr_pdev *pdev,
+				struct ch_params *ch_param, qdf_freq_t freq)
+{
+	const struct bonded_channel_freq *t_bonded_ch_ptr;
+
+	t_bonded_ch_ptr = reg_get_bonded_chan_entry(freq, CH_WIDTH_160MHZ, 0);
+	if (t_bonded_ch_ptr) {
+		ch_param->mhz_freq_seg0 =
+			(t_bonded_ch_ptr->start_freq +
+			 t_bonded_ch_ptr->end_freq) / 2;
+		ch_param->center_freq_seg0 =
+			reg_freq_to_chan(pdev,
+					 ch_param->mhz_freq_seg0);
+	} else {
+		/**
+		 * If we do not find a 160Mhz  bonded  pair, since it is
+		 * for a 320Mhz channel we need to also see if we can find a
+		 * pseudo 160Mhz channel for the special case of
+		 * 5Ghz 240Mhz channel.
+		 */
+		if (reg_is_pri_within_240mhz_chan(freq)) {
+			ch_param->mhz_freq_seg0 =
+				PRIM_SEG_FREQ_CENTER_240MHZ_5G_CHAN;
+			ch_param->center_freq_seg0 =
+				PRIM_SEG_IEEE_CENTER_240MHZ_5G_CHAN;
+		} else {
+			ch_param->ch_width = CH_WIDTH_INVALID;
+			reg_debug("Cannot find 160 MHz centers for freq %d",
+				  freq);
+		}
+	}
+}
+
+/**
+ * reg_fill_channel_list_for_320_for_pwrmode() - Fill 320MHZ channel list.
+ * @pdev: Pointer to struct wlan_objmgr_pdev.
+ * @freq: Input frequency in MHz.
+ * @in_ch_width: Input channel width, if a channel of the given width is not
+ * found, reduce the channel width to the next lower mode and pass it to the
+ * caller.
+ * @band_center_320: Center of 320 MHz channel.
+ * @chan_list: Pointer to reg_channel_list to be filled.
+ * @update_bw: Flag to hold if bw is updated.
+ * @in_6g_pwr_mode: Input 6g power mode which decides the which power mode based
+ * channel list will be chosen.
+ * @treat_nol_chan_as_disabled: Bool to treat NOL channels as disabled/enabled
+ *
+ * If we are unable to find a channel whose width is greater than
+ * 160 MHz and less than 320 with the help of puncturing, using the
+ * given freq, set "update_bw" variable to be true, lower the channel
+ * width and return to the caller.  The caller fetches a channel of
+ * reduced mode based on "update_bw" flag.
+ *
+ * If 320 band center is 0, return all the 320 channels
+ * that match the primary frequency else return only channel
+ * that matches 320 band center.
+ *
+ *
+ * Return - None.
+ */
+static void
+reg_fill_channel_list_for_320_for_pwrmode(
+			      struct wlan_objmgr_pdev *pdev,
+			      qdf_freq_t freq,
+			      enum phy_ch_width *in_ch_width,
+			      qdf_freq_t band_center_320,
+			      struct reg_channel_list *chan_list,
+			      bool *update_bw,
+			      enum supported_6g_pwr_types in_6g_pwr_mode,
+			      bool treat_nol_chan_as_disabled)
+{
+	uint8_t num_bonded_pairs, i, num_ch_params;
+	enum channel_state chan_state;
+	uint16_t array_size = QDF_ARRAY_SIZE(bonded_chan_320mhz_list_freq);
+	uint16_t out_punc_bitmap;
+	uint16_t max_reg_bw;
+	enum channel_enum chan_enum;
+	const struct bonded_channel_freq *bonded_ch_ptr[2] = {NULL, NULL};
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	*update_bw = false;
+
+	chan_enum = reg_get_chan_enum_for_freq(freq);
+	if (reg_is_chan_enum_invalid(chan_enum)) {
+		reg_err("chan freq is not valid");
+		return;
+	}
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("reg pdev priv obj is NULL");
+		return;
+	}
+
+	/* Maximum bandwidth of the channel supported by regulatory for
+	 * the given freq.
+	 */
+	if (reg_get_min_max_bw_reg_chan_list(pdev, chan_enum, in_6g_pwr_mode,
+					     NULL, &max_reg_bw))
+		return;
+
+	/* Regulatory does not support BW greater than 160.
+	 * Try finding a channel in a lower mode.
+	 */
+	if (max_reg_bw <= BW_160MHZ) {
+		*in_ch_width =  get_next_lower_bandwidth(*in_ch_width);
+		*update_bw = true;
+		return;
+	}
+
+	num_bonded_pairs =
+		reg_get_320_bonded_chan_array(pdev, freq, band_center_320,
+					      bonded_chan_320mhz_list_freq,
+					      array_size,
+					      bonded_ch_ptr);
+
+	if (!num_bonded_pairs) {
+		if (band_center_320) {
+			reg_debug("No bonded pair for the given band_center\n");
+			chan_list->num_ch_params = 0;
+		} else {
+			/* Could not find a 320 MHZ bonded channel pair,
+			 * find a channel of lower BW.
+			 */
+			*in_ch_width =  get_next_lower_bandwidth(*in_ch_width);
+			*update_bw = true;
+		}
+		return;
+	}
+
+	for (i = 0, num_ch_params = 0 ; i < num_bonded_pairs; i++) {
+		uint16_t in_punc_bitmap =
+			chan_list->chan_param[i].input_punc_bitmap;
+
+		/* Chan_state to hold the channel state of bonding
+		 * pair of channels.
+		 */
+		chan_state =
+			reg_get_320_bonded_channel_state_for_pwrmode(pdev, freq,
+								     bonded_ch_ptr[i],
+								     *in_ch_width,
+								     &out_punc_bitmap,
+								     in_6g_pwr_mode,
+								     treat_nol_chan_as_disabled,
+								     in_punc_bitmap);
+
+		if (reg_is_state_allowed(chan_state)) {
+			struct ch_params *t_chan_param =
+			    &chan_list->chan_param[num_ch_params];
+			qdf_freq_t start_freq = bonded_ch_ptr[i]->start_freq;
+
+			t_chan_param->mhz_freq_seg1 =
+				reg_get_band_cen_from_bandstart(BW_320_MHZ,
+								start_freq);
+			t_chan_param->center_freq_seg1 =
+				reg_freq_to_chan(pdev,
+						 t_chan_param->mhz_freq_seg1);
+			t_chan_param->ch_width = *in_ch_width;
+			t_chan_param->reg_punc_bitmap = out_punc_bitmap;
+
+			reg_fill_chan320mhz_seg0_center(pdev,
+							t_chan_param,
+							freq);
+			num_ch_params++;
+			chan_list->num_ch_params = num_ch_params;
+		}
+	}
+
+	/* The bonded pairs could not create any channels,
+	 * lower the bandwidth to find a channel.
+	 */
+	if (!chan_list->num_ch_params) {
+		*in_ch_width =  get_next_lower_bandwidth(*in_ch_width);
+		*update_bw = true;
+	}
+}
+
+/**
+ * reg_fill_pre320mhz_channel_for_pwrmode() - Fill channel params for channel
+ * width less than 320.
+ * @pdev: Pointer to struct wlan_objmgr_pdev
+ * @chan_list: Pointer to struct reg_channel_list
+ * @ch_width: Channel width
+ * @freq: Center frequency of the primary channel in MHz
+ * @sec_ch_2g_freq:  Secondary 2G channel frequency in MHZ
+ * @in_6g_pwr_mode: Input 6g power mode which decides the which power mode based
+ * channel list will be chosen.
+ * @treat_nol_chan_as_disabled: Bool to consider nol chan as enabled/disabled
+ */
+static void
+reg_fill_pre320mhz_channel_for_pwrmode(
+			   struct wlan_objmgr_pdev *pdev,
+			   struct reg_channel_list *chan_list,
+			   enum phy_ch_width ch_width,
+			   qdf_freq_t freq,
+			   qdf_freq_t sec_ch_2g_freq,
+			   enum supported_6g_pwr_types in_6g_pwr_mode,
+			   bool treat_nol_chan_as_disabled)
+{
+	chan_list->num_ch_params = 1;
+	chan_list->chan_param[0].ch_width = ch_width;
+	chan_list->chan_param[0].reg_punc_bitmap = NO_SCHANS_PUNC;
+	reg_set_channel_params_for_pwrmode(pdev, freq, sec_ch_2g_freq,
+					   &chan_list->chan_param[0],
+					   in_6g_pwr_mode,
+					   treat_nol_chan_as_disabled);
+}
+
+void
+reg_fill_channel_list_for_pwrmode(struct wlan_objmgr_pdev *pdev,
+				  qdf_freq_t freq,
+				  qdf_freq_t sec_ch_2g_freq,
+				  enum phy_ch_width in_ch_width,
+				  qdf_freq_t band_center_320,
+				  struct reg_channel_list *chan_list,
+				  enum supported_6g_pwr_types in_6g_pwr_mode,
+				  bool treat_nol_chan_as_disabled)
+{
+	bool update_bw;
+
+	if (!chan_list) {
+		reg_err("channel params is NULL");
+		return;
+	}
+
+	if (in_ch_width >= CH_WIDTH_MAX)
+		in_ch_width = CH_WIDTH_320MHZ;
+
+	if (in_ch_width == CH_WIDTH_320MHZ) {
+		update_bw = 0;
+		reg_fill_channel_list_for_320_for_pwrmode(
+					      pdev, freq, &in_ch_width,
+					      band_center_320, chan_list,
+					      &update_bw, in_6g_pwr_mode,
+					      treat_nol_chan_as_disabled);
+		if (!update_bw)
+			return;
+	}
+
+	/* A 320 channel is not available (or) user has not requested
+	 * for a 320MHZ channel, look for channels in lower modes,
+	 * reg_set_5g_channel_params_for_freq() finds for the
+	 * next available mode and fills ch_params.
+	 */
+	reg_fill_pre320mhz_channel_for_pwrmode(
+				   pdev, chan_list, in_ch_width, freq,
+				   sec_ch_2g_freq, in_6g_pwr_mode,
+				   treat_nol_chan_as_disabled);
+}
+#endif
+
+enum channel_state
+reg_get_5g_bonded_channel_for_pwrmode(struct wlan_objmgr_pdev *pdev,
+				      uint16_t freq,
+				      enum phy_ch_width ch_width,
+				      const struct bonded_channel_freq
+				      **bonded_chan_ptr_ptr,
+				      enum supported_6g_pwr_types
+				      in_6g_pwr_mode,
+				      uint16_t input_punc_bitmap)
+{
+	if (ch_width == CH_WIDTH_20MHZ)
+		return reg_get_channel_state_for_pwrmode(pdev, freq,
+						      in_6g_pwr_mode);
+
+	if (reg_is_ch_width_320(ch_width))
+		return reg_get_chan_state_for_320(pdev, freq, 0,
+						  ch_width,
+						  bonded_chan_ptr_ptr,
+						  in_6g_pwr_mode, true,
+						  input_punc_bitmap);
+	/* Fetch the bonded_chan_ptr for width greater than 20MHZ. */
+	*bonded_chan_ptr_ptr = reg_get_bonded_chan_entry(freq, ch_width, 0);
+
+	if (!(*bonded_chan_ptr_ptr)) {
+		reg_debug_rl("bonded_chan_ptr_ptr is NULL");
+		return CHANNEL_STATE_INVALID;
+	}
+
+	return reg_get_5g_bonded_chan_array_for_pwrmode(pdev, freq,
+						     *bonded_chan_ptr_ptr,
+						     in_6g_pwr_mode,
+						     input_punc_bitmap);
+}
+
+#ifdef CONFIG_REG_6G_PWRMODE
+/**
+ * reg_set_5g_channel_params_for_pwrmode()- Set channel parameters like center
  * frequency for a bonded channel state. Also return the maximum bandwidth
  * supported by the channel.
  * @pdev: Pointer to pdev.
  * @freq: Channel center frequency.
- * ch_params: Pointer to ch_params.
+ * @ch_params: Pointer to ch_params.
+ * @in_6g_pwr_type: Input 6g power mode which decides the which power mode based
+ * channel list will be chosen.
+ * @treat_nol_chan_as_disabled: Bool to treat NOL channels as disabled/enabled
  *
  * Return: void
  */
-static void reg_set_5g_channel_params_for_freq(struct wlan_objmgr_pdev *pdev,
+static void reg_set_5g_channel_params_for_pwrmode(
+					       struct wlan_objmgr_pdev *pdev,
 					       uint16_t freq,
-					       struct ch_params *ch_params)
+					       struct ch_params *ch_params,
+					       enum supported_6g_pwr_types
+					       in_6g_pwr_type,
+					       bool treat_nol_chan_as_disabled)
 {
 	/*
 	 * Set channel parameters like center frequency for a bonded channel
@@ -4164,10 +5960,11 @@ static void reg_set_5g_channel_params_for_freq(struct wlan_objmgr_pdev *pdev,
 	enum channel_state chan_state = CHANNEL_STATE_ENABLE;
 	enum channel_state chan_state2 = CHANNEL_STATE_ENABLE;
 	const struct bonded_channel_freq *bonded_chan_ptr = NULL;
-	const struct bonded_channel_freq *bonded_chan_ptr2 = NULL;
 	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
 	enum channel_enum chan_enum, sec_5g_chan_enum;
-	uint16_t max_bw, bw_80, sec_5g_freq_max_bw = 0;
+	uint16_t bw_80 = 0;
+	uint16_t max_bw, sec_5g_freq_max_bw = 0;
+	uint16_t in_punc_bitmap = reg_fetch_punc_bitmap(ch_params);
 
 	if (!ch_params) {
 		reg_err("ch_params is NULL");
@@ -4175,7 +5972,7 @@ static void reg_set_5g_channel_params_for_freq(struct wlan_objmgr_pdev *pdev,
 	}
 
 	chan_enum = reg_get_chan_enum_for_freq(freq);
-	if (chan_enum == INVALID_CHANNEL) {
+	if (reg_is_chan_enum_invalid(chan_enum)) {
 		reg_err("chan freq is not valid");
 		return;
 	}
@@ -4193,20 +5990,25 @@ static void reg_set_5g_channel_params_for_freq(struct wlan_objmgr_pdev *pdev,
 			ch_params->ch_width = CH_WIDTH_160MHZ;
 	}
 
-	max_bw = pdev_priv_obj->cur_chan_list[chan_enum].max_bw;
+	if (reg_get_min_max_bw_reg_chan_list(pdev, chan_enum, in_6g_pwr_type,
+					     NULL, &max_bw))
+		return;
+
 	bw_80 = reg_get_bw_value(CH_WIDTH_80MHZ);
 
 	if (ch_params->ch_width == CH_WIDTH_80P80MHZ) {
 		sec_5g_chan_enum =
 			reg_get_chan_enum_for_freq(ch_params->mhz_freq_seg1 -
 					NEAREST_20MHZ_CHAN_FREQ_OFFSET);
-		if (sec_5g_chan_enum == INVALID_CHANNEL) {
+		if (reg_is_chan_enum_invalid(sec_5g_chan_enum)) {
 			reg_err("secondary channel freq is not valid");
 			return;
 		}
 
-		sec_5g_freq_max_bw =
-			pdev_priv_obj->cur_chan_list[sec_5g_chan_enum].max_bw;
+		if (reg_get_min_max_bw_reg_chan_list(pdev, sec_5g_chan_enum,
+						     in_6g_pwr_type,
+						     NULL, &sec_5g_freq_max_bw))
+			return;
 	}
 
 	while (ch_params->ch_width != CH_WIDTH_INVALID) {
@@ -4218,20 +6020,28 @@ static void reg_set_5g_channel_params_for_freq(struct wlan_objmgr_pdev *pdev,
 		}
 
 		bonded_chan_ptr = NULL;
-		bonded_chan_ptr2 = NULL;
-		chan_state = reg_get_5g_bonded_channel_for_freq(
+		chan_state = reg_get_5g_bonded_channel_for_pwrmode(
 				pdev, freq, ch_params->ch_width,
-				&bonded_chan_ptr);
-
-		chan_state = reg_get_5g_bonded_channel_state_for_freq(
-				pdev, freq, ch_params->ch_width);
+				&bonded_chan_ptr, in_6g_pwr_type,
+				in_punc_bitmap);
+		chan_state =
+			reg_get_ch_state_based_on_nol_flag(pdev, freq,
+							   ch_params,
+							   in_6g_pwr_type,
+							   treat_nol_chan_as_disabled);
 
 		if (ch_params->ch_width == CH_WIDTH_80P80MHZ) {
-			chan_state2 = reg_get_5g_bonded_channel_state_for_freq(
-					pdev, ch_params->mhz_freq_seg1 -
-					NEAREST_20MHZ_CHAN_FREQ_OFFSET,
-					CH_WIDTH_80MHZ);
+			struct ch_params temp_ch_params = {0};
 
+			temp_ch_params.ch_width = CH_WIDTH_80MHZ;
+			/* Puncturing pattern is not needed for 80+80 */
+			reg_set_create_punc_bitmap(&temp_ch_params, false);
+			chan_state2 =
+				reg_get_ch_state_based_on_nol_flag(pdev,
+								   ch_params->mhz_freq_seg1 -
+								   NEAREST_20MHZ_CHAN_FREQ_OFFSET,
+								   &temp_ch_params, in_6g_pwr_type,
+								   treat_nol_chan_as_disabled);
 			chan_state = reg_combine_channel_states(
 					chan_state, chan_state2);
 		}
@@ -4247,10 +6057,14 @@ static void reg_set_5g_channel_params_for_freq(struct wlan_objmgr_pdev *pdev,
 						 ch_params->mhz_freq_seg0);
 			break;
 		} else if (ch_params->ch_width >= CH_WIDTH_40MHZ) {
-			reg_get_5g_bonded_chan_array_for_freq(
-			pdev, freq, bonded_chan_40mhz_list_freq,
-			QDF_ARRAY_SIZE(bonded_chan_40mhz_list_freq),
-			&bonded_chan_ptr2);
+			const struct bonded_channel_freq *bonded_chan_ptr2;
+
+			bonded_chan_ptr2 =
+					reg_get_bonded_chan_entry(
+								freq,
+								CH_WIDTH_40MHZ,
+								0);
+
 			if (!bonded_chan_ptr || !bonded_chan_ptr2)
 				goto update_bw;
 			if (freq == bonded_chan_ptr2->start_freq)
@@ -4267,7 +6081,8 @@ static void reg_set_5g_channel_params_for_freq(struct wlan_objmgr_pdev *pdev,
 			break;
 		}
 update_bw:
-		ch_params->ch_width = get_next_lower_bw[ch_params->ch_width];
+		ch_params->ch_width =
+		    get_next_lower_bandwidth(ch_params->ch_width);
 	}
 
 	if (ch_params->ch_width == CH_WIDTH_160MHZ) {
@@ -4276,8 +6091,10 @@ update_bw:
 				reg_freq_to_chan(pdev,
 						 ch_params->mhz_freq_seg1);
 
-		chan_state = reg_get_5g_bonded_channel_for_freq(
-				pdev, freq, CH_WIDTH_80MHZ, &bonded_chan_ptr);
+		chan_state = reg_get_5g_bonded_channel_for_pwrmode(
+				pdev, freq, CH_WIDTH_80MHZ, &bonded_chan_ptr,
+				in_6g_pwr_type,
+				in_punc_bitmap);
 		if (bonded_chan_ptr) {
 			ch_params->mhz_freq_seg0 =
 				(bonded_chan_ptr->start_freq +
@@ -4295,19 +6112,54 @@ update_bw:
 		ch_params->center_freq_seg1 = 0;
 	}
 }
+#endif
 
-/**
- * reg_set_2g_channel_params_for_freq() - set the 2.4G bonded channel parameters
- * @oper_freq: operating channel
- * @ch_params: channel parameters
- * @sec_ch_2g_freq: 2.4G secondary channel
- *
- * Return: void
- */
-static void reg_set_2g_channel_params_for_freq(struct wlan_objmgr_pdev *pdev,
-					       uint16_t oper_freq,
-					       struct ch_params *ch_params,
-					       uint16_t sec_ch_2g_freq)
+#ifdef CONFIG_REG_CLIENT
+static qdf_freq_t reg_get_sec_ch_2g_freq(struct wlan_objmgr_pdev *pdev,
+					 qdf_freq_t primary_freq)
+{
+	qdf_freq_t sec_ch_2g_freq = 0;
+
+	if (primary_freq >= TWOG_CHAN_1_IN_MHZ &&
+	    primary_freq <= TWOG_CHAN_5_IN_MHZ)
+		sec_ch_2g_freq = primary_freq + HT40_SEC_OFFSET;
+	else if (primary_freq >= TWOG_CHAN_6_IN_MHZ &&
+		 primary_freq <= TWOG_CHAN_13_IN_MHZ)
+		sec_ch_2g_freq = primary_freq - HT40_SEC_OFFSET;
+
+	return sec_ch_2g_freq;
+}
+#else
+static qdf_freq_t reg_get_sec_ch_2g_freq(struct wlan_objmgr_pdev *pdev,
+					 qdf_freq_t primary_freq)
+{
+	qdf_freq_t sec_ch_2g_freq;
+
+	if (primary_freq < TWOG_CHAN_1_IN_MHZ ||
+	    primary_freq > TWOG_CHAN_13_IN_MHZ)
+		return 0;
+
+	sec_ch_2g_freq = primary_freq + HT40_SEC_OFFSET;
+
+	/* For 2G primary frequencies > 2452 (IEEE9), return HT40-. */
+	if (primary_freq > TWOG_CHAN_9_IN_MHZ)
+		sec_ch_2g_freq = primary_freq - HT40_SEC_OFFSET;
+
+	/*
+	 * For 2G primary frequencies <= 2452 (IEEE9), return HT40+ if
+	 * the secondary is available, else return HT40-.
+	 */
+	else if (!reg_is_freq_present_in_cur_chan_list(pdev, sec_ch_2g_freq))
+		sec_ch_2g_freq = primary_freq - HT40_SEC_OFFSET;
+
+	return sec_ch_2g_freq;
+}
+#endif
+
+void reg_set_2g_channel_params_for_freq(struct wlan_objmgr_pdev *pdev,
+					uint16_t oper_freq,
+					struct ch_params *ch_params,
+					uint16_t sec_ch_2g_freq)
 {
 	enum channel_state chan_state = CHANNEL_STATE_ENABLE;
 	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
@@ -4315,7 +6167,7 @@ static void reg_set_2g_channel_params_for_freq(struct wlan_objmgr_pdev *pdev,
 	uint16_t max_bw;
 
 	chan_enum = reg_get_chan_enum_for_freq(oper_freq);
-	if (chan_enum == INVALID_CHANNEL) {
+	if (reg_is_chan_enum_invalid(chan_enum)) {
 		reg_err("chan freq is not valid");
 		return;
 	}
@@ -4328,14 +6180,8 @@ static void reg_set_2g_channel_params_for_freq(struct wlan_objmgr_pdev *pdev,
 
 	if (ch_params->ch_width >= CH_WIDTH_MAX)
 		ch_params->ch_width = CH_WIDTH_40MHZ;
-	if ((reg_get_bw_value(ch_params->ch_width) > 20) && !sec_ch_2g_freq) {
-		if (oper_freq >= TWOG_CHAN_1_IN_MHZ && oper_freq <=
-				TWOG_CHAN_5_IN_MHZ)
-			sec_ch_2g_freq = oper_freq + 20;
-		else if (oper_freq >= TWOG_CHAN_6_IN_MHZ && oper_freq <=
-				TWOG_CHAN_13_IN_MHZ)
-			sec_ch_2g_freq = oper_freq - 20;
-	}
+	if ((reg_get_bw_value(ch_params->ch_width) > 20) && !sec_ch_2g_freq)
+		sec_ch_2g_freq = reg_get_sec_ch_2g_freq(pdev, oper_freq);
 
 	max_bw = pdev_priv_obj->cur_chan_list[chan_enum].max_bw;
 
@@ -4381,24 +6227,177 @@ static void reg_set_2g_channel_params_for_freq(struct wlan_objmgr_pdev *pdev,
 			break;
 		}
 update_bw:
-		ch_params->ch_width = get_next_lower_bw[ch_params->ch_width];
+		ch_params->ch_width =
+		    get_next_lower_bandwidth(ch_params->ch_width);
 	}
 	/* Overwrite mhz_freq_seg1 and center_freq_seg1 to 0 for 2.4 Ghz */
 	ch_params->mhz_freq_seg1 = 0;
 	ch_params->center_freq_seg1 = 0;
 }
 
-void reg_set_channel_params_for_freq(struct wlan_objmgr_pdev *pdev,
-				     qdf_freq_t freq,
-				     qdf_freq_t sec_ch_2g_freq,
-				     struct ch_params *ch_params)
+#ifdef WLAN_FEATURE_11BE
+static void reg_copy_ch_params(struct ch_params *ch_params,
+			       struct reg_channel_list chan_list)
+{
+	ch_params->center_freq_seg0 = chan_list.chan_param[0].center_freq_seg0;
+	ch_params->center_freq_seg1 = chan_list.chan_param[0].center_freq_seg1;
+	ch_params->mhz_freq_seg0 = chan_list.chan_param[0].mhz_freq_seg0;
+	ch_params->mhz_freq_seg1 = chan_list.chan_param[0].mhz_freq_seg1;
+	ch_params->ch_width = chan_list.chan_param[0].ch_width;
+	ch_params->sec_ch_offset = chan_list.chan_param[0].sec_ch_offset;
+	ch_params->reg_punc_bitmap = chan_list.chan_param[0].reg_punc_bitmap;
+}
+#endif /* WLAN_FEATURE_11BE */
+
+#ifdef CONFIG_REG_6G_PWRMODE
+#ifdef WLAN_FEATURE_11BE
+
+#ifdef CONFIG_REG_CLIENT
+static bool reg_apply_punct_and_update_chan_width(qdf_freq_t primary_freq,
+						  struct ch_params *ch_params)
+{
+	enum phy_ch_width ch_width;
+	qdf_freq_t center_freq_320, center_freq_160, center_freq_80;
+
+	if (!primary_freq || !ch_params->get_max_non_eht_params ||
+	    reg_get_bw_value(ch_params->ch_width) < 80)
+		return false;
+
+	if (reg_is_ch_width_320(ch_params->ch_width)) {
+		center_freq_320 = ch_params->mhz_freq_seg1;
+		center_freq_160 = ch_params->mhz_freq_seg0;
+		center_freq_80 = primary_freq > center_freq_160 ?
+					(center_freq_160 + BW_40_MHZ) :
+					(center_freq_160 - BW_40_MHZ);
+	} else {
+		center_freq_160 = ch_params->mhz_freq_seg1;
+		center_freq_80 = ch_params->mhz_freq_seg0;
+	}
+
+	ch_width = ch_params->ch_width;
+	switch (ch_params->ch_width) {
+	case CH_WIDTH_320MHZ:
+		ch_width = CH_WIDTH_160MHZ;
+
+		ch_params->input_punc_bitmap &= WLAN_REG_PUNCT_MASK_320;
+		if (!ch_params->input_punc_bitmap)
+			break;
+
+		if (center_freq_160 > center_freq_320)
+			ch_params->input_punc_bitmap >>= BW_160_MHZ / BW_20_MHZ;
+
+		fallthrough;
+	case CH_WIDTH_160MHZ:
+		ch_params->input_punc_bitmap &= WLAN_REG_PUNCT_MASK_160;
+		if (!ch_params->input_punc_bitmap)
+			break;
+
+		ch_width = CH_WIDTH_80MHZ;
+		if (center_freq_80 > center_freq_160)
+			ch_params->input_punc_bitmap >>= BW_80_MHZ / BW_20_MHZ;
+
+		fallthrough;
+	case CH_WIDTH_80MHZ:
+		ch_params->input_punc_bitmap &= WLAN_REG_PUNCT_MASK_80;
+		if (!ch_params->input_punc_bitmap)
+			break;
+
+		ch_width = CH_WIDTH_40MHZ;
+		if (primary_freq > center_freq_80)
+			ch_params->input_punc_bitmap >>= BW_40_MHZ / BW_20_MHZ;
+
+		ch_params->input_punc_bitmap &=
+			(WLAN_REG_PUNCT_MASK_80 >> BW_40_MHZ / BW_20_MHZ);
+		if (!ch_params->input_punc_bitmap)
+			break;
+
+		ch_width = CH_WIDTH_20MHZ;
+		break;
+	default:
+		break;
+	}
+
+	ch_params->input_punc_bitmap = NO_SCHANS_PUNC;
+
+	if (ch_width == ch_params->ch_width)
+		ch_params->get_max_non_eht_params = false;
+	else
+		ch_params->ch_width = ch_width;
+
+	return ch_params->get_max_non_eht_params;
+}
+#else
+static inline bool
+reg_apply_punct_and_update_chan_width(qdf_freq_t primary_freq,
+				      struct ch_params *ch_params)
+{
+	return false;
+}
+#endif
+
+void
+reg_set_channel_params_for_pwrmode(struct wlan_objmgr_pdev *pdev,
+				   qdf_freq_t freq,
+				   qdf_freq_t sec_ch_2g_freq,
+				   struct ch_params *ch_params,
+				   enum supported_6g_pwr_types in_6g_pwr_mode,
+				   bool is_treat_nol_dis)
+{
+	if  (reg_is_24ghz_ch_freq(freq)) {
+		reg_set_2g_channel_params_for_freq(pdev, freq, ch_params,
+						   sec_ch_2g_freq);
+		return;
+	}
+
+	if (!(reg_is_5ghz_ch_freq(freq) || reg_is_6ghz_chan_freq(freq)))
+		return;
+
+	do {
+		if (reg_is_ch_width_320(ch_params->ch_width)) {
+			struct reg_channel_list chan_list;
+			uint8_t i;
+
+			qdf_mem_zero(&chan_list, sizeof(chan_list));
+
+			for (i = 0; i < MAX_NUM_CHAN_PARAM; i++) {
+				chan_list.chan_param[i].input_punc_bitmap =
+						ch_params->input_punc_bitmap;
+			}
+			reg_fill_channel_list_for_pwrmode(pdev, freq,
+							  sec_ch_2g_freq,
+							  ch_params->ch_width,
+							  ch_params->mhz_freq_seg1,
+							  &chan_list,
+							  in_6g_pwr_mode,
+							  is_treat_nol_dis);
+			reg_copy_ch_params(ch_params, chan_list);
+		} else {
+			reg_set_5g_channel_params_for_pwrmode(pdev, freq,
+							      ch_params,
+							      in_6g_pwr_mode,
+							      is_treat_nol_dis);
+		}
+	} while (reg_apply_punct_and_update_chan_width(freq, ch_params));
+}
+#else
+void
+reg_set_channel_params_for_pwrmode(struct wlan_objmgr_pdev *pdev,
+				   qdf_freq_t freq,
+				   qdf_freq_t sec_ch_2g_freq,
+				   struct ch_params *ch_params,
+				   enum supported_6g_pwr_types in_6g_pwr_mode,
+				   bool is_treat_nol_dis)
 {
 	if (reg_is_5ghz_ch_freq(freq) || reg_is_6ghz_chan_freq(freq))
-		reg_set_5g_channel_params_for_freq(pdev, freq, ch_params);
+		reg_set_5g_channel_params_for_pwrmode(pdev, freq, ch_params,
+						      in_6g_pwr_mode,
+						      is_treat_nol_dis);
 	else if  (reg_is_24ghz_ch_freq(freq))
 		reg_set_2g_channel_params_for_freq(pdev, freq, ch_params,
 						   sec_ch_2g_freq);
 }
+#endif
+#endif
 
 uint8_t reg_get_channel_reg_power_for_freq(struct wlan_objmgr_pdev *pdev,
 					   qdf_freq_t freq)
@@ -4409,7 +6408,7 @@ uint8_t reg_get_channel_reg_power_for_freq(struct wlan_objmgr_pdev *pdev,
 
 	chan_enum = reg_get_chan_enum_for_freq(freq);
 
-	if (chan_enum == INVALID_CHANNEL) {
+	if (reg_is_chan_enum_invalid(chan_enum)) {
 		reg_err("channel is invalid");
 		return REG_INVALID_TXPOWER;
 	}
@@ -4442,17 +6441,17 @@ bool reg_is_dfs_in_secondary_list_for_freq(struct wlan_objmgr_pdev *pdev,
 	uint32_t chan_flags;
 
 	chan_flags = reg_get_channel_flags_from_secondary_list_for_freq(pdev,
-								     freq);
+									freq);
 
 	return chan_flags & REGULATORY_CHAN_RADAR;
 }
 
 /**
- * reg_get_psoc_mas_chan_list () - Get psoc master channel list
+ * reg_get_psoc_mas_chan_list() - Get psoc master channel list
  * @pdev: pointer to pdev object
  * @psoc: pointer to psoc object
  *
- * Return: psoc master chanel list
+ * Return: psoc master channel list
  */
 static struct regulatory_channel *reg_get_psoc_mas_chan_list(
 						struct wlan_objmgr_pdev *pdev,
@@ -4471,6 +6470,9 @@ static struct regulatory_channel *reg_get_psoc_mas_chan_list(
 	pdev_id = wlan_objmgr_pdev_get_pdev_id(pdev);
 
 	reg_tx_ops = reg_get_psoc_tx_ops(psoc);
+	if (!reg_tx_ops)
+		return NULL;
+
 	if (reg_tx_ops->get_phy_id_from_pdev_id)
 		reg_tx_ops->get_phy_id_from_pdev_id(psoc, pdev_id, &phy_id);
 	else
@@ -4493,7 +6495,7 @@ void reg_update_nol_ch_for_freq(struct wlan_objmgr_pdev *pdev,
 				bool nol_chan)
 {
 	enum channel_enum chan_enum;
-	struct regulatory_channel *mas_chan_list, *psoc_mas_chan_list;
+	struct regulatory_channel *mas_chan_list = NULL, *psoc_mas_chan_list;
 	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
 	struct wlan_objmgr_psoc *psoc;
 	uint16_t i;
@@ -4505,25 +6507,29 @@ void reg_update_nol_ch_for_freq(struct wlan_objmgr_pdev *pdev,
 
 	psoc = wlan_pdev_get_psoc(pdev);
 
-	pdev_priv_obj = reg_get_pdev_obj(pdev);
-	if (!pdev_priv_obj) {
-		reg_err("reg pdev private obj is NULL");
-		return;
-	}
 
 	psoc_mas_chan_list = reg_get_psoc_mas_chan_list(pdev, psoc);
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
 
-	mas_chan_list = pdev_priv_obj->mas_chan_list;
+	if (pdev_priv_obj)
+		mas_chan_list = pdev_priv_obj->mas_chan_list;
+
 	for (i = 0; i < num_chan; i++) {
 		chan_enum = reg_get_chan_enum_for_freq(chan_freq_list[i]);
-		if (chan_enum == INVALID_CHANNEL) {
+		if (reg_is_chan_enum_invalid(chan_enum)) {
 			reg_err("Invalid freq in nol list, freq %d",
 				chan_freq_list[i]);
 			continue;
 		}
-		mas_chan_list[chan_enum].nol_chan = nol_chan;
+		if (mas_chan_list)
+			mas_chan_list[chan_enum].nol_chan = nol_chan;
 		if (psoc_mas_chan_list)
 			psoc_mas_chan_list[chan_enum].nol_chan = nol_chan;
+	}
+
+	if (!pdev_priv_obj) {
+		reg_err("reg pdev private obj is NULL");
+		return;
 	}
 
 	reg_compute_pdev_current_chan_list(pdev_priv_obj);
@@ -4560,7 +6566,7 @@ void reg_update_nol_history_ch_for_freq(struct wlan_objmgr_pdev *pdev,
 
 	for (i = 0; i < num_chan; i++) {
 		chan_enum = reg_get_chan_enum_for_freq(chan_list[i]);
-		if (chan_enum == INVALID_CHANNEL) {
+		if (reg_is_chan_enum_invalid(chan_enum)) {
 			reg_err("Invalid ch in nol list, chan %d",
 				chan_list[i]);
 			continue;
@@ -4568,23 +6574,6 @@ void reg_update_nol_history_ch_for_freq(struct wlan_objmgr_pdev *pdev,
 		mas_chan_list[chan_enum].nol_history = nol_history_chan;
 		cur_chan_list[chan_enum].nol_history = nol_history_chan;
 	}
-}
-
-static inline bool REG_IS_FREQUENCY_VALID_5G_SBS(qdf_freq_t curfreq,
-						 qdf_freq_t newfreq)
-{
-	return ((curfreq) > (newfreq) ?
-	REG_CH_TO_FREQ(reg_get_chan_enum_for_freq(curfreq))
-	- REG_CH_TO_FREQ(reg_get_chan_enum_for_freq(newfreq))
-	> REG_SBS_SEPARATION_THRESHOLD :
-	REG_CH_TO_FREQ(reg_get_chan_enum_for_freq(newfreq))
-	- REG_CH_TO_FREQ(reg_get_chan_enum_for_freq(curfreq))
-	> REG_SBS_SEPARATION_THRESHOLD);
-}
-
-bool reg_is_frequency_valid_5g_sbs(qdf_freq_t curfreq, qdf_freq_t newfreq)
-{
-	return REG_IS_FREQUENCY_VALID_5G_SBS(curfreq, newfreq);
 }
 
 qdf_freq_t reg_min_chan_freq(void)
@@ -4609,6 +6598,9 @@ bool reg_is_same_band_freqs(qdf_freq_t freq1, qdf_freq_t freq2)
 
 enum reg_wifi_band reg_freq_to_band(qdf_freq_t freq)
 {
+	if (!freq)
+		return REG_BAND_UNKNOWN;
+
 	if (REG_IS_24GHZ_CH_FREQ(freq))
 		return REG_BAND_2G;
 	else if (REG_IS_5GHZ_FREQ(freq) || REG_IS_49GHZ_FREQ(freq))
@@ -4618,14 +6610,20 @@ enum reg_wifi_band reg_freq_to_band(qdf_freq_t freq)
 	return REG_BAND_UNKNOWN;
 }
 
-bool reg_is_disable_for_freq(struct wlan_objmgr_pdev *pdev, qdf_freq_t freq)
+#ifdef CONFIG_REG_6G_PWRMODE
+bool reg_is_disable_for_pwrmode(struct wlan_objmgr_pdev *pdev, qdf_freq_t freq,
+				enum supported_6g_pwr_types in_6g_pwr_mode)
 {
 	enum channel_state ch_state;
 
-	ch_state = reg_get_channel_state_for_freq(pdev, freq);
+	ch_state = reg_get_channel_state_for_pwrmode(pdev,
+						     freq,
+						     in_6g_pwr_mode);
 
-	return ch_state == CHANNEL_STATE_DISABLE;
+	return (ch_state == CHANNEL_STATE_DISABLE) ||
+		(ch_state == CHANNEL_STATE_INVALID);
 }
+#endif
 
 #ifdef CONFIG_REG_CLIENT
 bool reg_is_disable_in_secondary_list_for_freq(struct wlan_objmgr_pdev *pdev,
@@ -4637,6 +6635,105 @@ bool reg_is_disable_in_secondary_list_for_freq(struct wlan_objmgr_pdev *pdev,
 								      freq);
 
 	return ch_state == CHANNEL_STATE_DISABLE;
+}
+
+bool reg_is_enable_in_secondary_list_for_freq(struct wlan_objmgr_pdev *pdev,
+					      qdf_freq_t freq)
+{
+	enum channel_state ch_state;
+
+	ch_state = reg_get_channel_state_from_secondary_list_for_freq(pdev,
+								      freq);
+
+	return ch_state == CHANNEL_STATE_ENABLE;
+}
+
+#ifdef CONFIG_BAND_6GHZ
+static uint8_t reg_get_max_tx_power_from_super_chan_list(
+			struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj,
+			enum supported_6g_pwr_types in_6g_pwr_type)
+{
+	struct super_chan_info *sc_entry;
+	enum supported_6g_pwr_types pwr_type;
+	uint8_t i, max_tx_power = 0;
+
+	pwr_type = in_6g_pwr_type;
+	for (i = 0; i < NUM_6GHZ_CHANNELS; i++) {
+		sc_entry = &pdev_priv_obj->super_chan_list[i];
+
+		if (in_6g_pwr_type == REG_BEST_PWR_MODE)
+			pwr_type = sc_entry->best_power_mode;
+
+		if (reg_is_supp_pwr_mode_invalid(pwr_type))
+			continue;
+
+		if (!reg_is_chan_disabled(sc_entry->chan_flags_arr[pwr_type],
+					  sc_entry->state_arr[pwr_type]) &&
+		    (sc_entry->reg_chan_pwr[pwr_type].tx_power > max_tx_power))
+			max_tx_power =
+				sc_entry->reg_chan_pwr[pwr_type].tx_power;
+	}
+	return max_tx_power;
+}
+#else
+static inline uint8_t reg_get_max_tx_power_from_super_chan_list(
+			struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj,
+			enum supported_6g_pwr_types in_6g_pwr_type)
+{
+	return 0;
+}
+#endif
+
+uint8_t reg_get_max_tx_power_for_pwr_mode(
+				struct wlan_objmgr_pdev *pdev,
+				enum supported_6g_pwr_types in_6g_pwr_type)
+{
+	uint8_t i, max_tx_power = 0, max_super_chan_power = 0;
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	uint16_t max_curr_num_chan;
+
+	if (!pdev) {
+		reg_err_rl("invalid pdev");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err_rl("reg pdev priv obj is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (in_6g_pwr_type == REG_CURRENT_PWR_MODE)
+		max_curr_num_chan = NUM_CHANNELS;
+	else
+		max_curr_num_chan = MAX_5GHZ_CHANNEL;
+
+	for (i = 0; i < max_curr_num_chan; i++) {
+		if (!reg_is_chan_disabled(
+			pdev_priv_obj->cur_chan_list[i].chan_flags,
+			pdev_priv_obj->cur_chan_list[i].state) &&
+		    (pdev_priv_obj->cur_chan_list[i].tx_power > max_tx_power))
+			max_tx_power =
+			pdev_priv_obj->cur_chan_list[i].tx_power;
+	}
+
+	if (in_6g_pwr_type == REG_CURRENT_PWR_MODE)
+		goto return_max_tx_power;
+
+	max_super_chan_power = reg_get_max_tx_power_from_super_chan_list(
+								pdev_priv_obj,
+								in_6g_pwr_type);
+
+	if (max_super_chan_power > max_tx_power)
+		max_tx_power = max_super_chan_power;
+
+return_max_tx_power:
+
+	if (!max_tx_power)
+		reg_err_rl("max_tx_power is zero");
+
+	return max_tx_power;
 }
 #endif
 
@@ -4774,7 +6871,7 @@ bool reg_is_fcc_regdmn(struct wlan_objmgr_pdev *pdev)
 
 	status = reg_get_curr_regdomain(pdev, &cur_reg_dmn);
 	if (status != QDF_STATUS_SUCCESS) {
-		reg_err_rl("Failed to get reg domain");
+		reg_debug_rl("Failed to get reg domain");
 		return false;
 	}
 
@@ -4833,16 +6930,31 @@ reg_get_unii_5g_bitmap(struct wlan_objmgr_pdev *pdev, uint8_t *bitmap)
 }
 #endif
 
-#ifdef CHECK_REG_PHYMODE
-/**
- * reg_is_phymode_allowed() - Check if requested phymode is unallowed
- * @phy_in: phymode that the user requested
- * @phymode_bitmap: bitmap of unallowed phymodes for specific country
- *
- * Return: true if phymode is not allowed, else false
- */
-static bool reg_is_phymode_unallowed(enum reg_phymode phy_in,
-				     uint32_t phymode_bitmap)
+#ifdef WLAN_FEATURE_11BE
+bool reg_is_phymode_unallowed(enum reg_phymode phy_in, uint32_t phymode_bitmap)
+{
+	if (!phymode_bitmap)
+		return false;
+
+	if (phy_in == REG_PHYMODE_11BE)
+		return phymode_bitmap & REGULATORY_PHYMODE_NO11BE;
+	else if (phy_in == REG_PHYMODE_11AX)
+		return phymode_bitmap & REGULATORY_PHYMODE_NO11AX;
+	else if (phy_in == REG_PHYMODE_11AC)
+		return phymode_bitmap & REGULATORY_PHYMODE_NO11AC;
+	else if (phy_in == REG_PHYMODE_11N)
+		return phymode_bitmap & REGULATORY_CHAN_NO11N;
+	else if (phy_in == REG_PHYMODE_11G)
+		return phymode_bitmap & REGULATORY_PHYMODE_NO11G;
+	else if (phy_in == REG_PHYMODE_11A)
+		return phymode_bitmap & REGULATORY_PHYMODE_NO11A;
+	else if (phy_in == REG_PHYMODE_11B)
+		return phymode_bitmap & REGULATORY_PHYMODE_NO11B;
+	else
+		return true;
+}
+#else
+bool reg_is_phymode_unallowed(enum reg_phymode phy_in, uint32_t phymode_bitmap)
 {
 	if (!phymode_bitmap)
 		return false;
@@ -4861,9 +6973,10 @@ static bool reg_is_phymode_unallowed(enum reg_phymode phy_in,
 		return phymode_bitmap & REGULATORY_PHYMODE_NO11B;
 	else
 		return true;
-
 }
+#endif
 
+#ifdef CHECK_REG_PHYMODE
 enum reg_phymode reg_get_max_phymode(struct wlan_objmgr_pdev *pdev,
 				     enum reg_phymode phy_in,
 				     qdf_freq_t freq)
@@ -4929,6 +7042,180 @@ enum band_info reg_band_bitmap_to_band_info(uint32_t band_bitmap)
 	else
 		return BAND_UNKNOWN;
 }
+
+QDF_STATUS
+reg_update_tx_power_on_ctry_change(struct wlan_objmgr_pdev *pdev,
+				   uint8_t vdev_id)
+{
+	struct wlan_objmgr_psoc *psoc;
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+	reg_ctry_change_callback callback = NULL;
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+	if (!psoc_priv_obj) {
+		reg_err("reg psoc private obj is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	qdf_spin_lock_bh(&psoc_priv_obj->cbk_list_lock);
+	if (psoc_priv_obj->cc_cbk.cbk)
+		callback = psoc_priv_obj->cc_cbk.cbk;
+	qdf_spin_unlock_bh(&psoc_priv_obj->cbk_list_lock);
+	if (callback)
+		callback(vdev_id);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+reg_add_indoor_concurrency(struct wlan_objmgr_pdev *pdev, uint8_t vdev_id,
+			   uint32_t freq, enum phy_ch_width width)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	struct indoor_concurrency_list *list;
+	const struct bonded_channel_freq *range = NULL;
+	uint8_t i = 0;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("pdev reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (width > CH_WIDTH_20MHZ)
+		range = wlan_reg_get_bonded_chan_entry(freq, width, 0);
+
+	list = &pdev_priv_obj->indoor_list[0];
+	for (i = 0; i < MAX_INDOOR_LIST_SIZE; i++, list++) {
+		if (list->freq == 0 && list->vdev_id == INVALID_VDEV_ID) {
+			list->freq = freq;
+			list->vdev_id = vdev_id;
+			list->chan_range = range;
+			reg_debug("Added freq %d vdev %d width %d at idx %d",
+				  freq, vdev_id, width, i);
+			return QDF_STATUS_SUCCESS;
+		}
+	}
+	reg_err("Unable to add indoor concurrency for vdev %d freq %d width %d",
+		vdev_id, freq, width);
+	return QDF_STATUS_E_FAILURE;
+}
+
+QDF_STATUS
+reg_remove_indoor_concurrency(struct wlan_objmgr_pdev *pdev, uint8_t vdev_id,
+			      uint32_t freq)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	struct indoor_concurrency_list *list;
+	uint8_t i = 0;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("pdev reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	list = &pdev_priv_obj->indoor_list[0];
+	for (i = 0; i < MAX_INDOOR_LIST_SIZE; i++, list++) {
+		if (list->freq == freq ||
+		    (vdev_id != INVALID_VDEV_ID && list->vdev_id == vdev_id)) {
+			reg_debug("Removed freq %d from idx %d", list->freq, i);
+			list->freq = 0;
+			list->vdev_id = INVALID_VDEV_ID;
+			list->chan_range = NULL;
+			return QDF_STATUS_SUCCESS;
+		}
+		continue;
+	}
+
+	return QDF_STATUS_E_FAILURE;
+}
+
+void
+reg_init_indoor_channel_list(struct wlan_objmgr_pdev *pdev)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	struct indoor_concurrency_list *list;
+	uint8_t i;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_debug("reg pdev priv obj is NULL");
+		return;
+	}
+
+	list = pdev_priv_obj->indoor_list;
+	for (i = 0; i < MAX_INDOOR_LIST_SIZE; i++, list++) {
+		list->freq = 0;
+		list->vdev_id = INVALID_VDEV_ID;
+		list->chan_range = NULL;
+	}
+}
+
+QDF_STATUS
+reg_compute_indoor_list_on_cc_change(struct wlan_objmgr_psoc *psoc,
+				     struct wlan_objmgr_pdev *pdev)
+{
+	struct wlan_objmgr_vdev *vdev;
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	struct wlan_channel *des_chan;
+	enum channel_enum chan_enum;
+	uint8_t vdev_id;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("reg pdev priv obj is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (pdev_priv_obj->indoor_chan_enabled ||
+	    !pdev_priv_obj->sta_sap_scc_on_indoor_channel)
+		return QDF_STATUS_SUCCESS;
+
+	/* Iterate through VDEV list */
+	for (vdev_id = 0; vdev_id < WLAN_UMAC_PSOC_MAX_VDEVS; vdev_id++) {
+		vdev =
+		wlan_objmgr_get_vdev_by_id_from_psoc(psoc, vdev_id,
+						     WLAN_REGULATORY_SB_ID);
+		if (!vdev)
+			continue;
+
+		if (vdev->vdev_mlme.vdev_opmode != QDF_STA_MODE &&
+		    vdev->vdev_mlme.vdev_opmode != QDF_P2P_CLIENT_MODE)
+			goto next;
+
+		des_chan = vdev->vdev_mlme.des_chan;
+		if (!des_chan)
+			goto next;
+
+		if (!reg_is_5ghz_ch_freq(des_chan->ch_freq))
+			goto next;
+
+		chan_enum = reg_get_chan_enum_for_freq(des_chan->ch_freq);
+		if (reg_is_chan_enum_invalid(chan_enum)) {
+			reg_err_rl("Invalid chan enum %d", chan_enum);
+			goto next;
+		}
+
+		if (pdev_priv_obj->mas_chan_list[chan_enum].state !=
+		    CHANNEL_STATE_DISABLE &&
+		    pdev_priv_obj->mas_chan_list[chan_enum].chan_flags &
+		    REGULATORY_CHAN_INDOOR_ONLY)
+			reg_add_indoor_concurrency(pdev, vdev_id,
+						   des_chan->ch_freq,
+						   des_chan->ch_width);
+
+next:
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_REGULATORY_SB_ID);
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
 #endif
 
 #if defined(CONFIG_BAND_6GHZ)
@@ -4964,9 +7251,1161 @@ reg_get_cur_6g_ap_pwr_type(struct wlan_objmgr_pdev *pdev,
 		reg_err("pdev reg component is NULL");
 		return QDF_STATUS_E_FAILURE;
 	}
+
+	if (pdev_priv_obj->reg_cur_6g_ap_pwr_type >= REG_CURRENT_MAX_AP_TYPE)
+		return QDF_STATUS_E_FAILURE;
+
 	*reg_cur_6g_ap_pwr_type = pdev_priv_obj->reg_cur_6g_ap_pwr_type;
+
 	return QDF_STATUS_SUCCESS;
 }
+
+/**
+ * reg_get_reg_rules_for_pdev() - Get the pointer to the reg rules for the pdev
+ * @pdev: Pointer to pdev
+ *
+ * Return: Pointer to Standard Power regulatory rules
+ */
+static struct reg_rule_info *
+reg_get_reg_rules_for_pdev(struct wlan_objmgr_pdev *pdev)
+{
+	struct wlan_objmgr_psoc *psoc;
+	struct wlan_regulatory_psoc_priv_obj *psoc_reg_priv;
+	uint8_t phy_id;
+	struct reg_rule_info *psoc_reg_rules;
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	psoc_reg_priv = reg_get_psoc_obj(psoc);
+
+	if (!psoc_reg_priv) {
+		reg_debug("Regulatory psoc private object is NULL");
+		return NULL;
+	}
+
+	phy_id = wlan_objmgr_pdev_get_pdev_id(pdev);
+	psoc_reg_rules = &psoc_reg_priv->mas_chan_params[phy_id].reg_rules;
+
+	return psoc_reg_rules;
+}
+
+uint8_t
+reg_get_num_rules_of_ap_pwr_type(struct wlan_objmgr_pdev *pdev,
+				 enum reg_6g_ap_type ap_pwr_type)
+{
+	struct reg_rule_info *psoc_reg_rules = reg_get_reg_rules_for_pdev(pdev);
+
+	if (!psoc_reg_rules) {
+		reg_debug("No psoc_reg_rules");
+		return 0;
+	}
+
+	if (ap_pwr_type > REG_MAX_SUPP_AP_TYPE) {
+		reg_err("Unsupported 6G AP power type");
+		return 0;
+	}
+
+	return psoc_reg_rules->num_of_6g_ap_reg_rules[ap_pwr_type];
+}
+
+#ifdef CONFIG_AFC_SUPPORT
+/**
+ * reg_is_empty_range() - If both left, right frequency edges in the input range
+ * are zero then the range is empty, else not.
+ * @in_range: Pointer to input range
+ *
+ * Return: True if the range is empty, else false
+ */
+static bool reg_is_empty_range(struct freq_range *in_range)
+{
+	return !in_range->left && !in_range->right;
+}
+
+struct freq_range
+reg_init_freq_range(qdf_freq_t left, qdf_freq_t right)
+{
+	struct freq_range out_range;
+
+	out_range.left = left;
+	out_range.right = right;
+
+	return out_range;
+}
+
+/**
+ * reg_assign_vars_with_range_vals() - Assign input variables with the values of
+ * the range variable values
+ * @in_range: Pointer to input range object
+ * @left: Pointer to the first variable to get the value of left frequency edge
+ * @right: Pointer to the second variable to get the value of right frequency
+ *         edge
+ *
+ * Return: void
+ */
+static void
+reg_assign_vars_with_range_vals(struct freq_range *in_range,
+				qdf_freq_t *left,
+				qdf_freq_t *right)
+{
+	*left = in_range->left;
+	*right = in_range->right;
+}
+
+/**
+ * reg_intersect_ranges() - Intersect two ranges and return the intesected range
+ * @first_range: Pointer to first input range
+ * @second_range: Pointer to second input range
+ *
+ * Return: Intersected output range
+ */
+static struct freq_range
+reg_intersect_ranges(struct freq_range *first_range,
+		     struct freq_range *second_range)
+{
+	struct freq_range out_range;
+	qdf_freq_t l_freq;
+	qdf_freq_t r_freq;
+
+	/* validate if the ranges are proper */
+
+	l_freq = QDF_MAX(first_range->left, second_range->left);
+	r_freq = QDF_MIN(first_range->right, second_range->right);
+
+	if (l_freq > r_freq) {
+		l_freq = 0;
+		r_freq = 0;
+
+		reg_debug("Ranges do not overlap first= [%u, %u], second = [%u, %u]",
+			  first_range->left,
+			  first_range->right,
+			  second_range->left,
+			  second_range->right);
+	}
+
+	out_range.left = l_freq;
+	out_range.right = r_freq;
+
+	return out_range;
+}
+
+/**
+ * typedef reg_act_sp_rule_cb() - A function pointer type that calculates
+ *                                something from the input frequency range
+ * @rule_fr: Pointer to frequency range
+ * @arg: Pointer to generic argument (a.k.a. context)
+ *
+ * Return: Void
+ */
+typedef void (*reg_act_sp_rule_cb)(struct freq_range *rule_fr,
+				   void *arg);
+
+/**
+ * reg_iterate_sp_rules() - Iterate through the Standard Power reg rules, for
+ * every reg rule call the call back function to take some action or calculate
+ * something
+ * @pdev: Pointer to pdev
+ * @pdev_priv_obj: Pointer to pdev private object
+ * @sp_rule_action: A function pointer to take some action or calculate
+ * something for every sp rule
+ * @arg: Pointer to opque object (argument/context)
+ *
+ * Return: Void
+ */
+static void reg_iterate_sp_rules(struct wlan_objmgr_pdev *pdev,
+				 struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj,
+				 reg_act_sp_rule_cb sp_rule_action,
+				 void *arg)
+{
+	struct cur_reg_rule *p_sp_reg_rule;
+	struct reg_rule_info *psoc_reg_rules;
+	uint8_t n_6g_sp_ap_reg_rules;
+	qdf_freq_t low_5g;
+	qdf_freq_t high_5g;
+	uint8_t i;
+	struct freq_range chip_range;
+
+	psoc_reg_rules = reg_get_reg_rules_for_pdev(pdev);
+
+	if (!psoc_reg_rules) {
+		reg_debug("psoc reg rule pointer is NULL");
+		return;
+	}
+
+	n_6g_sp_ap_reg_rules = psoc_reg_rules->num_of_6g_ap_reg_rules[REG_STANDARD_POWER_AP];
+	p_sp_reg_rule = psoc_reg_rules->reg_rules_6g_ap[REG_STANDARD_POWER_AP];
+
+	low_5g = pdev_priv_obj->range_5g_low;
+	high_5g = pdev_priv_obj->range_5g_high;
+
+	chip_range = reg_init_freq_range(low_5g, high_5g);
+
+	reg_debug("chip_range = [%u, %u]", low_5g, high_5g);
+	reg_debug("Num_6g_rules = %u", n_6g_sp_ap_reg_rules);
+
+	for (i = 0; i < n_6g_sp_ap_reg_rules; i++) {
+		struct freq_range sp_range;
+		struct freq_range out_range;
+
+		sp_range = reg_init_freq_range(p_sp_reg_rule->start_freq,
+					       p_sp_reg_rule->end_freq);
+		reg_debug("Rule:[%u, %u]",
+			  p_sp_reg_rule->start_freq,
+			  p_sp_reg_rule->end_freq);
+		out_range = reg_intersect_ranges(&chip_range, &sp_range);
+
+		if (sp_rule_action)
+			sp_rule_action(&out_range, arg);
+
+		p_sp_reg_rule++;
+	}
+}
+
+/**
+ * reg_afc_incr_num_ranges() - Increment the number of frequency ranges
+ * @p_range: Pointer to frequency range
+ * @num_freq_ranges: Pointer to number of frequency ranges. This needs to be
+ * (Actual type: uint8_t *num_freq_ranges)
+ * incremented by the function
+ *
+ * Return: Void
+ */
+static void reg_afc_incr_num_ranges(struct freq_range *p_range,
+				    void *num_freq_ranges)
+{
+	if (!reg_is_empty_range(p_range))
+		(*(uint8_t *)num_freq_ranges)++;
+}
+
+/**
+ * reg_get_num_sp_freq_ranges() - Find the number of reg rules from the Standard
+ *                                power regulatory rules
+ * @pdev: Pointer to pdev
+ * @pdev_priv_obj: Pointer to pdev private object
+ *
+ * Return: number of frequency ranges
+ */
+static uint8_t reg_get_num_sp_freq_ranges(struct wlan_objmgr_pdev *pdev,
+					  struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj)
+{
+	uint8_t num_freq_ranges;
+
+	num_freq_ranges = 0;
+	reg_iterate_sp_rules(pdev,
+			     pdev_priv_obj,
+			     reg_afc_incr_num_ranges,
+			     &num_freq_ranges);
+
+	reg_debug("Num_freq_ranges=%u", num_freq_ranges);
+	return num_freq_ranges;
+}
+
+/**
+ * reg_afc_get_intersected_ranges() - Get the intersected range into range obj
+ * @rule_fr: Pointer to the rule for frequency range
+ * @arg: Pointer to opaque object (argument/context)
+ * (Actual type: struct wlan_afc_freq_range_obj **p_range_obj)
+ * incremented by the function
+ *
+ * Return: Void
+ */
+static void reg_afc_get_intersected_ranges(struct freq_range *rule_fr,
+					   void *arg)
+{
+	struct wlan_afc_freq_range_obj *p_range;
+	struct wlan_afc_freq_range_obj **pp_range;
+	qdf_freq_t low, high;
+
+	pp_range = (struct wlan_afc_freq_range_obj **)arg;
+	p_range = *pp_range;
+
+	if (!reg_is_empty_range(rule_fr)) {
+		reg_assign_vars_with_range_vals(rule_fr, &low, &high);
+		p_range->lowfreq = (uint16_t)low;
+		p_range->highfreq = (uint16_t)high;
+		reg_debug("Range = [%u, %u]", p_range->lowfreq, p_range->highfreq);
+		(*pp_range)++;
+	}
+}
+
+/**
+ * reg_cp_freq_ranges() - Copy frequency ranges  from the Standard power
+ * regulatory rules
+ * @pdev: Pointer to pdev
+ * @pdev_priv_obj: Pointer to pdev private object
+ * @num_freq_ranges: Number of frequency ranges
+ * @p_range_obj: Pointer to range object
+ *
+ * Return: void
+ */
+static void reg_cp_freq_ranges(struct wlan_objmgr_pdev *pdev,
+			       struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj,
+			       uint8_t num_freq_ranges,
+			       struct wlan_afc_freq_range_obj *p_range_obj)
+{
+	struct wlan_afc_freq_range_obj *p_range;
+
+	reg_debug("Num freq ranges = %u", num_freq_ranges);
+
+	p_range = p_range_obj;
+	reg_iterate_sp_rules(pdev,
+			     pdev_priv_obj,
+			     reg_afc_get_intersected_ranges,
+			     &p_range);
+}
+
+/**
+ * reg_fill_afc_freq_ranges() - Allocate memory for and fill the AFC frequency
+ * range lists.
+ * @pdev: Pointer to pdev
+ * @pdev_priv_obj: Pointer to pdev private object
+ * @p_frange_lst: Pointer to frequency range list
+ * @num_freq_ranges: Number of frequency ranges
+ *
+ * Return: QDF_STATUS
+ */
+static inline QDF_STATUS
+reg_fill_afc_freq_ranges(struct wlan_objmgr_pdev *pdev,
+			 struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj,
+			 struct wlan_afc_frange_list *p_frange_lst,
+			 uint8_t num_freq_ranges)
+{
+	struct wlan_afc_freq_range_obj *p_range_obj;
+
+	p_frange_lst->num_ranges = num_freq_ranges;
+	if (!num_freq_ranges)
+		return QDF_STATUS_E_INVAL;
+
+	p_range_obj = qdf_mem_malloc(num_freq_ranges * sizeof(*p_range_obj));
+	if (!p_range_obj)
+		return QDF_STATUS_E_NOMEM;
+
+	reg_cp_freq_ranges(pdev, pdev_priv_obj, num_freq_ranges, p_range_obj);
+
+	p_frange_lst->range_objs = p_range_obj;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * reg_fill_afc_opclass_obj() - Fill the opclass object and return pointer to
+ *                              next AFC opclass object
+ * @p_obj_opclass_obj: Pointer to opclass object
+ * @opclass: Operating class
+ * @num_chans: Number of channels in the opclass
+ * @p_chan_lst: Pointer to channel list
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS
+reg_fill_afc_opclass_obj(struct wlan_afc_opclass_obj *p_obj_opclass_obj,
+			 uint8_t opclass,
+			 uint8_t num_chans,
+			 uint8_t *p_chan_lst)
+{
+	uint8_t *src, *dst;
+	uint8_t copy_len;
+
+	p_obj_opclass_obj->opclass_num_cfis = num_chans;
+	p_obj_opclass_obj->opclass = opclass;
+	/* Zero CFIs(opclass_num_cfis / num_chans) is a valid case */
+	if (!num_chans)
+		return QDF_STATUS_SUCCESS;
+
+	src = p_chan_lst;
+	copy_len = num_chans * sizeof(uint8_t);
+	dst = qdf_mem_malloc(copy_len);
+	if (!dst)
+		return QDF_STATUS_E_NOMEM;
+
+	qdf_mem_copy(dst, src, copy_len);
+	p_obj_opclass_obj->cfis = dst;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * reg_free_afc_opclass_objs() - Free the  memory allocated for AFC opclass
+ * object. Each opclass object also contains a cfi array. Free the memory
+ * allocated for the cfi array.
+ * @opclass_objs: Pointer to opclass objects array.
+ * @num_opclass_objs: Number of opclass objects.
+ *
+ * Return: void
+ */
+static void
+reg_free_afc_opclass_objs(struct wlan_afc_opclass_obj *opclass_objs,
+			  uint8_t num_opclass_objs)
+{
+	uint8_t i;
+
+	for (i = 0; i < num_opclass_objs; i++) {
+		struct wlan_afc_opclass_obj *opclass_obj;
+
+		opclass_obj = &opclass_objs[i];
+		qdf_mem_free(opclass_obj->cfis);
+	}
+	qdf_mem_free(opclass_objs);
+}
+
+/**
+ * reg_fill_afc_opclasses_arr() - Fill the array of opclass objects
+ * @pdev: Pointer to pdev
+ * @num_opclasses: The number of opclasses
+ * @opclass_lst: The array of Operating classes
+ * @chansize_lst: The array of sizes of channel lists
+ * @channel_lists: The array of channel lists
+ * @p_opclass_obj_arr: Pointer to the first opclass object
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS
+reg_fill_afc_opclasses_arr(struct wlan_objmgr_pdev *pdev,
+			   uint8_t num_opclasses,
+			   uint8_t *opclass_lst,
+			   uint8_t *chansize_lst,
+			   uint8_t *channel_lists[],
+			   struct wlan_afc_opclass_obj *p_opclass_obj_arr)
+{
+	uint16_t i;
+	QDF_STATUS status;
+
+	for (i = 0; i < num_opclasses; i++) {
+		struct wlan_afc_opclass_obj *p_opclass_obj;
+
+		p_opclass_obj = &p_opclass_obj_arr[i];
+		status = reg_fill_afc_opclass_obj(p_opclass_obj,
+						  opclass_lst[i],
+						  chansize_lst[i],
+						  channel_lists[i]);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			reg_free_afc_opclass_objs(p_opclass_obj_arr,
+						  num_opclasses);
+			return status;
+		}
+	}
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * reg_print_afc_req_info_header_params() - Print the fixed param portion of the
+ * AFC request information.
+ * @afc_req: Pointer to AFC request
+ *
+ * Return: Void
+ */
+static void
+reg_print_afc_req_info_header_params(struct wlan_afc_host_request *afc_req)
+{
+	reg_debug("req_id=%llu", afc_req->req_id);
+	reg_debug("version_minor=%u", afc_req->version_minor);
+	reg_debug("version_major=%u", afc_req->version_major);
+	reg_debug("min_des_power=%hd", afc_req->min_des_power);
+}
+
+/**
+ * reg_print_afc_req_info_frange_list() - Print the list of frequency ranges
+ * portion of the AFC request information.
+ * @afc_req: Pointer to AFC request
+ *
+ * Return: Void
+ */
+static void
+reg_print_afc_req_info_frange_list(struct wlan_afc_host_request *afc_req)
+{
+	struct wlan_afc_frange_list *p_frange_lst;
+	uint8_t i;
+
+	p_frange_lst = afc_req->freq_lst;
+	if (!p_frange_lst) {
+		reg_debug("p_frange_lst is NULL");
+		return;
+	}
+
+	reg_debug("num_ranges=%hhu", p_frange_lst->num_ranges);
+	for (i = 0; i < p_frange_lst->num_ranges; i++) {
+		struct wlan_afc_freq_range_obj *p_range_obj;
+
+		p_range_obj = &p_frange_lst->range_objs[i];
+		reg_debug("lowfreq=%hu", p_range_obj->lowfreq);
+		reg_debug("highfreq=%hu", p_range_obj->highfreq);
+	}
+}
+
+/**
+ * reg_print_afc_req_info_opclass_list() - Print the list of opclasses
+ * and the corresponding CFIs supported in those opclasses.
+ * @afc_req: Pointer to AFC request
+ *
+ * Return: Void
+ */
+static void
+reg_print_afc_req_info_opclass_list(struct wlan_afc_host_request *afc_req)
+{
+	uint8_t i;
+	uint8_t num_opclasses;
+	struct wlan_afc_opclass_obj_list *p_opclass_obj_lst;
+	struct wlan_afc_opclass_obj *p_opclass_obj;
+
+	p_opclass_obj_lst = afc_req->opclass_obj_lst;
+	if (!p_opclass_obj_lst) {
+		reg_debug("p_opclass_obj_lst is NULL");
+		return;
+	}
+
+	num_opclasses = p_opclass_obj_lst->num_opclass_objs;
+	reg_debug("num_opclasses=%hhu", num_opclasses);
+	p_opclass_obj = p_opclass_obj_lst->opclass_objs;
+	for (i = 0; i < num_opclasses; i++) {
+		uint8_t opclass = p_opclass_obj[i].opclass;
+		uint8_t num_cfis = p_opclass_obj[i].opclass_num_cfis;
+		uint8_t *cfis = p_opclass_obj[i].cfis;
+		uint8_t j;
+
+		reg_debug("opclass[%hhu]=%hhu", i, opclass);
+		reg_debug("num_cfis[%hhu]=%hhu", i, num_cfis);
+		reg_debug("[");
+		for (j = 0; j < num_cfis; j++)
+			reg_debug("%hhu,", cfis[j]);
+		reg_debug("]");
+	}
+}
+
+/**
+ * reg_print_afc_req_info_location() - Print the location information in the afc
+ * request.
+ * @afc_req: Pointer to AFC request
+ *
+ * Return: Void
+ */
+static void
+reg_print_afc_req_info_location(struct wlan_afc_host_request *afc_req)
+{
+	struct wlan_afc_location *p_afc_location;
+	uint8_t *deployment_type_str;
+
+	p_afc_location = afc_req->afc_location;
+	if (!p_afc_location) {
+		reg_debug("p_afc_location is NULL");
+		return;
+	}
+
+	switch (p_afc_location->deployment_type) {
+	case AFC_DEPLOYMENT_INDOOR:
+		deployment_type_str = "Indoor";
+		break;
+	case AFC_DEPLOYMENT_OUTDOOR:
+		deployment_type_str = "Outdoor";
+		break;
+	default:
+		deployment_type_str = "Unknown";
+	}
+	reg_debug("AFC location=%s", deployment_type_str);
+}
+
+void reg_print_afc_req_info(struct wlan_objmgr_pdev *pdev,
+			    struct wlan_afc_host_request *afc_req)
+{
+	if (!afc_req) {
+		reg_debug("afc_req is NULL");
+		return;
+	}
+
+	reg_print_afc_req_info_header_params(afc_req);
+	reg_print_afc_req_info_frange_list(afc_req);
+	reg_print_afc_req_info_opclass_list(afc_req);
+	reg_print_afc_req_info_location(afc_req);
+}
+
+/**
+ * reg_free_afc_freq_list() - Free the  memory allocated for AFC frequency list
+ * pointer and range object.
+ * @freq_lst: Pointer to AFC frequency list structure.
+ *
+ * Return: void
+ */
+static void reg_free_afc_freq_list(struct wlan_afc_frange_list *freq_lst)
+{
+	if (freq_lst) {
+		qdf_mem_free(freq_lst->range_objs);
+		qdf_mem_free(freq_lst);
+	}
+}
+
+/**
+ * reg_free_afc_opclass_list() - Free the  memory allocated for AFC opclass list
+ * pointer and opclass objects.
+ * @opclass_obj_lst: Pointer to AFC opclass object list structure.
+ *
+ * Return: void
+ */
+static void
+reg_free_afc_opclass_list(struct wlan_afc_opclass_obj_list *opclass_obj_lst)
+{
+	uint8_t num_opclass_objs;
+
+	if (!opclass_obj_lst)
+		return;
+
+	num_opclass_objs = opclass_obj_lst->num_opclass_objs;
+	if (opclass_obj_lst->opclass_objs)
+		reg_free_afc_opclass_objs(opclass_obj_lst->opclass_objs,
+					  num_opclass_objs);
+	qdf_mem_free(opclass_obj_lst);
+}
+
+/**
+ * reg_fill_freq_lst() - Allocate and fill the frange buffer and return
+ * the buffer. Also return the number of frequency ranges
+ * @pdev: Pointer to pdev
+ * @pdev_priv_obj: Pointer to pdev private object
+ *
+ * Return: Pointer to the frange buffer
+ */
+static struct wlan_afc_frange_list *
+reg_fill_freq_lst(struct wlan_objmgr_pdev *pdev,
+		  struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj)
+{
+	uint8_t num_freq_ranges;
+	struct wlan_afc_frange_list *p_frange_lst_local;
+	QDF_STATUS status;
+
+	num_freq_ranges =  reg_get_num_sp_freq_ranges(pdev, pdev_priv_obj);
+	p_frange_lst_local = qdf_mem_malloc(sizeof(*p_frange_lst_local));
+	if (!p_frange_lst_local)
+		return NULL;
+
+	status = reg_fill_afc_freq_ranges(pdev,
+					  pdev_priv_obj,
+					  p_frange_lst_local,
+					  num_freq_ranges);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		reg_free_afc_freq_list(p_frange_lst_local);
+		return NULL;
+	}
+
+	return p_frange_lst_local;
+}
+
+void reg_free_afc_req(struct wlan_objmgr_pdev *pdev,
+		      struct wlan_afc_host_request *afc_req)
+{
+	if (!afc_req)
+		return;
+
+	reg_free_afc_freq_list(afc_req->freq_lst);
+	reg_free_afc_opclass_list(afc_req->opclass_obj_lst);
+	qdf_mem_free(afc_req->afc_location);
+	qdf_mem_free(afc_req);
+}
+
+/**
+ * reg_fill_afc_opclass_obj_lst() - Allocate and fill the opclass object list
+ * pointer and return the pointer.
+ * @pdev: Pointer to pdev
+ * @p_afc_req: Pointer to AFC request.
+ *
+ * Return: Pointer to the opclass object list.
+ */
+static struct wlan_afc_opclass_obj_list *
+reg_fill_afc_opclass_obj_lst(struct wlan_objmgr_pdev *pdev,
+			     struct wlan_afc_host_request *p_afc_req)
+{
+	uint8_t num_opclasses;
+	uint8_t *opclass_lst;
+	uint8_t *chansize_lst;
+	uint8_t **channel_lists;
+	struct wlan_afc_opclass_obj_list *opclass_obj_lst;
+	struct wlan_afc_opclass_obj *l_opclass_objs;
+	QDF_STATUS status;
+
+	status = reg_dmn_get_6g_opclasses_and_channels(pdev,
+						       p_afc_req->freq_lst,
+						       &num_opclasses,
+						       &opclass_lst,
+						       &chansize_lst,
+						       &channel_lists);
+	if (status != QDF_STATUS_SUCCESS) {
+		reg_err("Opclasses and chans not allocated");
+		return NULL;
+	}
+
+	opclass_obj_lst =  qdf_mem_malloc(sizeof(*opclass_obj_lst));
+	if (!opclass_obj_lst) {
+		reg_dmn_free_6g_opclasses_and_channels(pdev, num_opclasses,
+						       opclass_lst,
+						       chansize_lst,
+						       channel_lists);
+		return NULL;
+	}
+
+	if (!num_opclasses)
+		return NULL;
+
+	opclass_obj_lst->num_opclass_objs = num_opclasses;
+	l_opclass_objs = qdf_mem_malloc(num_opclasses *
+					sizeof(struct wlan_afc_opclass_obj));
+	if (!l_opclass_objs) {
+		reg_dmn_free_6g_opclasses_and_channels(pdev, num_opclasses,
+						       opclass_lst,
+						       chansize_lst,
+						       channel_lists);
+		reg_free_afc_opclass_list(opclass_obj_lst);
+		return NULL;
+	}
+
+	status = reg_fill_afc_opclasses_arr(pdev, num_opclasses, opclass_lst,
+					    chansize_lst, channel_lists,
+					    l_opclass_objs);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		reg_dmn_free_6g_opclasses_and_channels(pdev, num_opclasses,
+						       opclass_lst,
+						       chansize_lst,
+						       channel_lists);
+		reg_free_afc_opclass_list(opclass_obj_lst);
+		return NULL;
+	}
+
+	opclass_obj_lst->opclass_objs = l_opclass_objs;
+	reg_dmn_free_6g_opclasses_and_channels(pdev, num_opclasses,
+					       opclass_lst,
+					       chansize_lst,
+					       channel_lists);
+	return opclass_obj_lst;
+}
+
+/**
+ * reg_fill_afc_location_obj() - Allocate and fill the AFC location object
+ * pointer and return the pointer.
+ * @pdev_priv_obj: Pointer to pdev private object
+ * @afc_req: Pointer to AFC request.
+ *
+ * Return: Pointer to the AFC location object.
+ */
+static struct wlan_afc_location *
+reg_fill_afc_location_obj(struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj,
+			  struct wlan_afc_host_request *afc_req)
+{
+	struct wlan_afc_location *p_afc_location;
+
+	p_afc_location = qdf_mem_malloc(sizeof(*p_afc_location));
+	if (!p_afc_location)
+		return NULL;
+
+	p_afc_location->deployment_type =
+				pdev_priv_obj->reg_afc_dev_deployment_type;
+	return p_afc_location;
+}
+
+QDF_STATUS
+reg_get_afc_req_info(struct wlan_objmgr_pdev *pdev,
+		     struct wlan_afc_host_request **afc_req)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	struct wlan_afc_host_request *p_afc_req;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("pdev reg component is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (!afc_req) {
+		reg_err("afc_req is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	*afc_req = qdf_mem_malloc(sizeof(struct wlan_afc_host_request));
+	if (!*afc_req)
+		return QDF_STATUS_E_NOMEM;
+
+	p_afc_req = *afc_req;
+	p_afc_req->req_id = DEFAULT_REQ_ID;
+	p_afc_req->min_des_power = DEFAULT_MIN_POWER;
+
+	p_afc_req->freq_lst = reg_fill_freq_lst(pdev, pdev_priv_obj);
+	if (!p_afc_req->freq_lst) {
+		reg_err("Frange lst not allocated");
+		reg_free_afc_req(pdev, p_afc_req);
+		return QDF_STATUS_E_NOMEM;
+	}
+
+	p_afc_req->opclass_obj_lst = reg_fill_afc_opclass_obj_lst(pdev,
+								  p_afc_req);
+	if (!p_afc_req->opclass_obj_lst) {
+		reg_err("opclass object lst not allocated");
+		reg_free_afc_req(pdev, p_afc_req);
+		return QDF_STATUS_E_NOMEM;
+	}
+
+	p_afc_req->afc_location = reg_fill_afc_location_obj(pdev_priv_obj,
+							    p_afc_req);
+	if (!p_afc_req->afc_location) {
+		reg_err("AFC location not allocated");
+		reg_free_afc_req(pdev, p_afc_req);
+		return QDF_STATUS_E_NOMEM;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+void reg_dmn_set_afc_req_id(struct wlan_afc_host_request *afc_req,
+			    uint64_t req_id)
+{
+
+	afc_req->req_id = req_id;
+}
+
+/**
+ * reg_send_afc_request() - Send AFC request to registered recipient
+ * @pdev: Pointer to pdev
+ * @afc_req: Pointer to afc request
+ *
+ * Return: void
+ */
+static
+void reg_send_afc_request(struct wlan_objmgr_pdev *pdev,
+			  struct wlan_afc_host_request *afc_req)
+{
+	afc_req_rx_evt_handler cbf;
+	void *arg;
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("pdev reg component is NULL");
+		return;
+	}
+
+	qdf_spin_lock_bh(&pdev_priv_obj->afc_cb_lock);
+	cbf = pdev_priv_obj->afc_cb_obj.func;
+	if (cbf) {
+		arg = pdev_priv_obj->afc_cb_obj.arg;
+		cbf(pdev, afc_req, arg);
+	}
+	qdf_spin_unlock_bh(&pdev_priv_obj->afc_cb_lock);
+}
+
+QDF_STATUS reg_afc_start(struct wlan_objmgr_pdev *pdev, uint64_t req_id)
+{
+	struct wlan_afc_host_request *afc_req;
+	QDF_STATUS status;
+
+	status = reg_get_afc_req_info(pdev, &afc_req);
+	if (status != QDF_STATUS_SUCCESS) {
+		reg_err("Creating AFC Request failed");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	QDF_TRACE(QDF_MODULE_ID_AFC, QDF_TRACE_LEVEL_DEBUG,
+		  "Processing AFC Start/Renew Expiry event");
+
+	reg_dmn_set_afc_req_id(afc_req, req_id);
+
+	reg_print_afc_req_info(pdev, afc_req);
+
+	reg_send_afc_request(pdev, afc_req);
+
+	reg_free_afc_req(pdev, afc_req);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS reg_send_afc_power_event(struct wlan_objmgr_pdev *pdev,
+				    struct reg_fw_afc_power_event *power_info)
+{
+	afc_power_tx_evt_handler cbf;
+	void *arg;
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("pdev reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	qdf_spin_lock_bh(&pdev_priv_obj->afc_cb_lock);
+	cbf = pdev_priv_obj->afc_pow_evt_cb_obj.func;
+	if (cbf) {
+		arg = pdev_priv_obj->afc_pow_evt_cb_obj.arg;
+		cbf(pdev, power_info, arg);
+	}
+
+	qdf_spin_unlock_bh(&pdev_priv_obj->afc_cb_lock);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS reg_send_afc_payload_reset_event(struct wlan_objmgr_pdev *pdev)
+{
+	afc_payload_reset_tx_evt_handler cbf;
+	void *arg;
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("pdev reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	qdf_spin_lock_bh(&pdev_priv_obj->afc_cb_lock);
+	cbf = pdev_priv_obj->afc_payload_reset_evt_cb_obj.func;
+	if (cbf) {
+		arg = pdev_priv_obj->afc_payload_reset_evt_cb_obj.arg;
+		cbf(pdev, arg);
+	}
+	qdf_spin_unlock_bh(&pdev_priv_obj->afc_cb_lock);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS reg_register_afc_req_rx_callback(struct wlan_objmgr_pdev *pdev,
+					    afc_req_rx_evt_handler cbf,
+					    void *arg)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("pdev reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	qdf_spin_lock_bh(&pdev_priv_obj->afc_cb_lock);
+	pdev_priv_obj->afc_cb_obj.func = cbf;
+	pdev_priv_obj->afc_cb_obj.arg = arg;
+	qdf_spin_unlock_bh(&pdev_priv_obj->afc_cb_lock);
+	reg_debug("afc_event_cb: 0x%pK, arg: 0x%pK", cbf, arg);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS reg_unregister_afc_req_rx_callback(struct wlan_objmgr_pdev *pdev,
+					      afc_req_rx_evt_handler cbf)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("pdev reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	qdf_spin_lock_bh(&pdev_priv_obj->afc_cb_lock);
+	if (pdev_priv_obj->afc_cb_obj.func == cbf) {
+		pdev_priv_obj->afc_cb_obj.func = NULL;
+		pdev_priv_obj->afc_cb_obj.arg = NULL;
+	} else {
+		reg_err("cb function=0x%pK not found", cbf);
+	}
+	qdf_spin_unlock_bh(&pdev_priv_obj->afc_cb_lock);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+reg_register_afc_power_event_callback(struct wlan_objmgr_pdev *pdev,
+				      afc_power_tx_evt_handler cbf,
+				      void *arg)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("pdev reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	qdf_spin_lock_bh(&pdev_priv_obj->afc_cb_lock);
+	pdev_priv_obj->afc_pow_evt_cb_obj.func = cbf;
+	pdev_priv_obj->afc_pow_evt_cb_obj.arg = arg;
+	qdf_spin_unlock_bh(&pdev_priv_obj->afc_cb_lock);
+	reg_debug("afc_power_event_cb: 0x%pK, arg: 0x%pK", cbf, arg);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+reg_unregister_afc_power_event_callback(struct wlan_objmgr_pdev *pdev,
+					afc_power_tx_evt_handler cbf)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("pdev reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	qdf_spin_lock_bh(&pdev_priv_obj->afc_cb_lock);
+	if (pdev_priv_obj->afc_pow_evt_cb_obj.func == cbf) {
+		pdev_priv_obj->afc_pow_evt_cb_obj.func = NULL;
+		pdev_priv_obj->afc_pow_evt_cb_obj.arg = NULL;
+	} else {
+		reg_err("cb function=0x%pK not found", cbf);
+	}
+	qdf_spin_unlock_bh(&pdev_priv_obj->afc_cb_lock);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+reg_register_afc_payload_reset_event_callback(struct wlan_objmgr_pdev *pdev,
+					      afc_payload_reset_tx_evt_handler cbf,
+					      void *arg)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("pdev reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	qdf_spin_lock_bh(&pdev_priv_obj->afc_cb_lock);
+	pdev_priv_obj->afc_payload_reset_evt_cb_obj.func = cbf;
+	pdev_priv_obj->afc_payload_reset_evt_cb_obj.arg = arg;
+	qdf_spin_unlock_bh(&pdev_priv_obj->afc_cb_lock);
+	reg_debug("afc_payload_reset_event_cb: 0x%pK, arg: 0x%pK", cbf, arg);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+reg_unregister_afc_payload_reset_event_callback(struct wlan_objmgr_pdev *pdev,
+						afc_payload_reset_tx_evt_handler cbf)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("pdev reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	qdf_spin_lock_bh(&pdev_priv_obj->afc_cb_lock);
+	if (pdev_priv_obj->afc_payload_reset_evt_cb_obj.func == cbf) {
+		pdev_priv_obj->afc_payload_reset_evt_cb_obj.func = NULL;
+		pdev_priv_obj->afc_payload_reset_evt_cb_obj.arg = NULL;
+	} else {
+		reg_err("cb function=0x%pK not found", cbf);
+	}
+	qdf_spin_unlock_bh(&pdev_priv_obj->afc_cb_lock);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+reg_get_afc_dev_deploy_type(struct wlan_objmgr_pdev *pdev,
+			    enum reg_afc_dev_deploy_type *reg_afc_dev_type)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("pdev reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	*reg_afc_dev_type = pdev_priv_obj->reg_afc_dev_deployment_type;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+bool
+reg_is_sta_connect_allowed(struct wlan_objmgr_pdev *pdev,
+			   enum reg_6g_ap_type root_ap_pwr_mode)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("pdev reg component is NULL");
+		return false;
+	}
+
+	if (reg_get_num_rules_of_ap_pwr_type(pdev, REG_STANDARD_POWER_AP) &&
+	    (pdev_priv_obj->reg_afc_dev_deployment_type == AFC_DEPLOYMENT_OUTDOOR)) {
+		if (root_ap_pwr_mode == REG_STANDARD_POWER_AP)
+			return true;
+		else
+			return false;
+	}
+
+	return true;
+}
+
+QDF_STATUS reg_set_afc_soc_dev_type(struct wlan_objmgr_psoc *psoc,
+				    enum reg_afc_dev_deploy_type
+				    reg_afc_dev_type)
+{
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+
+	if (!IS_VALID_PSOC_REG_OBJ(psoc_priv_obj)) {
+		reg_err("psoc reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	psoc_priv_obj->reg_afc_dev_type = reg_afc_dev_type;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+reg_get_afc_soc_dev_type(struct wlan_objmgr_psoc *psoc,
+			 enum reg_afc_dev_deploy_type *reg_afc_dev_type)
+{
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+	if (!IS_VALID_PSOC_REG_OBJ(psoc_priv_obj)) {
+		reg_err("psoc reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	*reg_afc_dev_type = psoc_priv_obj->reg_afc_dev_type;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+reg_set_eirp_preferred_support(struct wlan_objmgr_psoc *psoc,
+			       bool reg_is_eirp_support_preferred)
+{
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+
+	if (!IS_VALID_PSOC_REG_OBJ(psoc_priv_obj)) {
+		reg_err("psoc reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	psoc_priv_obj->reg_is_eirp_support_preferred =
+					reg_is_eirp_support_preferred;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+reg_get_eirp_preferred_support(struct wlan_objmgr_psoc *psoc,
+			       bool *reg_is_eirp_support_preferred)
+{
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+	if (!IS_VALID_PSOC_REG_OBJ(psoc_priv_obj)) {
+		reg_err("psoc reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	*reg_is_eirp_support_preferred =
+			psoc_priv_obj->reg_is_eirp_support_preferred;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+#endif /* CONFIG_AFC_SUPPORT */
 
 QDF_STATUS
 reg_get_cur_6g_client_type(struct wlan_objmgr_pdev *pdev,
@@ -4980,8 +8419,51 @@ reg_get_cur_6g_client_type(struct wlan_objmgr_pdev *pdev,
 		reg_err("pdev reg component is NULL");
 		return QDF_STATUS_E_FAILURE;
 	}
+
+	if (pdev_priv_obj->reg_cur_6g_client_mobility_type >=
+	    REG_MAX_CLIENT_TYPE)
+		return QDF_STATUS_E_FAILURE;
+
 	*reg_cur_6g_client_mobility_type =
 	    pdev_priv_obj->reg_cur_6g_client_mobility_type;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+reg_set_cur_6ghz_client_type(struct wlan_objmgr_pdev *pdev,
+			     enum reg_6g_client_type in_6ghz_client_type)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("pdev reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (in_6ghz_client_type >= REG_MAX_CLIENT_TYPE)
+		return QDF_STATUS_E_FAILURE;
+
+	pdev_priv_obj->reg_cur_6g_client_mobility_type = in_6ghz_client_type;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+reg_set_6ghz_client_type_from_target(struct wlan_objmgr_pdev *pdev)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("pdev reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	pdev_priv_obj->reg_cur_6g_client_mobility_type =
+					pdev_priv_obj->reg_target_client_type;
+
 	return QDF_STATUS_SUCCESS;
 }
 
@@ -5013,10 +8495,10 @@ QDF_STATUS reg_get_unspecified_ap_usable(struct wlan_objmgr_pdev *pdev,
 	return QDF_STATUS_SUCCESS;
 }
 
-static QDF_STATUS
+QDF_STATUS
 reg_find_txpower_from_6g_list(qdf_freq_t freq,
 			      struct regulatory_channel *chan_list,
-			      uint16_t *txpower)
+			      int16_t *txpower)
 {
 	enum channel_enum chan_enum;
 
@@ -5059,16 +8541,24 @@ bool reg_is_6g_psd_power(struct wlan_objmgr_pdev *pdev)
 	return false;
 }
 
-static QDF_STATUS
+QDF_STATUS
 reg_get_6g_chan_psd_eirp_power(qdf_freq_t freq,
 			       struct regulatory_channel *mas_chan_list,
-			       uint16_t *eirp_psd_power)
+			       int16_t *eirp_psd_power)
 {
 	uint16_t i;
 
+	if (!mas_chan_list) {
+		reg_err_rl("mas_chan_list is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
 	for (i = 0; i < NUM_6GHZ_CHANNELS; i++) {
 		if (freq == mas_chan_list[i].center_freq) {
-			*eirp_psd_power = mas_chan_list[i].psd_eirp;
+			/* FW should have sign extended and sent it to HOST.
+			 * Cast it to get the actual negative value.
+			 */
+			*eirp_psd_power = (int8_t)mas_chan_list[i].psd_eirp;
 			return QDF_STATUS_SUCCESS;
 		}
 	}
@@ -5078,8 +8568,9 @@ reg_get_6g_chan_psd_eirp_power(qdf_freq_t freq,
 
 QDF_STATUS reg_get_6g_chan_ap_power(struct wlan_objmgr_pdev *pdev,
 				    qdf_freq_t chan_freq, bool *is_psd,
-				    uint16_t *tx_power,
-				    uint16_t *eirp_psd_power)
+				    int16_t *tx_power,
+				    int16_t *eirp_psd_power,
+				    bool get_ap_vlp_power)
 {
 	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
 	struct regulatory_channel *master_chan_list;
@@ -5092,9 +8583,13 @@ QDF_STATUS reg_get_6g_chan_ap_power(struct wlan_objmgr_pdev *pdev,
 		return QDF_STATUS_E_FAILURE;
 	}
 
-	status = reg_get_cur_6g_ap_pwr_type(pdev, &ap_pwr_type);
-	if (!QDF_IS_STATUS_SUCCESS(status))
-		return status;
+	if (get_ap_vlp_power) {
+		ap_pwr_type = REG_VERY_LOW_POWER_AP;
+	} else {
+		status = reg_get_cur_6g_ap_pwr_type(pdev, &ap_pwr_type);
+		if (!QDF_IS_STATUS_SUCCESS(status))
+			return status;
+	}
 
 	master_chan_list = pdev_priv_obj->mas_chan_list_6g_ap[ap_pwr_type];
 
@@ -5114,11 +8609,11 @@ QDF_STATUS reg_get_client_power_for_connecting_ap(struct wlan_objmgr_pdev *pdev,
 						  enum reg_6g_ap_type ap_type,
 						  qdf_freq_t chan_freq,
 						  bool is_psd,
-						  uint16_t *tx_power,
-						  uint16_t *eirp_psd_power)
+						  int16_t *tx_power,
+						  int16_t *eirp_psd_power)
 {
 	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
-	enum reg_6g_client_type client_type;
+	enum reg_6g_client_type client_type = REG_DEFAULT_CLIENT;
 	struct regulatory_channel *master_chan_list;
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 
@@ -5147,26 +8642,28 @@ QDF_STATUS reg_get_client_power_for_connecting_ap(struct wlan_objmgr_pdev *pdev,
 QDF_STATUS reg_get_client_power_for_6ghz_ap(struct wlan_objmgr_pdev *pdev,
 					    enum reg_6g_client_type client_type,
 					    qdf_freq_t chan_freq,
-					    bool *is_psd, uint16_t *tx_power,
-					    uint16_t *eirp_psd_power)
+					    bool *is_psd, int16_t *tx_power,
+					    int16_t *eirp_psd_power,
+					    bool get_vlp_pwr)
 {
 	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
 	enum reg_6g_ap_type ap_pwr_type;
 	struct regulatory_channel *master_chan_list;
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 
-	status = reg_get_cur_6g_ap_pwr_type(pdev, &ap_pwr_type);
-	if (!QDF_IS_STATUS_SUCCESS(status))
-		return status;
+	if (get_vlp_pwr) {
+		ap_pwr_type = REG_VERY_LOW_POWER_AP;
+	} else {
+		status = reg_get_cur_6g_ap_pwr_type(pdev, &ap_pwr_type);
+		if (!QDF_IS_STATUS_SUCCESS(status))
+			return status;
+	}
 
 	pdev_priv_obj = reg_get_pdev_obj(pdev);
 	if (!pdev_priv_obj) {
 		reg_err("pdev priv obj is NULL");
 		return QDF_STATUS_E_FAILURE;
 	}
-
-	if (ap_pwr_type >= REG_CURRENT_MAX_AP_TYPE)
-		return QDF_STATUS_E_FAILURE;
 
 	master_chan_list = pdev_priv_obj->
 			mas_chan_list_6g_client[ap_pwr_type][client_type];
@@ -5183,7 +8680,81 @@ QDF_STATUS reg_get_client_power_for_6ghz_ap(struct wlan_objmgr_pdev *pdev,
 	return status;
 }
 
+QDF_STATUS reg_set_ap_pwr_and_update_chan_list(struct wlan_objmgr_pdev *pdev,
+		enum reg_6g_ap_type ap_pwr_type)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	QDF_STATUS status;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("pdev reg component is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (!reg_get_num_rules_of_ap_pwr_type(pdev, ap_pwr_type))
+		return QDF_STATUS_E_FAILURE;
+
+	status = reg_set_cur_6g_ap_pwr_type(pdev, ap_pwr_type);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		reg_debug("failed to set AP power type to %d",
+				ap_pwr_type);
+		return status;
+	}
+	reg_compute_pdev_current_chan_list(pdev_priv_obj);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS reg_set_both_psd_eirp_preferred_support(
+				struct wlan_objmgr_psoc *psoc,
+				bool reg_is_both_psd_eirp_support_preferred)
+{
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+	if (!IS_VALID_PSOC_REG_OBJ(psoc_priv_obj)) {
+		reg_err("psoc reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	psoc_priv_obj->reg_is_both_psd_eirp_support_preferred =
+					reg_is_both_psd_eirp_support_preferred;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS reg_get_both_psd_eirp_preferred_support(
+				struct wlan_objmgr_psoc *psoc,
+				bool *reg_is_both_psd_eirp_support_preferred)
+{
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+	if (!IS_VALID_PSOC_REG_OBJ(psoc_priv_obj)) {
+		reg_err("psoc reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	*reg_is_both_psd_eirp_support_preferred =
+			psoc_priv_obj->reg_is_both_psd_eirp_support_preferred;
+
+	return QDF_STATUS_SUCCESS;
+}
 #endif
+
+bool reg_is_regdb_offloaded(struct wlan_objmgr_psoc *psoc)
+{
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+	if (!psoc_priv_obj) {
+		reg_err("reg psoc private obj is NULL");
+		return false;
+	}
+
+	return psoc_priv_obj->offload_enabled;
+}
 
 QDF_STATUS
 reg_set_ext_tpc_supported(struct wlan_objmgr_psoc *psoc, bool val)
@@ -5216,7 +8787,7 @@ bool reg_is_ext_tpc_supported(struct wlan_objmgr_psoc *psoc)
 	return psoc_priv_obj->is_ext_tpc_supported;
 }
 
-#if defined(CONFIG_BAND_6GHZ) && defined(CONFIG_REG_CLIENT)
+#if defined(CONFIG_BAND_6GHZ)
 QDF_STATUS
 reg_set_lower_6g_edge_ch_supp(struct wlan_objmgr_psoc *psoc, bool val)
 {
@@ -5295,4 +8866,2188 @@ uint16_t reg_convert_enum_to_6g_idx(enum channel_enum ch_idx)
 
 	return (ch_idx - MIN_6GHZ_CHANNEL);
 }
+
+QDF_STATUS
+reg_get_superchan_entry(struct wlan_objmgr_pdev *pdev,
+			enum channel_enum chan_enum,
+			const struct super_chan_info **p_sup_chan_entry)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	uint16_t sup_idx;
+
+	sup_idx = reg_convert_enum_to_6g_idx(chan_enum);
+
+	if (reg_is_chan_enum_invalid(sup_idx)) {
+		reg_debug("super channel idx is invalid for the chan_enum %d",
+			  chan_enum);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err_rl("pdev reg component is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (!p_sup_chan_entry) {
+		reg_err_rl("p_sup_chan_entry is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (sup_idx >= NUM_6GHZ_CHANNELS) {
+		reg_debug("sup_idx is out of bounds");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	*p_sup_chan_entry = &pdev_priv_obj->super_chan_list[sup_idx];
+
+	return QDF_STATUS_SUCCESS;
+}
 #endif
+
+#ifdef FEATURE_WLAN_CH_AVOID_EXT
+/**
+ * reg_process_ch_avoid_freq_ext() - Update extended avoid frequencies in
+ * psoc_priv_obj
+ * @psoc: Pointer to psoc structure
+ * @pdev: pointer to pdev object
+ *
+ * Return: None
+ */
+static QDF_STATUS
+reg_process_ch_avoid_freq_ext(struct wlan_objmgr_psoc *psoc,
+			      struct wlan_objmgr_pdev *pdev)
+{
+	uint32_t i;
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+	uint8_t start_channel;
+	uint8_t end_channel;
+	int32_t txpower;
+	bool is_valid_txpower;
+	struct ch_avoid_freq_type *range;
+	enum channel_enum ch_loop;
+	enum channel_enum start_ch_idx;
+	enum channel_enum end_ch_idx;
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	uint32_t len;
+	struct unsafe_ch_list *unsafe_ch_list;
+	bool coex_unsafe_nb_user_prefer;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+
+	if (!pdev_priv_obj) {
+		reg_err("reg pdev private obj is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+	if (!psoc_priv_obj) {
+		reg_err("reg psoc private obj is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	unsafe_ch_list = &psoc_priv_obj->unsafe_chan_list;
+	coex_unsafe_nb_user_prefer =
+		psoc_priv_obj->coex_unsafe_chan_nb_user_prefer;
+
+	if (pdev_priv_obj->avoid_chan_ext_list.chan_cnt > 0) {
+		len = sizeof(pdev_priv_obj->avoid_chan_ext_list.chan_freq_list);
+		pdev_priv_obj->avoid_chan_ext_list.chan_cnt = 0;
+		qdf_mem_zero(&pdev_priv_obj->avoid_chan_ext_list.chan_freq_list,
+			     len);
+	}
+
+	if (unsafe_ch_list->chan_cnt > 0) {
+		len = sizeof(unsafe_ch_list->chan_freq_list);
+		unsafe_ch_list->chan_cnt = 0;
+		qdf_mem_zero(unsafe_ch_list->chan_freq_list, len);
+	}
+
+	for (i = 0; i < psoc_priv_obj->avoid_freq_ext_list.ch_avoid_range_cnt;
+		i++) {
+		if (pdev_priv_obj->avoid_chan_ext_list.chan_cnt >=
+		    NUM_CHANNELS) {
+			reg_debug("ext avoid channel list full");
+			break;
+		}
+
+		if (unsafe_ch_list->chan_cnt >= NUM_CHANNELS) {
+			reg_warn("LTE Coex unsafe channel list full");
+			break;
+		}
+
+		start_ch_idx = INVALID_CHANNEL;
+		end_ch_idx = INVALID_CHANNEL;
+		range = &psoc_priv_obj->avoid_freq_ext_list.avoid_freq_range[i];
+
+		start_channel = reg_freq_to_chan(pdev, range->start_freq);
+		end_channel = reg_freq_to_chan(pdev, range->end_freq);
+		txpower = range->txpower;
+		is_valid_txpower = range->is_valid_txpower;
+
+		reg_debug("start: freq %d, ch %d, end: freq %d, ch %d txpower %d",
+			  range->start_freq, start_channel, range->end_freq,
+			  end_channel, txpower);
+
+		/* do not process frequency bands that are not mapped to
+		 * predefined channels
+		 */
+		if (start_channel == 0 || end_channel == 0)
+			continue;
+
+		for (ch_loop = 0; ch_loop < NUM_CHANNELS;
+			ch_loop++) {
+			if (REG_CH_TO_FREQ(ch_loop) >= range->start_freq) {
+				start_ch_idx = ch_loop;
+				break;
+			}
+		}
+		for (ch_loop = 0; ch_loop < NUM_CHANNELS;
+			ch_loop++) {
+			if (REG_CH_TO_FREQ(ch_loop) >= range->end_freq) {
+				end_ch_idx = ch_loop;
+				if (REG_CH_TO_FREQ(ch_loop) > range->end_freq)
+					end_ch_idx--;
+				break;
+			}
+		}
+
+		if (reg_is_chan_enum_invalid(start_ch_idx) ||
+		    reg_is_chan_enum_invalid(end_ch_idx))
+			continue;
+
+		for (ch_loop = start_ch_idx; ch_loop <= end_ch_idx;
+			ch_loop++) {
+			pdev_priv_obj->avoid_chan_ext_list.chan_freq_list
+			[pdev_priv_obj->avoid_chan_ext_list.chan_cnt++] =
+			REG_CH_TO_FREQ(ch_loop);
+
+			if (coex_unsafe_nb_user_prefer) {
+				if (unsafe_ch_list->chan_cnt >=
+					NUM_CHANNELS) {
+					reg_warn("LTECoex unsafe ch list full");
+					break;
+				}
+				unsafe_ch_list->txpower[
+				unsafe_ch_list->chan_cnt] =
+					txpower;
+				unsafe_ch_list->is_valid_txpower[
+				unsafe_ch_list->chan_cnt] =
+					is_valid_txpower;
+				unsafe_ch_list->chan_freq_list[
+				unsafe_ch_list->chan_cnt++] =
+					REG_CH_TO_FREQ(ch_loop);
+			}
+
+			if (pdev_priv_obj->avoid_chan_ext_list.chan_cnt >=
+				NUM_CHANNELS) {
+				reg_debug("avoid freq ext list full");
+				break;
+			}
+		}
+		/* if start == end for 5G, meanwhile it only have one valid
+		 * channel updated, then disable 20M by default around
+		 * this center freq. For example input [5805-5805], it
+		 * will disable 20Mhz around 5805, then the range change
+		 * to [5705-5815], otherwise, not sure about how many width
+		 * need to disabled for such case.
+		 */
+		if ((ch_loop - start_ch_idx) == 1 &&
+		    (range->end_freq - range->start_freq == 0) &&
+			reg_is_5ghz_ch_freq(range->start_freq)) {
+			range->start_freq = range->start_freq - HALF_20MHZ_BW;
+			range->end_freq = range->end_freq + HALF_20MHZ_BW;
+		}
+
+		for (ch_loop = 0; ch_loop <
+			unsafe_ch_list->chan_cnt; ch_loop++) {
+			if (ch_loop >= NUM_CHANNELS)
+				break;
+			reg_debug("Unsafe freq %d",
+				  unsafe_ch_list->chan_freq_list[ch_loop]);
+		}
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * reg_update_avoid_ch_ext() - Updates the current channel list that block out
+ * by extended avoid frequency list
+ * @psoc: Pointer to psoc structure
+ * @object: Pointer to pdev structure
+ * @arg: List of arguments
+ *
+ * Return: None
+ */
+static void
+reg_update_avoid_ch_ext(struct wlan_objmgr_psoc *psoc,
+			void *object, void *arg)
+{
+	struct wlan_objmgr_pdev *pdev = (struct wlan_objmgr_pdev *)object;
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	QDF_STATUS status;
+
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+	if (!psoc_priv_obj) {
+		reg_err("reg psoc private obj is NULL");
+		return;
+	}
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("reg pdev priv obj is NULL");
+		return;
+	}
+
+	if (psoc_priv_obj->ch_avoid_ext_ind) {
+		status = reg_process_ch_avoid_freq_ext(psoc, pdev);
+		if (QDF_IS_STATUS_ERROR(status))
+			psoc_priv_obj->ch_avoid_ext_ind = false;
+	}
+
+	reg_compute_pdev_current_chan_list(pdev_priv_obj);
+	status = reg_send_scheduler_msg_sb(psoc, pdev);
+
+	if (QDF_IS_STATUS_ERROR(status))
+		reg_err("channel change msg schedule failed");
+}
+
+QDF_STATUS
+reg_process_ch_avoid_ext_event(struct wlan_objmgr_psoc *psoc,
+			       struct ch_avoid_ind_type *ch_avoid_event)
+{
+	uint32_t i;
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+	QDF_STATUS status;
+	struct ch_avoid_freq_type *range;
+
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+	if (!psoc_priv_obj) {
+		reg_err("reg psoc private obj is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	reg_debug("freq range count %d", ch_avoid_event->ch_avoid_range_cnt);
+
+	qdf_mem_zero(&psoc_priv_obj->avoid_freq_ext_list,
+		     sizeof(struct ch_avoid_ind_type));
+
+	for (i = 0; i < ch_avoid_event->ch_avoid_range_cnt; i++) {
+		range = &psoc_priv_obj->avoid_freq_ext_list.avoid_freq_range[i];
+		range->start_freq =
+			ch_avoid_event->avoid_freq_range[i].start_freq;
+		range->end_freq =
+			ch_avoid_event->avoid_freq_range[i].end_freq;
+		range->txpower =
+			ch_avoid_event->avoid_freq_range[i].txpower;
+		range->is_valid_txpower =
+			ch_avoid_event->avoid_freq_range[i].is_valid_txpower;
+	}
+
+	psoc_priv_obj->avoid_freq_ext_list.restriction_mask =
+		ch_avoid_event->restriction_mask;
+	psoc_priv_obj->avoid_freq_ext_list.ch_avoid_range_cnt =
+		ch_avoid_event->ch_avoid_range_cnt;
+
+	psoc_priv_obj->ch_avoid_ext_ind = true;
+
+	status = wlan_objmgr_psoc_try_get_ref(psoc, WLAN_REGULATORY_SB_ID);
+
+	if (QDF_IS_STATUS_ERROR(status)) {
+		reg_err("error taking psoc ref cnt");
+		return status;
+	}
+
+	status = wlan_objmgr_iterate_obj_list(psoc, WLAN_PDEV_OP,
+					      reg_update_avoid_ch_ext,
+					      NULL, 1,
+					      WLAN_REGULATORY_SB_ID);
+
+	wlan_objmgr_psoc_release_ref(psoc, WLAN_REGULATORY_SB_ID);
+
+	return status;
+}
+
+bool reg_check_coex_unsafe_nb_user_prefer(struct wlan_objmgr_psoc *psoc)
+{
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+	if (!psoc_priv_obj) {
+		reg_err("reg psoc private obj is NULL");
+		return false;
+	}
+
+	return psoc_priv_obj->coex_unsafe_chan_nb_user_prefer;
+}
+
+bool reg_check_coex_unsafe_chan_reg_disable(struct wlan_objmgr_psoc *psoc)
+{
+	struct wlan_regulatory_psoc_priv_obj *psoc_priv_obj;
+
+	psoc_priv_obj = reg_get_psoc_obj(psoc);
+	if (!psoc_priv_obj) {
+		reg_err("reg psoc private obj is NULL");
+		return false;
+	}
+
+	return psoc_priv_obj->coex_unsafe_chan_reg_disable;
+}
+#endif
+
+#if defined(CONFIG_AFC_SUPPORT) && defined(CONFIG_BAND_6GHZ)
+QDF_STATUS reg_send_afc_cmd(struct wlan_objmgr_pdev *pdev,
+			    struct reg_afc_resp_rx_ind_info *afc_ind_obj)
+{
+	uint8_t pdev_id = wlan_objmgr_pdev_get_pdev_id(pdev);
+	struct wlan_objmgr_psoc *psoc;
+	struct wlan_lmac_if_reg_tx_ops *tx_ops;
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc) {
+		reg_err("psoc is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	tx_ops = reg_get_psoc_tx_ops(psoc);
+	if (!tx_ops)
+		return QDF_STATUS_E_FAILURE;
+
+	if (tx_ops->send_afc_ind)
+		return tx_ops->send_afc_ind(psoc, pdev_id, afc_ind_obj);
+
+	return QDF_STATUS_E_FAILURE;
+}
+
+bool reg_is_afc_power_event_received(struct wlan_objmgr_pdev *pdev)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("pdev reg component is NULL");
+		return false;
+	}
+
+	return pdev_priv_obj->is_6g_afc_power_event_received;
+}
+
+bool reg_is_afc_done(struct wlan_objmgr_pdev *pdev, qdf_freq_t freq)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	uint32_t chan_flags;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("pdev reg component is NULL");
+		return false;
+	}
+
+	chan_flags = reg_get_channel_flags_for_freq(pdev, freq);
+
+	return !(chan_flags & REGULATORY_CHAN_AFC_NOT_DONE);
+}
+
+QDF_STATUS reg_get_afc_req_id(struct wlan_objmgr_pdev *pdev, uint64_t *req_id)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("reg pdev priv obj is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	*req_id = pdev_priv_obj->afc_request_id;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+bool reg_is_afc_expiry_event_received(struct wlan_objmgr_pdev *pdev)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("pdev reg component is NULL");
+		return false;
+	}
+
+	return pdev_priv_obj->is_6g_afc_expiry_event_received;
+}
+
+bool reg_is_noaction_on_afc_pwr_evt(struct wlan_objmgr_pdev *pdev)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("reg pdev priv obj is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	return pdev_priv_obj->is_reg_noaction_on_afc_pwr_evt;
+}
+#endif
+
+/**
+ * struct bw_wireless_modes_pair - structure containing bandwidth and wireless
+ * modes corresponding to the bandwidth
+ * @ch_width: channel width
+ * @wireless_modes: wireless modes bitmap corresponding to @ch_width. This
+ * bitmap is a combination of enum values HOST_REGDMN_MODE
+ */
+struct bw_wireless_modes_pair {
+	enum phy_ch_width ch_width;
+	uint64_t wireless_modes;
+};
+
+/* Mapping of bandwidth to wireless modes */
+static const struct bw_wireless_modes_pair bw_wireless_modes_pair_map[] = {
+#ifdef WLAN_FEATURE_11BE
+	{CH_WIDTH_320MHZ, WIRELESS_320_MODES},
+#endif
+	{CH_WIDTH_80P80MHZ, WIRELESS_80P80_MODES},
+	{CH_WIDTH_160MHZ, WIRELESS_160_MODES},
+	{CH_WIDTH_80MHZ, WIRELESS_80_MODES},
+	{CH_WIDTH_40MHZ, WIRELESS_40_MODES},
+	{CH_WIDTH_20MHZ, WIRELESS_20_MODES},
+	{CH_WIDTH_10MHZ, WIRELESS_10_MODES},
+	{CH_WIDTH_5MHZ, WIRELESS_5_MODES},
+};
+
+QDF_STATUS reg_is_chwidth_supported(struct wlan_objmgr_pdev *pdev,
+				    enum phy_ch_width ch_width,
+				    bool *is_supported)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	uint64_t wireless_modes;
+	uint8_t num_bws, idx;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("reg pdev priv obj is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	*is_supported = false;
+
+	wireless_modes = pdev_priv_obj->wireless_modes;
+	num_bws = QDF_ARRAY_SIZE(bw_wireless_modes_pair_map);
+
+	for (idx = 0; idx < num_bws; ++idx) {
+		if (bw_wireless_modes_pair_map[idx].ch_width == ch_width) {
+			*is_supported = !!(wireless_modes &
+					   bw_wireless_modes_pair_map[idx].wireless_modes);
+			break;
+		}
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+bool reg_is_state_allowed(enum channel_state chan_state)
+{
+	return !((chan_state == CHANNEL_STATE_INVALID) ||
+		 (chan_state == CHANNEL_STATE_DISABLE));
+}
+
+static bool
+reg_is_freq_idx_enabled_on_cur_chan_list(struct wlan_regulatory_pdev_priv_obj
+					 *pdev_priv_obj,
+					 enum channel_enum freq_idx)
+{
+	struct regulatory_channel *cur_chan_list;
+
+	if (freq_idx >= NUM_CHANNELS)
+		return false;
+
+	cur_chan_list = pdev_priv_obj->cur_chan_list;
+
+	return !reg_is_chan_disabled_and_not_nol(&cur_chan_list[freq_idx]);
+}
+
+QDF_STATUS
+reg_get_min_max_bw_on_cur_chan_list(struct wlan_objmgr_pdev *pdev,
+				    enum channel_enum freq_idx,
+				    uint16_t *min_bw,
+				    uint16_t *max_bw)
+{
+	struct regulatory_channel *cur_chan_list;
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("reg pdev private obj is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+	if (freq_idx >= NUM_CHANNELS)
+		return QDF_STATUS_E_FAILURE;
+
+	cur_chan_list = pdev_priv_obj->cur_chan_list;
+	if (min_bw)
+		*min_bw = cur_chan_list[freq_idx].min_bw;
+	if (max_bw)
+		*max_bw = cur_chan_list[freq_idx].max_bw;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+static enum channel_state
+reg_get_chan_state_on_cur_chan_list(struct wlan_regulatory_pdev_priv_obj
+				    *pdev_priv_obj,
+				    enum channel_enum freq_idx)
+{
+	struct regulatory_channel *cur_chan_list;
+	enum channel_state chan_state;
+
+	if (freq_idx >= NUM_CHANNELS)
+		return CHANNEL_STATE_INVALID;
+
+	cur_chan_list = pdev_priv_obj->cur_chan_list;
+	chan_state = cur_chan_list[freq_idx].state;
+
+	return chan_state;
+}
+
+static enum channel_state
+reg_get_chan_state_based_on_nol_flag_cur_chan_list(struct wlan_regulatory_pdev_priv_obj
+						   *pdev_priv_obj,
+						   enum channel_enum freq_idx)
+{
+	struct regulatory_channel *cur_chan_list;
+	enum channel_state chan_state;
+
+	if (freq_idx >= NUM_CHANNELS)
+		return CHANNEL_STATE_INVALID;
+
+	cur_chan_list = pdev_priv_obj->cur_chan_list;
+	chan_state = cur_chan_list[freq_idx].state;
+
+	if ((cur_chan_list[freq_idx].nol_chan ||
+	     cur_chan_list[freq_idx].nol_history) &&
+	     chan_state == CHANNEL_STATE_DISABLE)
+		chan_state = CHANNEL_STATE_DFS;
+
+	return chan_state;
+}
+
+#ifdef CONFIG_BAND_6GHZ
+static inline bool
+reg_is_supr_entry_mode_disabled(const struct super_chan_info *super_chan_ent,
+				enum supported_6g_pwr_types in_6g_pwr_mode)
+{
+	return ((super_chan_ent->chan_flags_arr[in_6g_pwr_mode] &
+		 REGULATORY_CHAN_DISABLED) &&
+		super_chan_ent->state_arr[in_6g_pwr_mode] ==
+		CHANNEL_STATE_DISABLE);
+}
+
+static bool
+reg_is_freq_idx_enabled_on_given_pwr_mode(struct wlan_regulatory_pdev_priv_obj
+					  *pdev_priv_obj,
+					  enum channel_enum freq_idx,
+					  enum supported_6g_pwr_types
+					  in_6g_pwr_mode)
+{
+	const struct super_chan_info *super_chan_ent;
+	QDF_STATUS status;
+
+	if (freq_idx >= NUM_CHANNELS)
+		return false;
+
+	if (freq_idx < MIN_6GHZ_CHANNEL)
+		return reg_is_freq_idx_enabled_on_cur_chan_list(pdev_priv_obj,
+								freq_idx);
+
+	status = reg_get_superchan_entry(pdev_priv_obj->pdev_ptr, freq_idx,
+					 &super_chan_ent);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		reg_debug("Failed to get super channel entry for freq_idx %d",
+			  freq_idx);
+		return false;
+	}
+
+	/* If the input 6G power mode is best power mode, get the best power
+	 * mode type from the super channel entry.
+	 */
+	if (in_6g_pwr_mode == REG_BEST_PWR_MODE)
+		in_6g_pwr_mode = super_chan_ent->best_power_mode;
+
+	return !reg_is_supr_entry_mode_disabled(super_chan_ent, in_6g_pwr_mode);
+}
+
+static QDF_STATUS
+reg_get_min_max_bw_on_given_pwr_mode(struct wlan_regulatory_pdev_priv_obj
+				     *pdev_priv_obj,
+				     enum channel_enum freq_idx,
+				     enum supported_6g_pwr_types
+				     in_6g_pwr_mode,
+				     uint16_t *min_bw,
+				     uint16_t *max_bw)
+{
+	const struct super_chan_info *super_chan_ent;
+	QDF_STATUS status;
+
+	if (freq_idx >= NUM_CHANNELS)
+		return QDF_STATUS_E_FAILURE;
+
+	if (freq_idx < MIN_6GHZ_CHANNEL)
+		return reg_get_min_max_bw_on_cur_chan_list(
+						       pdev_priv_obj->pdev_ptr,
+						       freq_idx,
+						       min_bw, max_bw);
+
+	status = reg_get_superchan_entry(pdev_priv_obj->pdev_ptr, freq_idx,
+					 &super_chan_ent);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		reg_debug("Failed to get super channel entry for freq_idx %d",
+			  freq_idx);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	/* If the input 6G power mode is best power mode, get the best power
+	 * mode type from the super channel entry.
+	 */
+	if (in_6g_pwr_mode == REG_BEST_PWR_MODE)
+		in_6g_pwr_mode = super_chan_ent->best_power_mode;
+
+	if (reg_is_supp_pwr_mode_invalid(in_6g_pwr_mode)) {
+		reg_debug("pwr_type invalid");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (min_bw)
+		*min_bw = super_chan_ent->min_bw[in_6g_pwr_mode];
+	if (max_bw)
+		*max_bw = super_chan_ent->max_bw[in_6g_pwr_mode];
+
+	return QDF_STATUS_SUCCESS;
+}
+
+static enum channel_state
+reg_get_chan_state_on_given_pwr_mode(struct wlan_regulatory_pdev_priv_obj
+				     *pdev_priv_obj,
+				     enum channel_enum freq_idx,
+				     enum supported_6g_pwr_types
+				     in_6g_pwr_mode)
+{
+	const struct super_chan_info *super_chan_ent;
+	enum channel_state chan_state;
+	QDF_STATUS status;
+
+	if (freq_idx >= NUM_CHANNELS)
+		return CHANNEL_STATE_INVALID;
+
+	if (freq_idx < MIN_6GHZ_CHANNEL)
+		return reg_get_chan_state_on_cur_chan_list(pdev_priv_obj,
+				freq_idx);
+
+	status = reg_get_superchan_entry(pdev_priv_obj->pdev_ptr, freq_idx,
+					 &super_chan_ent);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		reg_debug("Failed to get super channel entry for freq_idx %d",
+			  freq_idx);
+		return CHANNEL_STATE_INVALID;
+	}
+
+	/* If the input 6G power mode is best power mode, get the best power
+	 * mode type from the super channel entry.
+	 */
+	if (in_6g_pwr_mode == REG_BEST_PWR_MODE)
+		in_6g_pwr_mode = super_chan_ent->best_power_mode;
+
+	if (reg_is_supp_pwr_mode_invalid(in_6g_pwr_mode)) {
+		reg_debug("pwr_type invalid");
+		return CHANNEL_STATE_INVALID;
+	}
+
+	chan_state = super_chan_ent->state_arr[in_6g_pwr_mode];
+
+	return chan_state;
+}
+
+enum supported_6g_pwr_types
+reg_get_best_6g_pwr_type(struct wlan_objmgr_pdev *pdev, qdf_freq_t freq)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	enum channel_enum freq_idx;
+	enum channel_enum sixg_freq_idx;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err_rl("pdev reg component is NULL");
+		return REG_INVALID_PWR_MODE;
+	}
+
+	freq_idx = reg_get_chan_enum_for_freq(freq);
+
+	if (reg_is_chan_enum_invalid(freq_idx))
+		return REG_INVALID_PWR_MODE;
+
+	sixg_freq_idx = reg_convert_enum_to_6g_idx(freq_idx);
+	if (reg_is_chan_enum_invalid(sixg_freq_idx) ||
+	    sixg_freq_idx >= NUM_6GHZ_CHANNELS)
+		return REG_INVALID_PWR_MODE;
+
+	return pdev_priv_obj->super_chan_list[sixg_freq_idx].best_power_mode;
+}
+
+bool reg_is_6g_ap_type_invalid(enum reg_6g_ap_type ap_pwr_type)
+{
+	return ((ap_pwr_type < REG_INDOOR_AP) ||
+		(ap_pwr_type > REG_MAX_SUPP_AP_TYPE));
+}
+
+#ifdef CONFIG_REG_CLIENT
+/**
+ * reg_conv_6g_ap_type_to_addn_supported_6g_pwr_types() - Convert additional
+ * AP power types to supported_6g_pwr_type
+ * @ap_pwr_type: AP power type
+ *
+ * Return: supported_6g_pwr_types enum.
+ */
+static enum supported_6g_pwr_types
+reg_conv_6g_ap_type_to_addn_supported_6g_pwr_types(
+			enum reg_6g_ap_type ap_pwr_type)
+{
+	if (ap_pwr_type == REG_INDOOR_ENABLED_AP)
+		return REG_AP_C2C;
+
+	return REG_INVALID_PWR_MODE;
+}
+#else
+static inline enum supported_6g_pwr_types
+reg_conv_6g_ap_type_to_addn_supported_6g_pwr_types(
+			enum reg_6g_ap_type ap_pwr_type)
+{
+	return REG_INVALID_PWR_MODE;
+}
+#endif
+
+enum supported_6g_pwr_types
+reg_conv_6g_ap_type_to_supported_6g_pwr_types(enum reg_6g_ap_type ap_pwr_type)
+{
+	static const enum supported_6g_pwr_types reg_enum_conv[] = {
+		[REG_INDOOR_AP] = REG_AP_LPI,
+		[REG_STANDARD_POWER_AP] = REG_AP_SP,
+		[REG_VERY_LOW_POWER_AP] = REG_AP_VLP,
+	};
+	enum supported_6g_pwr_types additional_pwr_mode;
+
+	if (reg_is_6g_ap_type_invalid(ap_pwr_type))
+		return REG_INVALID_PWR_MODE;
+
+	additional_pwr_mode = reg_conv_6g_ap_type_to_addn_supported_6g_pwr_types(ap_pwr_type);
+	if (additional_pwr_mode != REG_INVALID_PWR_MODE)
+		return additional_pwr_mode;
+
+	return reg_enum_conv[ap_pwr_type];
+}
+#else
+static inline bool
+reg_is_freq_idx_enabled_on_given_pwr_mode(struct wlan_regulatory_pdev_priv_obj
+					  *pdev_priv_obj,
+					  enum channel_enum freq_idx,
+					  enum supported_6g_pwr_types
+					  in_6g_pwr_mode)
+{
+	return reg_is_freq_idx_enabled_on_cur_chan_list(pdev_priv_obj,
+							freq_idx);
+}
+
+static inline QDF_STATUS
+reg_get_min_max_bw_on_given_pwr_mode(struct wlan_regulatory_pdev_priv_obj
+				     *pdev_priv_obj,
+				     enum channel_enum freq_idx,
+				     enum supported_6g_pwr_types
+				     in_6g_pwr_mode,
+				     uint16_t *min_bw,
+				     uint16_t *max_bw)
+{
+	return reg_get_min_max_bw_on_cur_chan_list(pdev_priv_obj->pdev_ptr,
+						   freq_idx,
+						   min_bw, max_bw);
+}
+
+static inline enum channel_state
+reg_get_chan_state_on_given_pwr_mode(struct wlan_regulatory_pdev_priv_obj
+				     *pdev_priv_obj,
+				     enum channel_enum freq_idx,
+				     enum supported_6g_pwr_types
+				     in_6g_pwr_mode)
+{
+	return reg_get_chan_state_on_cur_chan_list(pdev_priv_obj,
+						   freq_idx);
+}
+#endif /* CONFIG_BAND_6GHZ */
+
+bool
+reg_is_freq_enabled(struct wlan_objmgr_pdev *pdev,
+		    qdf_freq_t freq,
+		    enum supported_6g_pwr_types in_6g_pwr_mode)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	enum channel_enum freq_idx;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("reg pdev private obj is NULL");
+		return false;
+	}
+
+	freq_idx = reg_get_chan_enum_for_freq(freq);
+
+	if (reg_is_chan_enum_invalid(freq_idx))
+		return false;
+
+	return reg_is_freq_idx_enabled(pdev, freq_idx, in_6g_pwr_mode);
+}
+
+bool reg_is_freq_idx_enabled(struct wlan_objmgr_pdev *pdev,
+			     enum channel_enum freq_idx,
+			     enum supported_6g_pwr_types in_6g_pwr_mode)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("reg pdev private obj is NULL");
+		return false;
+	}
+
+	if (freq_idx < MIN_6GHZ_CHANNEL)
+		return reg_is_freq_idx_enabled_on_cur_chan_list(pdev_priv_obj,
+								freq_idx);
+
+	switch (in_6g_pwr_mode) {
+	case REG_CURRENT_PWR_MODE:
+		return reg_is_freq_idx_enabled_on_cur_chan_list(pdev_priv_obj,
+								freq_idx);
+
+	case REG_BEST_PWR_MODE:
+	default:
+		return reg_is_freq_idx_enabled_on_given_pwr_mode(pdev_priv_obj,
+								 freq_idx,
+								 in_6g_pwr_mode
+								 );
+	}
+}
+
+QDF_STATUS reg_get_min_max_bw_reg_chan_list(struct wlan_objmgr_pdev *pdev,
+					    enum channel_enum freq_idx,
+					    enum supported_6g_pwr_types
+					    in_6g_pwr_mode,
+					    uint16_t *min_bw,
+					    uint16_t *max_bw)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("reg pdev private obj is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (freq_idx < MIN_6GHZ_CHANNEL)
+		return reg_get_min_max_bw_on_cur_chan_list(
+							pdev,
+							freq_idx,
+							min_bw, max_bw);
+
+	switch (in_6g_pwr_mode) {
+	case REG_CURRENT_PWR_MODE:
+		return reg_get_min_max_bw_on_cur_chan_list(
+							pdev,
+							freq_idx,
+							min_bw, max_bw);
+
+	case REG_BEST_PWR_MODE:
+	default:
+		return reg_get_min_max_bw_on_given_pwr_mode(pdev_priv_obj,
+							    freq_idx,
+							    in_6g_pwr_mode,
+							    min_bw, max_bw);
+	}
+}
+
+enum channel_state reg_get_chan_state(struct wlan_objmgr_pdev *pdev,
+				      enum channel_enum freq_idx,
+				      enum supported_6g_pwr_types
+				      in_6g_pwr_mode,
+				      bool treat_nol_chan_as_disabled)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("reg pdev private obj is NULL");
+		return CHANNEL_STATE_INVALID;
+	}
+
+	if (freq_idx < MIN_6GHZ_CHANNEL) {
+		if (treat_nol_chan_as_disabled)
+			return reg_get_chan_state_on_cur_chan_list(pdev_priv_obj,
+								   freq_idx);
+		else
+			return reg_get_chan_state_based_on_nol_flag_cur_chan_list(
+								pdev_priv_obj,
+								freq_idx);
+	}
+
+	switch (in_6g_pwr_mode) {
+	case REG_CURRENT_PWR_MODE:
+		return reg_get_chan_state_on_cur_chan_list(pdev_priv_obj,
+							   freq_idx);
+
+	case REG_BEST_PWR_MODE:
+	default:
+		return reg_get_chan_state_on_given_pwr_mode(pdev_priv_obj,
+							    freq_idx,
+							    in_6g_pwr_mode
+							   );
+	}
+}
+
+#ifdef WLAN_FEATURE_11BE
+enum phy_ch_width reg_find_chwidth_from_bw(uint16_t bw)
+{
+	switch (bw) {
+	case BW_5_MHZ:
+		return CH_WIDTH_5MHZ;
+	case BW_10_MHZ:
+		return CH_WIDTH_10MHZ;
+	case BW_20_MHZ:
+		return CH_WIDTH_20MHZ;
+	case BW_40_MHZ:
+		return CH_WIDTH_40MHZ;
+	case BW_80_MHZ:
+		return CH_WIDTH_80MHZ;
+	case BW_160_MHZ:
+		return CH_WIDTH_160MHZ;
+	case BW_320_MHZ:
+		return CH_WIDTH_320MHZ;
+	default:
+		return CH_WIDTH_INVALID;
+	}
+}
+#else
+enum phy_ch_width reg_find_chwidth_from_bw(uint16_t bw)
+{
+	switch (bw) {
+	case BW_5_MHZ:
+		return CH_WIDTH_5MHZ;
+	case BW_10_MHZ:
+		return CH_WIDTH_10MHZ;
+	case BW_20_MHZ:
+		return CH_WIDTH_20MHZ;
+	case BW_40_MHZ:
+		return CH_WIDTH_40MHZ;
+	case BW_80_MHZ:
+		return CH_WIDTH_80MHZ;
+	case BW_160_MHZ:
+		return CH_WIDTH_160MHZ;
+	default:
+		return CH_WIDTH_INVALID;
+	}
+}
+#endif
+
+#ifdef CONFIG_BAND_6GHZ
+qdf_freq_t reg_get_thresh_priority_freq(struct wlan_objmgr_pdev *pdev)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("reg pdev private obj is NULL");
+		return 0;
+	}
+
+	return pdev_priv_obj->reg_6g_thresh_priority_freq;
+}
+
+/**
+ * reg_get_eirp_from_psd_and_reg_max_eirp() - Get the EIRP by the computing the
+ * minimum(max regulatory EIRP, EIRP computed from regulatory PSD)
+ * @pdev: Pointer to pdev
+ * @mas_chan_list: Pointer to master_chan_list
+ * @freq: Frequency in mhz
+ * @bw: Bandwidth in mhz
+ * @reg_eirp_pwr: Pointer to reg_eirp_pwr
+ *
+ * Return: Void
+ */
+static void
+reg_get_eirp_from_psd_and_reg_max_eirp(struct wlan_objmgr_pdev *pdev,
+				       struct regulatory_channel *mas_chan_list,
+				       qdf_freq_t freq,
+				       uint16_t bw,
+				       int16_t *reg_eirp_pwr)
+{
+	int16_t eirp_from_psd = 0, psd = 0;
+
+	reg_get_6g_chan_psd_eirp_power(freq, mas_chan_list, &psd);
+	reg_psd_2_eirp(pdev, psd, bw, &eirp_from_psd);
+	*reg_eirp_pwr = QDF_MIN(*reg_eirp_pwr, eirp_from_psd);
+}
+
+/**
+ * reg_get_mas_chan_list_for_lookup() - Get the AP or client master_chan_list
+ * based on the is_client_list_lookup_needed flag
+ * @pdev: Pointer to pdev
+ * @master_chan_list: Pointer to master_chan_list
+ * @ap_pwr_type: AP Power type
+ * @is_client_list_lookup_needed: Boolean to indicate if client list lookup is
+ * needed
+ * @client_type: Client power type
+ *
+ * Return: Void
+ */
+static void
+reg_get_mas_chan_list_for_lookup(struct wlan_objmgr_pdev *pdev,
+				 struct regulatory_channel **master_chan_list,
+				 enum reg_6g_ap_type ap_pwr_type,
+				 bool is_client_list_lookup_needed,
+				 enum reg_6g_client_type client_type)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!pdev_priv_obj) {
+		reg_err("pdev priv obj is NULL");
+		return;
+	}
+
+	if (client_type > REG_MAX_CLIENT_TYPE) {
+		reg_err("Invalid client type");
+		return;
+	}
+
+	if (is_client_list_lookup_needed)
+		*master_chan_list =
+			pdev_priv_obj->mas_chan_list_6g_client[ap_pwr_type]
+								[client_type];
+	else
+		*master_chan_list =
+			pdev_priv_obj->mas_chan_list_6g_ap[ap_pwr_type];
+}
+
+/**
+ * reg_is_chan_punc() - Validates the input puncture pattern.
+ * @in_punc_pattern: Input puncture pattern
+ * @bw: Channel bandwidth in MHz
+ *
+ * If the in_punc_pattern has none of the subchans punctured, channel
+ * is not considered as punctured. Also, if the input puncture bitmap
+ * is invalid, do not consider the channel as punctured.
+ *
+ * Return: true if channel is punctured, false otherwise.
+ */
+#if defined(WLAN_FEATURE_11BE) && defined(CONFIG_AFC_SUPPORT)
+static bool
+reg_is_chan_punc(uint16_t in_punc_pattern, uint16_t bw)
+{
+	enum phy_ch_width ch_width = reg_find_chwidth_from_bw(bw);
+
+	if (in_punc_pattern == NO_SCHANS_PUNC ||
+	    !reg_is_punc_bitmap_valid(ch_width, in_punc_pattern))
+		return false;
+
+	return true;
+}
+#else
+static inline bool
+reg_is_chan_punc(uint16_t in_punc_pattern, uint16_t bw)
+{
+	return false;
+}
+#endif
+
+/**
+ * reg_get_eirp_from_mas_chan_list() -  For the given power mode, using the bandwidth
+ * and psd(from master channel entry), calculate an EIRP value. The minimum
+ * of calculated EIRP and regulatory max EIRP is returned.
+ * @pdev: Pointer to pdev
+ * @freq: Frequency in mhz
+ * @bw: Bandwidth in mhz
+ * @in_punc_pattern: Puncture pattern
+ * @ap_pwr_type: AP Power type
+ * @is_client_list_lookup_needed: Boolean to indicate if client list lookup is
+ * needed
+ * @client_type: Client power type
+ * @is_twice_power: Boolean to indicate if EIRP to be in 0.5 dBm
+ *
+ * Return: EIRP
+ */
+static int16_t
+reg_get_eirp_from_mas_chan_list(struct wlan_objmgr_pdev *pdev, qdf_freq_t freq,
+				uint16_t bw, uint16_t in_punc_pattern,
+				enum reg_6g_ap_type ap_pwr_type,
+				bool is_client_list_lookup_needed,
+				enum reg_6g_client_type client_type,
+				bool is_twice_power)
+{
+	bool is_psd;
+	struct regulatory_channel *master_chan_list = NULL;
+	int16_t txpower = 0;
+	uint16_t non_punc_bw = bw;
+
+	reg_get_mas_chan_list_for_lookup(pdev, &master_chan_list, ap_pwr_type,
+					 is_client_list_lookup_needed,
+					 client_type);
+	if (!master_chan_list) {
+		reg_err("master_chan_list is NULL");
+		return 0;
+	}
+
+	is_psd = reg_is_6g_psd_power(pdev);
+	reg_find_txpower_from_6g_list(freq, master_chan_list, &txpower);
+	if (reg_is_chan_punc(in_punc_pattern, bw))
+		non_punc_bw = reg_find_non_punctured_bw(bw, in_punc_pattern);
+
+	if (is_psd)
+		reg_get_eirp_from_psd_and_reg_max_eirp(pdev,
+						       master_chan_list,
+						       freq, non_punc_bw,
+						       &txpower);
+
+	if (is_twice_power)
+		return txpower * 2;
+
+	return txpower;
+}
+
+qdf_freq_t reg_compute_6g_center_freq_from_cfi(uint8_t ieee_6g_cfi)
+{
+	return (SIXG_START_FREQ + ieee_6g_cfi * FREQ_TO_CHAN_SCALE);
+}
+
+#ifdef CONFIG_AFC_SUPPORT
+#ifdef WLAN_FEATURE_11BE
+/**
+ * reg_is_320_opclass: Find out if the opclass computed from freq and
+ * width of 320 is same as the input op_class.
+ * @freq: Frequency in MHz
+ * @in_opclass: Input Opclass number
+ * Return: true if opclass is 320 supported, false otherwise.
+ */
+static bool reg_is_320_opclass(qdf_freq_t freq, uint8_t in_opclass)
+{
+	uint8_t local_op_class =
+		reg_dmn_get_opclass_from_freq_width(NULL, freq, BW_320_MHZ,
+						    BIT(BEHAV_NONE));
+	return (in_opclass == local_op_class);
+}
+#else
+static inline bool reg_is_320_opclass(qdf_freq_t freq, uint8_t op_class)
+{
+	return false;
+}
+#endif
+
+/**
+ * reg_find_eirp_in_afc_eirp_obj() - Get eirp power from the AFC eirp object
+ * based on the channel center frequency and operating class
+ * @pdev: Pointer to pdev
+ * @eirp_obj: Pointer to eirp_obj
+ * @freq: Frequency in MHz
+ * @cen320: 320 MHz band center frequency
+ * @op_class: Operating class
+ * @is_twice_power: Boolean to indicate EIRP in 0.5 dBm
+ *
+ * Return: EIRP power
+ */
+static int16_t reg_find_eirp_in_afc_eirp_obj(struct wlan_objmgr_pdev *pdev,
+					    struct chan_eirp_obj *eirp_obj,
+					    qdf_freq_t freq,
+					    qdf_freq_t cen320,
+					    uint8_t op_class,
+					    bool is_twice_power)
+{
+	uint8_t k;
+	uint8_t subchannels[NUM_20_MHZ_CHAN_IN_320_MHZ_CHAN];
+	uint8_t nchans;
+
+	if (reg_is_320_opclass(freq, op_class)) {
+		qdf_freq_t cfi_freq =
+			reg_compute_6g_center_freq_from_cfi(eirp_obj->cfi);
+
+	/* FW sends as scaled AFC power value in AFC Power Evenid */
+		if (cfi_freq == cen320) {
+			if (is_twice_power)
+				return eirp_obj->eirp_power;
+			else
+				return eirp_obj->eirp_power / EIRP_PWR_SCALE;
+		}
+		return 0;
+	}
+
+	nchans = reg_get_subchannels_for_opclass(eirp_obj->cfi,
+						 op_class,
+						 subchannels);
+
+	for (k = 0; k < nchans; k++) {
+		if (reg_chan_band_to_freq(pdev, subchannels[k],
+					  BIT(REG_BAND_6G)) == freq) {
+			if (is_twice_power)
+				return eirp_obj->eirp_power;
+			else
+				return eirp_obj->eirp_power / EIRP_PWR_SCALE;
+		}
+	}
+	return 0;
+}
+
+/**
+ * reg_find_eirp_in_afc_chan_obj() - Get eirp power from the AFC channel
+ * object based on the channel center frequency and operating class
+ * @pdev: Pointer to pdev
+ * @chan_obj: Pointer to chan_obj
+ * @freq: Frequency in MHz
+ * @cen320: 320 MHz band center frequency
+ * @op_class: Operating class
+ * @is_twice_power: Boolean to indicate EIRP in 0.5 dBm
+ *
+ * Return: EIRP power
+ */
+static int16_t reg_find_eirp_in_afc_chan_obj(struct wlan_objmgr_pdev *pdev,
+					    struct afc_chan_obj *chan_obj,
+					    qdf_freq_t freq,
+					    qdf_freq_t cen320,
+					    uint8_t op_class,
+					    bool is_twice_power)
+{
+	uint8_t j;
+
+	if (chan_obj->global_opclass != op_class)
+		return 0;
+
+	for (j = 0; j < chan_obj->num_chans; j++) {
+		int16_t afc_eirp;
+		struct chan_eirp_obj *eirp_obj = &chan_obj->chan_eirp_info[j];
+
+		afc_eirp = reg_find_eirp_in_afc_eirp_obj(pdev, eirp_obj,
+							 freq, cen320,
+							 op_class,
+							 is_twice_power);
+		if (afc_eirp)
+			return afc_eirp;
+	}
+
+	return 0;
+}
+
+/**
+ * reg_get_twice_eirp_pwr() -  To return EIRP Power represented in 0.5Dbm steps
+ * @afc_eirp_pwr: AFC EIRP Power
+ * @reg_sp_eirp_pwr: Regulatory SP EIRP Power
+ * @is_client_list_lookup_needed: Boolean to indicate if client list lookup is
+ * needed
+ *
+ * Return: 2 * EIRP
+ */
+static int16_t
+reg_get_twice_eirp_pwr(int16_t afc_eirp_pwr,
+		       int16_t reg_sp_eirp_pwr,
+		       bool is_client_list_lookup_needed)
+{
+	int16_t min_eirp_pwr = 0;
+
+	reg_sp_eirp_pwr *= EIRP_PWR_SCALE;
+	if (is_client_list_lookup_needed)
+		min_eirp_pwr = QDF_MIN(afc_eirp_pwr - SP_AP_AND_CLIENT_POWER_DIFF_IN_SCALE,
+				reg_sp_eirp_pwr);
+	else if (afc_eirp_pwr)
+		min_eirp_pwr = QDF_MIN(afc_eirp_pwr, reg_sp_eirp_pwr);
+
+	min_eirp_pwr = (min_eirp_pwr * 2) / EIRP_PWR_SCALE;
+	return min_eirp_pwr;
+}
+
+/**
+ * reg_get_sp_eirp_for_punc_chans() - Find the standard EIRP power for
+ * punctured channels.
+ * @pdev: Pointer to struct wlan_objmgr_pdev
+ * @freq: Frequency in MHz
+ * @cen320: Center of 320 MHz channel in Mhz
+ * @bw: Bandwidth in MHz
+ * @in_punc_pattern: Input puncture pattern
+ * @is_client_list_lookup_needed: Bool to indicate if the sp_eirp_pwr is fetched
+ * for client or not.
+ * @reg_sp_eirp_pwr: Regulatory defined SP power for the input frequency
+ * @is_twice_power: Boolean to indicate EIRP Power in 0.5 dBm
+ *
+ * Return: Regulatory and AFC intersected SP power of punctured channel
+ */
+static int16_t
+reg_get_sp_eirp_for_punc_chans(struct wlan_objmgr_pdev *pdev,
+			       qdf_freq_t freq,
+			       qdf_freq_t cen320,
+			       uint16_t bw,
+			       uint16_t in_punc_pattern,
+			       bool is_client_list_lookup_needed,
+			       int16_t reg_sp_eirp_pwr,
+			       bool is_twice_power)
+{
+	int16_t min_psd = REG_MIN_POWER;
+	int16_t afc_eirp_pwr = REG_MIN_POWER;
+	int16_t non_punc_bw;
+	struct wlan_lmac_if_reg_tx_ops *reg_tx_ops;
+	struct wlan_objmgr_psoc *psoc;
+	QDF_STATUS status;
+	int16_t min_eirp_pwr = 0;
+
+	psoc = wlan_pdev_get_psoc(pdev);
+
+	if (!psoc)
+		return 0;
+
+	reg_tx_ops = reg_get_psoc_tx_ops(psoc);
+	if (!reg_tx_ops)
+		return QDF_STATUS_E_FAILURE;
+
+	if (!reg_tx_ops->reg_get_min_psd)
+		return 0;
+
+	/* min_psd will be calculated here */
+	status = reg_tx_ops->reg_get_min_psd(pdev, freq, cen320,
+					     in_punc_pattern, bw,
+					     &min_psd, is_twice_power);
+	if (status != QDF_STATUS_SUCCESS) {
+		reg_debug("Could not derive min_psd power for width %u, freq; %d, cen320: %d, in_punc: 0x%x\n",
+			  bw, freq, cen320, in_punc_pattern);
+		return 0;
+	}
+
+	non_punc_bw = reg_find_non_punctured_bw(bw, in_punc_pattern);
+
+	if (reg_psd_2_eirp(pdev, min_psd, non_punc_bw, &afc_eirp_pwr) !=
+	    QDF_STATUS_SUCCESS) {
+		reg_debug("Could not derive EIRP power for width %u, min_psd: %d\n", non_punc_bw, min_psd);
+		return 0;
+	}
+
+	reg_debug("freq = %u, bw: %u, cen320: %u, punc_pattern: 0x%x "
+		  "reg_sp_eirp: %d, min_psd: %d, non_punc_bw: %u, afc_eirp_pwr: %d\n",
+		  freq, bw, cen320, in_punc_pattern, reg_sp_eirp_pwr, min_psd,
+		  non_punc_bw, afc_eirp_pwr);
+
+	if (is_client_list_lookup_needed)
+		min_eirp_pwr = QDF_MIN(afc_eirp_pwr - SP_AP_AND_CLIENT_POWER_DIFF_IN_DBM,
+				       reg_sp_eirp_pwr);
+	else if (afc_eirp_pwr)
+		min_eirp_pwr = QDF_MIN(afc_eirp_pwr, reg_sp_eirp_pwr);
+
+	if (is_twice_power)
+		min_eirp_pwr *= 2;
+
+	return min_eirp_pwr;
+}
+
+/**
+ * reg_get_sp_eirp_before_afc_resp_rx() - Before the AFC response is received
+ * from the target, for a given input frequency and bw, find the EIRP values
+ * based on the deployment type and, the presence of SP AP and VLP AP reg rules.
+ * @pdev: Pointer to pdev
+ * @freq: Frequency in MHz
+ * @bw: Bandwidth in MHz
+ * @is_client_list_lookup_needed: Boolean to indicate if client list lookup is
+ * needed
+ * @client_type: Client power type
+ * @is_twice_power: Boolean to indicate EIRP Power in 0.5 dBm
+ *
+ * Return: EIRP
+ */
+static int16_t
+reg_get_sp_eirp_before_afc_resp_rx(struct wlan_objmgr_pdev *pdev,
+				   qdf_freq_t freq,
+				   uint16_t bw,
+				   bool is_client_list_lookup_needed,
+				   enum reg_6g_client_type client_type,
+				   bool is_twice_power)
+{
+	enum reg_afc_dev_deploy_type reg_afc_dev_type;
+	struct wlan_objmgr_psoc *psoc;
+	uint8_t num_ap_sp_rules, num_ap_vlp_rules;
+	int16_t eirp_pwr = 0;
+
+	psoc = wlan_pdev_get_psoc(pdev);
+
+	if (!psoc) {
+		reg_err("psoc is NULL");
+		return 0;
+	}
+
+	reg_get_afc_soc_dev_type(psoc, &reg_afc_dev_type);
+	num_ap_sp_rules =
+		reg_get_num_rules_of_ap_pwr_type(pdev, REG_STANDARD_POWER_AP);
+	num_ap_vlp_rules =
+		reg_get_num_rules_of_ap_pwr_type(pdev, REG_VERY_LOW_POWER_AP);
+
+	if (reg_afc_dev_type == AFC_DEPLOYMENT_OUTDOOR && num_ap_sp_rules &&
+	    !num_ap_vlp_rules)
+		eirp_pwr = reg_get_eirp_from_mas_chan_list(pdev, freq, bw,
+						           NO_SCHANS_PUNC,
+							   REG_STANDARD_POWER_AP,
+							   is_client_list_lookup_needed,
+							   client_type,
+							   is_twice_power);
+	return eirp_pwr;
+}
+
+/**
+ * reg_get_sp_eirp() - For the given power mode, using the bandwidth, find the
+ * corresponding EIRP values from the afc power info array. The minimum of found
+ * EIRP and regulatory max EIRP is returned
+ * @pdev: Pointer to pdev
+ * @freq: Frequency in MHz
+ * @cen320: 320 MHz band center frequency
+ * @bw: Bandwidth in MHz
+ * @in_punc_pattern: Input puncture pattern
+ * @is_client_list_lookup_needed: Boolean to indicate if client list lookup is
+ * needed
+ * @client_type: Client power type
+ * @is_twice_power: Boolean to indicate EIRP Power in 0.5dBM steps
+ *
+ * Return: EIRP
+ */
+static int16_t reg_get_sp_eirp(struct wlan_objmgr_pdev *pdev,
+			       qdf_freq_t freq,
+			       qdf_freq_t cen320,
+			       uint16_t bw,
+			       uint16_t in_punc_pattern,
+			       bool is_client_list_lookup_needed,
+			       enum reg_6g_client_type client_type,
+			       bool is_twice_power)
+{
+	uint8_t i, op_class = 0, chan_num = 0;
+	int16_t afc_eirp_pwr = 0;
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	struct regulatory_channel *sp_master_chan_list = NULL;
+	struct reg_fw_afc_power_event *power_info;
+	int16_t reg_sp_eirp_pwr = 0;
+	bool is_psd;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("reg pdev priv obj is NULL");
+		return 0;
+	}
+
+	if (!reg_is_afc_power_event_received(pdev))
+		return reg_get_sp_eirp_before_afc_resp_rx(pdev, freq, bw,
+							  is_client_list_lookup_needed,
+							  client_type,
+							  is_twice_power);
+
+	reg_get_mas_chan_list_for_lookup(pdev, &sp_master_chan_list,
+					 REG_STANDARD_POWER_AP,
+					 is_client_list_lookup_needed,
+					 client_type);
+	if (!sp_master_chan_list) {
+		reg_err("sp_master_chan_list is NULL");
+		return 0;
+	}
+
+	reg_find_txpower_from_6g_list(freq, sp_master_chan_list,
+				      &reg_sp_eirp_pwr);
+
+	if (!reg_sp_eirp_pwr)
+		return 0;
+
+	if (reg_is_chan_punc(in_punc_pattern, bw)) {
+		reg_info("Computing SP EIRP with puncturing info");
+		return reg_get_sp_eirp_for_punc_chans(pdev, freq, cen320, bw,
+						      in_punc_pattern,
+						      is_client_list_lookup_needed,
+						      reg_sp_eirp_pwr,
+						      is_twice_power);
+	}
+
+	power_info = pdev_priv_obj->power_info;
+	if (!power_info) {
+		reg_err("power_info is NULL");
+		return 0;
+	}
+
+	reg_freq_width_to_chan_op_class(pdev,
+					freq,
+					bw,
+					true,
+					BIT(BEHAV_NONE),
+					&op_class,
+					&chan_num);
+
+	for (i = 0; i < power_info->num_chan_objs; i++) {
+		struct afc_chan_obj *chan_obj = &power_info->afc_chan_info[i];
+
+		afc_eirp_pwr = reg_find_eirp_in_afc_chan_obj(pdev,
+							     chan_obj,
+							     freq,
+							     cen320,
+							     op_class,
+							     is_twice_power);
+		if (afc_eirp_pwr)
+			break;
+	}
+
+	is_psd = reg_is_6g_psd_power(pdev);
+	if (is_psd)
+		reg_get_eirp_from_psd_and_reg_max_eirp(pdev,
+						       sp_master_chan_list,
+						       freq, bw,
+						       &reg_sp_eirp_pwr);
+
+	if (is_twice_power)
+		return reg_get_twice_eirp_pwr(afc_eirp_pwr,
+					      reg_sp_eirp_pwr,
+					      is_client_list_lookup_needed);
+
+	if (is_client_list_lookup_needed)
+		return QDF_MIN(afc_eirp_pwr - SP_AP_AND_CLIENT_POWER_DIFF_IN_DBM,
+			       reg_sp_eirp_pwr);
+
+	if (afc_eirp_pwr)
+		return QDF_MIN(afc_eirp_pwr, reg_sp_eirp_pwr);
+
+	return 0;
+}
+#else
+static int8_t reg_get_sp_eirp(struct wlan_objmgr_pdev *pdev,
+			      qdf_freq_t freq,
+			      qdf_freq_t cen320,
+			      uint16_t bw,
+			      uint16_t in_punc_pattern,
+			      bool is_client_list_lookup_needed,
+			      enum reg_6g_client_type client_type,
+			      bool is_twice_power)
+{
+	return reg_get_eirp_from_mas_chan_list(pdev, freq, bw, in_punc_pattern,
+					       REG_STANDARD_POWER_AP,
+					       is_client_list_lookup_needed,
+					       client_type,
+					       is_twice_power);
+}
+#endif
+
+/**
+ * reg_get_best_pwr_mode_from_eirp_list() - Get best power mode from the input
+ * EIRP list
+ * @eirp_list: EIRP list
+ * @size: Size of eirp list
+ *
+ * Return: Best power mode
+ */
+static enum reg_6g_ap_type
+reg_get_best_pwr_mode_from_eirp_list(int16_t *eirp_list, uint8_t size)
+{
+	int8_t max = 0;
+	uint8_t i;
+	enum reg_6g_ap_type best_pwr_mode = REG_CURRENT_MAX_AP_TYPE;
+
+	for (i = 0; i < size; i++) {
+		/* Assuming the eirp = 0 means the mode is not available,
+		 * skip the mode.
+		 * EIRP = 0 may be a valid value. We need to fix this in
+		 * future by setting the min negative value (-128) to
+		 * the channels for which power mode is not available.
+		 */
+		if (!eirp_list[i])
+			continue;
+		if (eirp_list[i] > max) {
+			max = eirp_list[i];
+			best_pwr_mode = i;
+		}
+	}
+
+	return best_pwr_mode;
+}
+
+int16_t reg_get_eirp_pwr(struct wlan_objmgr_pdev *pdev, qdf_freq_t freq,
+			 qdf_freq_t cen320,
+			 uint16_t bw, enum reg_6g_ap_type ap_pwr_type,
+			 uint16_t in_punc_pattern,
+			 bool is_client_list_lookup_needed,
+			 enum reg_6g_client_type client_type,
+			 bool is_twice_power)
+{
+	if (ap_pwr_type == REG_STANDARD_POWER_AP)
+		return reg_get_sp_eirp(pdev, freq, cen320, bw, in_punc_pattern,
+				       is_client_list_lookup_needed,
+				       client_type, is_twice_power);
+
+	return reg_get_eirp_from_mas_chan_list(pdev, freq, bw, in_punc_pattern,
+					       ap_pwr_type,
+					       is_client_list_lookup_needed,
+					       client_type, is_twice_power);
+}
+
+#if defined(CONFIG_AFC_SUPPORT) && defined(CONFIG_BAND_6GHZ)
+/**
+ * reg_validate_freq_in_afc_punc_chans() - Validate the given frequency,
+ * bandwidth and puncture pattern to check if it is present in the AFC
+ * response. This is done by checking all the unpunctured sub-channels if they
+ * are part of the 20MHz AFC channel object.
+ *
+ * @pdev: pdev pointer.
+ * @freq: Input frequency.
+ * @cen320: Frequency center of 320MHz.
+ * @bw: banwidth in MHz.
+ * @in_punc_pattern: Input puncture pattern.
+ * Return: true if present in AFC response, false otherwise.
+ */
+static bool
+reg_validate_freq_in_afc_punc_chans(struct wlan_objmgr_pdev *pdev,
+				    qdf_freq_t freq,
+				    qdf_freq_t cen320,
+				    uint16_t bw,
+				    uint16_t in_punc_pattern)
+{
+	const struct bonded_channel_freq *bonded_chan_ptr = NULL;
+	qdf_freq_t start_freq;
+	qdf_freq_t end_freq;
+	uint16_t unpunctured_bw = reg_find_non_punctured_bw(bw,
+							    in_punc_pattern);
+	uint8_t unpunctured_chan_count = unpunctured_bw / BW_20_MHZ;
+	uint8_t valid_sp_sub_chan = 0;
+	uint8_t i;
+	enum phy_ch_width chwidth = reg_find_chwidth_from_bw(bw);
+
+	if (!reg_is_chan_punc(in_punc_pattern, bw))
+		return false;
+
+	bonded_chan_ptr = reg_get_bonded_chan_entry(freq, chwidth, cen320);
+	if (!bonded_chan_ptr)
+		return false;
+
+	start_freq = bonded_chan_ptr->start_freq;
+	end_freq = bonded_chan_ptr->end_freq;
+	for (freq = start_freq, i = 0; freq <= end_freq;
+	     freq += BW_20_MHZ, i++) {
+		bool is_sub_chan_punctured =
+				reg_is_chan_bit_punctured(in_punc_pattern, i);
+
+		if (!is_sub_chan_punctured)
+			if (reg_validate_freq_in_afc_chan_obj(pdev, freq, 0,
+							      BW_20_MHZ))
+				valid_sp_sub_chan++;
+	}
+
+	if (valid_sp_sub_chan == unpunctured_chan_count)
+		return true;
+
+	return false;
+}
+
+/**
+ * reg_handle_invalid_best_power_mode() - If best power mode is
+ * REG_MAX_SUPP_AP_TYPE, there is a possibility that it is SP power mode if the
+ * deployment type is outdoor and the given frequency and bandwidth is present
+ * in the AFC response. Even if the EIRP value is 0 dBm, the power mode can
+ * still be SP.
+ *
+ * @pdev: pdev pointer.
+ * @freq: Input frequency.
+ * @cen320: Frequency center of 320MHz.
+ * @bw: banwidth in MHz.
+ * @best_pwr_mode: Output bestpower mode.
+ * @eirp_list: EIRP array for various power modes.
+ * @in_punc_pattern: Input puncture pattern.
+ * Return: void.
+ */
+static void
+reg_handle_invalid_best_power_mode(struct wlan_objmgr_pdev *pdev,
+				   qdf_freq_t freq,
+				   qdf_freq_t cen320,
+				   uint16_t bw,
+				   enum reg_6g_ap_type *best_pwr_mode,
+				   int16_t *eirp_list,
+				   uint16_t in_punc_pattern)
+{
+	enum reg_afc_dev_deploy_type reg_afc_dev_type;
+	QDF_STATUS status;
+
+	/*
+	 * If the best power mode is REG_MAX_SUPP_AP_TYPE then there is a
+	 * possibility that it is SP power mode provided the following
+	 * conditions are met,
+	 * - if the deployment type is Outdoor and,
+	 * - if the AFC power event is received and,
+	 * - if the input frequency and bandwidth is part of channel object of
+	 * the AFC response or if the frequency within the bandwidth is
+	 * punctured and it forms a valid punctured SP channel and,
+	 * - if the EIRP of the channel is 0 dBm.
+	 */
+
+	status = reg_get_afc_dev_deploy_type(pdev, &reg_afc_dev_type);
+	if (QDF_IS_STATUS_ERROR(status))
+		return;
+
+	if (reg_afc_dev_type != AFC_DEPLOYMENT_OUTDOOR)
+		return;
+
+	if (!reg_validate_freq_in_afc_chan_obj(pdev, freq, cen320, bw) &&
+	    !reg_validate_freq_in_afc_punc_chans(pdev, freq, cen320, bw,
+						 in_punc_pattern))
+		return;
+
+	if (!eirp_list[REG_STANDARD_POWER_AP])
+		*best_pwr_mode = REG_STANDARD_POWER_AP;
+}
+#else
+static inline void
+reg_handle_invalid_best_power_mode(struct wlan_objmgr_pdev *pdev,
+				   qdf_freq_t freq,
+				   qdf_freq_t cen320,
+				   uint16_t bw,
+				   enum reg_6g_ap_type *best_pwr_mode,
+				   int16_t *eirp_list,
+				   uint16_t in_punc_pattern)
+{
+}
+#endif
+
+enum reg_6g_ap_type reg_get_best_pwr_mode(struct wlan_objmgr_pdev *pdev,
+					  qdf_freq_t freq,
+					  qdf_freq_t cen320,
+					  uint16_t bw,
+					  uint16_t in_punc_pattern)
+{
+	int16_t eirp_list[REG_MAX_SUPP_AP_TYPE + 1];
+	enum reg_6g_ap_type ap_pwr_type;
+	enum reg_6g_ap_type best_pwr_mode;
+
+	for (ap_pwr_type = REG_INDOOR_AP; ap_pwr_type <= REG_VERY_LOW_POWER_AP;
+	     ap_pwr_type++)
+		eirp_list[ap_pwr_type] =
+				reg_get_eirp_pwr(pdev, freq, cen320, bw,
+						 ap_pwr_type, in_punc_pattern,
+						 false,
+						 REG_MAX_CLIENT_TYPE, false);
+
+	best_pwr_mode = reg_get_best_pwr_mode_from_eirp_list(
+						eirp_list,
+						REG_MAX_SUPP_AP_TYPE + 1);
+	if (best_pwr_mode != REG_CURRENT_MAX_AP_TYPE)
+		return best_pwr_mode;
+
+	reg_handle_invalid_best_power_mode(pdev, freq, cen320, bw,
+					   &best_pwr_mode, eirp_list,
+					   in_punc_pattern);
+
+	return best_pwr_mode;
+}
+#endif
+
+QDF_STATUS reg_get_regd_rules(struct wlan_objmgr_pdev *pdev,
+			      struct reg_rule_info *reg_rules)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	if (!pdev) {
+		reg_err("pdev is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!pdev_priv_obj) {
+		reg_err("pdev priv obj is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	qdf_spin_lock_bh(&pdev_priv_obj->reg_rules_lock);
+	qdf_mem_copy(reg_rules, &pdev_priv_obj->reg_rules,
+		     sizeof(struct reg_rule_info));
+	qdf_spin_unlock_bh(&pdev_priv_obj->reg_rules_lock);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+#if defined(CONFIG_AFC_SUPPORT) && defined(CONFIG_BAND_6GHZ)
+bool
+reg_is_sup_chan_entry_afc_done(struct wlan_objmgr_pdev *pdev,
+			       enum channel_enum chan_idx,
+			       enum supported_6g_pwr_types in_6g_pwr_mode)
+{
+	const struct super_chan_info *super_chan_ent;
+	QDF_STATUS status;
+
+	status = reg_get_superchan_entry(pdev, chan_idx,
+					 &super_chan_ent);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		reg_debug("Failed to get super channel entry for chan_idx %d",
+			  chan_idx);
+		return false;
+	}
+
+	if (in_6g_pwr_mode == REG_BEST_PWR_MODE)
+		in_6g_pwr_mode = super_chan_ent->best_power_mode;
+
+	if (in_6g_pwr_mode != REG_AP_SP)
+		return false;
+
+	return !(super_chan_ent->chan_flags_arr[in_6g_pwr_mode] &
+		 REGULATORY_CHAN_AFC_NOT_DONE);
+}
+#endif
+
+#ifdef CONFIG_BAND_6GHZ
+QDF_STATUS
+reg_display_super_chan_list(struct wlan_objmgr_pdev *pdev)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	struct super_chan_info *super_chan_list;
+	uint8_t i;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err_rl("pdev reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	super_chan_list = pdev_priv_obj->super_chan_list;
+	for (i = 0; i < NUM_6GHZ_CHANNELS; i++) {
+		struct super_chan_info *chan_info = &super_chan_list[i];
+		struct regulatory_channel  cur_chan_list =
+			pdev_priv_obj->cur_chan_list[MIN_6GHZ_CHANNEL + i];
+		uint8_t j;
+
+		qdf_print("Freq = %d\tPower types = 0x%x\t"
+			  "Best power mode = 0x%x\n",
+			  cur_chan_list.center_freq, chan_info->power_types,
+			  chan_info->best_power_mode);
+		for (j = REG_AP_LPI; j < REG_MAX_POWER_MODE; j++) {
+			bool afc_not_done_bit;
+
+			afc_not_done_bit = chan_info->chan_flags_arr[j] &
+						REGULATORY_CHAN_AFC_NOT_DONE;
+			qdf_print("Power mode = %d\tPSD flag = %d\t"
+				  "PSD power = %d\tEIRP power = %d\t"
+				  "Chan flags = 0x%x\tChannel state = %d\t"
+				  "Min bw = %d\tMax bw = %d\t"
+				  "AFC_NOT_DONE = %d\n",
+				  j, chan_info->reg_chan_pwr[j].psd_flag,
+				  chan_info->reg_chan_pwr[j].psd_eirp,
+				  chan_info->reg_chan_pwr[j].tx_power,
+				  chan_info->chan_flags_arr[j],
+				  chan_info->state_arr[j],
+				  chan_info->min_bw[j], chan_info->max_bw[j],
+				  afc_not_done_bit);
+		}
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+#if defined(CONFIG_AFC_SUPPORT) && defined(CONFIG_BAND_6GHZ)
+QDF_STATUS
+reg_get_afc_freq_range_and_psd_limits(struct wlan_objmgr_pdev *pdev,
+				      uint8_t num_freq_obj,
+				      struct afc_freq_obj *afc_freq_info)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	struct reg_fw_afc_power_event *power_info;
+	uint8_t i;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("reg pdev priv obj is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (!reg_is_afc_power_event_received(pdev)) {
+		reg_err("afc power event is not received\n");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	power_info = pdev_priv_obj->power_info;
+	if (!power_info) {
+		reg_err("power_info is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (!num_freq_obj) {
+		reg_err("num freq objs cannot be zero");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (!afc_freq_info)
+		return QDF_STATUS_E_FAILURE;
+
+	for (i = 0; i < num_freq_obj; i++) {
+		struct afc_freq_obj *reg_afc_info =
+			&power_info->afc_freq_info[i];
+
+		afc_freq_info[i].low_freq = reg_afc_info->low_freq;
+		afc_freq_info[i].high_freq = reg_afc_info->high_freq;
+		afc_freq_info[i].max_psd  = reg_afc_info->max_psd;
+	}
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+reg_get_num_afc_freq_obj(struct wlan_objmgr_pdev *pdev, uint8_t *num_freq_obj)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	struct reg_fw_afc_power_event *power_info;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("reg pdev priv obj is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (!reg_is_afc_power_event_received(pdev)) {
+		reg_err("afc power event is not received\n");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	power_info = pdev_priv_obj->power_info;
+	if (!power_info) {
+		reg_err("power_info is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (!power_info->num_freq_objs) {
+		reg_err("num freq objs cannot be zero");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	*num_freq_obj = power_info->num_freq_objs;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+bool
+reg_validate_freq_in_afc_chan_obj(struct wlan_objmgr_pdev *pdev,
+				  qdf_freq_t primary_freq,
+				  qdf_freq_t center_320,
+				  uint16_t bw)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+	struct reg_fw_afc_power_event *power_info;
+	uint8_t i, j, op_class = 0, chan_num;
+	const struct bonded_channel_freq *bonded_chan_ptr = NULL;
+	enum phy_ch_width chwidth = reg_find_chwidth_from_bw(bw);
+	qdf_freq_t center_freq;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!IS_VALID_PDEV_REG_OBJ(pdev_priv_obj)) {
+		reg_err("reg pdev priv obj is NULL");
+		return false;
+	}
+
+	if (!reg_is_afc_power_event_received(pdev)) {
+		reg_err("afc power event is not received\n");
+		return false;
+	}
+
+	power_info = pdev_priv_obj->power_info;
+	if (!power_info) {
+		reg_err("power_info is NULL");
+		return false;
+	}
+
+	reg_freq_width_to_chan_op_class(pdev,
+					primary_freq,
+					bw,
+					true,
+					BIT(BEHAV_NONE),
+					&op_class,
+					&chan_num);
+
+	if (bw == BW_20_MHZ) {
+		center_freq = primary_freq;
+	} else {
+		bonded_chan_ptr = reg_get_bonded_chan_entry(primary_freq,
+							    chwidth,
+							    center_320);
+		if (bonded_chan_ptr)
+			center_freq = (bonded_chan_ptr->start_freq +
+					bonded_chan_ptr->end_freq) / 2;
+		else
+			return false;
+	}
+
+	for (i = 0; i < power_info->num_chan_objs; i++) {
+		struct afc_chan_obj *chan_obj = &power_info->afc_chan_info[i];
+
+		if (chan_obj->global_opclass != op_class)
+			continue;
+
+		for (j = 0; j < chan_obj->num_chans; j++) {
+			qdf_freq_t cfi_freq;
+			struct chan_eirp_obj *eirp_obj =
+						&chan_obj->chan_eirp_info[j];
+
+			cfi_freq =
+			    reg_compute_6g_center_freq_from_cfi(eirp_obj->cfi);
+			if (cfi_freq == center_freq)
+				return true;
+		}
+	}
+
+	return false;
+}
+#endif
+
+#endif
+
+#ifdef CONFIG_AFC_SUPPORT
+QDF_STATUS reg_set_afc_power_event_received(struct wlan_objmgr_pdev *pdev,
+					    bool val)
+{
+	struct wlan_regulatory_pdev_priv_obj *pdev_priv_obj;
+
+	pdev_priv_obj = reg_get_pdev_obj(pdev);
+	if (!pdev_priv_obj) {
+		reg_err("pdev priv obj is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+	pdev_priv_obj->is_6g_afc_power_event_received = val;
+
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
+QDF_STATUS reg_process_r2p_table_update_response(struct wlan_objmgr_psoc *psoc,
+						 uint32_t pdev_id)
+{
+	struct wlan_lmac_if_reg_tx_ops *reg_tx_ops;
+	QDF_STATUS status = QDF_STATUS_E_FAILURE;
+
+	reg_tx_ops = reg_get_psoc_tx_ops(psoc);
+	if (!reg_tx_ops)
+		return QDF_STATUS_E_FAILURE;
+
+	if (reg_tx_ops->end_r2p_table_update_wait)
+		status = reg_tx_ops->end_r2p_table_update_wait(psoc, pdev_id);
+
+	return status;
+}
+
+#ifndef CONFIG_REG_CLIENT
+bool reg_is_dev_supports_80p80(struct wlan_objmgr_pdev *pdev)
+{
+	struct wlan_lmac_if_reg_tx_ops *reg_tx_ops;
+	struct wlan_objmgr_psoc *psoc;
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc) {
+		reg_err("psoc is NULL");
+		return false;
+	}
+
+	reg_tx_ops = reg_get_psoc_tx_ops(psoc);
+	if (!reg_tx_ops)
+		return false;
+
+	if (reg_tx_ops->is_80p80_supported)
+		return reg_tx_ops->is_80p80_supported(pdev);
+
+	return false;
+}
+#endif
+
+#ifdef WLAN_FEATURE_11BE
+uint16_t
+reg_find_non_punctured_bw(uint16_t bw,  uint16_t in_punc_pattern)
+{
+	uint8_t num_punc_bw = 0;
+
+	while (in_punc_pattern) {
+		if (in_punc_pattern & 1)
+			++num_punc_bw;
+		in_punc_pattern >>= 1;
+	}
+
+	if (bw <= num_punc_bw * 20)
+		return 0;
+
+	return (bw - num_punc_bw * 20);
+}
+#endif
+
+#ifdef FEATURE_WLAN_TX_POWERBOOST
+QDF_STATUS reg_txpb_send_dma_addr(struct wlan_objmgr_pdev *pdev,
+				  struct reg_pdev_pb_dma_buf *dma)
+{
+	struct wlan_lmac_if_reg_tx_ops *reg_tx_ops;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	struct wlan_objmgr_psoc *psoc;
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc) {
+		reg_err("TPB: psoc is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	reg_tx_ops = reg_get_psoc_tx_ops(psoc);
+	if (!reg_tx_ops)
+		return QDF_STATUS_E_FAILURE;
+
+	reg_err("TPB: in reg_txpb_send_dma_addr");
+	if (reg_tx_ops->txpb_send_dma_addr)
+		status = reg_tx_ops->txpb_send_dma_addr(pdev, dma);
+
+	return status;
+}
+
+QDF_STATUS reg_txpb_send_inference_cmd(struct wlan_objmgr_pdev *pdev,
+			  struct reg_txpb_cmd_params *params)
+{
+	struct wlan_lmac_if_reg_tx_ops *reg_tx_ops;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	struct wlan_objmgr_psoc *psoc;
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc) {
+		reg_err("TPB: psoc is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	reg_tx_ops = reg_get_psoc_tx_ops(psoc);
+	if (!reg_tx_ops)
+		return QDF_STATUS_E_FAILURE;
+
+	if (reg_tx_ops->txpb_send_inference_cmd)
+		status = reg_tx_ops->txpb_send_inference_cmd(pdev, params);
+
+	return status;
+}
+
+QDF_STATUS
+reg_process_txpb_event(struct wlan_objmgr_psoc *psoc,
+			struct reg_txpb_evt_params *params)
+{
+	struct wlan_regulatory_psoc_priv_obj *soc_reg;
+
+	soc_reg = reg_get_psoc_obj(psoc);
+	if (!IS_VALID_PSOC_REG_OBJ(soc_reg)) {
+		reg_err("psoc reg component is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (soc_reg->txpb_cbk.cbk)
+		soc_reg->txpb_cbk.cbk(soc_reg->txpb_cbk.arg, params);
+	else
+		reg_err("TPB: soc_reg->txpb_cbk.cbk NULL");
+
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+

@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2016-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -25,6 +26,7 @@
 #include <wlan_objmgr_cmn.h>
 #include "wlan_objmgr_psoc_obj.h"
 #include <target_if_pub.h>
+#include <qdf_defer.h>
 
 /* STATUS: scanning */
 #define WLAN_PDEV_F_SCAN                    0x00000001
@@ -77,10 +79,8 @@
 #define WLAN_PDEV_F_STA_AMPDU_DIS           0x01000000
 /* do not send probe request in passive channel */
 #define WLAN_PDEV_F_STRICT_PSCAN_EN         0x02000000
-  /* dupie (ANA,pre ANA ) */
-/*#define WLAN_PDEV_F_DUPIE                 0x00200000*/
- /* QWRAP enable flag */
-#define WLAN_PDEV_F_WRAP_EN                 0x04000000
+/* Multivdev restart enabled with Bitmap */
+#define WLAN_PDEV_F_MULTIVDEV_RESTART_BMAP  0x04000000
 /* Chan concurrency enabled */
 #define WLAN_PDEV_F_CHAN_CONCURRENCY        0x08000000
 /* Multivdev restart enabled */
@@ -101,6 +101,22 @@
 #define WLAN_PDEV_FEXT_SCAN_RADIO           0x00000004
 /* DFS disable, valid only for scan radio supported pdevs */
 #define WLAN_PDEV_FEXT_SCAN_RADIO_DFS_DIS   0x00000008
+/* normal Spectral scan support disable */
+#define WLAN_PDEV_FEXT_NORMAL_SPECTRAL_SCAN_DIS          0x00000010
+/* agile Spectral scan support disable for 20/40/80 MHz */
+#define WLAN_PDEV_FEXT_AGILE_SPECTRAL_SCAN_DIS           0x00000020
+/* agile Spectral scan support disable for 160 MHz */
+#define WLAN_PDEV_FEXT_AGILE_SPECTRAL_SCAN_160_DIS       0x00000040
+/* agile Spectral scan support disable for 80+80 MHz */
+#define WLAN_PDEV_FEXT_AGILE_SPECTRAL_SCAN_80P80_DIS     0x00000080
+/* agile Spectral scan support disable for 320 MHz */
+#define WLAN_PDEV_FEXT_AGILE_SPECTRAL_SCAN_320_DIS     0x00000100
+/* WiFi Radar support enabled */
+#define WLAN_PDEV_FEXT_WIFI_RADAR_ENABLE               0x00000200
+/* Scan blanking support enabled.valid only for scan radio supported pdevs */
+#define WLAN_PDEV_FEXT_SCAN_BLANKING_EN                0x00000400
+/* Overlapping frequency support */
+#define WLAN_PDEV_FEXT_OVERLAPPING_FREQ                0x00000800
 
 /* PDEV op flags */
    /* Enable htrate for wep and tkip */
@@ -148,7 +164,7 @@ struct osif_pdev_priv;
  * @pdev_feature_caps:  radio specific feature capabilities
  * @pdev_feature_ext_caps:  radio specific feature capabilities extended
  * @pdev_ospriv:        OS specific pointer
- * @macaddr[]:          MAC address
+ * @macaddr:            MAC address
  * @notified_ap_vdev:   ap vdev
  */
 struct wlan_objmgr_pdev_nif {
@@ -170,6 +186,22 @@ struct wlan_objmgr_pdev_mlme {
 };
 
 /**
+ * struct wlan_beacon_process - wlan beacon structure
+ * @bcn_rate_limit:    To indicate if beacon ratelimiting is enabled or not
+ * @wlan_beacon_count: Per pdev beacon count received
+ * @max_beacon_count:  Per vdev max beacon count, defaults to 100
+ * @max_beacon_limit:  Limit of beacons to be processed
+ * @dropped_beacon:    Dropped beacons
+ */
+struct wlan_beacon_process {
+	bool bcn_rate_limit;
+	uint64_t wlan_beacon_count;
+	uint64_t max_beacon_count;
+	uint8_t max_beacon_limit;
+	uint64_t dropped_beacon;
+};
+
+/**
  * struct wlan_objmgr_pdev_objmgr - pdev object object manager structure
  * @wlan_pdev_id:      PDEV id
  * @wlan_vdev_count:   VDEVs count
@@ -180,9 +212,13 @@ struct wlan_objmgr_pdev_mlme {
  * @max_peer_count:    Max Peer count
  * @temp_peer_count:   Temporary peer count
  * @max_monitor_vdev_count: Max monitor vdev count
+ * @max_bridge_vdev_count: Max bridge vdev count
  * @wlan_psoc:         back pointer to PSOC, its attached to
  * @ref_cnt:           Ref count
  * @ref_id_dbg:        Array to track Ref count
+ * @wlan_mlo_vdev_count: MLO VDEVs count
+ * @wlan_mlo_bridge_vdev_count: MLO bridge VDEVs count
+ * @bcn:               Struct to keep track of beacon count
  */
 struct wlan_objmgr_pdev_objmgr {
 	uint8_t wlan_pdev_id;
@@ -194,9 +230,15 @@ struct wlan_objmgr_pdev_objmgr {
 	uint16_t max_peer_count;
 	uint16_t temp_peer_count;
 	uint8_t max_monitor_vdev_count;
+	uint8_t max_bridge_vdev_count;
 	struct wlan_objmgr_psoc *wlan_psoc;
 	qdf_atomic_t ref_cnt;
 	qdf_atomic_t ref_id_dbg[WLAN_REF_ID_MAX];
+#ifdef WLAN_FEATURE_11BE_MLO
+	qdf_atomic_t wlan_mlo_vdev_count;
+	qdf_atomic_t wlan_mlo_bridge_vdev_count;
+#endif
+	struct wlan_beacon_process bcn;
 };
 
 /**
@@ -205,11 +247,16 @@ struct wlan_objmgr_pdev_objmgr {
  * @pdev_nif:          pdev nif structure
  * @pdev_objmgr:       pdev object manager structure
  * @pdev_mlme:         pdev MLME structure
- * @pdev_comp_priv_obj[]:   component's private object array
- * @obj_status[]:      object status of each component object
+ * @pdev_comp_priv_obj:   component's private object array
+ * @obj_status:        object status of each component object
  * @obj_state:         object state
  * @tgt_if_handle:     Target interface handle
  * @pdev_lock:         lock to protect object
+ * @peer_free_lock:    lock to protect peer object free
+ * @peer_free_list:    list to hold freed peer
+ * @peer_obj_free_work:delayed work to be queued into workqueue
+ * @active_work_cnt:   active work counts
+ * @standby_active: Pdev in standby mode while power down
 */
 struct wlan_objmgr_pdev {
 	struct wlan_chan_list *current_chan_list;
@@ -221,17 +268,24 @@ struct wlan_objmgr_pdev {
 	WLAN_OBJ_STATE obj_state;
 	target_pdev_info_t *tgt_if_handle;
 	qdf_spinlock_t pdev_lock;
+#ifdef FEATURE_DELAYED_PEER_OBJ_DESTROY
+	qdf_spinlock_t peer_free_lock;
+	qdf_list_t peer_free_list;
+	qdf_work_t peer_obj_free_work;
+	uint32_t active_work_cnt;
+#endif
+	bool standby_active;
 };
 
-/**
- ** APIs to Create/Delete Global object APIs
+/*
+ * APIs to Create/Delete Global object APIs
  */
 /**
  * wlan_objmgr_pdev_obj_create() - pdev create
  * @psoc: PSOC object
- * @scn: os private object
+ * @osif_priv: os private object
  *
- * Creates PDEV object, intializes with default values
+ * Creates PDEV object, initializes with default values
  * Invokes the registered notifiers to create component object
  *
  * Return: Handle to struct wlan_objmgr_psoc on successful creation,
@@ -243,7 +297,7 @@ struct wlan_objmgr_pdev *wlan_objmgr_pdev_obj_create(
 
 /**
  * wlan_objmgr_pdev_obj_delete() - pdev delete
- * @psoc: PDEV object
+ * @pdev: PDEV object
  *
  * Logically deletes PDEV object,
  * Once all the references are released, object manager invokes the registered
@@ -253,12 +307,12 @@ struct wlan_objmgr_pdev *wlan_objmgr_pdev_obj_create(
  */
 QDF_STATUS wlan_objmgr_pdev_obj_delete(struct wlan_objmgr_pdev *pdev);
 
-/**
- ** APIs to attach/detach component objects
+/*
+ * APIs to attach/detach component objects
  */
 /**
  * wlan_objmgr_pdev_component_obj_attach() - pdev comp object attach
- * @psoc: PDEV object
+ * @pdev: PDEV object
  * @id: Component id
  * @comp_priv_obj: component's private object pointer
  * @status: Component's private object creation status
@@ -276,7 +330,7 @@ QDF_STATUS wlan_objmgr_pdev_component_obj_attach(
 
 /**
  * wlan_objmgr_pdev_component_obj_detach() - pdev comp object detach
- * @psoc: PDEV object
+ * @pdev: PDEV object
  * @id: Component id
  * @comp_priv_obj: component's private object pointer
  *
@@ -291,8 +345,8 @@ QDF_STATUS wlan_objmgr_pdev_component_obj_detach(
 		enum wlan_umac_comp_id id,
 		void *comp_priv_obj);
 
-/**
- ** APIs to operations on pdev objects
+/*
+ * APIs to operations on pdev objects
  */
 
 typedef void (*wlan_objmgr_pdev_op_handler)(struct wlan_objmgr_pdev *pdev,
@@ -305,7 +359,7 @@ typedef void (*wlan_objmgr_pdev_op_handler)(struct wlan_objmgr_pdev *pdev,
  * @obj_type: VDEV_OP/PEER_OP
  * @handler: the handler will be called for each object of requested type
  *           the handler should be implemented to perform required operation
- * @arg: agruments passed by caller
+ * @arg: arguments passed by caller
  * @lock_free_op: its obsolete
  * @dbg_id: id of the caller
  *
@@ -369,14 +423,14 @@ QDF_STATUS wlan_objmgr_trigger_pdev_comp_priv_object_deletion(
  *         NULL on FAILURE
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_objmgr_get_vdev_by_id_from_pdev(pdev, vdev_id, dbg_id) \
+		wlan_objmgr_get_vdev_by_id_from_pdev_debug(pdev, \
+		vdev_id, dbg_id, __func__, __LINE__)
+
 struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_id_from_pdev_debug(
 			struct wlan_objmgr_pdev *pdev, uint8_t vdev_id,
 			wlan_objmgr_ref_dbgid dbg_id,
 			const char *func, int line);
-
-#define wlan_objmgr_get_vdev_by_id_from_pdev(pdev, vdev_id, dbgid) \
-		wlan_objmgr_get_vdev_by_id_from_pdev_debug(pdev, \
-		vdev_id, dbgid, __func__, __LINE__)
 #else
 struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_id_from_pdev(
 			struct wlan_objmgr_pdev *pdev, uint8_t vdev_id,
@@ -400,15 +454,15 @@ struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_id_from_pdev(
  *         NULL on FAILURE
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_objmgr_get_vdev_by_id_from_pdev_no_state(pdev, \
+	vdev_id, dbg_id) \
+		wlan_objmgr_get_vdev_by_id_from_pdev_no_state_debug(pdev, \
+		vdev_id, dbg_id, __func__, __LINE__)
+
 struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_id_from_pdev_no_state_debug(
 			struct wlan_objmgr_pdev *pdev, uint8_t vdev_id,
 			wlan_objmgr_ref_dbgid dbg_id,
 			const char *func, int line);
-
-#define wlan_objmgr_get_vdev_by_id_from_pdev_no_state(pdev, \
-	vdev_id, dbgid) \
-		wlan_objmgr_get_vdev_by_id_from_pdev_no_state_debug(pdev, \
-		vdev_id, dbgid, __func__, __LINE__)
 #else
 struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_id_from_pdev_no_state(
 			struct wlan_objmgr_pdev *pdev, uint8_t vdev_id,
@@ -431,17 +485,17 @@ struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_id_from_pdev_no_state(
  *         NULL on FAILURE
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_objmgr_get_vdev_by_macaddr_from_pdev(pdev, macaddr, dbg_id) \
+		wlan_objmgr_get_vdev_by_macaddr_from_pdev_debug(pdev, macaddr, \
+		dbg_id, __func__, __LINE__)
+
 struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_macaddr_from_pdev_debug(
-		struct wlan_objmgr_pdev *pdev, uint8_t *macaddr,
+		struct wlan_objmgr_pdev *pdev, const uint8_t *macaddr,
 		wlan_objmgr_ref_dbgid dbg_id,
 		const char *fnc, int ln);
-
-#define wlan_objmgr_get_vdev_by_macaddr_from_pdev(pdev, macaddr, dbgid) \
-		wlan_objmgr_get_vdev_by_macaddr_from_pdev_debug(pdev, macaddr, \
-		dbgid, __func__, __LINE__)
 #else
 struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_macaddr_from_pdev(
-		struct wlan_objmgr_pdev *pdev, uint8_t *macaddr,
+		struct wlan_objmgr_pdev *pdev, const uint8_t *macaddr,
 		wlan_objmgr_ref_dbgid dbg_id);
 #endif
 
@@ -462,19 +516,19 @@ struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_macaddr_from_pdev(
  *         NULL on FAILURE
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_objmgr_get_vdev_by_macaddr_from_pdev_no_state(pdev, macaddr, \
+	dbg_id) \
+		wlan_objmgr_get_vdev_by_macaddr_from_pdev_no_state_debug(pdev, \
+		macaddr, dbg_id, __func__, __LINE__)
+
 struct wlan_objmgr_vdev
 	*wlan_objmgr_get_vdev_by_macaddr_from_pdev_no_state_debug(
-		struct wlan_objmgr_pdev *pdev, uint8_t *macaddr,
+		struct wlan_objmgr_pdev *pdev, const uint8_t *macaddr,
 		wlan_objmgr_ref_dbgid dbg_id,
 		const char *func, int line);
-
-#define wlan_objmgr_get_vdev_by_macaddr_from_pdev_no_state(pdev, macaddr, \
-	dbgid) \
-		wlan_objmgr_get_vdev_by_macaddr_from_pdev_no_state_debug(pdev, \
-		macaddr, dbgid, __func__, __LINE__)
 #else
 struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_macaddr_from_pdev_no_state(
-		struct wlan_objmgr_pdev *pdev, uint8_t *macaddr,
+		struct wlan_objmgr_pdev *pdev, const uint8_t *macaddr,
 		wlan_objmgr_ref_dbgid dbg_id);
 #endif
 
@@ -488,19 +542,45 @@ struct wlan_objmgr_vdev *wlan_objmgr_get_vdev_by_macaddr_from_pdev_no_state(
  * Return: reference to first vdev
  */
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define wlan_objmgr_pdev_get_first_vdev(pdev, dbg_id) \
+		wlan_objmgr_pdev_get_first_vdev_debug(pdev, dbg_id, \
+		__func__, __LINE__)
+
 struct wlan_objmgr_vdev *wlan_objmgr_pdev_get_first_vdev_debug(
 		struct wlan_objmgr_pdev *pdev,
 		wlan_objmgr_ref_dbgid dbg_id,
 		const char *func, int line);
-
-#define wlan_objmgr_pdev_get_first_vdev(pdev, dbgid) \
-		wlan_objmgr_pdev_get_first_vdev_debug(pdev, dbgid, \
-		__func__, __LINE__)
 #else
 struct wlan_objmgr_vdev *wlan_objmgr_pdev_get_first_vdev(
 		struct wlan_objmgr_pdev *pdev,
 		wlan_objmgr_ref_dbgid dbg_id);
 #endif
+
+/**
+ * wlan_objmgr_pdev_get_first_active_vdev() - Get first active vdev of pdev
+ * @pdev: PDEV object
+ * @dbg_id:   Object Manager ref debug id
+ *
+ * API to get reference to first active vdev of pdev.
+ *
+ * Return: reference to first active vdev
+ */
+struct wlan_objmgr_vdev *wlan_objmgr_pdev_get_first_active_vdev(
+		struct wlan_objmgr_pdev *pdev,
+		wlan_objmgr_ref_dbgid dbg_id);
+
+/**
+ * wlan_objmgr_pdev_get_roam_vdev() - Get roam vdev of pdev
+ * @pdev: PDEV object
+ * @dbg_id: Object Manager ref debug id
+ *
+ * API to get reference to vdev which is in roaming from pdev.
+ *
+ * Return: reference to roam vdev
+ */
+struct wlan_objmgr_vdev *wlan_objmgr_pdev_get_roam_vdev(
+						struct wlan_objmgr_pdev *pdev,
+						wlan_objmgr_ref_dbgid dbg_id);
 
 /**
  * wlan_objmgr_pdev_get_comp_private_obj() - get pdev component private object
@@ -551,8 +631,7 @@ static inline void wlan_pdev_obj_unlock(struct wlan_objmgr_pdev *pdev)
  *
  * API to get the psoc object from PDEV
  *
- * Return:
- * @psoc: PSOC object
+ * Return: PSOC object
  */
 static inline struct wlan_objmgr_psoc *wlan_pdev_get_psoc(
 			struct wlan_objmgr_pdev *pdev)
@@ -825,7 +904,7 @@ static inline void wlan_pdev_reset_ospriv(struct wlan_objmgr_pdev *pdev)
 /**
  * wlan_pdev_set_max_vdev_count() - set pdev max vdev count
  * @pdev: PDEV object
- * @vdev count: Max vdev count
+ * @max_vdev_count: Max vdev count
  *
  * API to set Max vdev count
  *
@@ -986,7 +1065,7 @@ target_pdev_info_t *wlan_pdev_get_tgt_if_handle(struct wlan_objmgr_pdev *pdev)
 
 /**
  * wlan_pdev_set_max_peer_count() - set max peer count
- * @vdev: PDEV object
+ * @pdev: PDEV object
  * @count: Max peer count
  *
  * API to set max peer count of PDEV
@@ -1011,6 +1090,151 @@ static inline uint16_t wlan_pdev_get_max_peer_count(
 						struct wlan_objmgr_pdev *pdev)
 {
 	return pdev->pdev_objmgr.max_peer_count;
+}
+
+/**
+ * wlan_pdev_set_max_beacon_count() - set max beacon count
+ * @pdev: pdev object
+ * @count: Max beacon count
+ *
+ * API to set max beacon count of pdev
+ *
+ * Return: void
+ */
+static inline void wlan_pdev_set_max_beacon_count(
+					struct wlan_objmgr_pdev *pdev,
+					uint64_t count)
+{
+	pdev->pdev_objmgr.bcn.max_beacon_count = count;
+}
+
+/**
+ * wlan_pdev_get_max_beacon_count() - get max beacon count
+ * @pdev: pdev object
+ *
+ * API to get max beacon count of pdev
+ *
+ * Return: max beacon count
+ */
+static inline uint64_t wlan_pdev_get_max_beacon_count(
+					struct wlan_objmgr_pdev *pdev)
+{
+	return pdev->pdev_objmgr.bcn.max_beacon_count;
+}
+
+/**
+ * wlan_pdev_incr_wlan_beacon_count() - incr beacon count for rx beacon frames
+ * @pdev: pdev object
+ *
+ * API to incr beacon count of pdev
+ *
+ * Return: void
+ */
+static inline void wlan_pdev_incr_wlan_beacon_count(
+					struct wlan_objmgr_pdev *pdev)
+{
+	pdev->pdev_objmgr.bcn.wlan_beacon_count++;
+}
+
+/**
+ * wlan_pdev_set_wlan_beacon_count() - set wlan beacon count
+ * @pdev: pdev object
+ * @count: count to reset beacon count
+ *
+ * API to get wlan beacon count of pdev
+ *
+ */
+static inline void wlan_pdev_set_wlan_beacon_count(
+					struct wlan_objmgr_pdev *pdev,
+					uint64_t count)
+{
+	pdev->pdev_objmgr.bcn.wlan_beacon_count = count;
+}
+
+/**
+ * wlan_pdev_get_wlan_beacon_count() - get wlan beacon count
+ * @pdev: pdev object
+ *
+ * API to get wlan beacon count of pdev
+ *
+ * Return: beacon count
+ */
+static inline uint64_t wlan_pdev_get_wlan_beacon_count(
+					struct wlan_objmgr_pdev *pdev)
+{
+	return pdev->pdev_objmgr.bcn.wlan_beacon_count;
+}
+
+/**
+ * wlan_pdev_set_max_beacon_limit() - set max beacon limit
+ * @pdev: pdev object
+ * @limit: limit for thresholding
+ *
+ * API to set wlan beacon limit of pdev
+ *
+ */
+static inline void wlan_pdev_set_max_beacon_limit(
+					struct wlan_objmgr_pdev *pdev,
+					uint64_t limit)
+{
+	pdev->pdev_objmgr.bcn.max_beacon_limit = limit;
+}
+
+/**
+ * wlan_pdev_get_max_beacon_limit() - get max beacon limit
+ * @pdev: pdev object
+ *
+ * API to get wlan beacon limit of pdev
+ *
+ * Return: beacon limit
+ */
+static inline uint64_t wlan_pdev_get_max_beacon_limit(
+					struct wlan_objmgr_pdev *pdev)
+{
+	return pdev->pdev_objmgr.bcn.max_beacon_limit;
+}
+
+/**
+ * wlan_pdev_incr_dropped_beacon_count() - increment dropped bcn cnt
+ * @pdev: pdev object
+ *
+ * API to increment dropped beacon count
+ *
+ * Return: beacon limit
+ */
+static inline void wlan_pdev_incr_dropped_beacon_count(
+					struct wlan_objmgr_pdev *pdev)
+{
+	pdev->pdev_objmgr.bcn.dropped_beacon++;
+}
+
+/**
+ * wlan_pdev_set_dropped_beacon_count() - reset dropped beacon count
+ * @pdev: pdev object
+ * @count: count value
+ *
+ * API to set beacon drop count
+ *
+ */
+static inline void wlan_pdev_set_dropped_beacon_count(
+					struct wlan_objmgr_pdev *pdev,
+					uint64_t count)
+{
+	pdev->pdev_objmgr.bcn.dropped_beacon = count;
+}
+
+/**
+ * wlan_pdev_get_dropped_beacon_count() - get drop beacon count
+ * @pdev: pdev object
+ *
+ * API to get dropped beacon count
+ *
+ * Return: beacon limit
+ */
+static inline uint64_t wlan_pdev_get_dropped_beacon_count(
+					struct wlan_objmgr_pdev *pdev)
+{
+	return pdev->pdev_objmgr.bcn.dropped_beacon;
 }
 
 /**
@@ -1041,6 +1265,36 @@ static inline uint16_t wlan_pdev_get_max_monitor_vdev_count(
 		struct wlan_objmgr_pdev *pdev)
 {
 	return pdev->pdev_objmgr.max_monitor_vdev_count;
+}
+
+/**
+ * wlan_pdev_set_max_bridge_vdev_count() - set max bridge vdev count
+ * @pdev: PDEV object
+ * @count: Max bridge vdev count
+ *
+ * API to set max bridge vdev count of PDEV
+ *
+ * Return: void
+ */
+static inline void wlan_pdev_set_max_bridge_vdev_count(
+		struct wlan_objmgr_pdev *pdev,
+		uint16_t count)
+{
+	pdev->pdev_objmgr.max_bridge_vdev_count = count;
+}
+
+/**
+ * wlan_pdev_get_max_bridge_vdev_count() - get max bridge vdev count
+ * @pdev: PDEV object
+ *
+ * API to get max bridge vdev count of PDEV
+ *
+ * Return: max bridge vdev count
+ */
+static inline uint16_t wlan_pdev_get_max_bridge_vdev_count(
+		struct wlan_objmgr_pdev *pdev)
+{
+	return pdev->pdev_objmgr.max_bridge_vdev_count;
 }
 
 /**
@@ -1134,6 +1388,169 @@ static inline uint8_t wlan_pdev_get_vdev_count(struct wlan_objmgr_pdev *pdev)
 {
 	return pdev->pdev_objmgr.wlan_vdev_count;
 }
+
+#ifdef WLAN_FEATURE_11BE_MLO
+/**
+ * wlan_pdev_init_mlo_vdev_count() - Initialize PDEV MLO vdev count
+ * @pdev: PDEV object
+ *
+ * API to initialize MLO vdev count from PDEV
+ *
+ * Return: void
+ */
+static inline
+void wlan_pdev_init_mlo_vdev_count(struct wlan_objmgr_pdev *pdev)
+{
+	qdf_atomic_init(&pdev->pdev_objmgr.wlan_mlo_vdev_count);
+}
+
+/**
+ * wlan_pdev_get_mlo_vdev_count() - get PDEV MLO vdev count
+ * @pdev: PDEV object
+ *
+ * API to get MLO vdev count from PDEV
+ *
+ * Return: MLO vdev_count - pdev's MLO vdev count
+ */
+static inline
+uint32_t wlan_pdev_get_mlo_vdev_count(struct wlan_objmgr_pdev *pdev)
+{
+	return qdf_atomic_read(&pdev->pdev_objmgr.wlan_mlo_vdev_count);
+}
+
+/**
+ * wlan_pdev_inc_mlo_vdev_count() - Increment PDEV MLO vdev count
+ * @pdev: PDEV object
+ *
+ * API to increment MLO vdev count from PDEV
+ *
+ * Return: void
+ */
+static inline
+void wlan_pdev_inc_mlo_vdev_count(struct wlan_objmgr_pdev *pdev)
+{
+	qdf_atomic_inc(&pdev->pdev_objmgr.wlan_mlo_vdev_count);
+}
+
+/**
+ * wlan_pdev_dec_mlo_vdev_count() - Decrement PDEV MLO vdev count
+ * @pdev: PDEV object
+ *
+ * API to decrement MLO vdev count from PDEV
+ *
+ * Return: void
+ */
+static inline
+void wlan_pdev_dec_mlo_vdev_count(struct wlan_objmgr_pdev *pdev)
+{
+	qdf_assert_always
+		(qdf_atomic_read(&pdev->pdev_objmgr.wlan_mlo_vdev_count));
+
+	qdf_atomic_dec(&pdev->pdev_objmgr.wlan_mlo_vdev_count);
+}
+
+/**
+ * wlan_pdev_init_mlo_bridge_vdev_count() - Initialize PDEV MLO bridge
+ *					    vdev count
+ * @pdev: PDEV object
+ *
+ * API to initialize MLO bridge vdev count from PDEV
+ *
+ * Return: void
+ */
+static inline
+void wlan_pdev_init_mlo_bridge_vdev_count(struct wlan_objmgr_pdev *pdev)
+{
+	qdf_atomic_init(&pdev->pdev_objmgr.wlan_mlo_bridge_vdev_count);
+}
+
+/**
+ * wlan_pdev_get_mlo_bridge_vdev_count() - get PDEV MLO bridge vdev count
+ * @pdev: PDEV object
+ *
+ * API to get MLO bridge vdev count from PDEV
+ *
+ * Return: MLO vdev_count - pdev's MLO bridge vdev count
+ */
+static inline
+uint32_t wlan_pdev_get_mlo_bridge_vdev_count(struct wlan_objmgr_pdev *pdev)
+{
+	return qdf_atomic_read(&pdev->pdev_objmgr.wlan_mlo_bridge_vdev_count);
+}
+
+/**
+ * wlan_pdev_inc_mlo_bridge_vdev_count() - Increment PDEV MLO bridge vdev count
+ * @pdev: PDEV object
+ *
+ * API to increment MLO bridge vdev count from PDEV
+ *
+ * Return: void
+ */
+static inline
+void wlan_pdev_inc_mlo_bridge_vdev_count(struct wlan_objmgr_pdev *pdev)
+{
+	qdf_atomic_inc(&pdev->pdev_objmgr.wlan_mlo_bridge_vdev_count);
+}
+
+/**
+ * wlan_pdev_dec_mlo_bridge_vdev_count() - Decrement PDEV MLO bridge vdev count
+ * @pdev: PDEV object
+ *
+ * API to decrement MLO bridge vdev count from PDEV
+ *
+ * Return: void
+ */
+static inline
+void wlan_pdev_dec_mlo_bridge_vdev_count(struct wlan_objmgr_pdev *pdev)
+{
+	qdf_assert_always
+	(qdf_atomic_read(&pdev->pdev_objmgr.wlan_mlo_bridge_vdev_count));
+
+	qdf_atomic_dec(&pdev->pdev_objmgr.wlan_mlo_bridge_vdev_count);
+}
+#else
+static inline
+void wlan_pdev_init_mlo_vdev_count(struct wlan_objmgr_pdev *pdev)
+{
+}
+
+static inline
+uint32_t wlan_pdev_get_mlo_vdev_count(struct wlan_objmgr_pdev *pdev)
+{
+	return 0;
+}
+
+static inline
+void wlan_pdev_inc_mlo_vdev_count(struct wlan_objmgr_pdev *pdev)
+{
+}
+
+static inline
+void wlan_pdev_dec_mlo_vdev_count(struct wlan_objmgr_pdev *pdev)
+{
+}
+
+static inline
+void wlan_pdev_init_mlo_bridge_vdev_count(struct wlan_objmgr_pdev *pdev)
+{
+}
+
+static inline
+uint32_t wlan_pdev_get_mlo_bridge_vdev_count(struct wlan_objmgr_pdev *pdev)
+{
+	return 0;
+}
+
+static inline
+void wlan_pdev_inc_mlo_bridge_vdev_count(struct wlan_objmgr_pdev *pdev)
+{
+}
+
+static inline
+void wlan_pdev_dec_mlo_bridge_vdev_count(struct wlan_objmgr_pdev *pdev)
+{
+}
+#endif /* WLAN_FEATURE_11BE_MLO */
 
 /**
  * wlan_print_pdev_info() - print pdev members

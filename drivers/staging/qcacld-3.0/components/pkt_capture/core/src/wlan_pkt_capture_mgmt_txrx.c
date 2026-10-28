@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2020, 2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -57,11 +57,13 @@ pkt_capture_mgmt_status_map(uint8_t status)
  * pkt_capture_mgmtpkt_cb() - callback to process management packets
  * for pkt capture mode
  * @context: vdev handler
+ * @ppdev: unused param
  * @nbuf_list: netbuf list
  * @vdev_id: vdev id for which packet is captured
  * @tid:  tid number
  * @ch_freq: channel frequency
  * @pkt_format: Frame format
+ * @bssid:
  * @tx_retry_cnt: tx retry count
  *
  * Return: none
@@ -174,7 +176,7 @@ pkt_capture_mgmtpkt_process(struct wlan_objmgr_psoc *psoc,
 	 */
 	if ((type == IEEE80211_FC0_TYPE_MGT) &&
 	    (sub_type == MGMT_SUBTYPE_AUTH)) {
-		uint8_t chan = wlan_freq_to_chan(txrx_status->chan_freq);
+		uint8_t chan = wlan_reg_freq_to_chan(txrx_status->chan_freq);
 
 		auth = (tSirMacAuthFrameBody *)(qdf_nbuf_data(nbuf) +
 			sizeof(tSirMacMgmtHdr));
@@ -182,15 +184,15 @@ pkt_capture_mgmtpkt_process(struct wlan_objmgr_psoc *psoc,
 		if (auth->authTransactionSeqNumber == SIR_MAC_AUTH_FRAME_2 ||
 		    auth->authTransactionSeqNumber == SIR_MAC_AUTH_FRAME_4) {
 			if (auth->authStatusCode == STATUS_SUCCESS) {
-				val.cdp_pdev_param_monitor_chan = chan;
-				cdp_txrx_set_pdev_param(
-					soc, wlan_objmgr_pdev_get_pdev_id(pdev),
+				val.cdp_vdev_param_monitor_chan = chan;
+				cdp_txrx_set_vdev_param(
+					soc, wlan_vdev_get_id(vdev),
 					CDP_MONITOR_CHANNEL, val);
 
-				val.cdp_pdev_param_mon_freq =
+				val.cdp_vdev_param_mon_freq =
 							txrx_status->chan_freq;
-				cdp_txrx_set_pdev_param(
-					soc, wlan_objmgr_pdev_get_pdev_id(pdev),
+				cdp_txrx_set_vdev_param(
+					soc, wlan_vdev_get_id(vdev),
 					CDP_MONITOR_FREQUENCY, val);
 			}
 		}
@@ -223,14 +225,14 @@ pkt_capture_mgmtpkt_process(struct wlan_objmgr_psoc *psoc,
 			chan_num = wlan_reg_freq_to_chan(pdev,
 							 vdev_priv->last_freq);
 
-			val.cdp_pdev_param_monitor_chan = chan_num;
-			cdp_txrx_set_pdev_param(
-				soc, wlan_objmgr_pdev_get_pdev_id(pdev),
+			val.cdp_vdev_param_monitor_chan = chan_num;
+			cdp_txrx_set_vdev_param(
+				soc, wlan_vdev_get_id(vdev),
 				CDP_MONITOR_CHANNEL, val);
 
-			val.cdp_pdev_param_mon_freq = vdev_priv->last_freq;
-			cdp_txrx_set_pdev_param(
-				soc, wlan_objmgr_pdev_get_pdev_id(pdev),
+			val.cdp_vdev_param_mon_freq = vdev_priv->last_freq;
+			cdp_txrx_set_vdev_param(
+				soc, wlan_vdev_get_id(vdev),
 				CDP_MONITOR_FREQUENCY, val);
 
 			vdev_priv->curr_freq = vdev_priv->last_freq;
@@ -387,7 +389,7 @@ pkt_capture_process_mgmt_tx_data(struct wlan_objmgr_pdev *pdev,
 	}
 
 	txrx_status.tsft = (u_int64_t)params->tsf_l32;
-	txrx_status.chan_num = wlan_freq_to_chan(params->chan_freq);
+	txrx_status.chan_num = wlan_reg_freq_to_chan(pdev, params->chan_freq);
 	txrx_status.chan_freq = params->chan_freq;
 	if (params->rssi == INVALID_RSSI_FOR_TX)
 		/* RSSI -128 is invalid rssi for TX, make it 0 here,
@@ -620,9 +622,12 @@ pkt_capture_is_beacon_forward_enable(struct wlan_objmgr_vdev *vdev,
 #endif
 
 /**
- * process_pktcapture_mgmt_rx_data_cb() -  process management rx packets
- * @rx_params: mgmt rx event params
+ * pkt_capture_mgmt_rx_data_cb() -  process management rx packets
+ * @psoc: psoc object
+ * @peer: Peer object
  * @wbuf: netbuf
+ * @rx_params: mgmt rx event params
+ * @frm_type: frame type
  *
  * Return: none
  */
@@ -661,15 +666,15 @@ pkt_capture_mgmt_rx_data_cb(struct wlan_objmgr_psoc *psoc,
 
 	pfc = (tpSirMacFrameCtl)(qdf_nbuf_data(wbuf));
 
-	if (pfc->type == SIR_MAC_CTRL_FRAME  &&
+	if (pfc->type == WLAN_FC0_TYPE_CTRL  &&
 	    !vdev_priv->frame_filter.ctrl_rx_frame_filter)
 		goto exit;
 
-	if (pfc->type == SIR_MAC_MGMT_FRAME  &&
+	if (pfc->type == WLAN_FC0_TYPE_MGMT  &&
 	    !vdev_priv->frame_filter.mgmt_rx_frame_filter)
 		goto exit;
 
-	if (pfc->type == SIR_MAC_MGMT_FRAME) {
+	if (pfc->type == WLAN_FC0_TYPE_MGMT) {
 		if (pfc->subType == SIR_MAC_MGMT_BEACON) {
 			if (!pkt_capture_is_beacon_forward_enable(vdev, wbuf))
 				goto exit;
@@ -736,7 +741,6 @@ pkt_capture_mgmt_rx_data_cb(struct wlan_objmgr_psoc *psoc,
 
 	/* Convert rate from Mbps to 500 Kbps */
 	txrx_status.rate = txrx_status.rate * 2;
-	txrx_status.add_rtap_ext = true;
 
 	wh = (struct ieee80211_frame *)qdf_nbuf_data(nbuf);
 	wh->i_fc[1] &= ~IEEE80211_FC1_WEP;

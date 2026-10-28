@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -29,7 +30,7 @@
 
 /**
  * wmi_extract_dcs_interference_type() - extract dcs interference type
- * @wmi_handle: wmi handle
+ * @wmi_hdl: wmi handle
  * @evt_buf: pointer to event buffer
  * @param: Pointer to hold dcs interference param
  *
@@ -44,7 +45,7 @@ QDF_STATUS wmi_extract_dcs_interference_type(
 
 /**
  * wmi_extract_dcs_im_tgt_stats() - extract dcs im target stats
- * @wmi_handle: wmi handle
+ * @wmi_hdl: wmi handle
  * @evt_buf: pointer to event buffer
  * @wlan_stat: Pointer to hold wlan stats
  *
@@ -56,6 +57,18 @@ QDF_STATUS wmi_extract_dcs_im_tgt_stats(
 	void *wmi_hdl,
 	void *evt_buf,
 	struct wlan_host_dcs_im_tgt_stats *wlan_stat);
+
+/**
+ * wmi_extract_dcs_awgn_info() - extract DCS AWGN interference info from event
+ * @wmi_hdl: WMI handle
+ * @evt_buf: Pointer to event buffer
+ * @awgn_info: Pointer to hold AWGN interference info
+ *
+ * Return: QDF_STATUS_SUCCESS on success and QDF_STATUS_E_FAILURE for failure
+ */
+QDF_STATUS
+wmi_extract_dcs_awgn_info(wmi_unified_t wmi_hdl, void *evt_buf,
+			  struct wlan_host_dcs_awgn_info *awgn_info);
 
 /**
  * wmi_send_dcs_pdev_param() - send dcs pdev param
@@ -72,4 +85,28 @@ QDF_STATUS wmi_send_dcs_pdev_param(wmi_unified_t wmi_handle,
 				   uint32_t pdev_idx,
 				   bool is_host_pdev_id,
 				   uint32_t dcs_enable);
+
+#ifdef WLAN_FEATURE_VDEV_DCS
+/**
+ * wmi_send_dcs_vdev_param() - send dcs vdev param
+ * @wmi_handle: wmi handle
+ * @vdev_id: vdev id
+ * @dcs_enable: value of dcs enable
+ *
+ * This functions gets called to send dcs vdev param
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wmi_send_dcs_vdev_param(wmi_unified_t wmi_handle,
+				   uint8_t vdev_id,
+				   uint32_t dcs_enable);
+#else
+static inline
+QDF_STATUS wmi_send_dcs_vdev_param(wmi_unified_t wmi_handle,
+				   uint8_t vdev_id,
+				   uint32_t dcs_enable)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
 #endif /* _WMI_UNIFIED_DCS_API_H_ */

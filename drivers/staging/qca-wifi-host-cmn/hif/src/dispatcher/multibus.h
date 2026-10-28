@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2016-2018, 2020-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -48,11 +49,6 @@ struct hif_bus_ops {
 				      const struct hif_bus_id *bid,
 				      enum hif_enable_type type);
 	void (*hif_disable_bus)(struct hif_softc *hif_sc);
-#ifdef FEATURE_RUNTIME_PM
-	struct hif_runtime_pm_ctx *(*hif_bus_get_rpm_ctx)(
-						struct hif_softc *hif_sc);
-	struct device *(*hif_bus_get_dev)(struct hif_softc *hif_sc);
-#endif
 	int (*hif_bus_configure)(struct hif_softc *hif_sc);
 	QDF_STATUS (*hif_get_config_item)(struct hif_softc *hif_sc,
 			     int opcode, void *config, uint32_t config_len);
@@ -70,6 +66,11 @@ struct hif_bus_ops {
 	void (*hif_dump_target_memory)(struct hif_softc *hif_sc,
 				       void *ramdump_base,
 				       uint32_t address, uint32_t size);
+	uint32_t (*hif_reg_read32)(struct hif_softc *hif_sc,
+				   uint32_t offset);
+	void (*hif_reg_write32)(struct hif_softc *hif_sc,
+				uint32_t offset,
+				uint32_t value);
 	void (*hif_ipa_get_ce_resource)(struct hif_softc *hif_sc,
 					qdf_shared_mem_t **ce_sr,
 					uint32_t *sr_ring_size,
@@ -87,10 +88,21 @@ struct hif_bus_ops {
 	int (*hif_addr_in_boundary)(struct hif_softc *scn, uint32_t offset);
 	bool (*hif_needs_bmi)(struct hif_softc *hif_sc);
 	void (*hif_config_irq_affinity)(struct hif_softc *hif_sc);
-	void (*hif_log_bus_info)(struct hif_softc *scn, uint8_t *data,
+	int (*hif_config_irq_by_ceid)(struct hif_softc *hif_sc, int ce_id);
+	void (*hif_config_irq_clear_cpu_affinity)(struct hif_softc *hif_sc,
+						  int intr_ctxt_id, int cpu);
+	bool (*hif_log_bus_info)(struct hif_softc *scn, uint8_t *data,
 				 unsigned int *offset);
 	int (*hif_enable_grp_irqs)(struct hif_softc *scn);
 	int (*hif_disable_grp_irqs)(struct hif_softc *scn);
+#ifdef FEATURE_IRQ_AFFINITY
+	void (*hif_set_grp_intr_affinity)(struct hif_softc *scn,
+					  uint32_t grp_intr_bitmask,
+					  uint32_t cpumask, bool perf);
+#endif
+	void (*hif_affinity_mgr_set_affinity)(struct hif_softc *scn);
+	QDF_STATUS (*hif_bus_get_device_handle)(struct hif_softc *hif_ctx,
+						void **handle);
 };
 
 #ifdef HIF_SNOC
@@ -180,6 +192,7 @@ int hif_ahb_get_context_size(void);
 #else
 /**
  * hif_initialize_ahb_ops() - dummy for when ahb not supported
+ * @bus_ops: hif_bus_ops table pointer to initialize
  *
  * Return: QDF_STATUS_E_NOSUPPORT
  */
@@ -206,6 +219,7 @@ int hif_sdio_get_context_size(void);
 #else
 /**
  * hif_initialize_sdio_ops() - dummy for when sdio not supported
+ * @hif_sc: hif context
  *
  * Return: QDF_STATUS_E_NOSUPPORT
  */
@@ -252,7 +266,7 @@ static inline int hif_usb_get_context_size(void)
 
 /**
  * hif_config_irq_affinity() - Set IRQ affinity for WLAN IRQs
- * @hif_sc - hif context
+ * @hif_sc: hif context
  *
  * Set IRQ affinity hint for WLAN IRQs in order to affine to
  * gold cores.
@@ -261,6 +275,15 @@ static inline int hif_usb_get_context_size(void)
  */
 void hif_config_irq_affinity(struct hif_softc *hif_sc);
 
+/**
+ * hif_config_irq_by_ceid() - register irq by CE id
+ * @hif_sc: hif context
+ * @ce_id: Copy Engine id for which the irq need to be configured
+ *
+ * Return: 0 on success, negative value on error.
+ */
+int hif_config_irq_by_ceid(struct hif_softc *hif_sc, int ce_id);
+
 #ifdef HIF_BUS_LOG_INFO
 /**
  * hif_log_bus_info() - API to log bus related info
@@ -268,15 +291,16 @@ void hif_config_irq_affinity(struct hif_softc *hif_sc);
  * @data: hang event data buffer
  * @offset: offset at which data needs to be written
  *
- * Return:  None
+ * Return:  true if bus_id is invalid else false
  */
-void hif_log_bus_info(struct hif_softc *scn, uint8_t *data,
+bool hif_log_bus_info(struct hif_softc *scn, uint8_t *data,
 		      unsigned int *offset);
 #else
 static inline
-void hif_log_bus_info(struct hif_softc *scn, uint8_t *data,
+bool hif_log_bus_info(struct hif_softc *scn, uint8_t *data,
 		      unsigned int *offset)
 {
+	return false;
 }
 #endif
 #endif /* _MULTIBUS_H_ */

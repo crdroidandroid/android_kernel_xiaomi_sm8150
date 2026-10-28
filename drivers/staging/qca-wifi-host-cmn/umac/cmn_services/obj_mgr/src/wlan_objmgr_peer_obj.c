@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2016-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -15,7 +16,7 @@
  * TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
  * PERFORMANCE OF THIS SOFTWARE.
  */
- /**
+/**
  * DOC: Public APIs to perform operations on Peer object
  */
 #include <wlan_objmgr_cmn.h>
@@ -31,10 +32,10 @@
 #include "wlan_objmgr_psoc_obj_i.h"
 #include "wlan_objmgr_pdev_obj_i.h"
 #include "wlan_objmgr_vdev_obj_i.h"
+#include "wlan_utility.h"
 
-
-/**
- ** APIs to Create/Delete Peer object APIs
+/*
+ * APIs to Create/Delete Peer object APIs
  */
 static QDF_STATUS wlan_objmgr_peer_object_status(
 		struct wlan_objmgr_peer *peer)
@@ -92,7 +93,9 @@ static QDF_STATUS wlan_objmgr_peer_obj_free(struct wlan_objmgr_peer *peer)
 	}
 
 	/* Notify peer free only for non self peer*/
-	if (peer == wlan_vdev_get_selfpeer(vdev))
+	if (WLAN_ADDR_EQ(wlan_peer_get_macaddr(peer),
+			 wlan_vdev_mlme_get_macaddr(vdev)) ==
+				QDF_STATUS_SUCCESS)
 		peer_free_notify = false;
 
 	vdev_id = wlan_vdev_get_id(vdev);
@@ -135,6 +138,7 @@ static QDF_STATUS wlan_objmgr_peer_obj_free(struct wlan_objmgr_peer *peer)
 	wlan_objmgr_peer_trace_deinit_lock(peer);
 	qdf_spinlock_destroy(&peer->peer_lock);
 	qdf_mem_free(peer);
+	peer = NULL;
 
 	if (peer_free_notify)
 		wlan_objmgr_vdev_peer_freed_notify(vdev);
@@ -145,7 +149,6 @@ static QDF_STATUS wlan_objmgr_peer_obj_free(struct wlan_objmgr_peer *peer)
 
 }
 
-#ifdef WLAN_OBJMGR_REF_ID_DEBUG
 static void
 wlan_objmgr_peer_init_ref_id_debug(struct wlan_objmgr_peer *peer)
 {
@@ -154,10 +157,24 @@ wlan_objmgr_peer_init_ref_id_debug(struct wlan_objmgr_peer *peer)
 	for (id = 0; id < WLAN_REF_ID_MAX; id++)
 		qdf_atomic_init(&peer->peer_objmgr.ref_id_dbg[id]);
 }
-#else
-static inline void
-wlan_objmgr_peer_init_ref_id_debug(struct wlan_objmgr_peer *peer) {}
-#endif
+
+void
+wlan_peer_set_phymode(struct wlan_objmgr_peer *peer, enum wlan_phymode phymode)
+{
+	wlan_objmgr_peer_phymode_change_notify_handler notify_handler;
+	uint8_t id;
+	void *arg;
+
+	peer->peer_mlme.phymode = phymode;
+
+	for (id = 0; id < WLAN_UMAC_MAX_COMPONENTS; id++) {
+		notify_handler =
+			g_umac_glb_obj->peer_phymode_change_notify_handler[id];
+		arg = g_umac_glb_obj->peer_phymode_change_notify_handler_arg[id];
+		if (notify_handler)
+			notify_handler(peer, arg);
+	}
+}
 
 struct wlan_objmgr_peer *wlan_objmgr_peer_obj_create(
 			struct wlan_objmgr_vdev *vdev,
@@ -215,6 +232,7 @@ struct wlan_objmgr_peer *wlan_objmgr_peer_obj_create(
 		"Peer("QDF_MAC_ADDR_FMT") PSOC attach failure",
 				QDF_MAC_ADDR_REF(macaddr));
 		qdf_spinlock_destroy(&peer->peer_lock);
+		wlan_objmgr_peer_trace_del_ref_list(peer);
 		wlan_objmgr_peer_trace_deinit_lock(peer);
 		qdf_mem_free(peer);
 		return NULL;
@@ -228,6 +246,7 @@ struct wlan_objmgr_peer *wlan_objmgr_peer_obj_create(
 		/* if attach fails, detach from psoc table before free */
 		wlan_objmgr_psoc_peer_detach(psoc, peer);
 		qdf_spinlock_destroy(&peer->peer_lock);
+		wlan_objmgr_peer_trace_del_ref_list(peer);
 		wlan_objmgr_peer_trace_deinit_lock(peer);
 		qdf_mem_free(peer);
 		return NULL;
@@ -277,10 +296,13 @@ struct wlan_objmgr_peer *wlan_objmgr_peer_obj_create(
 	obj_mgr_debug("Created peer " QDF_MAC_ADDR_FMT " type %d",
 		      QDF_MAC_ADDR_REF(macaddr), type);
 
+	wlan_minidump_log(peer, sizeof(*peer), psoc, WLAN_MD_OBJMGR_PEER,
+			  "wlan_objmgr_peer");
 	return peer;
 }
 
-static QDF_STATUS wlan_objmgr_peer_obj_destroy(struct wlan_objmgr_peer *peer)
+static QDF_STATUS
+__wlan_objmgr_peer_obj_destroy(struct wlan_objmgr_peer *peer)
 {
 	uint8_t id;
 	wlan_objmgr_peer_destroy_handler handler;
@@ -334,10 +356,202 @@ static QDF_STATUS wlan_objmgr_peer_obj_destroy(struct wlan_objmgr_peer *peer)
 	return wlan_objmgr_peer_obj_free(peer);
 }
 
+#ifdef FEATURE_DELAYED_PEER_OBJ_DESTROY
+/*
+ * Length of the list used to hold delayed peer obj free.
+ * Must be a multiple of 2.
+ */
+#define MAX_DELAYED_FREE_PEERS 64
+
+/**
+ * wlan_objmgr_peer_obj_free_work() - Peer obj freed in the delayed work
+ * @data: PDEV object
+ *
+ * Peer obj freed in the delayed work
+ *
+ * Return: None
+ */
+static void wlan_objmgr_peer_obj_free_work(void *data)
+{
+	struct wlan_objmgr_pdev *pdev = data;
+	struct wlan_objmgr_peer *peer;
+	qdf_list_node_t *node;
+	uint8_t *macaddr;
+
+	if (!pdev) {
+		obj_mgr_err("pdev is NULL");
+		return;
+	}
+
+	qdf_spin_lock_bh(&pdev->peer_free_lock);
+	while (!(qdf_list_empty(&pdev->peer_free_list))) {
+		qdf_list_remove_front(&pdev->peer_free_list, &node);
+		qdf_spin_unlock_bh(&pdev->peer_free_lock);
+
+		peer = qdf_container_of(node,
+					struct wlan_objmgr_peer,
+					free_node);
+
+		macaddr = wlan_peer_get_macaddr(peer);
+		obj_mgr_debug("active_work_cnt %u list size %u peer 0x%pK("
+			      QDF_MAC_ADDR_FMT ")",
+			      pdev->active_work_cnt,
+			      qdf_list_size(&pdev->peer_free_list),
+			      peer,
+			      QDF_MAC_ADDR_REF(macaddr));
+
+		__wlan_objmgr_peer_obj_destroy(peer);
+
+		qdf_spin_lock_bh(&pdev->peer_free_lock);
+	}
+
+	pdev->active_work_cnt--;
+
+	qdf_spin_unlock_bh(&pdev->peer_free_lock);
+}
+
+/**
+ * wlan_peer_obj_free_enqueue() - enqueue freed peer into kworker
+ * @peer: PEER object
+ *
+ * Enqueue freed peer into kworker
+ *
+ * Return: None
+ */
+static QDF_STATUS
+wlan_peer_obj_free_enqueue(struct wlan_objmgr_peer *peer)
+{
+	struct wlan_objmgr_vdev *vdev;
+	struct wlan_objmgr_pdev *pdev;
+	uint8_t *macaddr;
+
+	if (!peer) {
+		obj_mgr_err("peer is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	macaddr = wlan_peer_get_macaddr(peer);
+
+	vdev = wlan_peer_get_vdev(peer);
+	if (!vdev) {
+		obj_mgr_err("VDEV is NULL for peer(" QDF_MAC_ADDR_FMT ")",
+			    QDF_MAC_ADDR_REF(macaddr));
+		return QDF_STATUS_E_FAILURE;
+	}
+	/* get PDEV from VDEV, if it is NULL, return */
+	pdev = wlan_vdev_get_pdev(vdev);
+	if (!pdev) {
+		obj_mgr_err("PDEV is NULL for peer(" QDF_MAC_ADDR_FMT ")",
+			    QDF_MAC_ADDR_REF(macaddr));
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	qdf_spin_lock_bh(&pdev->peer_free_lock);
+	qdf_list_insert_back(&pdev->peer_free_list, &peer->free_node);
+	pdev->active_work_cnt++;
+	qdf_spin_unlock_bh(&pdev->peer_free_lock);
+
+	obj_mgr_debug("active_work_cnt %u list size %u peer 0x%pK("
+		      QDF_MAC_ADDR_FMT ")",
+		      pdev->active_work_cnt,
+		      qdf_list_size(&pdev->peer_free_list),
+		      peer,
+		      QDF_MAC_ADDR_REF(macaddr));
+
+	qdf_sched_work(0, &pdev->peer_obj_free_work);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+static QDF_STATUS
+wlan_objmgr_peer_obj_destroy(struct wlan_objmgr_peer *peer)
+{
+	QDF_STATUS status;
+
+	if (qdf_in_atomic()) {
+		status = wlan_peer_obj_free_enqueue(peer);
+		if (status == QDF_STATUS_SUCCESS)
+			return status;
+
+		obj_mgr_err("enqueue failure, call free obj directly");
+	}
+
+	status = __wlan_objmgr_peer_obj_destroy(peer);
+
+	return status;
+}
+
+/**
+ * wlan_delayed_peer_obj_free_init() - Init for delayed peer obj freed queue
+ * @data: PDEV object
+ *
+ * Initialize main data structures to process peer obj destroy in a delayed
+ * workqueue.
+ *
+ * Return: QDF_STATUS_SUCCESS on success else a QDF error.
+ */
+QDF_STATUS wlan_delayed_peer_obj_free_init(void *data)
+{
+	struct wlan_objmgr_pdev *pdev = data;
+
+	if (!pdev) {
+		obj_mgr_err("pdev is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	qdf_spinlock_create(&pdev->peer_free_lock);
+	qdf_create_work(0, &pdev->peer_obj_free_work,
+			wlan_objmgr_peer_obj_free_work,
+			(void *)pdev);
+	pdev->active_work_cnt = 0;
+
+	/* Initialize PDEV's peer free list, assign default values */
+	qdf_list_create(&pdev->peer_free_list, MAX_DELAYED_FREE_PEERS);
+
+	obj_mgr_debug("Delayed peer obj free init successfully");
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * wlan_delayed_peer_obj_free_deinit() - De-Init delayed peer freed processing
+ * @data: PDEV object
+ *
+ * De-initialize main data structures to process peer obj freed in a delayed
+ * workqueue.
+ *
+ * Return: QDF_STATUS_SUCCESS on success else a QDF error.
+ */
+QDF_STATUS wlan_delayed_peer_obj_free_deinit(void *data)
+{
+	struct wlan_objmgr_pdev *pdev = data;
+
+	if (!pdev) {
+		obj_mgr_err("pdev is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	qdf_destroy_work(0, &pdev->peer_obj_free_work);
+	qdf_spinlock_destroy(&pdev->peer_free_lock);
+
+	obj_mgr_debug("Deinit successfully, active_work_cnt=%u",
+		      pdev->active_work_cnt);
+
+	return QDF_STATUS_SUCCESS;
+}
+#else
+static QDF_STATUS
+wlan_objmgr_peer_obj_destroy(struct wlan_objmgr_peer *peer)
+{
+	return __wlan_objmgr_peer_obj_destroy(peer);
+}
+#endif
+
 QDF_STATUS wlan_objmgr_peer_obj_delete(struct wlan_objmgr_peer *peer)
 {
 	uint8_t print_idx;
 	uint8_t *macaddr;
+	struct wlan_objmgr_psoc *psoc;
 
 	if (!peer) {
 		obj_mgr_err("PEER is NULL");
@@ -351,9 +565,12 @@ QDF_STATUS wlan_objmgr_peer_obj_delete(struct wlan_objmgr_peer *peer)
 	obj_mgr_debug("Logically deleting peer " QDF_MAC_ADDR_FMT,
 		      QDF_MAC_ADDR_REF(macaddr));
 
+	psoc = wlan_peer_get_psoc(peer);
+	wlan_minidump_remove(peer, sizeof(*peer), psoc, WLAN_MD_OBJMGR_PEER,
+			     "wlan_objmgr_peer");
 	print_idx = qdf_get_pidx();
 	wlan_objmgr_print_peer_ref_ids(peer, QDF_TRACE_LEVEL_DEBUG);
-	/**
+	/*
 	 * Update VDEV object state to LOGICALLY DELETED
 	 * It prevents further access of this object
 	 */
@@ -366,8 +583,8 @@ QDF_STATUS wlan_objmgr_peer_obj_delete(struct wlan_objmgr_peer *peer)
 	return QDF_STATUS_SUCCESS;
 }
 qdf_export_symbol(wlan_objmgr_peer_obj_delete);
-/**
- ** APIs to attach/detach component objects
+/*
+ * APIs to attach/detach component objects
  */
 QDF_STATUS wlan_objmgr_peer_component_obj_attach(
 		struct wlan_objmgr_peer *peer,
@@ -400,7 +617,7 @@ QDF_STATUS wlan_objmgr_peer_component_obj_attach(
 		return QDF_STATUS_SUCCESS;
 
 	/* If PEER object status is partially created means, this API is
-	invoked with differnt context. this block should be executed for async
+	invoked with different context. this block should be executed for async
 	components only */
 	/* Derive status */
 	obj_status = wlan_objmgr_peer_object_status(peer);
@@ -414,7 +631,7 @@ QDF_STATUS wlan_objmgr_peer_component_obj_attach(
 	/* Notify components about the CREATION success/failure */
 	if ((obj_status == QDF_STATUS_SUCCESS) ||
 	    (obj_status == QDF_STATUS_E_FAILURE)) {
-		/* nofity object status */
+		/* notify object status */
 		for (i = 0; i < WLAN_UMAC_MAX_COMPONENTS; i++) {
 			s_hler = g_umac_glb_obj->peer_status_handler[i];
 			arg = g_umac_glb_obj->peer_status_handler_arg[i];
@@ -424,6 +641,8 @@ QDF_STATUS wlan_objmgr_peer_component_obj_attach(
 	}
 	return QDF_STATUS_SUCCESS;
 }
+
+qdf_export_symbol(wlan_objmgr_peer_component_obj_attach);
 
 QDF_STATUS wlan_objmgr_peer_component_obj_detach(
 		struct wlan_objmgr_peer *peer,
@@ -449,7 +668,7 @@ QDF_STATUS wlan_objmgr_peer_component_obj_detach(
 	wlan_peer_obj_unlock(peer);
 
 	/* If PEER object status is partially destroyed means, this API is
-	invoked with differnt context, this block should be executed for async
+	invoked with different context, this block should be executed for async
 	components only */
 	if ((peer->obj_state == WLAN_OBJ_STATE_PARTIALLY_DELETED) ||
 	    (peer->obj_state == WLAN_OBJ_STATE_COMP_DEL_PROGRESS)) {
@@ -489,6 +708,7 @@ QDF_STATUS wlan_objmgr_peer_component_obj_detach(
 	return QDF_STATUS_SUCCESS;
 }
 
+qdf_export_symbol(wlan_objmgr_peer_component_obj_detach);
 
 QDF_STATUS wlan_objmgr_trigger_peer_comp_priv_object_creation(
 		struct wlan_objmgr_peer *peer,
@@ -595,20 +815,13 @@ void *wlan_objmgr_peer_get_comp_private_obj(
 }
 qdf_export_symbol(wlan_objmgr_peer_get_comp_private_obj);
 
-#ifdef WLAN_OBJMGR_REF_ID_DEBUG
 static inline void
 wlan_objmgr_peer_get_debug_id_ref(struct wlan_objmgr_peer *peer,
 				  wlan_objmgr_ref_dbgid id)
 {
 	qdf_atomic_inc(&peer->peer_objmgr.ref_id_dbg[id]);
 }
-#else
-static inline void
-wlan_objmgr_peer_get_debug_id_ref(struct wlan_objmgr_peer *peer,
-				  wlan_objmgr_ref_dbgid id) {}
-#endif
 
-#ifdef WLAN_OBJMGR_REF_ID_DEBUG
 static QDF_STATUS
 wlan_objmgr_peer_release_debug_id_ref(struct wlan_objmgr_peer *peer,
 				      wlan_objmgr_ref_dbgid id)
@@ -629,14 +842,6 @@ wlan_objmgr_peer_release_debug_id_ref(struct wlan_objmgr_peer *peer,
 	qdf_atomic_dec(&peer->peer_objmgr.ref_id_dbg[id]);
 	return QDF_STATUS_SUCCESS;
 }
-#else
-static QDF_STATUS
-wlan_objmgr_peer_release_debug_id_ref(struct wlan_objmgr_peer *peer,
-				      wlan_objmgr_ref_dbgid id)
-{
-	return QDF_STATUS_SUCCESS;
-}
-#endif
 
 #ifdef WLAN_OBJMGR_REF_ID_TRACE
 static inline void
@@ -1264,12 +1469,6 @@ wlan_objmgr_print_peer_ref_ids(struct wlan_objmgr_peer *peer,
 	wlan_objmgr_print_ref_ids(peer->peer_objmgr.ref_id_dbg, log_level);
 }
 
-uint32_t
-wlan_objmgr_peer_get_comp_ref_cnt(struct wlan_objmgr_peer *peer,
-				  enum wlan_umac_comp_id id)
-{
-	return qdf_atomic_read(&peer->peer_objmgr.ref_id_dbg[id]);
-}
 #else
 void
 wlan_objmgr_print_peer_ref_ids(struct wlan_objmgr_peer *peer,
@@ -1280,11 +1479,61 @@ wlan_objmgr_print_peer_ref_ids(struct wlan_objmgr_peer *peer,
 	pending_ref = qdf_atomic_read(&peer->peer_objmgr.ref_cnt);
 	obj_mgr_log_level(log_level, "Pending refs -- %d", pending_ref);
 }
+#endif
 
 uint32_t
 wlan_objmgr_peer_get_comp_ref_cnt(struct wlan_objmgr_peer *peer,
 				  enum wlan_umac_comp_id id)
 {
-	return 0;
+	return qdf_atomic_read(&peer->peer_objmgr.ref_id_dbg[id]);
+}
+
+#ifdef WLAN_FEATURE_DYNAMIC_MAC_ADDR_UPDATE
+QDF_STATUS wlan_peer_update_macaddr(struct wlan_objmgr_peer *peer,
+				    uint8_t *new_macaddr)
+{
+	struct wlan_objmgr_psoc *psoc;
+	struct wlan_objmgr_vdev *vdev;
+	uint8_t *macaddr;
+	QDF_STATUS status;
+
+	if (!peer) {
+		obj_mgr_err("PEER is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	macaddr = wlan_peer_get_macaddr(peer);
+
+	vdev = wlan_peer_get_vdev(peer);
+	if (!vdev) {
+		obj_mgr_err("VDEV is NULL for peer(" QDF_MAC_ADDR_FMT ")",
+			    QDF_MAC_ADDR_REF(macaddr));
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	/* get PSOC from VDEV, if it is NULL, return */
+	psoc = wlan_vdev_get_psoc(vdev);
+	if (!psoc) {
+		obj_mgr_err("PSOC is NULL for peer(" QDF_MAC_ADDR_FMT ")",
+			    QDF_MAC_ADDR_REF(macaddr));
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	status = wlan_objmgr_psoc_peer_detach(psoc, peer);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		obj_mgr_err("Failed to detach peer(" QDF_MAC_ADDR_FMT ")",
+			    QDF_MAC_ADDR_REF(macaddr));
+		return status;
+	}
+
+	wlan_peer_set_macaddr(peer, new_macaddr);
+
+	status = wlan_objmgr_psoc_peer_attach(psoc, peer);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		obj_mgr_err("Failed to attach peer(" QDF_MAC_ADDR_FMT ")",
+			    QDF_MAC_ADDR_REF(new_macaddr));
+		return status;
+	}
+	return QDF_STATUS_SUCCESS;
 }
 #endif

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -14,8 +15,8 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-/*
- * DOC: contains interface manager structure definations
+/**
+ * DOC: contains interface manager structure definitions
  */
 #ifndef __IF_MGR_PUBLIC_STRUCTS_H
 #define __IF_MGR_PUBLIC_STRUCTS_H
@@ -39,6 +40,23 @@
  * @WLAN_IF_MGR_EV_AP_START_BSS_COMPLETE:Event to handle start bss complete
  * @WLAN_IF_MGR_EV_AP_STOP_BSS:Event to handle stop bss request
  * @WLAN_IF_MGR_EV_AP_STOP_BSS_COMPLETE:Event to stop bss complete
+ * @WLAN_IF_MGR_EV_AP_START_ACS: Event to handle ACS start
+ * @WLAN_IF_MGR_EV_AP_STOP_ACS: Event to handle ACS stop
+ * @WLAN_IF_MGR_EV_AP_DONE_ACS: Event to handle ACS completion
+ * @WLAN_IF_MGR_EV_AP_CANCEL_ACS: Event to handle ACS cancel
+ * @WLAN_IF_MGR_EV_AP_START_HT40: Event to handle HT40 scan start
+ * @WLAN_IF_MGR_EV_AP_STOP_HT40: Event to handle HT40 scan stop
+ * @WLAN_IF_MGR_EV_AP_DONE_HT40: Event to handle HT40 scan completion
+ * @WLAN_IF_MGR_EV_AP_CANCEL_HT40: Event to handle HT40 scan cancel
+ * @WLAN_IF_MGR_EV_AP_CSA_START: Event to handle CSA start
+ * @WLAN_IF_MGR_EV_AP_CSA_COMPLETE: Event to handle csa complete
+ * @WLAN_IF_MGR_EV_STA_CSA_COMPLETE: Event to handle STA/P2P_CLI CSA completion
+ * @WLAN_IF_MGR_EV_CONNECT_ACTIVE:Event to handle connect active request
+ * @WLAN_IF_MGR_EV_NAN_PRE_ENABLE: nan pre enable
+ * @WLAN_IF_MGR_EV_NAN_POST_ENABLE: nan post enable
+ * @WLAN_IF_MGR_EV_NAN_POST_DISABLE: nan post disable
+ * @WLAN_IF_MGR_EV_AP_CHANNEL_SELECTED: AP channel has been selected
+ * @WLAN_IF_MGR_EV_MAX: Max event
  */
 enum wlan_if_mgr_evt {
 	WLAN_IF_MGR_EV_CONNECT_START = 0,
@@ -50,7 +68,23 @@ enum wlan_if_mgr_evt {
 	WLAN_IF_MGR_EV_AP_START_BSS_COMPLETE = 6,
 	WLAN_IF_MGR_EV_AP_STOP_BSS = 7,
 	WLAN_IF_MGR_EV_AP_STOP_BSS_COMPLETE = 8,
-	WLAN_IF_MGR_EV_MAX = 9,
+	WLAN_IF_MGR_EV_AP_START_ACS = 9,
+	WLAN_IF_MGR_EV_AP_STOP_ACS = 10,
+	WLAN_IF_MGR_EV_AP_DONE_ACS = 11,
+	WLAN_IF_MGR_EV_AP_CANCEL_ACS = 12,
+	WLAN_IF_MGR_EV_AP_START_HT40 = 13,
+	WLAN_IF_MGR_EV_AP_STOP_HT40 = 14,
+	WLAN_IF_MGR_EV_AP_DONE_HT40 = 15,
+	WLAN_IF_MGR_EV_AP_CANCEL_HT40 = 16,
+	WLAN_IF_MGR_EV_AP_CSA_START = 17,
+	WLAN_IF_MGR_EV_AP_CSA_COMPLETE = 18,
+	WLAN_IF_MGR_EV_STA_CSA_COMPLETE = 19,
+	WLAN_IF_MGR_EV_CONNECT_ACTIVE = 20,
+	WLAN_IF_MGR_EV_NAN_PRE_ENABLE = 21,
+	WLAN_IF_MGR_EV_NAN_POST_ENABLE = 22,
+	WLAN_IF_MGR_EV_NAN_POST_DISABLE = 23,
+	WLAN_IF_MGR_EV_AP_CHANNEL_SELECTED = 24,
+	WLAN_IF_MGR_EV_MAX,
 };
 
 /**
@@ -58,11 +92,25 @@ enum wlan_if_mgr_evt {
  * @peer_addr: MAC address of the BSS
  * @chan_freq: Frequency of the potential BSS connection
  * @beacon_interval: beacon interval of BSS
+ * @is_mlo: indicate whether MLO is supported by the BSS or not
+ * @scan_entry: scan entry data
  */
 struct validate_bss_data {
 	struct qdf_mac_addr peer_addr;
 	qdf_freq_t chan_freq;
 	uint16_t beacon_interval;
+	struct scan_cache_entry *scan_entry;
+#ifdef WLAN_FEATURE_11BE_MLO
+	bool is_mlo;
+#endif
+};
+
+/**
+ * struct if_mgr_ap_info- AP related interface manager data
+ * @ap_freq: SAP frequency
+ */
+struct if_mgr_ap_info {
+	qdf_freq_t ap_freq;
 };
 
 /**
@@ -70,10 +118,14 @@ struct validate_bss_data {
  * @status: qdf status used to indicate if connect,disconnect,
  *	    start bss,stop bss event is success/failure.
  * @validate_bss_info: struct to hold the validate candidate information
+ * @ap_info: struct to hold AP related if_mgr information
+ * @data: event data
  */
 struct if_mgr_event_data {
 	QDF_STATUS status;
 	struct validate_bss_data validate_bss_info;
+	struct if_mgr_ap_info ap_info;
+	void *data;
 };
 
 #endif

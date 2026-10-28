@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2017-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -29,17 +30,19 @@
 
 #include <qdf_status.h>
 #include <wlan_objmgr_cmn.h>
+#include "wlan_scan_public_structs.h"
 
 /* Preprocessor Definitions and Constants */
 
 /**
  * enum ser_queue_reason- reason for changes to serialization queue
- * @: SER_REQUEST: queue updated for serialization request
- * @: SER_REMOVE : queue updated for serialization remove request
- * @: SER_CANCEL : queue updated for serialization cancel request
- * @: SER_TIMEOUT : queue updated for command timeout
- * @: SER_ACTIVATION_FAILED : queue updated since command activation failed
- * @: SER_PENDING_TO_ACTIVE : queue updated for pending to active movement
+ * @SER_REQUEST: queue updated for serialization request
+ * @SER_REMOVE: queue updated for serialization remove request
+ * @SER_CANCEL: queue updated for serialization cancel request
+ * @SER_TIMEOUT: queue updated for command timeout
+ * @SER_ACTIVATION_FAILED: queue updated since command activation failed
+ * @SER_PENDING_TO_ACTIVE: queue updated for pending to active movement
+ * @SER_QUEUE_ACTION_MAX: max enumeration
  */
 enum ser_queue_reason {
 	SER_REQUEST,
@@ -61,9 +64,9 @@ enum ser_queue_reason {
 
 /**
  * enum wlan_serialization_cb_reason - reason for calling the callback
- * @WLAN_SERIALIZATION_REASON_ACTIVATE_CMD: activate the cmd by sending it to FW
- * @WLAN_SERIALIZATION_REASON_CANCEL_CMD: Cancel the cmd in the pending list
- * @WLAN_SERIALIZATION_REASON_RELEASE_MEM_CMD:cmd execution complete. Release
+ * @WLAN_SER_CB_ACTIVATE_CMD: activate the cmd by sending it to FW
+ * @WLAN_SER_CB_CANCEL_CMD: Cancel the cmd in the pending list
+ * @WLAN_SER_CB_RELEASE_MEM_CMD:cmd execution complete. Release
  *                                           the memory allocated while
  *                                           building the command
  * @WLAN_SER_CB_ACTIVE_CMD_TIMEOUT: active cmd has been timeout.
@@ -103,7 +106,8 @@ union wlan_serialization_rules_info {
 struct wlan_serialization_command;
 
 /**
- * wlan_serialization_cmd_callback() - Callback registered by the component
+ * typedef wlan_serialization_cmd_callback() - Callback registered by the
+ *                                             component
  * @wlan_cmd: Command passed by the component for serialization
  * @reason: Reason code for which the callback is being called
  *
@@ -119,9 +123,11 @@ typedef QDF_STATUS
 				   enum wlan_serialization_cb_reason reason);
 
 /**
- * wlan_serialization_comp_info_cb() - callback to fill the rules information
+ * typedef wlan_serialization_comp_info_cb() - callback to fill the rules
+ *                                             information
  * @vdev: VDEV object for which the command has been received
  * @comp_info: Information filled by the component
+ * @cmd: Command information
  *
  * This callback is registered dynamically by the component with the
  * serialization component. Serialization component invokes the callback
@@ -135,8 +141,10 @@ typedef void (*wlan_serialization_comp_info_cb)(struct wlan_objmgr_vdev *vdev,
 		struct wlan_serialization_command *cmd);
 
 /**
- * wlan_serialization_apply_rules_cb() - callback per command to apply rules
+ * typedef wlan_serialization_apply_rules_cb() - callback per command to apply
+ *                                               rules
  * @comp_info: information needed to apply the rules
+ * @comp_id: component id
  *
  * The rules are applied using this callback and decided whether to
  * allow or deny the command
@@ -149,7 +157,7 @@ typedef bool (*wlan_serialization_apply_rules_cb)(
 		uint8_t comp_id);
 
 /**
- * wlan_ser_umac_cmd_cb() - callback to validate umac_cmd
+ * typedef wlan_ser_umac_cmd_cb() - callback to validate umac_cmd
  * @umac_cmd: umac data associated with the serialization cmd
  *
  * This callback can be called at run time for a command in active queue to
@@ -161,15 +169,9 @@ typedef bool (*wlan_serialization_apply_rules_cb)(
 typedef QDF_STATUS (*wlan_ser_umac_cmd_cb)(void *umac_cmd);
 
 /**
- * enum wlan_umac_cmd_id - Command Type
+ * enum wlan_serialization_cmd_type - Command Type
  * @WLAN_SER_CMD_SCAN: Scan command
  * @WLAN_SER_CMD_NONSCAN: Non-scan command
- * @WLAN_SER_CMD_HDD_ISSUE_REASSOC_SAME_AP: HDD Reassoc cmd
- * @WLAN_SER_CMD_SME_ISSUE_REASSOC_SAME_AP: SME Reassoc cmd
- * @WLAN_SER_CMD_SME_ISSUE_DISASSOC_FOR_HANDOFF: SME Disassoc cmd
- * @WLAN_SER_CMD_SME_ISSUE_ASSOC_TO_SIMILAR_AP: SME Assoc cmd
- * @WLAN_SER_CMD_FORCE_IBSS_LEAVE: IBSS leave AP cmd
- * @WLAN_SER_CMD_SME_ISSUE_FT_REASSOC: SME reassoc cmd
  * @WLAN_SER_CMD_FORCE_DISASSOC_STA: Force diassoc for STA vap
  * @WLAN_SER_CMD_FORCE_DEAUTH_STA: Force deauth for STA vap
  * @WLAN_SER_CMD_PERFORM_PRE_AUTH: Pre auth ops cmd
@@ -178,6 +180,7 @@ typedef QDF_STATUS (*wlan_ser_umac_cmd_cb)(void *umac_cmd);
  * @WLAN_SER_CMD_NDP_RESP_REQ: NDP response to request cmd
  * @WLAN_SER_CMD_NDP_DATA_END_INIT_REQ: NDP data end init request
  * @WLAN_SER_CMD_NDP_END_ALL_REQ: NDP close all request
+ * @WLAN_SER_CMD_NDP_UPDATE_CONFIG_REQ: NDP update config request
  * @WLAN_SER_CMD_ADDTS: ADD Ts cmd
  * @WLAN_SER_CMD_DELTS: Del Ts cmd
  * @WLAN_SER_CMD_TDLS_SEND_MGMT: TDLS mgmt send cmd
@@ -195,19 +198,20 @@ typedef QDF_STATUS (*wlan_ser_umac_cmd_cb)(void *umac_cmd);
  * @WLAN_SER_CMD_VDEV_RESTART: Cmd to restart a VDEV
  * @WLAN_SER_CMD_PDEV_RESTART: Cmd to restart all VDEVs of a PDEV
  * @WLAN_SER_CMD_PDEV_CSA_RESTART: Cmd to CSA restart all AP VDEVs of a PDEV
- * @WLAN_SER_CMD_GET_DISCONNECT_STATS: Cmd to get peer stats on disconnection
+ * @WLAN_SER_CMD_VDEV_ROAM: Cmd to roam a STA VDEV
+ * @WLAN_SER_CMD_SET_MLO_LINK: Cmd to force mlo link active/inactive
+ * @WLAN_SER_CMD_MLO_VDEV_LINK_SWITCH: Cmd to serialize link switch operation
+ * @WLAN_SER_CMD_SAP_BW_UPDATE: Cmd to serialize SAP BW update operation
+ * @WLAN_SER_CMD_HIGH_AP_AVAILABILITY: Cmd to serialize high ap availability
+ * operation
+ * @WLAN_SER_CMD_LINK_RECFG: Cmd to serialize Link recfg operation
+ * @WLAN_SER_CMD_MAX: Max enumeration
  */
 enum wlan_serialization_cmd_type {
 	/* all scan command before non-scan */
 	WLAN_SER_CMD_SCAN,
 	/* all non-scan command below */
 	WLAN_SER_CMD_NONSCAN,
-	WLAN_SER_CMD_HDD_ISSUE_REASSOC_SAME_AP,
-	WLAN_SER_CMD_SME_ISSUE_REASSOC_SAME_AP,
-	WLAN_SER_CMD_SME_ISSUE_DISASSOC_FOR_HANDOFF,
-	WLAN_SER_CMD_SME_ISSUE_ASSOC_TO_SIMILAR_AP,
-	WLAN_SER_CMD_FORCE_IBSS_LEAVE,
-	WLAN_SER_CMD_SME_ISSUE_FT_REASSOC,
 	WLAN_SER_CMD_FORCE_DISASSOC_STA,
 	WLAN_SER_CMD_FORCE_DEAUTH_STA,
 	WLAN_SER_CMD_PERFORM_PRE_AUTH,
@@ -216,6 +220,7 @@ enum wlan_serialization_cmd_type {
 	WLAN_SER_CMD_NDP_RESP_REQ,
 	WLAN_SER_CMD_NDP_DATA_END_INIT_REQ,
 	WLAN_SER_CMD_NDP_END_ALL_REQ,
+	WLAN_SER_CMD_NDP_UPDATE_CONFIG_REQ,
 	WLAN_SER_CMD_ADDTS,
 	WLAN_SER_CMD_DELTS,
 	WLAN_SER_CMD_TDLS_SEND_MGMT,
@@ -233,7 +238,12 @@ enum wlan_serialization_cmd_type {
 	WLAN_SER_CMD_VDEV_RESTART,
 	WLAN_SER_CMD_PDEV_RESTART,
 	WLAN_SER_CMD_PDEV_CSA_RESTART,
-	WLAN_SER_CMD_GET_DISCONNECT_STATS,
+	WLAN_SER_CMD_VDEV_ROAM,
+	WLAN_SER_CMD_SET_MLO_LINK,
+	WLAN_SER_CMD_MLO_VDEV_LINK_SWITCH,
+	WLAN_SER_CMD_SAP_BW_UPDATE,
+	WLAN_SER_CMD_HIGH_AP_AVAILABILITY,
+	WLAN_SER_CMD_LINK_RECFG,
 	WLAN_SER_CMD_MAX
 };
 
@@ -250,6 +260,7 @@ enum wlan_serialization_cmd_type {
  * @WLAN_SER_CANCEL_VDEV_NON_SCAN_NB_CMD: Cancel all non-blocking,
  * non-scan commands of a given vdev
  * @WLAN_SER_CANCEL_NON_SCAN_CMD: Cancel the given non scan command
+ * @WLAN_SER_CANCEL_MAX: Max enumeration
  */
 enum wlan_serialization_cancel_type {
 	WLAN_SER_CANCEL_SINGLE_SCAN,
@@ -289,6 +300,7 @@ enum wlan_serialization_status {
  * @WLAN_SER_CMD_IN_PENDING_LIST: Command cancelled from pending list
  * @WLAN_SER_CMD_IN_ACTIVE_LIST: Command cancelled from active list
  * @WLAN_SER_CMDS_IN_ALL_LISTS: Command cancelled from all lists
+ * @WLAN_SER_CMD_MARKED_FOR_ACTIVATION:
  * @WLAN_SER_CMD_NOT_FOUND: Specified command to be cancelled
  *                                    not found in the lists
  */
@@ -302,9 +314,9 @@ enum wlan_serialization_cmd_status {
 
 /**
  * enum wlan_ser_cmd_attr - Serialization cmd attribute
- * @WLAN_SER_CMD_ATTR_NONE - No attribuate associated
- * @WLAN_SER_CMD_ATTR_BLOCK - Blocking attribute
- * @WLAN_SER_CMD_ATTR_NONBLOCK - Non-blocking attribute
+ * @WLAN_SER_CMD_ATTR_NONE: No attribuate associated
+ * @WLAN_SER_CMD_ATTR_BLOCK: Blocking attribute
+ * @WLAN_SER_CMD_ATTR_NONBLOCK: Non-blocking attribute
  */
 enum wlan_ser_cmd_attr {
 	WLAN_SER_CMD_ATTR_NONE,
@@ -314,7 +326,7 @@ enum wlan_ser_cmd_attr {
 
 /**
  * struct wlan_serialization_command - Command to be serialized
- * @wlan_serialization_cmd_type: Type of command
+ * @cmd_type: Type of command
  * @cmd_id: Command Identifier
  * @cmd_cb: Command callback
  * @source: component ID of the source of the command
@@ -453,7 +465,7 @@ wlan_serialization_deregister_comp_info_cb(
  *						callback
  * @psoc: PSOC object information
  * @cmd_type: Command Type
- * @cb: Callback
+ * @apply_rules_cb: Callback
  *
  * This is called from component during its initialization.It initializes
  * callback handler for given cmd_type in a 1-D array.
@@ -482,28 +494,30 @@ wlan_serialization_deregister_apply_rules_cb(
 		enum wlan_serialization_cmd_type cmd_type);
 
 /**
- * @wlan_serialization_init() - Serialization component initialization routine
+ * wlan_serialization_init() - Serialization component initialization routine
  *
  * Return - QDF Status
  */
 QDF_STATUS wlan_serialization_init(void);
 
 /**
- * @wlan_serialization_deinit() - Serialization component de-init routine
+ * wlan_serialization_deinit() - Serialization component de-init routine
  *
  * Return - QDF Status
  */
 QDF_STATUS wlan_serialization_deinit(void);
 
 /**
- * @wlan_serialization_psoc_enable() - Serialization component enable routine
+ * wlan_serialization_psoc_enable() - Serialization component enable routine
+ * @psoc: pointer to psoc
  *
  * Return - QDF Status
  */
 QDF_STATUS wlan_serialization_psoc_enable(struct wlan_objmgr_psoc *psoc);
 
 /**
- * @wlan_serialization_psoc_disable() - Serialization component disable routine
+ * wlan_serialization_psoc_disable() - Serialization component disable routine
+ * @psoc: pointer to psoc
  *
  * Return - QDF Status
  */
@@ -528,19 +542,9 @@ enum wlan_serialization_cmd_status
 wlan_serialization_pdev_scan_status(struct wlan_objmgr_pdev *pdev);
 
 /**
- * wlan_serialization_non_scan_cmd_status() - Return status of pdev non-scan cmd
- * @pdev: PDEV Object
- * @cmd_id: ID of the command for which the status has to be checked
- *
- * Return: Status of the command for the corresponding pdev
- */
-enum wlan_serialization_cmd_status
-wlan_serialization_non_scan_cmd_status(struct wlan_objmgr_pdev *pdev,
-				       enum wlan_serialization_cmd_type cmd_id);
-
-/**
  * wlan_serialization_is_cmd_present_in_pending_queue() - Return if the command
  *				is already present in pending queue
+ * @psoc: pointer to psoc
  * @cmd: pointer to serialization command to check
  *
  * This API will check if command is present in pending queue. If present
@@ -551,9 +555,22 @@ wlan_serialization_non_scan_cmd_status(struct wlan_objmgr_pdev *pdev,
 bool wlan_serialization_is_cmd_present_in_pending_queue(
 		struct wlan_objmgr_psoc *psoc,
 		struct wlan_serialization_command *cmd);
+
+/**
+ * wlan_ser_is_non_scan_cmd_type_in_vdev_queue() - check if a non scan cmd
+ * type is present in pending vdev queue, without checking the cmd id
+ * @vdev: vdev on which cmd need to be check
+ * @cmd_type: command type to check
+ *
+ * Return: true or false
+ */
+bool wlan_ser_is_non_scan_cmd_type_in_vdev_queue(struct wlan_objmgr_vdev *vdev,
+				enum wlan_serialization_cmd_type cmd_type);
+
 /**
  * wlan_serialization_is_cmd_present_in_active_queue() - Return if the command
  *			is already present in active queue
+ * @psoc: pointer to psoc
  * @cmd: pointer to serialization command to check
  *
  * This API will check if command is present in active queue. If present
@@ -584,6 +601,7 @@ wlan_serialization_get_scan_cmd_using_scan_id(
 		struct wlan_objmgr_psoc *psoc,
 		uint8_t vdev_id, uint16_t scan_id,
 		uint8_t is_scan_cmd_from_active_queue);
+
 /**
  * wlan_serialization_get_active_cmd() - Return active umac command which
  *  matches vdev and cmd type
@@ -715,4 +733,36 @@ void wlan_serialization_purge_all_scan_cmd_by_vdev_id(
  * Return: QDF_STATUS
  */
 QDF_STATUS wlan_ser_vdev_queue_disable(struct wlan_objmgr_vdev *vdev);
+
+/**
+ * wlan_get_vdev_status() - API to check vdev scan status
+ * @vdev: vdev object
+ *
+ * Return: enum scm_scan_status
+ */
+enum scm_scan_status
+wlan_get_vdev_status(struct wlan_objmgr_vdev *vdev);
+
+/**
+ * wlan_get_pdev_status() - API to check pdev scan status
+ * @pdev: pdev object
+ *
+ * Return: enum scm_scan_status
+ */
+enum scm_scan_status
+wlan_get_pdev_status(struct wlan_objmgr_pdev *pdev);
+
+/**
+ * wlan_serialization_is_blocking_non_scan_cmd_waiting() - find if any
+ *			blocking cmd in active or pending queue
+ * @pdev: Objmgr pdev
+ *
+ * This API will be called to find out if any blocking cmd is present in
+ * active or pending queue
+ *
+ * Return: true or false
+ */
+bool
+wlan_serialization_is_blocking_non_scan_cmd_waiting(
+				struct wlan_objmgr_pdev *pdev);
 #endif

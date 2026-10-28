@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2017-2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -76,22 +76,25 @@ static QDF_STATUS pmo_core_cache_ns_in_vdev_priv(
 {
 	QDF_STATUS status = QDF_STATUS_SUCCESS;
 	struct pmo_vdev_priv_obj *vdev_ctx;
-	struct pmo_ns_offload_params request;
+	struct pmo_ns_offload_params *request;
 	struct wlan_objmgr_peer *peer;
+	uint8_t *self_addr, *peer_addr;
 
 	vdev_ctx = pmo_vdev_get_priv(vdev);
 
-	qdf_mem_zero(&request, sizeof(request));
-	pmo_core_fill_ns_addr(&request, ns_req);
+	request = qdf_mem_malloc(sizeof(*request));
+	if (!request) {
+		pmo_err("malloc failed for offload params");
+		return QDF_STATUS_E_NOMEM;
+	}
 
-	request.enable = PMO_OFFLOAD_ENABLE;
-	request.is_offload_applied = false;
-	qdf_mem_copy(&request.self_macaddr.bytes,
-			  wlan_vdev_mlme_get_macaddr(vdev),
-			  QDF_MAC_ADDR_SIZE);
+	pmo_core_fill_ns_addr(request, ns_req);
+
+	request->enable = PMO_OFFLOAD_ENABLE;
+	request->is_offload_applied = false;
 
 	/* set number of ns offload address count */
-	request.num_ns_offload_count = ns_req->count;
+	request->num_ns_offload_count = ns_req->count;
 
 	peer = wlan_objmgr_vdev_try_get_bsspeer(vdev, WLAN_PMO_ID);
 	if (!peer) {
@@ -99,21 +102,32 @@ static QDF_STATUS pmo_core_cache_ns_in_vdev_priv(
 		status = QDF_STATUS_E_INVAL;
 		goto out;
 	}
+
+	if (wlan_vdev_mlme_is_mlo_vdev(vdev)) {
+		self_addr = wlan_vdev_mlme_get_mldaddr(vdev);
+		peer_addr = wlan_peer_mlme_get_mldaddr(peer);
+	} else {
+		self_addr = wlan_vdev_mlme_get_macaddr(vdev);
+		peer_addr = wlan_peer_get_macaddr(peer);
+	}
+
 	pmo_debug("vdev self mac addr: "QDF_MAC_ADDR_FMT" bss peer mac addr: "QDF_MAC_ADDR_FMT,
-		QDF_MAC_ADDR_REF(wlan_vdev_mlme_get_macaddr(vdev)),
-		QDF_MAC_ADDR_REF(wlan_peer_get_macaddr(peer)));
+		QDF_MAC_ADDR_REF(self_addr),
+		QDF_MAC_ADDR_REF(peer_addr));
+
+	qdf_mem_copy(&request->self_macaddr.bytes, self_addr,
+		     QDF_MAC_ADDR_SIZE);
 	/* get peer and peer mac accdress aka ap mac address */
-	qdf_mem_copy(&request.bssid,
-		wlan_peer_get_macaddr(peer),
-		QDF_MAC_ADDR_SIZE);
+	qdf_mem_copy(&request->bssid, peer_addr,
+		     QDF_MAC_ADDR_SIZE);
 	wlan_objmgr_peer_release_ref(peer, WLAN_PMO_ID);
 	/* cache ns request */
 	qdf_spin_lock_bh(&vdev_ctx->pmo_vdev_lock);
-	qdf_mem_copy(&vdev_ctx->vdev_ns_req, &request,
-		sizeof(vdev_ctx->vdev_ns_req));
+	qdf_mem_copy(&vdev_ctx->vdev_ns_req, request,
+		     sizeof(vdev_ctx->vdev_ns_req));
 	qdf_spin_unlock_bh(&vdev_ctx->pmo_vdev_lock);
 out:
-
+	qdf_mem_free(request);
 	return status;
 }
 
@@ -228,11 +242,6 @@ static QDF_STATUS pmo_core_ns_offload_sanity(struct wlan_objmgr_vdev *vdev)
 		return QDF_STATUS_E_INVAL;
 	}
 
-	if (!vdev_ctx->pmo_psoc_ctx->psoc_cfg.ns_offload_enable_dynamic) {
-		pmo_debug("ns offload dynamically disable");
-		return QDF_STATUS_E_INVAL;
-	}
-
 	if (!pmo_core_is_vdev_supports_offload(vdev)) {
 		pmo_debug("vdev in invalid opmode for ns offload %d",
 			pmo_get_vdev_opmode(vdev));
@@ -266,6 +275,13 @@ QDF_STATUS pmo_core_ns_check_offload(struct wlan_objmgr_psoc *psoc,
 	opmode = pmo_get_vdev_opmode(vdev);
 	if (opmode == QDF_NDI_MODE) {
 		pmo_debug("NS offload not supported in NaN mode");
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_PMO_ID);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (wlan_vdev_mlme_get_is_mlo_link(psoc, vdev_id)) {
+		pmo_debug("NS offload not supported for MLO partner link "
+			  "with vdev_id[%d]", vdev_id);
 		wlan_objmgr_vdev_release_ref(vdev, WLAN_PMO_ID);
 		return QDF_STATUS_E_INVAL;
 	}
@@ -387,25 +403,6 @@ QDF_STATUS pmo_core_enable_ns_offload_in_fwr(struct wlan_objmgr_vdev *vdev,
 
 	vdev_ctx = pmo_vdev_get_priv(vdev);
 
-	status = pmo_core_ns_offload_sanity(vdev);
-	if (status != QDF_STATUS_SUCCESS)
-		goto dec_ref;
-
-	if (trigger == pmo_ns_offload_dynamic_update) {
-		/*
-		 * user disable ns offload using ioctl/vendor cmd dynamically.
-		 */
-		vdev_ctx->pmo_psoc_ctx->psoc_cfg.ns_offload_enable_dynamic =
-			true;
-		goto skip_ns_dynamic_check;
-	}
-
-	if (!vdev_ctx->pmo_psoc_ctx->psoc_cfg.ns_offload_enable_dynamic) {
-		pmo_debug("ns offload dynamically disable");
-		goto dec_ref;
-	}
-
-skip_ns_dynamic_check:
 	qdf_spin_lock_bh(&vdev_ctx->pmo_vdev_lock);
 	if (vdev_ctx->vdev_ns_req.num_ns_offload_count == 0) {
 		qdf_spin_unlock_bh(&vdev_ctx->pmo_vdev_lock);
@@ -445,32 +442,11 @@ QDF_STATUS pmo_core_disable_ns_offload_in_fwr(struct wlan_objmgr_vdev *vdev,
 		goto out;
 
 	vdev_ctx = pmo_vdev_get_priv(vdev);
-
-	status = pmo_core_ns_offload_sanity(vdev);
-	if (status != QDF_STATUS_SUCCESS)
-		goto dec_ref;
-
-	if (trigger == pmo_ns_offload_dynamic_update) {
-		/*
-		 * user disable ns offload using ioctl/vendor cmd dynamically.
-		 */
-		vdev_ctx->pmo_psoc_ctx->psoc_cfg.ns_offload_enable_dynamic =
-			false;
-		goto skip_ns_dynamic_check;
-	}
-
-	if (!vdev_ctx->pmo_psoc_ctx->psoc_cfg.ns_offload_enable_dynamic) {
-		pmo_debug("ns offload dynamically disable");
-		goto dec_ref;
-	}
-
-skip_ns_dynamic_check:
 	vdev_id = pmo_vdev_get_id(vdev);
 	pmo_debug("disable ns offload in fwr vdev id: %d vdev: %pK trigger: %d",
-		vdev_id, vdev, trigger);
+		  vdev_id, vdev, trigger);
 
 	status = pmo_core_do_disable_ns_offload(vdev, vdev_id, trigger);
-dec_ref:
 	wlan_objmgr_vdev_release_ref(vdev, WLAN_PMO_ID);
 out:
 	pmo_exit();
@@ -518,4 +494,74 @@ out:
 	pmo_exit();
 
 	return status;
+}
+
+bool
+pmo_core_get_ns_offload_enable_dynamic(struct wlan_objmgr_vdev *vdev)
+{
+	QDF_STATUS status;
+	struct pmo_vdev_priv_obj *vdev_ctx;
+	struct pmo_psoc_priv_obj *pmo_psoc_ctx;
+	bool ret = false;
+
+	if (!vdev) {
+		pmo_err("vdev is NULL");
+		goto out;
+	}
+
+	status = pmo_vdev_get_ref(vdev);
+	if (status != QDF_STATUS_SUCCESS)
+		goto out;
+
+	status = pmo_core_ns_offload_sanity(vdev);
+	if (status != QDF_STATUS_SUCCESS)
+		goto dec_ref;
+
+	vdev_ctx = pmo_vdev_get_priv(vdev);
+	pmo_psoc_ctx = vdev_ctx->pmo_psoc_ctx;
+
+	ret = pmo_psoc_ctx->psoc_cfg.ns_offload_enable_dynamic;
+dec_ref:
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_PMO_ID);
+out:
+	return ret;
+}
+
+void
+pmo_core_set_ns_offload_enable_dynamic(struct wlan_objmgr_vdev *vdev,
+				       enum pmo_offload_trigger trigger,
+				       bool ns_offload_enable_dyn)
+{
+	QDF_STATUS status;
+	struct pmo_vdev_priv_obj *vdev_ctx;
+	struct pmo_psoc_priv_obj *pmo_psoc_ctx;
+
+	if (!vdev) {
+		pmo_err("vdev is NULL");
+		goto out;
+	}
+
+	status = pmo_vdev_get_ref(vdev);
+	if (status != QDF_STATUS_SUCCESS)
+		goto out;
+
+	vdev_ctx = pmo_vdev_get_priv(vdev);
+	pmo_psoc_ctx = vdev_ctx->pmo_psoc_ctx;
+
+	status = pmo_core_ns_offload_sanity(vdev);
+	if (status != QDF_STATUS_SUCCESS)
+		goto dec_ref;
+
+	if (trigger == pmo_ns_offload_dynamic_update) {
+		/*
+		 *user enable ns offload using ioctl/vendor cmd dynamically.
+		 */
+		pmo_psoc_ctx->psoc_cfg.ns_offload_enable_dynamic =
+							ns_offload_enable_dyn;
+		goto dec_ref;
+	}
+dec_ref:
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_PMO_ID);
+out:
+	return;
 }

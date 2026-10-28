@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2016-2017,2019-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2017,2019-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -17,8 +18,8 @@
  */
 
 /**
- * @file cdp_txrx_pflow.h
- * @brief Define the host data path peer flow API functions
+ * DOC: cdp_txrx_pflow.h
+ * Define the host data path peer flow API functions
  * called by the host control SW and the OS interface module
  */
 #ifndef _CDP_TXRX_PFLOW_H_
@@ -27,14 +28,14 @@
 #include <cdp_txrx_stats_struct.h>
 #include "cdp_txrx_ops.h"
 #include "cdp_txrx_handle.h"
+#include <cdp_txrx_cmn.h>
 
 static inline uint32_t cdp_pflow_update_pdev_params
 	(ol_txrx_soc_handle soc, uint8_t pdev_id,
 	enum _dp_param_t param, uint32_t val, void *ctx)
 {
 	if (!soc || !soc->ops) {
-		QDF_TRACE(QDF_MODULE_ID_CDP, QDF_TRACE_LEVEL_DEBUG,
-				"%s: Invalid Instance", __func__);
+		dp_cdp_debug("Invalid Instance");
 		QDF_BUG(0);
 		return 0;
 	}

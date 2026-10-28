@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2017, 2019-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017, 2019-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -56,7 +57,6 @@
 #define IPN_LEN 6
 #define FILS_SESSION_LENGTH 8
 #define FILS_MAX_KDE_LIST_LEN 255
-#define FILS_MAX_HLP_DATA_LEN 2048
 
 /* 12.12.2.5.3 80211-ai draft */
 #define FILS_SHA384_KEK_LEN 64
@@ -126,6 +126,9 @@
 
 #define KDE_OUI_TYPE   "\x00\x0F\xAC"
 #define KDE_OUI_TYPE_SIZE  3
+#define KDE_TYPE 0xdd
+#define KDE_TYPE_SIZE 1
+#define KDE_LEN_SIZE 1
 
 #define SINGLE_ELEMENT_HASH_CNT 1
 
@@ -140,12 +143,12 @@ struct eap_auth_reserved {
 	uint8_t flag_r:1;
 	uint8_t flag_b:1;
 	uint8_t flag_l:1;
-	uint8_t reverved:5;
+	uint8_t reserved:5;
 };
 
 /*
  * struct fils_eap_tlv: this structure defines the eap header
- * for eap packet present in warpped data element IE
+ * for eap packet present in wrapped data element IE
  * @type: type of packet
  * @length: length of packet
  * @data: pointer to eap data
@@ -254,6 +257,13 @@ struct mac_ft_ie {
 	struct mac_ft_igtk_ie igtk_ie;
 };
 
+#ifdef WLAN_FEATURE_FILS_SK_SAP
+#define FILS_GTK_LEN 16
+#define FILS_GMK_LEN 32
+#define FILS_GNONCE_LEN 32
+#define FILS_TK_INDEX 0
+#define FILS_GTK_INDEX 2
+#endif
 #define FILS_PMK_LEN 48
 #define FILS_PMK_NAME_LEN 16
 #define FILS_FT_MAX_LEN 48
@@ -334,7 +344,7 @@ struct pe_fils_session {
 	uint16_t sequence_number;
 	uint8_t fils_session[SIR_FILS_SESSION_LENGTH];
 	uint8_t fils_nonce[SIR_FILS_NONCE_LENGTH];
-	uint8_t rsn_ie[WLAN_MAX_IE_LEN];
+	uint8_t rsn_ie[WLAN_MAX_IE_LEN + 2];
 	uint8_t rsn_ie_len;
 	bool group_mgmt_cipher_present;
 	struct mac_ft_ie ft_ie;

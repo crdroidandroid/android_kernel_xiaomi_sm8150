@@ -1,5 +1,7 @@
 /*
  * Copyright (c) 2015-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -24,6 +26,7 @@
 #include "hif_main.h"
 #include "qdf_util.h"
 #include "hif_exec.h"
+#include <qdf_tracepoint.h>
 
 #ifndef DATA_CE_SW_INDEX_NO_INLINE_UPDATE
 #define DATA_CE_UPDATE_SWINDEX(x, scn, addr)				\
@@ -35,8 +38,8 @@
 /*
  * Number of times to check for any pending tx/rx completion on
  * a copy engine, this count should be big enough. Once we hit
- * this threashold we'll not check for any Tx/Rx comlpetion in same
- * interrupt handling. Note that this threashold is only used for
+ * this threshold we'll not check for any Tx/Rx completion in same
+ * interrupt handling. Note that this threshold is only used for
  * Rx interrupt processing, this can be used tor Tx as well if we
  * suspect any infinite loop in checking for pending Tx completion.
  */
@@ -50,10 +53,8 @@
 #define CE_ALL_BITMAP  0xFFFF
 
 #define HIF_REQUESTED_EVENTS 20
-/**
- * enum ce_id_type
- *
- * @ce_id_type: Copy engine ID
+/*
+ * enum ce_id_type - Copy engine ID
  */
 enum ce_id_type {
 	CE_ID_0,
@@ -68,13 +69,18 @@ enum ce_id_type {
 	CE_ID_9,
 	CE_ID_10,
 	CE_ID_11,
+#ifdef QCA_WIFI_QCN9224
+	CE_ID_12,
+	CE_ID_13,
+	CE_ID_14,
+	CE_ID_15,
+#endif
 	CE_ID_MAX
 };
 
+#ifdef CE_TASKLET_DEBUG_ENABLE
 /**
- * enum ce_buckets
- *
- * @ce_buckets: CE tasklet time buckets
+ * enum ce_buckets - CE tasklet time buckets
  * @CE_BUCKET_500_US: tasklet bucket to store 0-0.5ms
  * @CE_BUCKET_1_MS: tasklet bucket to store 0.5-1ms
  * @CE_BUCKET_2_MS: tasklet bucket to store 1-2ms
@@ -83,7 +89,6 @@ enum ce_id_type {
  * @CE_BUCKET_BEYOND: tasklet bucket to store > 10ms
  * @CE_BUCKET_MAX: enum max value
  */
-#ifdef CE_TASKLET_DEBUG_ENABLE
 enum ce_buckets {
 	CE_BUCKET_500_US,
 	CE_BUCKET_1_MS,
@@ -112,7 +117,7 @@ struct HIF_CE_pipe_info {
 	/* Handle of underlying Copy Engine */
 	struct CE_handle *ce_hdl;
 
-	/* Our pipe number; facilitiates use of pipe_info ptrs. */
+	/* Our pipe number; facilitates use of pipe_info ptrs. */
 	uint8_t pipe_num;
 
 	/* Convenience back pointer to HIF_CE_state. */
@@ -140,8 +145,8 @@ struct HIF_CE_pipe_info {
  * @intr_tq: intr_tq
  * @ce_id: ce_id
  * @inited: inited
+ * @hi_tasklet_ce:
  * @hif_ce_state: hif_ce_state
- * @from_irq: from_irq
  */
 struct ce_tasklet_entry {
 	struct tasklet_struct intr_tq;
@@ -173,6 +178,9 @@ extern struct hif_execution_ops napi_sched_ops;
  * @ce_tasklet_sched_bucket: Tasklet time in queue buckets
  * @ce_tasklet_exec_last_update: Latest timestamp when bucket is updated
  * @ce_tasklet_sched_last_update: Latest timestamp when bucket is updated
+ * @ce_ring_full_count:
+ * @ce_manual_tasklet_schedule_count:
+ * @ce_last_manual_tasklet_schedule_ts:
  */
 struct ce_stats {
 	uint32_t ce_per_cpu[CE_COUNT_MAX][QDF_MAX_AVAILABLE_CPU];
@@ -186,6 +194,11 @@ struct ce_stats {
 	uint64_t ce_tasklet_sched_bucket[CE_COUNT_MAX][CE_BUCKET_MAX];
 	uint64_t ce_tasklet_exec_last_update[CE_COUNT_MAX][CE_BUCKET_MAX];
 	uint64_t ce_tasklet_sched_last_update[CE_COUNT_MAX][CE_BUCKET_MAX];
+#ifdef CE_TASKLET_SCHEDULE_ON_FULL
+	uint32_t ce_ring_full_count[CE_COUNT_MAX];
+	uint32_t ce_manual_tasklet_schedule_count[CE_COUNT_MAX];
+	uint64_t ce_last_manual_tasklet_schedule_ts[CE_COUNT_MAX];
+#endif
 #endif
 };
 
@@ -222,6 +235,8 @@ struct HIF_CE_state {
 	struct CE_handle *ce_diag;
 	struct ce_stats stats;
 	struct ce_ops *ce_services;
+	struct service_to_pipe *tgt_svc_map;
+	int sz_tgt_svc_map;
 };
 
 /*
@@ -270,6 +285,7 @@ struct ce_info {
  * struct ce_index
  *
  * @id: CE id
+ * @u: union of legacy_info and srng_info
  * @sw_index: sw index
  * @write_index: write index
  * @hp: ring head pointer
@@ -299,6 +315,7 @@ struct ce_index {
  * @tlv_header: tlv header
  * @active_tasklet_count: active tasklet count
  * @active_grp_tasklet_cnt: active grp tasklet count
+ * @ce_count:
  * @ce_info: CE info
  */
 struct hang_event_info {
@@ -343,14 +360,16 @@ void hif_get_target_ce_config(struct hif_softc *scn,
 		uint32_t *shadow_cfg_v1_sz_ret);
 
 #ifdef WLAN_FEATURE_EPPING
-void hif_ce_prepare_epping_config(struct HIF_CE_state *hif_state);
+void hif_ce_prepare_epping_config(struct hif_softc *scn,
+				  struct HIF_CE_state *hif_state);
 void hif_select_epping_service_to_pipe_map(struct service_to_pipe
 					   **tgt_svc_map_to_use,
 					   uint32_t *sz_tgt_svc_map_to_use);
 
 #else
 static inline
-void hif_ce_prepare_epping_config(struct HIF_CE_state *hif_state)
+void hif_ce_prepare_epping_config(struct hif_softc *scn,
+				  struct HIF_CE_state *hif_state)
 { }
 static inline
 void hif_select_epping_service_to_pipe_map(struct service_to_pipe
@@ -362,4 +381,57 @@ void hif_select_epping_service_to_pipe_map(struct service_to_pipe
 void ce_service_register_module(enum ce_target_type target_type,
 				struct ce_ops* (*ce_attach)(void));
 
+#ifdef CONFIG_SHADOW_V3
+void hif_get_shadow_reg_config_v3(struct hif_softc *scn,
+				  struct pld_shadow_reg_v3_cfg **shadow_config,
+				  int *num_shadow_registers_configured);
+void hif_preare_shadow_register_cfg_v3(struct hif_softc *scn);
+#endif
+#ifdef CE_CMN_REG_CFG_QMI
+uint32_t hif_get_num_ce_src_dest_valid(struct hif_softc *scn);
+uint32_t hif_get_common_reg_per_ce(struct hif_softc *scn);
+bool hif_ce_cmn_cfg_supported(struct hif_softc *scn);
+#else
+static inline bool hif_ce_cmn_cfg_supported(struct hif_softc *scn)
+{
+	return false;
+}
+#endif
+
+#ifdef WLAN_TRACEPOINTS
+/**
+ * ce_trace_hif_hist_event() - Trace CE event
+ *  latency
+ * @ce_id: CE ID
+ * @hp: head pointor
+ * @tp: tail pointor
+ * @cpu_id: CPU ID
+ * @time: timestamp
+ * @type: event type
+ *
+ * Return: None
+ */
+static inline
+void ce_trace_hif_hist_event(uint8_t ce_id,
+			     uint32_t hp,
+			     uint32_t tp,
+			     int cpu_id,
+			     uint64_t time,
+			     uint8_t type)
+{
+	if (qdf_trace_hif_hist_event_enabled())
+		qdf_trace_hif_hist_event(true, ce_id, hp, tp,
+					 cpu_id, time, type);
+}
+#else
+static inline
+void ce_trace_hif_hist_event(uint8_t ce_id,
+			     uint32_t hp,
+			     uint32_t tp,
+			     int cpu_id,
+			     uint64_t time,
+			     uint8_t type)
+{
+}
+#endif
 #endif /* __CE_H__ */

@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2018-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2018-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -19,6 +20,48 @@
 #include "wlan_policy_mgr_i.h"
 #include "cfg_ucfg_api.h"
 #include "wlan_policy_mgr_api.h"
+#include "wlan_nan_api.h"
+#include "wlan_mlo_link_force.h"
+#include "wlan_mlme_api.h"
+
+/*
+ * Max allowed active vdevs as per firmware. MAX_CONC_CXNS should be
+ * same as this.
+ */
+#ifdef WLAN_FEATURE_SON
+#define MAX_CONC_CXNS    MAX_NUMBER_OF_CONC_CONNECTIONS
+#else
+#define MAX_CONC_CXNS 4
+#endif
+
+#ifdef WLAN_FEATURE_SR
+/**
+ * policy_mgr_init_same_mac_conc_sr_status() - Function initializes default
+ * value to sr_in_same_mac_conc based on INI g_enable_sr_in_same_mac_conc
+ *
+ * @psoc: Pointer to PSOC
+ *
+ * Return: void
+ */
+static void
+policy_mgr_init_same_mac_conc_sr_status(struct wlan_objmgr_psoc *psoc)
+{
+	struct policy_mgr_psoc_priv_obj *pm_ctx;
+
+	pm_ctx = policy_mgr_get_context(psoc);
+	if (!pm_ctx) {
+		policy_mgr_err("Invalid Context");
+		return;
+	}
+
+	pm_ctx->cfg.sr_in_same_mac_conc =
+		cfg_get(psoc, CFG_ENABLE_SR_IN_SAME_MAC_CONC);
+}
+#else
+static void
+policy_mgr_init_same_mac_conc_sr_status(struct wlan_objmgr_psoc *psoc)
+{}
+#endif
 
 static QDF_STATUS policy_mgr_init_cfg(struct wlan_objmgr_psoc *psoc)
 {
@@ -33,8 +76,30 @@ static QDF_STATUS policy_mgr_init_cfg(struct wlan_objmgr_psoc *psoc)
 	cfg = &pm_ctx->cfg;
 
 	cfg->mcc_to_scc_switch = cfg_get(psoc, CFG_MCC_TO_SCC_SWITCH);
+	if (cfg->mcc_to_scc_switch != QDF_MCC_TO_SCC_SWITCH_DISABLE &&
+	    cfg->mcc_to_scc_switch <
+			QDF_MCC_TO_SCC_SWITCH_FORCE_WITHOUT_DISCONNECTION) {
+		policy_mgr_info("User configured mcc_to_scc_switch: %d, overwrite it to: %d",
+			cfg->mcc_to_scc_switch,
+			QDF_MCC_TO_SCC_SWITCH_FORCE_WITHOUT_DISCONNECTION);
+		cfg->mcc_to_scc_switch =
+			QDF_MCC_TO_SCC_SWITCH_FORCE_WITHOUT_DISCONNECTION;
+	}
+
 	cfg->sys_pref = cfg_get(psoc, CFG_CONC_SYS_PREF);
-	cfg->max_conc_cxns = cfg_get(psoc, CFG_MAX_CONC_CXNS);
+
+	if (wlan_is_mlo_sta_nan_ndi_allowed(psoc)) {
+		cfg->max_conc_cxns = cfg_get(psoc, CFG_MAX_CONC_CXNS) + 1;
+		 policy_mgr_err("max_conc_cxns %d nan", cfg->max_conc_cxns);
+	} else {
+		cfg->max_conc_cxns = cfg_get(psoc, CFG_MAX_CONC_CXNS);
+		policy_mgr_err("max_conc_cxns %d non-nan", cfg->max_conc_cxns);
+	}
+
+	cfg->max_conc_cxns = QDF_MIN(cfg->max_conc_cxns,
+				     QDF_MIN(MAX_NUMBER_OF_CONC_CONNECTIONS,
+					     MAX_CONC_CXNS));
+
 	cfg->conc_rule1 = cfg_get(psoc, CFG_ENABLE_CONC_RULE1);
 	cfg->conc_rule2 = cfg_get(psoc, CFG_ENABLE_CONC_RULE2);
 	cfg->pcl_band_priority = cfg_get(psoc, CFG_PCL_BAND_PRIORITY);
@@ -47,22 +112,25 @@ static QDF_STATUS policy_mgr_init_cfg(struct wlan_objmgr_psoc *psoc)
 		cfg_get(psoc, CFG_ENABLE_STA_CONNECTION_IN_5GHZ);
 	cfg->allow_mcc_go_diff_bi =
 		cfg_get(psoc, CFG_ALLOW_MCC_GO_DIFF_BI);
-	cfg->enable_overlap_chnl =
-		cfg_get(psoc, CFG_ENABLE_OVERLAP_CH);
 	cfg->dual_mac_feature =
 		cfg_get(psoc, CFG_DUAL_MAC_FEATURE_DISABLE);
+	cfg->sbs_enable =
+		cfg_get(psoc, CFG_ENABLE_SBS);
 	cfg->is_force_1x1_enable =
 		cfg_get(psoc, CFG_FORCE_1X1_FEATURE);
 	cfg->sta_sap_scc_on_dfs_chnl =
 		cfg_get(psoc, CFG_STA_SAP_SCC_ON_DFS_CHAN);
 
 	/*
-	 * Force set sta_sap_scc_on_dfs_chnl on Non-DBS HW so that standalone
-	 * SAP is not allowed on DFS channel on non-DBS HW, Also, force SCC in
-	 * case of STA+SAP
+	 * Override concurrency sta+sap indoor flag to true if global indoor
+	 * flag is true
 	 */
-	if (cfg->sta_sap_scc_on_dfs_chnl == 2 &&
-	    !cfg_get(psoc, CFG_ENABLE_DFS_MASTER_CAPABILITY))
+	cfg->sta_sap_scc_on_indoor_channel =
+		cfg_get(psoc, CFG_STA_SAP_SCC_ON_INDOOR_CHAN);
+	if (cfg_get(psoc, CFG_INDOOR_CHANNEL_SUPPORT))
+		cfg->sta_sap_scc_on_indoor_channel = true;
+
+	if (!cfg_get(psoc, CFG_ENABLE_DFS_MASTER_CAPABILITY))
 		cfg->sta_sap_scc_on_dfs_chnl = 0;
 	cfg->nan_sap_scc_on_lte_coex_chnl =
 		cfg_get(psoc, CFG_NAN_SAP_SCC_ON_LTE_COEX_CHAN);
@@ -70,10 +138,18 @@ static QDF_STATUS policy_mgr_init_cfg(struct wlan_objmgr_psoc *psoc)
 		cfg_get(psoc, CFG_STA_SAP_SCC_ON_LTE_COEX_CHAN);
 	cfg->sap_mandatory_chnl_enable =
 		cfg_get(psoc, CFG_ENABLE_SAP_MANDATORY_CHAN_LIST);
+	cfg->force_sap_20mhz_cc_id =
+		cfg_get(psoc, CFG_FORCE_SAP_20MHZ_CC_ID_ENABLE);
 	cfg->mark_indoor_chnl_disable =
 		cfg_get(psoc, CFG_MARK_INDOOR_AS_DISABLE_FEATURE);
 	cfg->go_force_scc = cfg_get(psoc, CFG_P2P_GO_ENABLE_FORCE_SCC);
-	cfg->prefer_5g_scc_to_dbs = cfg_get(psoc, CFG_PREFER_5G_SCC_TO_DBS);
+	cfg->multi_sap_allowed_on_same_band =
+		cfg_get(psoc, CFG_MULTI_SAP_ALLOWED_ON_SAME_BAND);
+	policy_mgr_init_same_mac_conc_sr_status(psoc);
+	cfg->use_sap_original_bw =
+		cfg_get(psoc, CFG_SAP_DEFAULT_BW_FOR_RESTART);
+	cfg->move_sap_go_1st_on_dfs_sta_csa =
+		cfg_get(psoc, CFG_MOVE_SAP_GO_1ST_ON_DFS_STA_CSA);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -189,17 +265,15 @@ ucfg_policy_mgr_get_allow_mcc_go_diff_bi(struct wlan_objmgr_psoc *psoc,
 	return policy_mgr_get_allow_mcc_go_diff_bi(psoc, allow_mcc_go_diff_bi);
 }
 
-QDF_STATUS
-ucfg_policy_mgr_get_enable_overlap_chnl(struct wlan_objmgr_psoc *psoc,
-					uint8_t *enable_overlap_chnl)
-{
-	return policy_mgr_get_enable_overlap_chnl(psoc, enable_overlap_chnl);
-}
-
 QDF_STATUS ucfg_policy_mgr_get_dual_mac_feature(struct wlan_objmgr_psoc *psoc,
 						uint8_t *dual_mac_feature)
 {
 	return policy_mgr_get_dual_mac_feature(psoc, dual_mac_feature);
+}
+
+bool ucfg_policy_mgr_get_dual_sta_feature(struct wlan_objmgr_psoc *psoc)
+{
+	return policy_mgr_allow_multiple_sta_connections(psoc);
 }
 
 QDF_STATUS ucfg_policy_mgr_get_force_1x1(struct wlan_objmgr_psoc *psoc,
@@ -208,19 +282,33 @@ QDF_STATUS ucfg_policy_mgr_get_force_1x1(struct wlan_objmgr_psoc *psoc,
 	return policy_mgr_get_force_1x1(psoc, force_1x1);
 }
 
+uint32_t ucfg_policy_mgr_get_max_conc_cxns(struct wlan_objmgr_psoc *psoc)
+{
+	return policy_mgr_get_max_conc_cxns(psoc);
+}
+
+QDF_STATUS ucfg_policy_mgr_set_max_conc_cxns(struct wlan_objmgr_psoc *psoc,
+					     uint32_t max_conc_cxns)
+{
+	return policy_mgr_set_max_conc_cxns(psoc, max_conc_cxns);
+}
+
+QDF_STATUS
+ucfg_policy_mgr_get_radio_combinations(struct wlan_objmgr_psoc *psoc,
+				       struct radio_combination *comb,
+				       uint32_t comb_max,
+				       uint32_t *comb_num)
+{
+	return policy_mgr_get_radio_combinations(psoc, comb,
+						 comb_max, comb_num);
+}
+
 QDF_STATUS
 ucfg_policy_mgr_get_sta_sap_scc_on_dfs_chnl(struct wlan_objmgr_psoc *psoc,
 					    uint8_t *sta_sap_scc_on_dfs_chnl)
 {
 	return policy_mgr_get_sta_sap_scc_on_dfs_chnl(psoc,
 						      sta_sap_scc_on_dfs_chnl);
-}
-
-bool
-ucfg_policy_mgr_get_dfs_master_dynamic_enabled(struct wlan_objmgr_psoc *psoc,
-					       uint8_t vdev_id)
-{
-	return policy_mgr_get_dfs_master_dynamic_enabled(psoc, vdev_id);
 }
 
 QDF_STATUS
@@ -245,9 +333,214 @@ QDF_STATUS ucfg_policy_mgr_get_sap_mandt_chnl(struct wlan_objmgr_psoc *psoc,
 	return policy_mgr_get_sap_mandt_chnl(psoc, sap_mandt_chnl);
 }
 
+bool ucfg_policy_mgr_get_sap_force_20mhz_for_country_id(
+						struct wlan_objmgr_psoc *psoc,
+						struct wlan_objmgr_vdev *vdev,
+						qdf_freq_t freq)
+{
+	return policy_mgr_get_sap_force_20mhz_for_country_id(psoc, vdev, freq);
+}
+
 QDF_STATUS
 ucfg_policy_mgr_get_indoor_chnl_marking(struct wlan_objmgr_psoc *psoc,
 					uint8_t *indoor_chnl_marking)
 {
 	return policy_mgr_get_indoor_chnl_marking(psoc, indoor_chnl_marking);
 }
+
+bool
+ucfg_policy_mgr_get_sta_sap_scc_on_indoor_chnl(struct wlan_objmgr_psoc *psoc)
+{
+	return policy_mgr_get_sta_sap_scc_allowed_on_indoor_chnl(psoc) ?
+								true : false;
+}
+
+bool ucfg_policy_mgr_is_fw_supports_dbs(struct wlan_objmgr_psoc *psoc)
+{
+	return policy_mgr_find_if_fw_supports_dbs(psoc);
+}
+
+uint32_t ucfg_policy_mgr_get_connection_count(struct wlan_objmgr_psoc *psoc)
+{
+	return policy_mgr_get_connection_count(psoc);
+}
+
+bool ucfg_policy_mgr_is_hw_sbs_capable(struct wlan_objmgr_psoc *psoc)
+{
+	return policy_mgr_is_hw_dbs_capable(psoc);
+}
+
+bool ucfg_policy_mgr_get_vdev_same_freq_new_conn(struct wlan_objmgr_psoc *psoc,
+						 uint8_t self_vdev_id,
+						 uint32_t new_freq,
+						 uint8_t *vdev_id)
+{
+	return policy_mgr_get_vdev_same_freq_new_conn(psoc, self_vdev_id,
+						      new_freq, vdev_id);
+}
+
+bool ucfg_policy_mgr_get_vdev_diff_freq_new_conn(struct wlan_objmgr_psoc *psoc,
+						 uint32_t new_freq,
+						 uint8_t *vdev_id)
+{
+	return policy_mgr_get_vdev_diff_freq_new_conn(psoc, new_freq, vdev_id);
+}
+
+QDF_STATUS ucfg_policy_mgr_get_dbs_hw_modes(struct wlan_objmgr_psoc *psoc,
+					    bool *one_by_one_dbs,
+					    bool *two_by_two_dbs)
+{
+	return policy_mgr_get_dbs_hw_modes(psoc, one_by_one_dbs,
+					   two_by_two_dbs);
+}
+
+QDF_STATUS
+ucfg_policy_mgr_wait_chan_switch_complete_evt(struct wlan_objmgr_psoc *psoc)
+{
+	return policy_mgr_wait_chan_switch_complete_evt(psoc);
+}
+
+#ifdef WLAN_FEATURE_11BE_MLO
+QDF_STATUS
+ucfg_policy_mgr_pre_ap_start(struct wlan_objmgr_psoc *psoc,
+			     uint8_t vdev_id)
+{
+	if (wlan_mlme_is_aux_emlsr_support(psoc))
+		return ml_nlink_conn_change_notify(
+				psoc, vdev_id,
+				ml_nlink_ap_start_evt, NULL);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+ucfg_policy_mgr_post_ap_start_failed(
+			     struct wlan_objmgr_psoc *psoc,
+			     uint8_t vdev_id)
+{
+	if (wlan_mlme_is_aux_emlsr_support(psoc))
+		return ml_nlink_conn_change_notify(
+				psoc, vdev_id,
+				ml_nlink_ap_start_failed_evt, NULL);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+ucfg_policy_mgr_acs_start(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id)
+{
+	if (wlan_mlme_is_aux_emlsr_support(psoc))
+		return ml_nlink_conn_change_notify(psoc, vdev_id,
+						   ml_nlink_acs_start_evt,
+						   NULL);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+ucfg_policy_mgr_acs_completed(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id)
+{
+	if (wlan_mlme_is_aux_emlsr_support(psoc))
+		return ml_nlink_conn_change_notify(psoc, vdev_id,
+						   ml_nlink_acs_completed_evt,
+						   NULL);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+ucfg_policy_mgr_pre_sta_p2p_start(struct wlan_objmgr_psoc *psoc,
+				  uint8_t vdev_id)
+{
+	if (wlan_mlme_is_aux_emlsr_support(psoc))
+		return ml_nlink_conn_change_notify(
+				psoc, vdev_id,
+				ml_nlink_connect_pre_start_evt, NULL);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+ucfg_policy_mgr_post_sta_p2p_start_failed(
+			     struct wlan_objmgr_psoc *psoc,
+			     uint8_t vdev_id)
+{
+	if (wlan_mlme_is_aux_emlsr_support(psoc))
+		return ml_nlink_conn_change_notify(
+				psoc, vdev_id,
+				ml_nlink_connect_failed_evt, NULL);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+ucfg_policy_mgr_clear_ml_links_settings_in_fw(struct wlan_objmgr_psoc *psoc,
+					      uint8_t vdev_id)
+{
+	QDF_STATUS status;
+
+	if (ml_is_nlink_service_supported(psoc))
+		status =
+		policy_mgr_clear_ml_links_settings_in_fw_nlink(
+							psoc,
+							vdev_id);
+	else
+		status =
+		policy_mgr_clear_ml_links_settings_in_fw(psoc,
+							 vdev_id);
+
+	return status;
+}
+
+QDF_STATUS
+ucfg_policy_mgr_update_active_mlo_num_links(struct wlan_objmgr_psoc *psoc,
+					    uint8_t vdev_id,
+					    uint8_t force_active_cnt)
+{
+	QDF_STATUS status;
+
+	if (ml_is_nlink_service_supported(psoc))
+		status =
+		policy_mgr_update_active_mlo_num_nlink(psoc,
+						       vdev_id,
+						       force_active_cnt);
+	else
+		status =
+		policy_mgr_update_active_mlo_num_links(psoc,
+						       vdev_id,
+						       force_active_cnt);
+	return status;
+}
+
+QDF_STATUS
+ucfg_policy_mgr_update_mlo_links_based_on_linkid(struct wlan_objmgr_psoc *psoc,
+						 uint8_t vdev_id,
+						 uint8_t num_links,
+						 uint8_t *link_id_list,
+						 uint32_t *config_state_list)
+{
+	QDF_STATUS status;
+
+	if (ml_is_nlink_service_supported(psoc))
+		status =
+		policy_mgr_update_mlo_links_based_on_linkid_nlink(
+						psoc,
+						vdev_id, num_links,
+						link_id_list,
+						config_state_list);
+	else
+		status = policy_mgr_update_mlo_links_based_on_linkid(
+						psoc,
+						vdev_id, num_links,
+						link_id_list,
+						config_state_list);
+
+	return status;
+}
+
+enum policy_mgr_curr_hw_mode
+ucfg_policy_mgr_find_current_hw_mode(struct wlan_objmgr_psoc *psoc)
+{
+	return policy_mgr_find_current_hw_mode(psoc);
+}
+#endif

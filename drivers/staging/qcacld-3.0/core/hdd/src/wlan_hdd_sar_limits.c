@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021, 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -35,7 +35,7 @@
 
 #define WLAN_WAIT_TIME_SAR 5000
 /**
- * hdd_sar_context - hdd sar context
+ * struct hdd_sar_context - hdd sar context
  * @event: sar limit event
  */
 struct hdd_sar_context {
@@ -223,19 +223,19 @@ static int hdd_sar_send_response(struct wiphy *wiphy,
 	int errno;
 
 	len = hdd_sar_get_response_len(event);
-	skb = cfg80211_vendor_cmd_alloc_reply_skb(wiphy, len);
+	skb = wlan_cfg80211_vendor_cmd_alloc_reply_skb(wiphy, len);
 	if (!skb) {
-		hdd_err("cfg80211_vendor_cmd_alloc_reply_skb failed");
+		hdd_err("wlan_cfg80211_vendor_cmd_alloc_reply_skb failed");
 		return -ENOMEM;
 	}
 
 	errno = hdd_sar_fill_response(skb, event);
 	if (errno) {
-		kfree_skb(skb);
+		wlan_cfg80211_vendor_free_skb(skb);
 		return errno;
 	}
 
-	return cfg80211_vendor_cmd_reply(skb);
+	return wlan_cfg80211_vendor_cmd_reply(skb);
 }
 
 /**
@@ -302,6 +302,164 @@ static int __wlan_hdd_get_sar_power_limits(struct wiphy *wiphy,
 
 cleanup:
 	osif_request_put(request);
+
+	return ret;
+}
+
+/**
+ * hdd_to_nl_sar_version - Map SAR version enum from hdd to nl
+ * @hdd_sar_version: Current SAR version stored in hdd_ctx
+ *
+ * This function is used to map SAR version enum stored in hdd_ctx to
+ * nl
+ *
+ * Return - NL SAR version
+ */
+static u32 hdd_to_nl_sar_version(enum sar_version hdd_sar_version)
+{
+	switch (hdd_sar_version) {
+	case (SAR_VERSION_1):
+		return QCA_WLAN_VENDOR_SAR_VERSION_1;
+	case (SAR_VERSION_2):
+		return QCA_WLAN_VENDOR_SAR_VERSION_2;
+	case (SAR_VERSION_3):
+		return QCA_WLAN_VENDOR_SAR_VERSION_3;
+	case (SAR_VERSION_4):
+		return QCA_WLAN_VENDOR_SAR_VERSION_4;
+	case (SAR_VERSION_5):
+		return QCA_WLAN_VENDOR_SAR_VERSION_5;
+	case (SAR_VERSION_6):
+		return QCA_WLAN_VENDOR_SAR_VERSION_1;
+	default:
+		hdd_err("Unexpected SAR version received :%u, sending default to userspace",
+			hdd_sar_version);
+		return QCA_WLAN_VENDOR_SAR_VERSION_1;
+	}
+}
+
+/**
+ * hdd_convert_sar_flag - Convert SAR flags enum from hdd to nl
+ * @hdd_sar_flag: Current SAR flag stored in hdd_ctx
+ *
+ * This function is used to convert SAR flag enum stored in hdd_ctx to
+ * nl
+ *
+ * Return: NL SAR flag
+ */
+static enum qca_wlan_vendor_sar_ctl_group_state
+hdd_convert_sar_flag(enum sar_flag hdd_sar_flag)
+{
+	switch (hdd_sar_flag) {
+	case  SAR_SET_CTL_GROUPING_DISABLE:
+		return QCA_WLAN_VENDOR_SAR_CTL_GROUP_STATE_DISABLED;
+	case SAR_DBS_WITH_BT_DISABLE:
+		return QCA_WLAN_VENDOR_SAR_CTL_GROUP_STATE_ENABLED;
+	default:
+		return QCA_WLAN_VENDOR_SAR_CTL_GROUP_STATE_INVALID;
+	}
+}
+
+/**
+ * hdd_sar_fill_capability_response - Fill SAR capability
+ * @skb: Pointer to socket buffer
+ * @hdd_ctx: pointer to hdd context
+ *
+ * This function fills SAR Capability in the socket buffer
+ *
+ * Return - 0 on success, negative errno on failure
+ */
+static int hdd_sar_fill_capability_response(struct sk_buff *skb,
+					    struct hdd_context *hdd_ctx)
+{
+	int errno;
+	u32 attr;
+	u32 value;
+
+	attr = QCA_WLAN_VENDOR_ATTR_SAR_CAPABILITY_VERSION;
+	value = hdd_to_nl_sar_version(hdd_ctx->sar_version);
+
+	hdd_debug("Sending SAR Version = %u to userspace, fw_sar_version: %d",
+		  value, hdd_ctx->sar_version);
+
+	errno = nla_put_u32(skb, attr, value);
+	if (errno)
+		return errno;
+
+	attr = QCA_WLAN_VENDOR_ATTR_SAR_CAPABILITY_CTL_GROUP_STATE;
+	value = hdd_convert_sar_flag(hdd_ctx->sar_flag);
+	errno = nla_put_u32(skb, attr, value);
+	hdd_debug("Sending SAR Flag = %u to userspace", hdd_ctx->sar_flag);
+
+	return errno;
+}
+
+/**
+ * hdd_sar_send_capability_response - Send SAR capability response
+ * @wiphy: Pointer to wireless phy
+ * @hdd_ctx: Pointer to hdd context
+ *
+ * This function sends SAR capability.
+ */
+static int hdd_sar_send_capability_response(struct wiphy *wiphy,
+					    struct hdd_context *hdd_ctx)
+{
+	uint32_t len;
+	struct sk_buff *skb;
+	int errno;
+
+	len = NLMSG_HDRLEN;
+	/* QCA_WLAN_VENDOR_ATTR_SAR_CAPABILITY_VERSION */
+	len += nla_total_size(sizeof(u32));
+	/* QCA_WLAN_VENDOR_ATTR_SAR_CAPABILITY_CTL_GROUP_STATE */
+	len += nla_total_size(sizeof(u32));
+
+	skb = wlan_cfg80211_vendor_cmd_alloc_reply_skb(wiphy, len);
+	if (!skb) {
+		hdd_err("wlan_cfg80211_vendor_cmd_alloc_reply_skb failed");
+		return -ENOMEM;
+	}
+
+	errno = hdd_sar_fill_capability_response(skb, hdd_ctx);
+	if (errno) {
+		wlan_cfg80211_vendor_free_skb(skb);
+		return errno;
+	}
+
+	return wlan_cfg80211_vendor_cmd_reply(skb);
+}
+
+/**
+ * __wlan_hdd_get_sar_capability - Get SAR Capabilities
+ * @wiphy: Pointer to wireless phy
+ * @wdev: Pointer to wireless device
+ * @data: Pointer to data
+ * @data_len: Length of @data
+ *
+ * This function is used to retrieve SAR Version .
+ *
+ * Return: 0 on success, negative errno on failure
+ */
+
+static int __wlan_hdd_get_sar_capability(struct wiphy *wiphy,
+					 struct wireless_dev *wdev,
+					 const void *data,
+					 int data_len)
+{
+	struct hdd_context *hdd_ctx = wiphy_priv(wiphy);
+	int ret;
+
+	hdd_enter();
+
+	if (hdd_get_conparam() == QDF_GLOBAL_FTM_MODE ||
+	    hdd_get_conparam() == QDF_GLOBAL_MONITOR_MODE) {
+		hdd_err("Command not allowed in FTM/MONITOR mode");
+		return -EPERM;
+	}
+
+	if (wlan_hdd_validate_context(hdd_ctx))
+		return -EINVAL;
+
+	ret = hdd_sar_send_capability_response(wiphy, hdd_ctx);
 
 	return ret;
 }
@@ -429,7 +587,7 @@ hdd_convert_sarv1_to_sarv2(struct hdd_context *hdd_ctx,
 	struct sar_limit_cmd_row *row;
 
 	hdd_enter();
-	if (hdd_ctx->sar_version != SAR_VERSION_2) {
+	if (hdd_ctx->sar_version == SAR_VERSION_1) {
 		hdd_debug("SAR version: %d", hdd_ctx->sar_version);
 		return false;
 	}
@@ -542,7 +700,7 @@ static int wlan_hdd_cfg80211_sar_convert_modulation(u32 nl80211_value,
 
 /**
  * hdd_extract_sar_nested_attrs() - Extract nested SAR attribute
- * @spec: nested nla attribue
+ * @spec: nested nla attribute
  * @row: output to hold extract nested attribute
  *
  * This function extracts nested SAR attribute one at a time which means
@@ -653,13 +811,13 @@ static int __wlan_hdd_set_sar_power_limits(struct wiphy *wiphy,
 			QCA_WLAN_VENDOR_ATTR_SAR_LIMITS_SELECT_BDF0 &&
 		     sar_enable <=
 			QCA_WLAN_VENDOR_ATTR_SAR_LIMITS_SELECT_BDF4) &&
-		     hdd_ctx->sar_version == SAR_VERSION_2 &&
+		     hdd_ctx->sar_version != SAR_VERSION_1 &&
 		     !hdd_ctx->config->enable_sar_conversion) {
 			hdd_err("SARV1 to SARV2 is disabled from ini");
 			return -EINVAL;
 		} else if (sar_enable ==
 				QCA_WLAN_VENDOR_ATTR_SAR_LIMITS_SELECT_V2_0 &&
-			   hdd_ctx->sar_version == SAR_VERSION_1) {
+				hdd_ctx->sar_version == SAR_VERSION_1) {
 			hdd_err("FW expects SARV1 given command is SARV2");
 			return -EINVAL;
 		}
@@ -824,6 +982,37 @@ int wlan_hdd_cfg80211_get_sar_power_limits(struct wiphy *wiphy,
 	return errno;
 }
 
+/**
+ * wlan_hdd_cfg80211_get_sar_capability() - Get SAR capability
+ * @wiphy: Pointer to wireless phy
+ * @wdev: Pointer to wireless device
+ * @data: Pointer to data
+ * @data_len: Length of @data
+ *
+ * Wrapper function of __wlan_hdd_get_sar_capability()
+ *
+ * Return: 0 on success, negative errno on failure
+ */
+
+int wlan_hdd_cfg80211_get_sar_capability(struct wiphy *wiphy,
+					 struct wireless_dev *wdev,
+					 const void *data,
+					 int data_len)
+{
+	struct osif_psoc_sync *psoc_sync;
+	int errno;
+
+	errno = osif_psoc_sync_op_start(wiphy_dev(wiphy), &psoc_sync);
+	if (errno)
+		return errno;
+
+	errno = __wlan_hdd_get_sar_capability(wiphy, wdev, data, data_len);
+
+	osif_psoc_sync_op_stop(psoc_sync);
+
+	return errno;
+}
+
 #ifdef SAR_SAFETY_FEATURE
 void hdd_disable_sar(struct hdd_context *hdd_ctx)
 {
@@ -943,7 +1132,7 @@ config_sar_failed:
 
 void hdd_configure_sar_sleep_index(struct hdd_context *hdd_ctx)
 {
-	if (!hdd_ctx->config->enable_sar_safety)
+	if (!(hdd_ctx->config->enable_sar_safety & SAR_SAFETY_ENABLED_TIMER))
 		return;
 
 	if (hdd_ctx->config->config_sar_safety_sleep_index) {
@@ -960,7 +1149,7 @@ void hdd_configure_sar_sleep_index(struct hdd_context *hdd_ctx)
 
 void hdd_configure_sar_resume_index(struct hdd_context *hdd_ctx)
 {
-	if (!hdd_ctx->config->enable_sar_safety)
+	if (!(hdd_ctx->config->enable_sar_safety & SAR_SAFETY_ENABLED_TIMER))
 		return;
 
 	hdd_nofl_debug("Configure SAR safety index %d on wlan resume",
@@ -981,17 +1170,17 @@ static void hdd_send_sar_unsolicited_event(struct hdd_context *hdd_ctx)
 
 	len = NLMSG_HDRLEN;
 	vendor_event =
-		cfg80211_vendor_event_alloc(
+		wlan_cfg80211_vendor_event_alloc(
 			hdd_ctx->wiphy, NULL, len,
 			QCA_NL80211_VENDOR_SUBCMD_REQUEST_SAR_LIMITS_INDEX,
 			GFP_KERNEL);
 
 	if (!vendor_event) {
-		hdd_err("cfg80211_vendor_event_alloc failed");
+		hdd_err("wlan_cfg80211_vendor_event_alloc failed");
 		return;
 	}
 
-	cfg80211_vendor_event(vendor_event, GFP_KERNEL);
+	wlan_cfg80211_vendor_event(vendor_event, GFP_KERNEL);
 }
 
 static void hdd_sar_unsolicited_work_cb(void *user_data)
@@ -1008,9 +1197,11 @@ static void hdd_sar_unsolicited_work_cb(void *user_data)
 
 	if (errno == -EAGAIN) {
 		hdd_nofl_debug("rescheduling sar unsolicited work");
-		qdf_delayed_work_start(&hdd_ctx->sar_safety_unsolicited_work,
-			hdd_ctx->config->sar_safety_unsolicited_timeout);
-
+		status = qdf_delayed_work_create(&hdd_ctx->sar_safety_unsolicited_work,
+						 hdd_sar_unsolicited_work_cb,
+						 hdd_ctx);
+		if (QDF_IS_STATUS_ERROR(status))
+			hdd_err("failed to create sar safety unsolicited work");
 		return;
 	} else if (errno) {
 		hdd_err("cannot handle sar unsolicited work");
@@ -1047,7 +1238,7 @@ static void hdd_sar_safety_timer_cb(void *user_data)
 
 void wlan_hdd_sar_unsolicited_timer_start(struct hdd_context *hdd_ctx)
 {
-	if (!hdd_ctx->config->enable_sar_safety)
+	if (!(hdd_ctx->config->enable_sar_safety & SAR_SAFETY_ENABLED_TIMER))
 		return;
 
 	if (qdf_atomic_read(
@@ -1064,7 +1255,7 @@ void wlan_hdd_sar_timers_reset(struct hdd_context *hdd_ctx)
 {
 	QDF_STATUS status;
 
-	if (!hdd_ctx->config->enable_sar_safety)
+	if (!(hdd_ctx->config->enable_sar_safety & SAR_SAFETY_ENABLED_TIMER))
 		return;
 
 	if (hdd_ctx->sar_version == SAR_VERSION_1)
@@ -1093,7 +1284,7 @@ void wlan_hdd_sar_timers_init(struct hdd_context *hdd_ctx)
 {
 	QDF_STATUS status;
 
-	if (!hdd_ctx->config->enable_sar_safety)
+	if (!(hdd_ctx->config->enable_sar_safety & SAR_SAFETY_ENABLED_TIMER))
 		return;
 
 	hdd_enter();
@@ -1104,20 +1295,22 @@ void wlan_hdd_sar_timers_init(struct hdd_context *hdd_ctx)
 	status = qdf_delayed_work_create(&hdd_ctx->sar_safety_unsolicited_work,
 					 hdd_sar_unsolicited_work_cb,
 					 hdd_ctx);
+
 	if (QDF_IS_STATUS_ERROR(status)) {
 		hdd_err("failed to create sar safety unsolicited work");
-		return;
+		goto hdd_exit;
 	}
 
 	qdf_atomic_init(&hdd_ctx->sar_safety_req_resp_event_in_progress);
 	qdf_event_create(&hdd_ctx->sar_safety_req_resp_event);
 
+hdd_exit:
 	hdd_exit();
 }
 
 void wlan_hdd_sar_timers_deinit(struct hdd_context *hdd_ctx)
 {
-	if (!hdd_ctx->config->enable_sar_safety)
+	if (!(hdd_ctx->config->enable_sar_safety & SAR_SAFETY_ENABLED_TIMER))
 		return;
 
 	hdd_enter();

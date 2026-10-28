@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2012-2019, 2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -61,8 +62,19 @@ int hdd_set_p2p_opps(struct net_device *dev, uint8_t *command);
 int hdd_set_p2p_noa(struct net_device *dev, uint8_t *command);
 
 /**
+ * hdd_set_p2p_noa_fill_params() - Convert P2P NOA params to usecs and assign to
+ * struct p2p_ps_config
+ * @adapter: adapter context
+ * @noa: pointer to power save configure
+ *
+ * Return: 0 on success, negative errno if error
+ */
+int hdd_set_p2p_noa_fill_params(struct hdd_adapter *adapter,
+				struct p2p_ps_config *noa);
+
+/**
  * hdd_indicate_mgmt_frame_to_user- send mgmt frame to user
- * @adapter: adapter pointer
+ * @link_info: pointer of link info
  * @frm_len: frame length
  * @pb_frames: frame bytes
  * @frame_type: frame type
@@ -70,14 +82,11 @@ int hdd_set_p2p_noa(struct net_device *dev, uint8_t *command);
  * @rx_rssi: rssi
  * @rx_flags: rx flags of the frame
  */
-void hdd_indicate_mgmt_frame_to_user(struct hdd_adapter *adapter,
+void hdd_indicate_mgmt_frame_to_user(struct wlan_hdd_link_info *link_info,
 				     uint32_t frm_len, uint8_t *pb_frames,
 				     uint8_t frame_type, uint32_t rx_freq,
 				     int8_t rx_rssi,
 				     enum rxmgmt_flags rx_flags);
-
-int wlan_hdd_check_remain_on_channel(struct hdd_adapter *adapter);
-void wlan_hdd_cancel_existing_remain_on_channel(struct hdd_adapter *adapter);
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0))
 int wlan_hdd_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
@@ -126,8 +135,17 @@ void hdd_clean_up_interface(struct hdd_context *hdd_ctx,
 int wlan_hdd_del_virtual_intf(struct wiphy *wiphy, struct wireless_dev *wdev);
 int __wlan_hdd_del_virtual_intf(struct wiphy *wiphy, struct wireless_dev *wdev);
 
-
-void wlan_hdd_cleanup_remain_on_channel_ctx(struct hdd_adapter *adapter);
+/**
+ * wlan_hdd_cleanup_remain_on_channel_ctx - Cleanup ROC on VDEV
+ * @link_info: pointer to link_info struct in adapter
+ *
+ * This function is used to cleanup the ROC on the vdev
+ * pointed in the @link_info
+ *
+ * Return: void
+ */
+void
+wlan_hdd_cleanup_remain_on_channel_ctx(struct wlan_hdd_link_info *link_info);
 
 /**
  * wlan_hdd_set_power_save() - hdd set power save
@@ -194,11 +212,86 @@ void wlan_hdd_set_mcc_latency(struct hdd_adapter *adapter, int set_value);
 
 /**
  * wlan_hdd_cleanup_actionframe() - Cleanup action frame
- * @adapter: Pointer to HDD adapter
+ * @link_info: pointer to link_info struct in adapter
  *
  * This function cleans up action frame.
  *
  * Return: None
  */
-void wlan_hdd_cleanup_actionframe(struct hdd_adapter *adapter);
+void wlan_hdd_cleanup_actionframe(struct wlan_hdd_link_info *link_info);
+
+/**
+ * wlan_hdd_get_sta_vdev_for_p2p_dev() - Get STA vdev to use for P2P device
+ * @psoc: pointer to psoc obj
+ * @vdev_id: vdev id
+ * @comp_id: Component id
+ *
+ * Return: STA vdev
+ */
+struct wlan_objmgr_vdev *
+wlan_hdd_get_sta_vdev_for_p2p_dev(struct wlan_objmgr_psoc *psoc,
+				  uint8_t vdev_id,
+				  wlan_objmgr_ref_dbgid comp_id);
+
+#ifdef FEATURE_WLAN_SUPPORT_P2P_R2
+/**
+ * wlan_hdd_cfg80211_p2p_parse_wfd_params - this function start VDEV sync and
+ * calls function __wlan_hdd_cfg80211_p2p_parse_wfdr2_params()
+ * @wiphy: pointer to wiphy structure
+ * @wdev: pointer to wireless device
+ * @data: pointer to data
+ * @data_len: data length
+ *
+ * Return: 0 on success, negative errno if error
+ */
+int wlan_hdd_cfg80211_p2p_parse_wfd_params(struct wiphy *wiphy,
+					   struct wireless_dev *wdev,
+					   const void *data, int data_len);
+
+extern const struct nla_policy
+p2p_wfdr2_attr_policy[QCA_WLAN_VENDOR_ATTR_SET_P2P_MODE_MAX + 1];
+
+#define FEATURE_P2P_SET_MODE_VENDOR_COMMANDS			\
+{								\
+	.info.vendor_id = QCA_NL80211_VENDOR_ID,		\
+	.info.subcmd =						\
+		QCA_NL80211_VENDOR_SUBCMD_SET_P2P_MODE,		\
+	.flags = WIPHY_VENDOR_CMD_NEED_WDEV |			\
+			WIPHY_VENDOR_CMD_NEED_NETDEV,		\
+	.doit = wlan_hdd_cfg80211_p2p_parse_wfd_params,	\
+	vendor_command_policy(p2p_wfdr2_attr_policy,		\
+			      QCA_WLAN_VENDOR_ATTR_SET_P2P_MODE_MAX)	\
+},
+#else
+#define FEATURE_P2P_SET_MODE_VENDOR_COMMANDS
+#endif /* FEATURE_WLAN_SUPPORT_P2P_R2 */
+
+/**
+ * wlan_hdd_cfg80211_p2p_parse_noa_params - parse P2P NOA params and
+ * call function __wlan_hdd_cfg80211_p2p_parse_noa_params()
+ * @wiphy: pointer to wiphy structure
+ * @wdev: pointer to wireless device
+ * @data: pointer to data
+ * @data_len: data length
+ *
+ * Return: 0 on success, negative errno if error
+ */
+int wlan_hdd_cfg80211_p2p_parse_noa_params(struct wiphy *wiphy,
+					   struct wireless_dev *wdev,
+					   const void *data, int data_len);
+
+extern const struct nla_policy
+p2p_noa_attr_policy[QCA_WLAN_VENDOR_ATTR_P2P_SET_NOA_MAX + 1];
+
+#define FEATURE_P2P_SET_NOA_VENDOR_COMMANDS			\
+{								\
+	.info.vendor_id = QCA_NL80211_VENDOR_ID,		\
+	.info.subcmd =						\
+		QCA_NL80211_VENDOR_SUBCMD_P2P_SET_NOA,		\
+	.flags = WIPHY_VENDOR_CMD_NEED_WDEV |			\
+			WIPHY_VENDOR_CMD_NEED_NETDEV,		\
+	.doit = wlan_hdd_cfg80211_p2p_parse_noa_params,	\
+	vendor_command_policy(p2p_noa_attr_policy,		\
+				QCA_WLAN_VENDOR_ATTR_P2P_SET_NOA_MAX)	\
+},
 #endif /* __P2P_H */

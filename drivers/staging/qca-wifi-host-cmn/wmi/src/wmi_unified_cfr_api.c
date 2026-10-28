@@ -1,5 +1,7 @@
 /*
- * Copyright (c) 2019-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2019-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -29,9 +31,6 @@ QDF_STATUS wmi_unified_send_peer_cfr_capture_cmd(wmi_unified_t wmi_handle,
 	return QDF_STATUS_E_FAILURE;
 }
 
-/**
- * wmi_extract_cfr_peer_tx_event_param() - extract tx event params from event
- */
 QDF_STATUS
 wmi_extract_cfr_peer_tx_event_param(wmi_unified_t wmi_handle, void *evt_buf,
 				    wmi_cfr_peer_tx_event_param *peer_tx_event)
@@ -52,5 +51,59 @@ QDF_STATUS wmi_unified_send_cfr_rcc_cmd(wmi_unified_t wmi_handle,
 		return wmi_handle->ops->send_cfr_rcc_cmd(wmi_handle, cfg);
 	return QDF_STATUS_E_FAILURE;
 }
+
+QDF_STATUS
+wmi_extract_cfr_pdev_phase_delta_event(wmi_unified_t wmi_handle,
+				       void *evt_buf,
+				       struct wmi_cfr_phase_delta_param *param)
+{
+	if (wmi_handle->ops->extract_cfr_phase_param)
+		return wmi_handle->ops->extract_cfr_phase_param(wmi_handle,
+								evt_buf,
+								param);
+	return QDF_STATUS_E_FAILURE;
+}
+
+QDF_STATUS
+wmi_extract_cfr_capture_filter_event(wmi_unified_t wmi_handle,
+				     void *evt_buf,
+				       struct  cfr_capture_filter_param *param)
+{
+	if (wmi_handle->ops->extract_cfr_capture_filter_resp)
+		return wmi_handle->ops->extract_cfr_capture_filter_resp(
+				wmi_handle,
+				evt_buf,
+				param);
+
+	return QDF_STATUS_E_FAILURE;
+}
+
+#ifdef WLAN_RCC_ENHANCED_AOA_SUPPORT
+QDF_STATUS
+wmi_extract_cfr_pdev_enhanced_aoa_phasedelta_event_fixed_param(
+		wmi_unified_t wmi_handle,
+		void *evt_buf,
+		struct wmi_cfr_enh_phase_delta_param *param)
+{
+	if (wmi_handle->ops->extract_cfr_enh_phase_fixed_param)
+		return wmi_handle->ops->extract_cfr_enh_phase_fixed_param
+				(wmi_handle, evt_buf, param);
+
+	return QDF_STATUS_E_FAILURE;
+}
+
+QDF_STATUS
+wmi_extract_cfr_pdev_enhanced_aoa_phasedelta_event_data(
+		wmi_unified_t wmi_handle, void *evt_buf,
+		struct wmi_cfr_enh_phase_delta_param *param)
+{
+	if (wmi_handle->ops->extract_cfr_enh_phase_data)
+		return wmi_handle->ops->extract_cfr_enh_phase_data(wmi_handle,
+								   evt_buf,
+								   param);
+
+	return QDF_STATUS_E_FAILURE;
+}
+#endif /* WLAN_RCC_ENHANCED_AOA_SUPPORT */
 #endif /* WLAN_ENH_CFR_ENABLE */
 #endif /* WLAN_CFR_ENABLE */

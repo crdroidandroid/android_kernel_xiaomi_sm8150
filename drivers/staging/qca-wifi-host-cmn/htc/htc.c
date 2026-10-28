@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2013-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -46,8 +47,7 @@ ATH_DEBUG_INSTANTIATE_MODULE_VAR(htc,
 
 #endif
 
-#if (defined(WMI_MULTI_MAC_SVC) || defined(QCA_WIFI_QCA8074) || \
-	defined(QCA_WIFI_QCA6018))
+#if defined(WMI_MULTI_MAC_SVC)
 static const uint32_t svc_id[] = {WMI_CONTROL_SVC, WMI_CONTROL_SVC_WMAC1,
 						WMI_CONTROL_SVC_WMAC2};
 #else
@@ -145,6 +145,42 @@ void htc_ce_tasklet_debug_dump(HTC_HANDLE htc_handle)
 	hif_display_stats(target->hif_dev);
 }
 
+#ifdef FEATURE_RUNTIME_PM
+/**
+ * htc_dec_return_wmi_runtime_cnt: Decrement htc wmi runtime count
+ * @target: HTC target
+ *
+ * Return: value of runtime count after decrement
+ */
+static inline
+int32_t htc_dec_return_wmi_runtime_cnt(HTC_TARGET *target)
+{
+	return qdf_atomic_dec_return(&target->htc_wmi_runtime_cnt);
+}
+
+/**
+ * htc_init_wmi_runtime_cnt: Initialize htc wmi runtime count
+ * @target: HTC target
+ *
+ * Return: None
+ */
+static inline
+void htc_init_wmi_runtime_cnt(HTC_TARGET *target)
+{
+	qdf_atomic_init(&target->htc_wmi_runtime_cnt);
+}
+#else
+static inline
+int32_t htc_dec_return_wmi_runtime_cnt(HTC_TARGET *target)
+{
+	return -1;
+}
+
+static inline
+void htc_init_wmi_runtime_cnt(HTC_TARGET *target)
+{
+}
+#endif
 /* cleanup the HTC instance */
 static void htc_cleanup(HTC_TARGET *target)
 {
@@ -154,11 +190,11 @@ static void htc_cleanup(HTC_TARGET *target)
 	HTC_PACKET_QUEUE *pkt_queue;
 	qdf_nbuf_t netbuf;
 
-	while (htc_dec_return_runtime_cnt((void *)target) >= 0) {
-		hif_pm_runtime_put(target->hif_dev, RTPM_ID_HTC);
-		hif_pm_runtime_update_stats(target->hif_dev, RTPM_ID_HTC,
-					    HIF_PM_HTC_STATS_PUT_HTC_CLEANUP);
-	}
+	while (htc_dec_return_htt_runtime_cnt((void *)target) >= 0)
+		hif_rtpm_put(HIF_RTPM_PUT_ASYNC, HIF_RTPM_ID_HTT);
+
+	while (htc_dec_return_wmi_runtime_cnt((void *)target) >= 0)
+		hif_rtpm_put(HIF_RTPM_PUT_ASYNC, HIF_RTPM_ID_WMI);
 
 	if (target->hif_dev) {
 		hif_detach_htc(target->hif_dev);
@@ -200,6 +236,9 @@ static void htc_cleanup(HTC_TARGET *target)
 		qdf_mem_free(pPacket);
 	}
 #endif
+	HTC_INFO("%s: Non flow ctrl enabled endpoints nbuf map: %d, unamp: %d",
+		 __func__, target->nbuf_nfc_map_count,
+		 target->nbuf_nfc_unmap_count);
 
 	htc_flush_endpoint_txlookupQ(target, ENDPOINT_0, true);
 
@@ -217,7 +256,8 @@ static void htc_cleanup(HTC_TARGET *target)
 
 #ifdef FEATURE_RUNTIME_PM
 /**
- * htc_runtime_pm_init(): runtime pm related intialization
+ * htc_runtime_pm_init(): runtime pm related initialization
+ * @target: HTC target
  *
  * need to initialize a work item.
  */
@@ -277,30 +317,30 @@ static void htc_runtime_pm_deinit(HTC_TARGET *target)
 	qdf_destroy_work(0, &target->queue_kicker);
 }
 
-int32_t htc_dec_return_runtime_cnt(HTC_HANDLE htc)
+int32_t htc_dec_return_htt_runtime_cnt(HTC_HANDLE htc)
 {
 	HTC_TARGET *target = GET_HTC_TARGET_FROM_HANDLE(htc);
 
-	return qdf_atomic_dec_return(&target->htc_runtime_cnt);
+	return qdf_atomic_dec_return(&target->htc_htt_runtime_cnt);
 }
 
 /**
- * htc_init_runtime_cnt: Initialize htc runtime count
- * @htc: HTC handle
+ * htc_init_htt_runtime_cnt: Initialize htc htt runtime count
+ * @target: HTC target
  *
  * Return: None
  */
 static inline
-void htc_init_runtime_cnt(HTC_TARGET *target)
+void htc_init_htt_runtime_cnt(HTC_TARGET *target)
 {
-	qdf_atomic_init(&target->htc_runtime_cnt);
+	qdf_atomic_init(&target->htc_htt_runtime_cnt);
 }
 #else
 static inline void htc_runtime_pm_init(HTC_TARGET *target) { }
 static inline void htc_runtime_pm_deinit(HTC_TARGET *target) { }
 
 static inline
-void htc_init_runtime_cnt(HTC_TARGET *target)
+void htc_init_htt_runtime_cnt(HTC_TARGET *target)
 {
 }
 #endif
@@ -318,6 +358,70 @@ void htc_update_rx_bundle_stats(void *ctx, uint8_t no_of_pkt_in_bundle)
 #else
 static
 void htc_update_rx_bundle_stats(void *ctx, uint8_t no_of_pkt_in_bundle)
+{
+}
+#endif
+
+#ifdef WLAN_DEBUG_LINK_VOTE
+static qdf_atomic_t htc_link_vote_ids[HTC_LINK_VOTE_INVALID_MAX_USER_ID];
+
+static void htc_init_link_vote_ids(void)
+{
+	uint32_t i;
+
+	for (i = HTC_LINK_VOTE_INVALID_MIN_USER_ID;
+	     i < HTC_LINK_VOTE_INVALID_MAX_USER_ID; i++)
+		qdf_atomic_init(&htc_link_vote_ids[i]);
+}
+
+void htc_log_link_user_votes(void)
+{
+	uint32_t i;
+	uint32_t link_vote;
+
+	for (i = HTC_LINK_VOTE_INVALID_MIN_USER_ID + 1;
+	     i < HTC_LINK_VOTE_INVALID_MAX_USER_ID; i++) {
+		link_vote = qdf_atomic_read(&htc_link_vote_ids[i]);
+		if (link_vote)
+			HTC_NOFL_INFO("Link vote %d user id: %d",
+				      link_vote, i);
+	}
+}
+
+void htc_vote_link_down(HTC_HANDLE htc_handle, enum htc_link_vote_user_id id)
+{
+	HTC_TARGET *target = GET_HTC_TARGET_FROM_HANDLE(htc_handle);
+
+	if (!target->hif_dev)
+		return;
+	if (id >= HTC_LINK_VOTE_INVALID_MAX_USER_ID ||
+	    id <= HTC_LINK_VOTE_INVALID_MIN_USER_ID) {
+		HTC_ERROR("invalid id: %d", id);
+		return;
+	}
+
+	hif_vote_link_down(target->hif_dev);
+	qdf_atomic_dec(&htc_link_vote_ids[id]);
+}
+
+void htc_vote_link_up(HTC_HANDLE htc_handle, enum htc_link_vote_user_id id)
+{
+	HTC_TARGET *target = GET_HTC_TARGET_FROM_HANDLE(htc_handle);
+
+	if (!target->hif_dev)
+		return;
+	if (id >= HTC_LINK_VOTE_INVALID_MAX_USER_ID ||
+	    id <= HTC_LINK_VOTE_INVALID_MIN_USER_ID) {
+		HTC_ERROR("invalid link vote user id: %d", id);
+		return;
+	}
+
+	hif_vote_link_up(target->hif_dev);
+	qdf_atomic_inc(&htc_link_vote_ids[id]);
+}
+#else
+static inline
+void htc_init_link_vote_ids(void)
 {
 }
 #endif
@@ -363,6 +467,14 @@ HTC_HANDLE htc_create(void *ol_sc, struct htc_init_info *pInfo,
 		target->osdev = osdev;
 		target->con_mode = con_mode;
 
+		/* If htc_ready_timeout_ms is not configured from CFG,
+		 * assign the default timeout value here.
+		 */
+
+		if (!target->HTCInitInfo.htc_ready_timeout_ms)
+			target->HTCInitInfo.htc_ready_timeout_ms =
+							HTC_CONTROL_RX_TIMEOUT;
+
 		reset_endpoint_states(target);
 
 		INIT_HTC_PACKET_QUEUE(&target->ControlBufferTXFreeList);
@@ -407,11 +519,17 @@ HTC_HANDLE htc_create(void *ol_sc, struct htc_init_info *pInfo,
 	} while (false);
 
 	htc_recv_init(target);
-	htc_init_runtime_cnt(target);
+	htc_init_htt_runtime_cnt(target);
+	htc_init_wmi_runtime_cnt(target);
 
 	HTC_TRACE("-htc_create: (0x%pK)", target);
 
 	htc_hang_event_notifier_register(target);
+
+	htc_init_link_vote_ids();
+
+	hif_rtpm_register(HIF_RTPM_ID_WMI, NULL);
+	hif_rtpm_register(HIF_RTPM_ID_HTT, NULL);
 
 	return (HTC_HANDLE) target;
 }
@@ -422,11 +540,17 @@ void htc_destroy(HTC_HANDLE HTCHandle)
 
 	AR_DEBUG_PRINTF(ATH_DEBUG_TRC,
 			("+htc_destroy ..  Destroying :0x%pK\n", target));
+
 	htc_hang_event_notifier_unregister();
-	hif_stop(htc_get_hif_device(HTCHandle));
-	if (target)
+
+	if (target) {
+		hif_stop(htc_get_hif_device(HTCHandle));
 		htc_cleanup(target);
+		hif_rtpm_deregister(HIF_RTPM_ID_HTT);
+		hif_rtpm_deregister(HIF_RTPM_ID_WMI);
+	}
 	AR_DEBUG_PRINTF(ATH_DEBUG_TRC, ("-htc_destroy\n"));
+	htc_credit_history_deinit();
 }
 
 /* get the low level HIF device for the caller , the caller may wish to do low
@@ -511,7 +635,7 @@ A_STATUS htc_setup_target_buffer_assignments(HTC_TARGET *target)
 
 	status = A_OK;
 	/*
-	 * Allocate all credists/HTC buffers to WMI.
+	 * Allocate all credits/HTC buffers to WMI.
 	 * no buffers are used/required for data. data always
 	 * remains on host.
 	 */
@@ -939,7 +1063,9 @@ void htc_stop(HTC_HANDLE HTCHandle)
 		endpoint = &target->endpoint[i];
 		if (endpoint->service_id == WMI_CONTROL_SVC)
 			htc_flush_endpoint_txlookupQ(target, i, false);
-		else if (endpoint->service_id == HTC_CTRL_RSVD_SVC)
+		else if (endpoint->service_id == HTC_CTRL_RSVD_SVC ||
+			 (endpoint->service_id == HTT_DATA_MSG_SVC &&
+			  !endpoint->ul_is_polled))
 			htc_flush_endpoint_txlookupQ(target, i, true);
 	}
 	HTC_INFO("%s: resetting endpoints state\n", __func__);
@@ -1044,7 +1170,7 @@ void *htc_get_targetdef(HTC_HANDLE htc_handle)
 /**
  * htc_ipa_get_ce_resource() - get uc resource on lower layer
  * @htc_handle: htc context
- * @ce_sr_base_paddr: copyengine source ring base physical address
+ * @ce_sr: copyengine source ring base physical address
  * @ce_sr_ring_size: copyengine source ring size
  * @ce_reg_paddr: copyengine register physical address
  *
@@ -1118,42 +1244,6 @@ void htc_clear_bundle_stats(HTC_HANDLE HTCHandle)
 #endif
 
 /**
- * htc_vote_link_down - API to vote for link down
- * @htc_handle: HTC handle
- *
- * API for upper layers to call HIF to vote for link down
- *
- * Return: void
- */
-void htc_vote_link_down(HTC_HANDLE htc_handle)
-{
-	HTC_TARGET *target = GET_HTC_TARGET_FROM_HANDLE(htc_handle);
-
-	if (!target->hif_dev)
-		return;
-
-	hif_vote_link_down(target->hif_dev);
-}
-
-/**
- * htc_vote_link_up - API to vote for link up
- * @htc_handle: HTC Handle
- *
- * API for upper layers to call HIF to vote for link up
- *
- * Return: void
- */
-void htc_vote_link_up(HTC_HANDLE htc_handle)
-{
-	HTC_TARGET *target = GET_HTC_TARGET_FROM_HANDLE(htc_handle);
-
-	if (!target->hif_dev)
-		return;
-
-	hif_vote_link_up(target->hif_dev);
-}
-
-/**
  * htc_can_suspend_link - API to query HIF for link status
  * @htc_handle: HTC Handle
  *
@@ -1174,26 +1264,19 @@ bool htc_can_suspend_link(HTC_HANDLE htc_handle)
 #ifdef FEATURE_RUNTIME_PM
 int htc_pm_runtime_get(HTC_HANDLE htc_handle)
 {
-	HTC_TARGET *target = GET_HTC_TARGET_FROM_HANDLE(htc_handle);
-
-	return hif_pm_runtime_get(target->hif_dev,
-				  RTPM_ID_HTC, false);
+	return hif_rtpm_get(HIF_RTPM_GET_ASYNC, HIF_RTPM_ID_HTT);
 }
 
 int htc_pm_runtime_put(HTC_HANDLE htc_handle)
 {
-	HTC_TARGET *target = GET_HTC_TARGET_FROM_HANDLE(htc_handle);
-
-	hif_pm_runtime_update_stats(target->hif_dev, RTPM_ID_HTC,
-				    HIF_PM_HTC_STATS_PUT_HTT_RESPONSE);
-	return hif_pm_runtime_put(target->hif_dev, RTPM_ID_HTC);
+	return hif_rtpm_put(HIF_RTPM_PUT_ASYNC, HIF_RTPM_ID_HTT);
 }
 #endif
 
 /**
  * htc_set_wmi_endpoint_count: Set number of WMI endpoint
  * @htc_handle: HTC handle
- * @wmi_ep_count: WMI enpoint count
+ * @wmi_ep_count: WMI endpoint count
  *
  * return: None
  */
@@ -1208,7 +1291,7 @@ void htc_set_wmi_endpoint_count(HTC_HANDLE htc_handle, uint8_t wmi_ep_count)
  * htc_get_wmi_endpoint_count: Get number of WMI endpoint
  * @htc_handle: HTC handle
  *
- * return: WMI enpoint count
+ * return: WMI endpoint count
  */
 uint8_t htc_get_wmi_endpoint_count(HTC_HANDLE htc_handle)
 {

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2018-2019, 2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2023, 2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -43,7 +44,8 @@ int qdf_firmware_request_nowarn(const struct firmware **fw,
 #endif
 
 
-QDF_STATUS qdf_file_read(const char *path, char **out_buf)
+QDF_STATUS qdf_file_read(const char *path, char **out_buf,
+			 unsigned int *size)
 {
 	int errno;
 	const struct firmware *fw;
@@ -65,6 +67,8 @@ QDF_STATUS qdf_file_read(const char *path, char **out_buf)
 	}
 
 	qdf_mem_copy(buf, fw->data, fw->size);
+	if (size)
+		*size = (unsigned int)fw->size + 1;
 	release_firmware(fw);
 	*out_buf = buf;
 
@@ -82,3 +86,73 @@ void qdf_file_buf_free(char *file_buf)
 }
 qdf_export_symbol(qdf_file_buf_free);
 
+#ifdef QCA_WIFI_MODULE_PARAMS_FROM_INI
+QDF_STATUS qdf_module_param_file_read(const char *path, char **out_buf)
+{
+	int errno;
+	const struct firmware *fw;
+	char *buf;
+
+	*out_buf = NULL;
+	errno = qdf_firmware_request_nowarn(&fw, path, NULL);
+	if (errno) {
+		qdf_err("Failed to read file %s", path);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	/* qdf_untracked_mem_malloc zeros new memory; +1 size
+	 * ensures null-termination
+	 */
+	buf = qdf_untracked_mem_malloc(fw->size + 1);
+	if (!buf) {
+		release_firmware(fw);
+		return QDF_STATUS_E_NOMEM;
+	}
+
+	qdf_mem_copy(buf, fw->data, fw->size);
+	release_firmware(fw);
+	*out_buf = buf;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+void qdf_module_param_file_free(char *file_buf)
+{
+	QDF_BUG(file_buf);
+	if (!file_buf)
+		return;
+
+	qdf_untracked_mem_free(file_buf);
+}
+#endif
+
+QDF_STATUS qdf_file_read_bytes(const char *path, char **out_buf,
+			       unsigned int *out_buff_size)
+{
+	int errno;
+	const struct firmware *fw;
+	char *buf;
+
+	*out_buf = NULL;
+
+	errno = qdf_firmware_request_nowarn(&fw, path, NULL);
+	if (errno) {
+		qdf_err("Failed to read file %s", path);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	buf = qdf_mem_malloc(fw->size);
+	if (!buf) {
+		release_firmware(fw);
+		return QDF_STATUS_E_NOMEM;
+	}
+
+	qdf_mem_copy(buf, fw->data, fw->size);
+	*out_buff_size = fw->size;
+	*out_buf = buf;
+	release_firmware(fw);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+qdf_export_symbol(qdf_file_read_bytes);

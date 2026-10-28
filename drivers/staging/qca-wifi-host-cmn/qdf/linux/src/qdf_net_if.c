@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2018,2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -20,27 +21,54 @@
  * DOC: qdf_net_if
  * This file provides OS dependent network interface related APIs
  */
-
 #include "qdf_net_if.h"
 #include "qdf_types.h"
 #include "qdf_module.h"
 #include "qdf_util.h"
+#include <i_qdf_trace.h>
 #include <linux/netdevice.h>
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0))
 QDF_STATUS
-qdf_net_if_create_dummy_if(struct qdf_net_if *nif)
+qdf_net_if_create_dummy_if(struct qdf_net_if **nif)
+{
+	*nif = (struct qdf_net_if *)alloc_netdev_dummy(0);
+
+	if (!(*nif))
+		return QDF_STATUS_E_NOMEM;
+
+	return QDF_STATUS_SUCCESS;
+}
+#else
+QDF_STATUS
+qdf_net_if_create_dummy_if(struct qdf_net_if **nif)
 {
 	int ret;
 
-	if (!nif)
+	if (!(*nif))
 		return QDF_STATUS_E_INVAL;
 
-	ret = init_dummy_netdev((struct net_device *)nif);
+	ret = init_dummy_netdev((struct net_device *)*nif);
 
 	return qdf_status_from_os_return(ret);
 }
+#endif
 
 qdf_export_symbol(qdf_net_if_create_dummy_if);
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0))
+void
+qdf_net_if_destroy_dummy_if(struct qdf_net_if *nif)
+{
+	if (nif)
+		free_netdev((struct net_device *)nif);
+}
+#else
+void
+qdf_net_if_destroy_dummy_if(struct qdf_net_if *nif)
+{
+}
+#endif
 
 /**
  * qdf_net_if_get_devname() - Retrieve netdevice name
@@ -57,3 +85,118 @@ char *qdf_net_if_get_devname(struct qdf_net_if *nif)
 }
 
 qdf_export_symbol(qdf_net_if_get_devname);
+
+/**
+ * qdf_net_if_get_dev_by_name() - Find a network device by its name
+ * @nif_name: network device name
+ *
+ * This function retrieves the network device by its name
+ *
+ * Return: qdf network device
+ */
+struct qdf_net_if *qdf_net_if_get_dev_by_name(char *nif_name)
+{
+	return __qdf_net_if_get_dev_by_name(nif_name);
+}
+
+qdf_export_symbol(qdf_net_if_get_dev_by_name);
+
+/**
+ * qdf_net_if_release_dev() - Release reference to network device
+ * @nif: network device
+ *
+ * This function releases reference to the network device
+ *
+ * Return: QDF_STATUS_SUCCESS on success
+ */
+QDF_STATUS
+qdf_net_if_release_dev(struct qdf_net_if  *nif)
+{
+	return __qdf_net_if_release_dev(nif);
+}
+
+qdf_export_symbol(qdf_net_if_release_dev);
+
+QDF_STATUS
+qdf_net_if_hold_dev(struct qdf_net_if  *nif)
+{
+	return __qdf_net_if_hold_dev(nif);
+}
+
+qdf_export_symbol(qdf_net_if_hold_dev);
+
+/**
+ * qdf_net_if_is_vlan_dev() - Abstraction of is_vlan_dev API
+ * @nif: network device
+ *
+ * Return: true if network device is vlan else false
+ */
+bool
+qdf_net_if_is_vlan_dev(struct qdf_net_if *nif)
+{
+	return __qdf_net_if_is_vlan_dev(nif);
+}
+
+qdf_export_symbol(qdf_net_if_is_vlan_dev);
+
+/**
+ * qdf_net_update_net_device_dev_addr() - update net_device dev_addr
+ * @ndev: net_device
+ * @src_addr: source mac address
+ * @len: length
+ *
+ * kernel version 5.17 onwards made net_device->dev_addr as const unsigned char*
+ * so to update dev_addr, this function calls kernel api dev_addr_mod.
+ *
+ * Return: void
+ */
+void
+qdf_net_update_net_device_dev_addr(struct net_device *ndev,
+				   const void *src_addr,
+				   size_t len)
+{
+	__qdf_net_update_net_device_dev_addr(ndev, src_addr, len);
+}
+
+qdf_export_symbol(qdf_net_update_net_device_dev_addr);
+
+void qdf_napi_enable(struct napi_struct *napi)
+{
+	QDF_TRACE(QDF_MODULE_ID_QDF, QDF_TRACE_LEVEL_DEBUG,
+		  "qdf_napi_enable: napi=%pk napi_id=%u state=0x%lx",
+		  napi, napi->napi_id, napi->state);
+	__qdf_napi_enable(napi);
+}
+
+qdf_export_symbol(qdf_napi_enable);
+
+void qdf_napi_disable(struct napi_struct *napi)
+{
+	QDF_TRACE(QDF_MODULE_ID_QDF, QDF_TRACE_LEVEL_DEBUG,
+		  "qdf_napi_disable: napi=%pk napi_id=%u state=0x%lx",
+		  napi, napi->napi_id, napi->state);
+	__qdf_napi_disable(napi);
+}
+
+qdf_export_symbol(qdf_napi_disable);
+
+void qdf_netif_napi_add(struct net_device *netdev, struct napi_struct *napi,
+			int (*poll)(struct napi_struct *, int), int weight)
+{
+	QDF_TRACE(QDF_MODULE_ID_QDF, QDF_TRACE_LEVEL_DEBUG,
+		  "qdf_netif_napi_add: napi=%pk netdev=%pk",
+		  napi, netdev);
+	__qdf_netif_napi_add(netdev, napi, poll, weight);
+}
+
+qdf_export_symbol(qdf_netif_napi_add);
+
+void qdf_netif_napi_del(struct napi_struct *napi)
+{
+	QDF_TRACE(QDF_MODULE_ID_QDF, QDF_TRACE_LEVEL_DEBUG,
+		  "qdf_netif_napi_del: napi=%pk napi_id=%u state=0x%lx",
+		  napi, napi->napi_id, napi->state);
+	__qdf_netif_napi_del(napi);
+}
+
+qdf_export_symbol(qdf_netif_napi_del);

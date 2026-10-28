@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2016-2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -39,8 +39,6 @@ struct wireless_dev;
 
 #ifdef WLAN_FEATURE_NAN
 
-#define MAX_NDI_ADAPTERS 2
-
 #define WLAN_HDD_IS_NDI(adapter) ((adapter)->device_mode == QDF_NDI_MODE)
 
 #define WLAN_HDD_IS_NDI_CONNECTED(adapter) ( \
@@ -49,30 +47,41 @@ struct wireless_dev;
 
 void hdd_nan_datapath_target_config(struct hdd_context *hdd_ctx,
 						struct wma_tgt_cfg *cfg);
-void hdd_ndp_event_handler(struct hdd_adapter *adapter,
+
+/**
+ * hdd_ndp_event_handler() - API to handle NDP create/delete events
+ * @link_info: Link info pointer in HDD adapter.
+ * @roam_info: Roam data
+ * @roam_status: roam status
+ * @roam_result: Result of roam
+ *
+ * The function performs operations based on NDP create/delete response.
+ *
+ * Return: void
+ */
+void hdd_ndp_event_handler(struct wlan_hdd_link_info *link_info,
 			   struct csr_roam_info *roam_info,
-			   uint32_t roam_id, eRoamCmdStatus roam_status,
+			   eRoamCmdStatus roam_status,
 			   eCsrRoamResult roam_result);
+
 int wlan_hdd_cfg80211_process_ndp_cmd(struct wiphy *wiphy,
 	struct wireless_dev *wdev, const void *data, int data_len);
 int hdd_init_nan_data_mode(struct hdd_adapter *adapter);
 void hdd_ndp_session_end_handler(struct hdd_adapter *adapter);
 
 /**
- * hdd_cleanup_ndi(): Cleanup NDI state/resources
- * @hdd_ctx: HDD context
- * @adapter: Pointer to the NDI adapter
+ * hdd_cleanup_ndi() - Cleanup NDI state/resources
+ * @link_info: Link info pointer in HDD adapter
  *
  * Cleanup NDI state/resources allocated when NDPs are created on that NDI.
  *
  * Return: None
  */
 
-void hdd_cleanup_ndi(struct hdd_context *hdd_ctx,
-		     struct hdd_adapter *adapter);
+void hdd_cleanup_ndi(struct wlan_hdd_link_info *link_info);
 
 /**
- * hdd_ndi_start(): Start NDI adapter and create NDI vdev
+ * hdd_ndi_start() - Start NDI adapter and create NDI vdev
  * @iface_name: NDI interface name
  * @transaction_id: Transaction id given by framework to start the NDI.
  *                  Framework expects this in the immediate response when
@@ -82,7 +91,122 @@ void hdd_cleanup_ndi(struct hdd_context *hdd_ctx,
  *
  * Return: 0 upon success
  */
-int hdd_ndi_start(char *iface_name, uint16_t transaction_id);
+int hdd_ndi_start(const char *iface_name, uint16_t transaction_id);
+
+enum nan_datapath_state;
+struct nan_datapath_inf_create_rsp;
+
+/**
+ * hdd_ndi_open() - Open NDI interface
+ * @iface_name: NDI interface name
+ * @is_add_virtual_iface: is this interface getting created through add virtual
+ * interface
+ *
+ * Return: 0 on success, error code on failure
+ */
+int hdd_ndi_open(const char *iface_name, bool is_add_virtual_iface);
+
+/**
+ * hdd_ndi_delete() - Delete NDI interface
+ * @vdev_id: vdev id of the NDI interface
+ * @iface_name: NDI interface name
+ * @transaction_id: Transaction id
+ *
+ * Return: 0 on success, error code on failure
+ */
+int hdd_ndi_delete(uint8_t vdev_id, const char *iface_name,
+		   uint16_t transaction_id);
+
+/**
+ * hdd_ndi_close() - Close NDI interface
+ * @vdev_id: vdev id of the NDI interface
+ *
+ * Return: None
+ */
+void hdd_ndi_close(uint8_t vdev_id);
+
+/**
+ * hdd_ndi_drv_ndi_create_rsp_handler() - ndi create response handler
+ * @vdev_id: vdev id of the NDI interface
+ * @ndi_rsp: NDI create response
+ *
+ * Return: None
+ */
+void hdd_ndi_drv_ndi_create_rsp_handler(uint8_t vdev_id,
+					struct nan_datapath_inf_create_rsp *ndi_rsp);
+
+/**
+ * hdd_ndi_drv_ndi_delete_rsp_handler() - ndi delete response handler
+ * @vdev_id: vdev id of the NDI interface
+ *
+ * Return: None
+ */
+void hdd_ndi_drv_ndi_delete_rsp_handler(uint8_t vdev_id);
+
+/**
+ * hdd_ndp_new_peer_handler() - NDP new peer indication handler
+ * @vdev_id: vdev id
+ * @sta_id: STA ID
+ * @peer_mac_addr: MAC address of the peer
+ * @first_peer: Indicates if it is first peer
+ *
+ * Return: 0 on success, error code on failure
+ */
+int hdd_ndp_new_peer_handler(uint8_t vdev_id, uint16_t sta_id,
+			     struct qdf_mac_addr *peer_mac_addr,
+			     bool first_peer);
+
+/**
+ * hdd_ndp_peer_departed_handler() - Handle NDP peer departed indication
+ * @vdev_id: vdev id
+ * @sta_id: STA ID
+ * @peer_mac_addr: MAC address of the peer
+ * @last_peer: Indicates if it is last peer
+ *
+ * Return: None
+ */
+void hdd_ndp_peer_departed_handler(uint8_t vdev_id, uint16_t sta_id,
+				   struct qdf_mac_addr *peer_mac_addr,
+				   bool last_peer);
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0) || \
+(defined CFG80211_CHANGE_NETDEV_REGISTRATION_SEMANTICS))
+/**
+ * hdd_ndi_set_mode() - set the adapter mode to NDI
+ * @iface_name: NDI interface name
+ *
+ * The adapter mode is STA while creating virtual interface.
+ * mode is set to NDI while creating NDI.
+ *
+ * Return: 0 upon success
+ */
+int hdd_ndi_set_mode(const char *iface_name);
+#else
+static inline int hdd_ndi_set_mode(const char *iface_name)
+{
+	return 0;
+}
+#endif /* LINUX_VERSION_CODE  */
+
+#ifdef NDP_TX_BW_FLOW_CTRL
+/**
+ * hdd_ndp_get_peer_bw() - get NDP peer bandwidth
+ * @adapter: HDD adapter
+ * @peer_mac: ndp peer mac address
+ * @out_peer_idx: peer idx filled by API on match
+ *
+ * Return: peer bandwidth
+ */
+uint8_t hdd_ndp_get_peer_bw(struct hdd_adapter *adapter, uint8_t *peer_mac,
+			    uint8_t *out_peer_idx);
+#else
+static inline
+uint8_t hdd_ndp_get_peer_bw(struct hdd_adapter *adapter, uint8_t *peer_mac,
+			    uint8_t *out_peer_idx)
+{
+	return 0;
+}
+#endif
 #else
 #define WLAN_HDD_IS_NDI(adapter)	(false)
 #define WLAN_HDD_IS_NDI_CONNECTED(adapter) (false)
@@ -91,13 +215,14 @@ static inline void hdd_nan_datapath_target_config(struct hdd_context *hdd_ctx,
 						struct wma_tgt_cfg *cfg)
 {
 }
-static inline void hdd_ndp_event_handler(struct hdd_adapter *adapter,
+
+static inline void hdd_ndp_event_handler(struct wlan_hdd_link_info *link_info,
 					 struct csr_roam_info *roam_info,
-					 uint32_t roam_id,
 					 eRoamCmdStatus roam_status,
 					 eCsrRoamResult roam_result)
 {
 }
+
 static inline int wlan_hdd_cfg80211_process_ndp_cmd(struct wiphy *wiphy,
 		struct wireless_dev *wdev, const void *data, int data_len)
 {
@@ -111,28 +236,62 @@ static inline void hdd_ndp_session_end_handler(struct hdd_adapter *adapter)
 {
 }
 
-static inline void hdd_cleanup_ndi(struct hdd_context *hdd_ctx,
-				   struct hdd_adapter *adapter)
+static inline void hdd_cleanup_ndi(struct wlan_hdd_link_info *link_info)
 {
 }
 
-static inline int hdd_ndi_start(char *iface_name, uint16_t transaction_id)
+static inline int hdd_ndi_start(const char *iface_name, uint16_t transaction_id)
 {
 	return 0;
 }
-#endif /* WLAN_FEATURE_NAN */
+
+static inline int hdd_ndi_set_mode(const char *iface_name)
+{
+	return 0;
+}
 
 enum nan_datapath_state;
 struct nan_datapath_inf_create_rsp;
 
-int hdd_ndi_open(char *iface_name);
-int hdd_ndi_delete(uint8_t vdev_id, char *iface_name, uint16_t transaction_id);
-void hdd_ndi_close(uint8_t vdev_id);
-void hdd_ndi_drv_ndi_create_rsp_handler(uint8_t vdev_id,
-			       struct nan_datapath_inf_create_rsp *ndi_rsp);
-void hdd_ndi_drv_ndi_delete_rsp_handler(uint8_t vdev_id);
-int hdd_ndp_new_peer_handler(uint8_t vdev_id, uint16_t sta_id,
-			struct qdf_mac_addr *peer_mac_addr, bool first_peer);
-void hdd_ndp_peer_departed_handler(uint8_t vdev_id, uint16_t sta_id,
-			struct qdf_mac_addr *peer_mac_addr, bool last_peer);
+static inline int
+hdd_ndi_open(const char *iface_name, bool is_add_virtual_iface)
+{
+	return 0;
+}
+
+static inline int
+hdd_ndi_delete(uint8_t vdev_id, const char *iface_name, uint16_t transaction_id)
+{
+	return 0;
+}
+
+static inline void hdd_ndi_close(uint8_t vdev_id)
+{
+}
+
+static inline void
+hdd_ndi_drv_ndi_create_rsp_handler(uint8_t vdev_id,
+				   struct nan_datapath_inf_create_rsp *ndi_rsp)
+{
+}
+
+static inline void hdd_ndi_drv_ndi_delete_rsp_handler(uint8_t vdev_id)
+{
+}
+
+static inline int hdd_ndp_new_peer_handler(uint8_t vdev_id, uint16_t sta_id,
+					   struct qdf_mac_addr *peer_mac_addr,
+					   bool first_peer)
+{
+	return 0;
+}
+
+static inline void hdd_ndp_peer_departed_handler(uint8_t vdev_id,
+						 uint16_t sta_id,
+						 struct qdf_mac_addr *peer_mac_addr,
+						 bool last_peer)
+{
+}
+#endif /* WLAN_FEATURE_NAN */
+
 #endif /* __WLAN_HDD_NAN_DATAPATH_H */

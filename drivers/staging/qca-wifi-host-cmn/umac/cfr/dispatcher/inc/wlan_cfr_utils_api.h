@@ -1,6 +1,6 @@
-
 /*
  * Copyright (c) 2019-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -41,6 +41,21 @@
 #define cfr_debug(format, args...) \
 		QDF_TRACE_DEBUG(QDF_MODULE_ID_CFR, format, ## args)
 
+#define cfr_alert_rl(format, args...) \
+		QDF_TRACE_FATAL_RL(QDF_MODULE_ID_CFR, format, ## args)
+
+#define cfr_err_rl(format, args...) \
+		QDF_TRACE_ERROR_RL(QDF_MODULE_ID_CFR, format, ## args)
+
+#define cfr_warn_rl(format, args...) \
+		QDF_TRACE_WARN_RL(QDF_MODULE_ID_CFR, format, ## args)
+
+#define cfr_info_rl(format, args...) \
+		QDF_TRACE_INFO_RL(QDF_MODULE_ID_CFR, format, ## args)
+
+#define cfr_debug_rl(format, args...) \
+		QDF_TRACE_DEBUG_RL(QDF_MODULE_ID_CFR, format, ## args)
+
 #define DBR_EVENT_TIMEOUT_IN_MS_CFR 1
 #define DBR_NUM_RESP_PER_EVENT_CFR 1
 #define MAX_CFR_ENABLED_CLIENTS 10
@@ -51,26 +66,33 @@
 #define MAX_CFR_MU_USERS 4
 #define NUM_CHAN_CAPTURE_STATUS 4
 #define NUM_CHAN_CAPTURE_REASON 6
-#if defined(QCA_WIFI_QCA6750) || defined(QCA_WIFI_QCA6490)
 #define MAX_TA_RA_ENTRIES 4
 #define MAX_RESET_CFG_ENTRY 0xF
-#else
-#define MAX_TA_RA_ENTRIES 16
-#define MAX_RESET_CFG_ENTRY 0xFFFF
-#endif
 #define CFR_INVALID_VDEV_ID 0xff
 #define DEFAULT_SRNGID_CFR 0
 #endif
 
+#define MAX_CFR_PRD  (10 * 60 * 1000)   /* 10 minutes */
+#define CFR_MOD_PRD  10                 /* CFR period to be multiples of 10ms */
+
+#define MAX_AGC_GAIN 62
+#define INVALID_AGC_GAIN 0xFFFF
+
+#define MAX_CFR_OUI_LEN 5
+#define ENHANCED_CFR_VERSION_V3 3
+#define WLAN_CFR_DATA_MAX_LEN 32768
+
 enum cfrmetaversion {
 	CFR_META_VERSION_NONE,
-	CFR_META_VERSION_1, /* initial version for leg_cfr_metadata */
+	CFR_META_VERSION_1, /* initial version for legacy_cfr_metadata */
 	CFR_META_VERSION_2, /* initial version for dbr_cfr_metadata */
 	CFR_META_VERSION_3, /* initial version for enh_cfr_metadata */
 	CFR_META_VERSION_4, /* agc gain, cfo, rx_start_ts in dbr_cfr_metadata */
 	CFR_META_VERSION_5, /* agc gain, cfo, rx_start_ts in enh_cfr_metadata */
 	CFR_META_VERSION_6, /* mcs, gi_type in dbr_cfr_metadata */
 	CFR_META_VERSION_7, /* mcs, gi_type, sig_info in enh_cfr_metadata */
+	CFR_META_VERSION_8, /* agc gain table index in dbr_cfr_metadata */
+	CFR_META_VERSION_9, /* agc gain table index in enh_cfr_metadata */
 	CFR_META_VERSION_MAX = 0xFF,
 };
 
@@ -108,6 +130,19 @@ enum cfrradiotype {
 	CFR_CAPTURE_RADIO_ADRASTEA,
 	CFR_CAPTURE_RADIO_MAPLE,
 	CFR_CAPTURE_RADIO_MOSELLE,
+	CFR_CAPTURE_RADIO_SPRUCE,
+	CFR_CAPTURE_RADIO_ALDER,
+	CFR_CAPTURE_RADIO_WAIKIKI,
+	CFR_CAPTURE_RADIO_KIWI,
+	CFR_CAPTURE_RADIO_MANGO,
+	CFR_CAPTURE_RADIO_MIAMI,
+	CFR_CAPTURE_RADIO_YORK,
+	CFR_CAPTURE_RADIO_PEACH,
+	CFR_CAPTURE_RADIO_PEBBLE,
+	CFR_CAPTURE_RADIO_EVROS,
+	CFR_CAPTURE_RADIO_ORNE,
+	CFR_CAPTURE_RADIO_COLOGNE,
+	CFR_CAPTURE_RADIO_FIG,
 	CFR_CAPTURE_RADIO_MAX = 0xFF,
 };
 
@@ -136,24 +171,6 @@ enum cfr_capture_type {
 	CFR_TYPE_METHOD_MAX,
 };
 
-/* ensure to add new members at the end of the structure only */
-struct leg_cfr_metadata {
-	u_int8_t    peer_addr[QDF_MAC_ADDR_SIZE];
-	u_int8_t    status;
-	u_int8_t    capture_bw;
-	u_int8_t    channel_bw;
-	u_int8_t    phy_mode;
-	u_int16_t   prim20_chan;
-	u_int16_t   center_freq1;
-	u_int16_t   center_freq2;
-	u_int8_t    capture_mode;
-	u_int8_t    capture_type;
-	u_int8_t    sts_count;
-	u_int8_t    num_rx_chain;
-	u_int32_t   timestamp;
-	u_int32_t   length;
-} __attribute__ ((__packed__));
-
 #define HOST_MAX_CHAINS 8
 
 /* ensure to add new members at the end of the structure only */
@@ -179,6 +196,7 @@ struct dbr_cfr_metadata {
 	u_int32_t   rx_start_ts;
 	u_int16_t   mcs_rate;
 	u_int16_t   gi_type;
+	u_int8_t    agc_gain_tbl_index[HOST_MAX_CHAINS];
 } __attribute__ ((__packed__));
 
 #ifdef WLAN_ENH_CFR_ENABLE
@@ -221,6 +239,7 @@ struct enh_cfr_metadata {
 	u_int16_t   mcs_rate;
 	u_int16_t   gi_type;
 	struct cfr_su_sig_info sig_info;
+	u_int8_t    agc_gain_tbl_index[HOST_MAX_CHAINS];
 } __attribute__ ((__packed__));
 #endif
 
@@ -235,12 +254,12 @@ struct cfr_header_cmn {
 	u_int8_t    chip_type;
 	u_int8_t    pltform_type;
 	u_int32_t   cfr_metadata_len;
+	u_int64_t   host_real_ts;
 } __attribute__ ((__packed__));
 
 struct csi_cfr_header {
 	struct cfr_header_cmn cmn;
 	union {
-		struct leg_cfr_metadata meta_leg;
 		struct dbr_cfr_metadata meta_dbr;
 #ifdef WLAN_ENH_CFR_ENABLE
 		struct enh_cfr_metadata meta_enh;
@@ -250,9 +269,9 @@ struct csi_cfr_header {
 
 /**
  * struct cfr_capture_params - structure to store cfr config param
- * bandwidth: bandwitdh of capture
- * period: period of capture
- * method: enum of method being followed to capture cfr data. 0-QoS null data
+ * @bandwidth: bandwidth of capture
+ * @period: period of capture
+ * @method: enum of method being followed to capture cfr data. 0-QoS null data
  */
 struct cfr_capture_params {
 	u_int8_t   bandwidth;
@@ -262,28 +281,32 @@ struct cfr_capture_params {
 
 /**
  * struct psoc_cfr - private psoc object for cfr
- * psoc_obj: pointer to psoc object
- * is_cfr_capable: flag to determine if cfr is enabled or not
- * is_cap_interval_mode_sel_support: flag to determine if target supports both
- *				     capture_count and capture_duration modes
- *				     with a nob provided to configure
- * is_mo_marking_support: flag to determine if MO marking is supported or not
+ * @psoc_obj: pointer to psoc object
+ * @is_cfr_capable: flag to determine if cfr is enabled or not
+ * @is_cfr_pdev_id_soc: flag to send cfr request with PDEV_ID_SOC
+ * @is_cap_interval_mode_sel_support: flag to determine if target supports both
+ *				      capture_count and capture_duration modes
+ *				      with a nob provided to configure
+ * @is_mo_marking_support: flag to determine if MO marking is supported or not
+ * @is_aoa_for_rcc_support:
  */
 struct psoc_cfr {
 	struct wlan_objmgr_psoc *psoc_obj;
 	uint8_t is_cfr_capable;
+	uint8_t is_cfr_pdev_id_soc;
 #ifdef WLAN_ENH_CFR_ENABLE
 	uint8_t is_cap_interval_mode_sel_support;
 	uint8_t is_mo_marking_support;
+	uint8_t is_aoa_for_rcc_support;
 #endif
 };
 
 /**
  * struct cfr_wmi_host_mem_chunk - wmi mem chunk related
- * vaddr: pointer to virtual address
- * paddr: physical address
- * len: len of the mem chunk allocated
- * req_id: reqid related to the mem chunk
+ * @vaddr: pointer to virtual address
+ * @paddr: physical address
+ * @len: len of the mem chunk allocated
+ * @req_id: reqid related to the mem chunk
  */
 struct cfr_wmi_host_mem_chunk {
 	uint32_t *vaddr;
@@ -325,24 +348,32 @@ struct whal_cfir_dma_hdr {
 /**
  * struct look_up_table - Placeholder for 2 asynchronous events (DBR and
  * TXRX event)
- * dbr_recv: Indicates whether WMI for DBR completion is received or not
- * tx_recv: Indicates whether WMI for TX completion (or) WDI event for RX
+ * @dbr_recv: Indicates whether WMI for DBR completion is received or not
+ * @tx_recv: Indicates whether WMI for TX completion (or) WDI event for RX
  * status is received or not
- * data: pointer to CFR data that ucode DMAs to host memory
- * data_len: length of CFR data DMAed by ucode
- * dbr_ppdu_id: PPDU id retrieved from DBR completion WMI event
- * tx_ppdu_id: PPDU id retrieved from WMI TX completion event (or) PPDU status
+ * @data: pointer to CFR data that ucode DMAs to host memory
+ * @data_len: length of CFR data DMAed by ucode
+ * @dbr_ppdu_id: PPDU id retrieved from DBR completion WMI event
+ * @tx_ppdu_id: PPDU id retrieved from WMI TX completion event (or) PPDU status
  * TLV
- * dbr_address: Physical address of the CFR data dump retrieved from DBR
+ * @dbr_address: Physical address of the CFR data dump retrieved from DBR
  * completion WMI event
- * tx_address1: Physical address of the CFR data from TX/RX event
- * tx_address2: Physical address of the CFR data from TX/RX event
- * csi_cfr_header: CFR header constructed by host
- * whal_cfir_enhanced_hdr: CFR header constructed by ucode
- * tx_tstamp: Timestamp when TX/RX event was received
- * dbr_tstamp: Timestamp when DBR completion event was received
- * header_length: Length of header DMAed by ucode in words
- * payload_length: Length of CFR payload
+ * @tx_address1: Physical address of the CFR data from TX/RX event
+ * @tx_address2: Physical address of the CFR data from TX/RX event
+ * @header: CFR header constructed by host
+ * @dma_hdr: CFR header constructed by ucode
+ * @txrx_tstamp: Timestamp when TX/RX event was received
+ * @dbr_tstamp: Timestamp when DBR completion event was received
+ * @header_length: Length of header DMAed by ucode in words
+ * @payload_length: Length of CFR payload
+ * @preamble: preamble
+ * @nss: nss
+ * @seq_num: seq_num
+ * @tsf_timestamp_15_0: tsf 15_0
+ * @tsf_timestamp_31_16: tsf 31_16
+ * @tsf_timestamp_47_32: tsf 47_32
+ * @tsf_timestamp_63_48: tsf 63_48
+ * @num_chains: num chains
  */
 struct look_up_table {
 	bool dbr_recv;
@@ -360,6 +391,14 @@ struct look_up_table {
 	uint64_t dbr_tstamp;
 	uint32_t header_length;
 	uint32_t payload_length;
+	uint8_t preamble;
+	uint8_t nss;
+	uint16_t seq_num;
+	uint16_t tsf_timestamp_15_0;
+	uint16_t tsf_timestamp_31_16;
+	uint16_t tsf_timestamp_47_32;
+	uint16_t tsf_timestamp_63_48;
+	uint8_t num_chains;
 };
 
 struct unassoc_pool_entry {
@@ -372,41 +411,43 @@ struct unassoc_pool_entry {
 /**
  * struct ta_ra_cfr_cfg - structure to store configuration of 16 groups in
  * M_TA_RA mode
- * filter_group_id: Filter group number for which the below filters needs to be
+ * @filter_group_id: Filter group number for which the below filters needs to be
  * applied
- * bw: CFR capture will be done for packets matching the bandwidths specified
+ * @bw: CFR capture will be done for packets matching the bandwidths specified
  * within this bitmask
- * nss: CFR capture will be done for packets matching the Nss specified within
+ * @nss: CFR capture will be done for packets matching the Nss specified within
  * this bitmask
- * valid_ta: Ta_addr is valid if set
- * valid_ta_mask: Ta_addr_mask is valid if set
- * valid_ra: Ra_addr is valid if set
- * valid_ra_mask: Ra_addr_mask is valid if set
- * valid_bw_mask: Bandwidth is valid if set
- * valid_nss_mask: NSS is valid if set
- * valid_mgmt_subtype: Mgmt_subtype is valid if set
- * valid_ctrl_subtype: Ctrl_subtype is valid if set
- * valid_data_subtype: Data_subtype is valid if set
- * mgmt_subtype_filter: Managments Packets matching the subtype filter
+ * @rsvd0: reserved bits
+ * @valid_ta: Ta_addr is valid if set
+ * @valid_ta_mask: Ta_addr_mask is valid if set
+ * @valid_ra: Ra_addr is valid if set
+ * @valid_ra_mask: Ra_addr_mask is valid if set
+ * @valid_bw_mask: Bandwidth is valid if set
+ * @valid_nss_mask: NSS is valid if set
+ * @valid_mgmt_subtype: Mgmt_subtype is valid if set
+ * @valid_ctrl_subtype: Ctrl_subtype is valid if set
+ * @valid_data_subtype: Data_subtype is valid if set
+ * @rsvd1: reserved bits
+ * @mgmt_subtype_filter: Managments Packets matching the subtype filter
  * categories will be filtered in by MAC for CFR capture.
- * ctrl_subtype_filter: Control Packets matching the subtype filter
+ * @ctrl_subtype_filter: Control Packets matching the subtype filter
  * categories will be filtered in by MAC for CFR capture.
- * data_subtype_filter: Data Packets matching the subtype filter
+ * @data_subtype_filter: Data Packets matching the subtype filter
  * categories will be filtered in by MAC for CFR capture.
- * tx_addr: Packets whose transmitter address matches (tx_addr & tx_addr_mask)
+ * @tx_addr: Packets whose transmitter address matches (tx_addr & tx_addr_mask)
  * will be filtered in by MAC
- * tx_addr_mask: Packets whose transmitter address matches (tx_addr &
+ * @tx_addr_mask: Packets whose transmitter address matches (tx_addr &
  * tx_addr_mask) will be filtered in by MAC
- * rx_addr: Packets whose receiver address matches (rx_addr & rx_addr_mask)
+ * @rx_addr: Packets whose receiver address matches (rx_addr & rx_addr_mask)
  * will be filtered in by MAC
- * rx_addr_mask: Packets whose receiver address matches (rx_addr &
+ * @rx_addr_mask: Packets whose receiver address matches (rx_addr &
  * rx_addr_mask) will be filtered in by MAC
  */
 struct ta_ra_cfr_cfg {
 	uint8_t filter_group_id;
-	uint16_t bw                          :5,
+	uint16_t bw                          :6,
 		 nss                         :8,
-		 rsvd0                       :3;
+		 rsvd0                       :2;
 	uint16_t valid_ta                    :1,
 		 valid_ta_mask               :1,
 		 valid_ra                    :1,
@@ -429,38 +470,45 @@ struct ta_ra_cfr_cfg {
 
 /**
  * struct cfr_rcc_param - structure to store cfr config param
- * pdev_id: pdev_id for identifying the MAC
- * vdev_id: vdev_id of current rcc configures
- * srng_id: srng id of current rcc configures
- * capture_duration: Capture Duration field for which CFR capture has to happen,
- * in microsecond units
- * capture_interval: Capture interval field which is time in between
+ * @pdev_id: pdev_id for identifying the MAC
+ * @vdev_id: vdev_id of current rcc configures
+ * @srng_id: srng id of current rcc configures
+ * @capture_duration: Capture Duration field for which CFR capture has to
+ * happen, in microsecond units
+ * @capture_interval: Capture interval field which is time in between
  * consecutive CFR capture, in microsecond units
- * ul_mu_user_mask_lower: Bitfields indicates which of the users in the current
- * UL MU tranmission are enabled for CFR capture.
- * ul_mu_user_mask_upper: This is contiuation of the above lower mask.
- * freeze_tlv_delay_cnt_en: Enable Freeze TLV delay counter in MAC
- * freeze_tlv_delay_cnt_thr: Indicates the number of consecutive Rx packets to
+ * @ul_mu_user_mask_lower: Bitfields indicates which of the users in the current
+ * UL MU transmission are enabled for CFR capture.
+ * @ul_mu_user_mask_upper: This is continuation of the above lower mask.
+ * @freeze_tlv_delay_cnt_en: Enable Freeze TLV delay counter in MAC
+ * @freeze_tlv_delay_cnt_thr: Indicates the number of consecutive Rx packets to
  * be skipped before CFR capture is enabled again.
- * filter_group_bitmap: Bitfields set indicates which of the CFR group config is
- * enabled
- * m_directed_ftm: Filter Directed FTM ACK frames for CFR capture
- * m_all_ftm_ack: Filter All FTM ACK frames for CFR capture
- * m_ndpa_ndp_directed: Filter NDPA NDP Directed Frames for CFR capture
- * m_ndpa_ndp_all: Filter all NDPA NDP for CFR capture
- * m_ta_ra_filter: Filter Frames based on TA/RA/Subtype as provided in CFR Group
- * config
- * m_all_packet: Filter in All packets for CFR Capture
- * en_ta_ra_filter_in_as_fp: Filter in frames as FP/MO in m_ta_ra_filter mode
- * num_grp_tlvs: Indicates the number of groups in M_TA_RA mode, that have
+ * @rsvd0: reserved bits
+ * @filter_group_bitmap: Bitfields set indicates which of the CFR group config
+ * is enabled
+ * @m_directed_ftm: Filter Directed FTM ACK frames for CFR capture
+ * @m_all_ftm_ack: Filter All FTM ACK frames for CFR capture
+ * @m_ndpa_ndp_directed: Filter NDPA NDP Directed Frames for CFR capture
+ * @m_ndpa_ndp_all: Filter all NDPA NDP for CFR capture
+ * @m_ta_ra_filter: Filter Frames based on TA/RA/Subtype as provided in CFR
+ * Group config
+ * @m_all_packet: Filter in All packets for CFR Capture
+ * @en_ta_ra_filter_in_as_fp: Filter in frames as FP/MO in m_ta_ra_filter mode
+ * @rsvd1: reserved bits
+ * @num_grp_tlvs: Indicates the number of groups in M_TA_RA mode, that have
  * changes in the current commit session, use to construct WMI group TLV(s)
- * curr: Placeholder for M_TA_RA group config in current commit session
- * modified_in_curr_session: Bitmap indicating number of groups in M_TA_RA mode
+ * @curr: Placeholder for M_TA_RA group config in current commit session
+ * @modified_in_curr_session: Bitmap indicating number of groups in M_TA_RA mode
  * that have changed in current commit session.
- * capture_count: After capture_count+1 number of captures, MAC stops RCC  and
+ * @capture_count: After capture_count+1 number of captures, MAC stops RCC  and
  * waits for capture_interval duration before enabling again
- * capture_intval_mode_sel: 0 indicates capture_duration mode, 1 indicates the
+ * @capture_intval_mode_sel: 0 indicates capture_duration mode, 1 indicates the
  * capture_count mode.
+ * @rsvd2: reserved bits
+ * @unassoc_capture_config: unassociated capture config
+ * @unassoc_channel_mhz: unassociated freq
+ * @unassoc_phy_mode: unassociated phy mode
+ * @agc_gain_fixed: 0 indicates agc gain fixed, 1 indicates dynamic
  */
 struct cfr_rcc_param {
 	uint8_t pdev_id;
@@ -485,78 +533,265 @@ struct cfr_rcc_param {
 	uint8_t num_grp_tlvs;
 
 	struct ta_ra_cfr_cfg curr[MAX_TA_RA_ENTRIES];
-	unsigned long modified_in_curr_session;
+	qdf_bitmap(modified_in_curr_session, MAX_TA_RA_ENTRIES);
 	uint32_t capture_count            :16,
 		 capture_intval_mode_sel  :1,
 		 rsvd2                    :15;
+	uint32_t unassoc_capture_config;
+	uint32_t unassoc_channel_mhz;
+	enum wlan_phymode unassoc_phy_mode;
+	bool agc_gain_fixed;
+};
+
+/**
+ * struct cfr_capture_filter_param - CFR capture filter response parameters
+ * @status: Status of the CFR capture filter response
+ * @pdev_id: Physical device identifier (converted from target to host)
+ * @vdev_id: Virtual device identifier
+ * @mac_addr: MAC address array (6 bytes)
+ * @request: Request type/value from the response event
+ */
+struct cfr_capture_filter_param {
+	uint32_t status;
+	uint32_t pdev_id;
+	uint32_t vdev_id;
+	uint8_t mac_addr[QDF_MAC_ADDR_SIZE];
+	uint32_t request;
 };
 #endif /* WLAN_ENH_CFR_ENABLE */
 
 /**
+ * struct cfr_info_v3 - cfr version3 info
+ * @preamble: preamble
+ * @nss: NSS
+ * @seq_num: sequence number
+ * @tsf_timestamp_15_0: tsf 1st 16 bit
+ * @tsf_timestamp_31_16: tsf 2nd 16 bit
+ * @tsf_timestamp_47_32: tsf 3rd 16 bit
+ * @tsf_timestamp_63_48: tsf 4th 16 bit
+ * @num_chains: num chains
+ *
+ */
+struct cfr_info_v3 {
+	uint8_t preamble;
+	uint8_t nss;
+	uint16_t seq_num;
+	uint16_t tsf_timestamp_15_0;
+	uint16_t tsf_timestamp_31_16;
+	uint16_t tsf_timestamp_47_32;
+	uint16_t tsf_timestamp_63_48;
+	uint8_t num_chains;
+};
+
+/**
+ * struct cfr_antenna_info - CFR antenna information
+ * @antenna_index: Index of the receiving antenna
+ * @rssi: RSSI value in dBm for this antenna
+ * @agc: AGC value in dB for this antenna
+ */
+struct cfr_antenna_info {
+	uint8_t antenna_index;
+	int8_t rssi;
+	uint8_t agc;
+};
+
+/**
+ * struct cfr_enhanced_event_data - Enhanced CFR event data structure for v3
+ * @vdev_id: VDEV ID where CFR was captured
+ * @peer_mac_addr: MAC address of peer (6 bytes)
+ * @bandwidth: Bandwidth used for CFR capture
+ * @timestamp_us: Timestamp in microseconds when packet was received
+ * @capture_tsf: TSF timestamp in microseconds
+ * @cfo: Carrier Frequency Offset in ppm
+ * @ltf_type: CSI LTF type (enum qca_wlan_vendor_cfr_ltf_type)
+ * @num_spatial_streams: Number of spatial streams used
+ * @chip_id: Vendor-specific chip identifier
+ * @frame_sequence_number: IEEE 802.11 frame sequence number
+ * @is_last_report: Flag indicating if this is the last report in batch
+ * @antenna_count: Number of antenna entries
+ * @antenna_info: Array of antenna information
+ * @oui: cfr vendor oui
+ * @oui_length: oui length
+ * @frame_type: frame type
+ * @frame_sub_type: frame sub type
+ * @format_version: format version
+ * @freq: freq
+ * @cfr_version: cfr version
+ * @num_chains: num chains
+ * @cfr_data: Pointer to CFR data
+ * @cfr_data_len: Length of CFR data
+ */
+struct cfr_enhanced_event_data {
+	uint8_t vdev_id;
+	uint8_t peer_mac_addr[QDF_MAC_ADDR_SIZE];
+	uint8_t bandwidth;
+	uint64_t timestamp_us;
+	uint64_t capture_tsf;
+	int16_t cfo;
+	uint8_t ltf_type;
+	uint8_t num_spatial_streams;
+	uint16_t chip_id;
+	uint16_t frame_sequence_number;
+	bool is_last_report;
+	uint8_t antenna_count;
+	struct cfr_antenna_info antenna_info[HOST_MAX_CHAINS];
+	uint8_t oui[MAX_CFR_OUI_LEN];
+	uint8_t oui_length;
+	uint8_t frame_type;
+	uint8_t frame_sub_type;
+	uint8_t format_version;
+	uint32_t freq;
+	uint8_t cfr_version;
+	uint8_t num_chains;
+	const void *cfr_data;
+	uint32_t cfr_data_len;
+};
+
+/**
+ * struct cfr_last_frame_cache - cached latest CFR frame for one peer MAC
+ * Used only when REPORT_ONLY_LAST_FRAME is enabled for CFR v3. Each entry
+ * holds the most recent frame seen for @peer_mac_addr during the current
+ * reporting interval; older frames for the same MAC are overwritten and
+ * discarded. The entry is flushed to userspace when the report interval
+ * timer expires.
+ * @valid: entry holds a cached frame pending flush
+ * @peer_mac_addr: MAC address this entry caches frames for
+ * @event_data: cached metadata for the latest frame
+ * @data: heap copy of the latest CFR payload (owned by this entry)
+ * @data_len: length of @data in bytes
+ */
+struct cfr_last_frame_cache {
+	bool valid;
+	uint8_t peer_mac_addr[QDF_MAC_ADDR_SIZE];
+	struct cfr_enhanced_event_data event_data;
+	void *data;
+	uint32_t data_len;
+};
+
+/**
  * struct nl_event_cb - nl event cb for cfr data
- * vdev_id: vdev id
- * pid: PID to which data is sent via unicast nl evnet
- * cfr_nl_cb: callback to send nl evnet
+ * @vdev_id: vdev id
+ * @pid: PID to which data is sent via unicast nl event
+ * @cfr_nl_cb: callback to send nl event
+ * @cfr_nl_cb_v3: callback to send event for version 3
+ * @cfr_nl_cb_report_interval: callback to send report interval
  */
 struct nl_event_cb {
 	uint8_t vdev_id;
 	uint32_t pid;
 	void (*cfr_nl_cb)(uint8_t vdev_id, uint32_t pid,
 			  const void *data, uint32_t data_len);
+	void (*cfr_nl_cb_v3)(uint8_t vdev_id,
+			     struct cfr_enhanced_event_data event_data,
+			     const void *data, uint32_t data_len);
+	void (*cfr_nl_cb_report_interval)(uint8_t vdev_id);
 };
 
 /**
  * struct pdev_cfr - private pdev object for cfr
- * pdev_obj: pointer to pdev object
- * is_cfr_capable: flag to determine if cfr is enabled or not
- * cfr_timer_enable: flag to enable/disable timer
- * chip_type: chip type which is defined in enum cfrradiotype
- * cfr_mem_chunk: Region of memory used for storing cfr data
- * cfr_max_sta_count: Maximum stations supported in one-shot capture mode
- * num_subbufs: No. of sub-buffers used in relayfs
- * subbuf_size: Size of sub-buffer used in relayfs
- * chan_ptr: Channel in relayfs
- * dir_ptr: Parent directory of relayfs file
- * lut: lookup table used to store asynchronous DBR and TX/RX events for
+ * @pdev_obj: pointer to pdev object
+ * @is_cfr_capable: flag to determine if cfr is enabled or not
+ * @cfr_timer_enable: flag to enable/disable timer
+ * @chip_type: chip type which is defined in enum cfrradiotype
+ * @cfr_mem_chunk: Region of memory used for storing cfr data
+ * @cfr_max_sta_count: Maximum stations supported in one-shot capture mode
+ * @cfr_current_sta_count:
+ * @num_subbufs: No. of sub-buffers used in relayfs
+ * @subbuf_size: Size of sub-buffer used in relayfs
+ * @chan_ptr: Channel in relayfs
+ * @dir_ptr: Parent directory of relayfs file
+ * @lut: lookup table used to store asynchronous DBR and TX/RX events for
  * correlation
- * lut_num: Number of lut
- * dbr_buf_size: Size of DBR completion buffer
- * dbr_num_bufs: No. of DBR completions
- * tx_evt_cnt: No. of TX completion events till CFR stop was issued
- * total_tx_evt_cnt: No. of Tx completion events since wifi was up
- * dbr_evt_cnt: No. of WMI DBR completion events
- * release_cnt: No. of CFR data buffers relayed to userspace
- * tx_peer_status_cfr_fail: No. of tx events without tx status set to
+ * @lut_num: Number of lut
+ * @dbr_buf_size: Size of DBR completion buffer
+ * @dbr_num_bufs: No. of DBR completions
+ * @max_mu_users: Max number of MU users
+ * @tx_evt_cnt: No. of TX completion events till CFR stop was issued
+ * @total_tx_evt_cnt: No. of Tx completion events since wifi was up
+ * @dbr_evt_cnt: No. of WMI DBR completion events
+ * @release_cnt: No. of CFR data buffers relayed to userspace
+ * @tx_peer_status_cfr_fail: No. of tx events without tx status set to
  * PEER_CFR_CAPTURE_EVT_STATUS_MASK indicating CFR capture failure on a peer.
- * tx_evt_status_cfr_fail: No. of tx events without tx status set to
+ * @tx_evt_status_cfr_fail: No. of tx events without tx status set to
  * CFR_TX_EVT_STATUS_MASK indicating CFR capture status failure.
- * tx_dbr_cookie_lookup_fail: No. of dbr cookie lookup failures during tx event
+ * @tx_dbr_cookie_lookup_fail: No. of dbr cookie lookup failures during tx event
  * process.
- * rcc_param: Structure to store CFR config for the current commit session
- * global: Structure to store accumulated CFR config
- * rx_tlv_evt_cnt: Number of CFR WDI events from datapath
- * lut_age_timer: Timer to flush pending TXRX/DBR events in lookup table
- * lut_timer_init: flag to determine if lut_age_timer is initialized or not
- * is_cfr_rcc_capable: Flag to determine if RCC is enabled or not.
- * flush_dbr_cnt: No. of un-correlated DBR completions flushed when a newer PPDU
- * is correlated successfully with newer DBR completion
- * invalid_dma_length_cnt: No. of buffers for which CFR DMA header length (or)
+ * @rcc_param: Structure to store CFR config for the current commit session
+ * @global: Structure to store accumulated CFR config
+ * @rx_tlv_evt_cnt: Number of CFR WDI events from datapath
+ * @lut_age_timer: Timer to flush pending TXRX/DBR events in lookup table
+ * @lut_timer_init: flag to determine if lut_age_timer is initialized or not
+ * @is_cfr_rcc_capable: Flag to determine if RCC is enabled or not.
+ * @flush_dbr_cnt: No. of un-correlated DBR completions flushed when a newer
+ * PPDU is correlated successfully with newer DBR completion
+ * @invalid_dma_length_cnt: No. of buffers for which CFR DMA header length (or)
  * data length was invalid
- * flush_timeout_dbr_cnt: No. of DBR completion flushed out in ageout logic
- * clear_txrx_event: No. of PPDU status TLVs over-written in LUT
- * last_success_tstamp: DBR timestamp which indicates that both DBR and TX/RX
+ * @flush_timeout_dbr_cnt: No. of DBR completion flushed out in ageout logic
+ * @clear_txrx_event: No. of PPDU status TLVs over-written in LUT
+ * @last_success_tstamp: DBR timestamp which indicates that both DBR and TX/RX
  * events have been received successfully.
- * cfr_dma_aborts: No. of CFR DMA aborts in ucode
- * is_cap_interval_mode_sel_support: flag to determine if target supports both
- * is_mo_marking_support: flag to determine if MO marking is supported or not
+ * @cfr_dma_aborts: No. of CFR DMA aborts in ucode
+ * @is_cap_interval_mode_sel_support: flag to determine if target supports both
+ * @is_mo_marking_support: flag to determine if MO marking is supported or not
+ * @is_aoa_for_rcc_support: flag to determine if AoA is available for RCC or not
  * capture_count and capture_duration modes with a nob provided to configure.
- * unassoc_pool: Pool of un-associated clients used when capture method is
+ * @unassoc_pool: Pool of un-associated clients used when capture method is
  * CFR_CAPTURE_METHOD_PROBE_RESPONSE
- * nl_cb: call back to register for nl event for cfr data
- * lut_lock: Lock to protect access to cfr lookup table
- * is_prevent_suspend: CFR wake lock acquired or not
- * wake_lock: wake lock for cfr
- * runtime_lock: runtime lock for cfr
+ * @nl_cb: call back to register for nl event for cfr data
+ * @lut_lock: Lock to protect access to cfr lookup table
+ * @lut_lock_initialised: Check lut_lock initialised or not.
+ * @is_prevent_suspend: CFR wake lock acquired or not
+ * @wake_lock: wake lock for cfr
+ * @runtime_lock: runtime lock for cfr
+ * @freq: current operating freq for which AoA Phase delta values reported by FW
+ * @max_aoa_chains: Indicate the max number of chains to which target supports
+ * AoA data.
+ * @phase_delta: per chain phase delta associated with 62 gain values reported
+ * by FW via WMI_PDEV_AOA_PHASEDELTA_EVENTID. This is for the targets which
+ * supports only default gain table.
+ * @ibf_cal_val: Per chain IBF cal value from FW.
+ * @is_cfr_version_v3: if cfr version 3 is present
+ * @frame_type: frame type
+ * @frame_sub_type: frame sub type
+ * @oui: cfr vendor oui
+ * @format_version: oui version
+ * @oui_length: oui length
+ * @report_interval: report interval
+ * @is_associated: is associated
+ * @is_cfr_rx: is rx based cfr
+ * @is_cfr_tx: is tx based cfr
+ * @unassoc_capture_config: unassoc capture config
+ * @unassoc_channel_mhz: unassoc freq
+ * @unassoc_phy_mode: unassoc phy mode
+ * @peer_addr: peer address
+ * @bandwidth: bandwidth
+ * @method: method for TX capture
+ * @chip_id: chip id
+ * @vdev_id: vdev id
+ * @cfr_stop_cb: callback to stop cfr
+ * @is_cfr_data_present: cfr data present
+ * @report_interval_timer:  report interval timer
+ * @report_interval_timer_init: report interval timer init
+ * @report_only_last_frame: when set (CFR v3), cache frames and report only the
+ *                          latest per MAC when the report interval timer fires
+ * @report_interval_lock: report interval lock
+ * @report_interval_lock_initialised: report interval lock init
+ * @last_frame_cache: per-MAC cache of the latest frame for
+ *		      REPORT_ONLY_LAST_FRAME
+ * @format_version: format version
+ * @is_enh_aoa_data: flag to indicate the pdev supports enhanced AoA.
+ * @max_agc_gain_tbls: Max rx AGC gain tables supported & advertised by target.
+ * @max_agc_gain_per_tbl_2g: Max possible rx AGC gain per table on 2GHz band.
+ * @max_agc_gain_per_tbl_5g: Max possible rx AGC gain per table on 5GHz band.
+ * @max_agc_gain_per_tbl_6g: Max possbile rx AGC gain per table on 6GHz band.
+ * @max_bdf_entries_per_tbl: Max entries per table in gain & phase array.
+ * @max_entries_all_table: Max entries across table in gain & phase array.
+ * @gain_stop_index_array: This array has optimized gain range values stored.
+ * @enh_phase_delta_array: This array has optimized phase delta values stored
+ * aligning with gain_stop_index_array.
+ * @start_ent: array where each entry indicates the offset index per table to be
+ * applied on gain_stop_index_array and enh_phase_delta_array
+ * @xbar_config: xbar config to be used to map bb to rf chainmask.
  */
 /*
  * To be extended if we get more capbality info
@@ -601,33 +836,81 @@ struct pdev_cfr {
 	uint64_t cfr_dma_aborts;
 	uint8_t is_cap_interval_mode_sel_support;
 	uint8_t is_mo_marking_support;
+	uint8_t is_aoa_for_rcc_support;
 #endif
 	struct unassoc_pool_entry unassoc_pool[MAX_CFR_ENABLED_CLIENTS];
 	struct nl_event_cb nl_cb;
 	qdf_spinlock_t lut_lock;
+	bool lut_lock_initialised;
 #ifdef WLAN_CFR_PM
 	bool is_prevent_suspend;
 	qdf_wake_lock_t wake_lock;
 	qdf_runtime_lock_t runtime_lock;
 #endif
+#ifdef WLAN_ENH_CFR_ENABLE
+	uint32_t freq;
+	uint32_t max_aoa_chains;
+	uint16_t phase_delta[HOST_MAX_CHAINS][MAX_AGC_GAIN];
+	uint32_t ibf_cal_val[HOST_MAX_CHAINS];
+	bool is_cfr_version_v3;
+	uint8_t frame_type;
+	uint8_t frame_sub_type;
+	uint8_t oui[MAX_CFR_OUI_LEN];
+	uint8_t format_version;
+	uint8_t oui_length;
+	uint32_t report_interval;
+	bool is_associated;
+	bool is_cfr_rx;
+	bool is_cfr_tx;
+	uint32_t unassoc_capture_config;
+	uint32_t unassoc_channel_mhz;
+	uint32_t unassoc_phy_mode;
+	uint8_t peer_addr[QDF_MAC_ADDR_SIZE];
+	uint8_t bandwidth;
+	uint8_t method;
+	uint8_t chip_id;
+	bool is_cfr_data_present;
+	uint8_t vdev_id;
+	void (*cfr_stop_cb)(uint8_t vdev_id, uint32_t reason);
+	qdf_timer_t report_interval_timer;
+	uint8_t report_interval_timer_init;
+	bool report_only_last_frame;
+	qdf_spinlock_t report_interval_lock;
+	bool report_interval_lock_initialised;
+	struct cfr_last_frame_cache last_frame_cache[MAX_TA_RA_ENTRIES];
+#ifdef WLAN_RCC_ENHANCED_AOA_SUPPORT
+	bool is_enh_aoa_data;
+	uint32_t max_agc_gain_tbls;
+	uint16_t max_agc_gain_per_tbl_2g[PSOC_MAX_NUM_AGC_GAIN_TBLS];
+	uint16_t max_agc_gain_per_tbl_5g[PSOC_MAX_NUM_AGC_GAIN_TBLS];
+	uint16_t max_agc_gain_per_tbl_6g[PSOC_MAX_NUM_AGC_GAIN_TBLS];
+	uint8_t max_bdf_entries_per_tbl[PSOC_MAX_NUM_AGC_GAIN_TBLS];
+	uint32_t max_entries_all_table;
+	uint16_t *gain_stop_index_array;
+	uint16_t *enh_phase_delta_array;
+	uint8_t start_ent[PSOC_MAX_NUM_AGC_GAIN_TBLS];
+	uint32_t xbar_config;
+#endif /* WLAN_RCC_ENHANCED_AOA_SUPPORT */
+#endif /* WLAN_ENH_CFR_ENABLE */
 };
 
 /**
  * enum cfr_capt_status - CFR capture status
+ * @PEER_CFR_CAPTURE_DISABLE: Capture not in progress
+ * @PEER_CFR_CAPTURE_ENABLE: Capture in progress
  */
 enum cfr_capt_status {
-	/* Capture not in progress */
 	PEER_CFR_CAPTURE_DISABLE,
-	/* Capture in progress */
 	PEER_CFR_CAPTURE_ENABLE,
 };
 
 /**
  * struct peer_cfr - private peer object for cfr
- * peer_obj: pointer to peer_obj
- * request: Type of request (start/stop)
- * bandwidth: bandwitdth of capture for this peer
- * capture_method: enum determining type of cfr data capture.
+ * @peer_obj: pointer to peer_obj
+ * @request: Type of request (start/stop)
+ * @bandwidth: bandwidth of capture for this peer
+ * @period: period of capture for this peer
+ * @capture_method: enum determining type of cfr data capture.
  *                 0-Qos null data
  */
 struct peer_cfr {
@@ -686,15 +969,15 @@ QDF_STATUS wlan_cfr_pdev_close(struct wlan_objmgr_pdev *pdev);
 
 /**
  * count_set_bits() - function to count set bits in a bitmap
- * @value: input bitmap
+ * @bitmap: input bitmap
  *
  * Return: No. of set bits
  */
-uint8_t count_set_bits(unsigned long value);
+uint8_t count_set_bits(unsigned long *bitmap);
 
 /**
  * wlan_cfr_is_feature_disabled() - Check if cfr feature is disabled
- * @pdev - the physical device object.
+ * @pdev: the physical device object.
  *
  * Return : true if cfr is disabled, else false.
  */
@@ -704,7 +987,7 @@ bool wlan_cfr_is_feature_disabled(struct wlan_objmgr_pdev *pdev);
 /**
  * wlan_cfr_rx_tlv_process() - Process PPDU status TLVs and store info in
  * lookup table
- * @pdev_obj: PDEV object
+ * @pdev: PDEV object
  * @nbuf: ppdu info
  *
  * Return: none

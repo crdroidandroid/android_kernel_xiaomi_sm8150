@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2017-2019 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -38,7 +39,7 @@ struct direct_buf_rx_data;
 #endif
 
 /**
- * struct direct_buf_rx_info - direct buffer rx operation info struct
+ * struct direct_buf_rx_buf_info - direct buffer rx operation info struct
  * @cookie: SW cookie used to get the virtual address
  * @paddr: Physical address pointer for DMA operation
  * @vaddr: Virtual address pointer
@@ -62,6 +63,7 @@ struct direct_buf_rx_buf_info {
  * @head_idx_addr: head index addr
  * @tail_idx_addr: tail index addr
  * @srng: HAL srng context
+ * @buf_size: size of each buffer
  */
 struct direct_buf_rx_ring_cfg {
 	uint32_t num_ptr;
@@ -138,7 +140,7 @@ struct dbr_debugfs_priv {
  * @ring_debug_idx: Current index in the array of ring debug entries
  * @num_ring_debug_entries: Total ring debug entries
  * @debugfs_entry: Debugfs entry for this ring
- * @debugfs_priv: Debugfs ops for this ring
+ * @debugfs_fops: Debugfs ops for this ring
  */
 struct direct_buf_rx_ring_debug {
 	struct direct_buf_rx_ring_debug_entry *entries;
@@ -170,11 +172,14 @@ struct direct_buf_rx_module_debug {
  * struct direct_buf_rx_module_param - DMA module param
  * @mod_id: Module ID
  * @pdev_id: pdev ID
+ * @srng_id: SRNG ID
  * @dbr_config: Pointer to dirct buf rx module configuration struct
  * @dbr_ring_cap: Pointer to direct buf rx ring capabilities struct
  * @dbr_ring_cfg: Pointer to direct buf rx ring config struct
  * @dbr_buf_pool: Pointer to direct buf rx buffer pool struct
  * @dbr_rsp_handler: Pointer to direct buf rx response handler for the module
+ * @srng_initialized: Whether the DBR ring is successfully initialized for this
+ * @target_support: Whether target advertised caps for the corresponding mod_id
  */
 struct direct_buf_rx_module_param {
 	enum DBR_MODULE mod_id;
@@ -186,11 +191,13 @@ struct direct_buf_rx_module_param {
 	struct direct_buf_rx_buf_info *dbr_buf_pool;
 	bool (*dbr_rsp_handler)(struct wlan_objmgr_pdev *pdev,
 				struct direct_buf_rx_data *dbr_data);
+	bool srng_initialized;
+	bool target_support;
 };
 
 /**
  * struct direct_buf_rx_pdev_obj - Direct Buf RX pdev object struct
- * @num_modules: Number of modules registered to DBR for the pdev
+ * @num_modules: Number of modules can be registered for DBR support
  * @dbr_mod_param: Pointer to direct buf rx module param struct
  * @dbr_mod_debug: Pointer to the array of DBR module debug structures
  * @debugfs_entry: DBR debugfs entry of this radio
@@ -210,17 +217,26 @@ struct direct_buf_rx_pdev_obj {
  * struct direct_buf_rx_psoc_obj - Direct Buf RX psoc object struct
  * @hal_soc: Opaque HAL SOC handle
  * @osdev: QDF os device handle
- * @dbr_pdev_objs: array of DBR pdev objects
+ * @dbr_pdev_obj: array of DBR pdev objects
+ * @mem_list: list for holding the large memories during the entire
+ *  PSOC lifetime
+ * @mem_list_lock: spin lock for the memory list
+ * @handler_ctx: Direct DMA event handler context
  */
 struct direct_buf_rx_psoc_obj {
 	void *hal_soc;
 	qdf_device_t osdev;
 	struct direct_buf_rx_pdev_obj *dbr_pdev_obj[WLAN_UMAC_MAX_PDEVS];
+#if defined(DBR_HOLD_LARGE_MEM) && defined(CNSS_MEM_PRE_ALLOC)
+	qdf_list_t mem_list[WLAN_UMAC_MAX_PDEVS];
+	qdf_spinlock_t mem_list_lock;
+#endif
+	enum wmi_rx_exec_ctx handler_ctx;
 };
 
 /**
  * struct module_ring_params - Direct buf ring params for module
- * @num_bufs: Number of buffers alloted to this module
+ * @num_bufs: Number of buffers allotted to this module
  * @buf_size: size of buffers
  */
 struct module_ring_params {
@@ -286,7 +302,8 @@ QDF_STATUS target_if_direct_buf_rx_pdev_destroy_handler(
  * target_if_direct_buf_rx_psoc_create_handler() - Handler invoked for
  *                                                 direct buffer rx module
  *                                                 during attach
- * @pdev: pointer to psoc object
+ * @psoc: pointer to psoc object
+ * @data: callback context provided during registration
  *
  * Return : QDF status of operation
  */
@@ -297,7 +314,8 @@ QDF_STATUS target_if_direct_buf_rx_psoc_create_handler(
  * target_if_direct_buf_rx_psoc_destroy_handler() - Handler invoked for
  *                                                  direct buffer rx module
  *                                                  during detach
- * @pdev: pointer to psoc object
+ * @psoc: pointer to psoc object
+ * @data: callback context provided during registration
  *
  * Return : QDF status of operation
  */
@@ -351,7 +369,7 @@ QDF_STATUS target_if_direct_buf_rx_module_unregister(
  * target_if_direct_buf_rx_get_ring_params() - Function to get ring parameters
  *                                             for module_id
  * @pdev: pointer to pdev object
- * @module_ring_params: pointer to store ring params
+ * @param: pointer to store ring params
  * @mod_id: module idindicating module using direct buffer rx framework
  * @srng_id: srng ID
  */

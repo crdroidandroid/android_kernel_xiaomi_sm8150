@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -16,88 +17,23 @@
  * PERFORMANCE OF THIS SOFTWARE.
  */
 
- /**
- * DOC: Private definations for handling crypto params
+/**
+ * DOC: Private definitions for handling crypto params
  */
 #ifndef _WLAN_CRYPTO_DEF_I_H_
 #define _WLAN_CRYPTO_DEF_I_H_
 
 #include <wlan_cmn_ieee80211.h>
+#include "wlan_objmgr_pdev_obj.h"
+#include "wlan_crypto_global_def.h"
 #ifdef WLAN_CRYPTO_AES
 #include "wlan_crypto_aes_i.h"
 #endif
 
-/* IEEE 802.11 defines */
-#define WLAN_FC0_PVER      0x0003
-#define WLAN_FC1_DIR_MASK  0x03
-#define WLAN_FC1_TODS      0x01
-#define WLAN_FC1_FROMDS    0x02
-#define WLAN_FC1_DSTODS    0x03
-#define WLAN_FC1_MOREFRAG  0x04
-#define WLAN_FC1_RETRY     0x08
-#define WLAN_FC1_PWRMGT    0x10
-#define WLAN_FC1_MOREDATA  0x20
-#define WLAN_FC1_ISWEP     0x40
-#define WLAN_FC1_ORDER     0x80
-
-#define WLAN_FC0_GET_TYPE(fc)    (((fc) & 0x0c) >> 2)
-#define WLAN_FC0_GET_STYPE(fc)   (((fc) & 0xf0) >> 4)
-
-#define WLAN_INVALID_MGMT_SEQ   0xffff
-#define WLAN_SEQ_MASK           0x0fff
-#define WLAN_QOS_TID_MASK       0x0f
-#define WLAN_GET_SEQ_FRAG(seq) ((seq) & (BIT(3) | BIT(2) | BIT(1) | BIT(0)))
-#define WLAN_GET_SEQ_SEQ(seq) \
-	(((seq) & (~(BIT(3) | BIT(2) | BIT(1) | BIT(0)))) >> 4)
-
-#define WLAN_FC0_TYPE_MGMT        0
-#define WLAN_FC0_TYPE_CTRL        1
-#define WLAN_FC0_TYPE_DATA        2
-
-/* management */
-#define WLAN_FC0_STYPE_ASSOC_REQ      0
-#define WLAN_FC0_STYPE_ASSOC_RESP     1
-#define WLAN_FC0_STYPE_REASSOC_REQ    2
-#define WLAN_FC0_STYPE_REASSOC_RESP   3
-#define WLAN_FC0_STYPE_PROBE_REQ      4
-#define WLAN_FC0_STYPE_PROBE_RESP     5
-#define WLAN_FC0_STYPE_BEACON         8
-#define WLAN_FC0_STYPE_ATIM           9
-#define WLAN_FC0_STYPE_DISASSOC      10
-#define WLAN_FC0_STYPE_AUTH          11
-#define WLAN_FC0_STYPE_DEAUTH        12
-#define WLAN_FC0_STYPE_ACTION        13
-
-/* control */
-#define WLAN_FC0_STYPE_PSPOLL        10
-#define WLAN_FC0_STYPE_RTS           11
-#define WLAN_FC0_STYPE_CTS           12
-#define WLAN_FC0_STYPE_ACK           13
-#define WLAN_FC0_STYPE_CFEND         14
-#define WLAN_FC0_STYPE_CFENDACK      15
-
-/* data */
-#define WLAN_FC0_STYPE_DATA                0
-#define WLAN_FC0_STYPE_DATA_CFACK          1
-#define WLAN_FC0_STYPE_DATA_CFPOLL         2
-#define WLAN_FC0_STYPE_DATA_CFACKPOLL      3
-#define WLAN_FC0_STYPE_NULLFUNC            4
-#define WLAN_FC0_STYPE_CFACK               5
-#define WLAN_FC0_STYPE_CFPOLL              6
-#define WLAN_FC0_STYPE_CFACKPOLL           7
-#define WLAN_FC0_STYPE_QOS_DATA            8
-#define WLAN_FC0_STYPE_QOS_DATA_CFACK      9
-#define WLAN_FC0_STYPE_QOS_DATA_CFPOLL    10
-#define WLAN_FC0_STYPE_QOS_DATA_CFACKPOLL 11
-#define WLAN_FC0_STYPE_QOS_NULL           12
-#define WLAN_FC0_STYPE_QOS_CFPOLL         14
-#define WLAN_FC0_STYPE_QOS_CFACKPOLL      15
-
-#define WLAN_TID_SIZE                    17
-#define WLAN_NONQOS_SEQ                  16
-
 /* Number of bits per byte */
 #define CRYPTO_NBBY  8
+/* Default link id for legacy connection */
+#define CRYPTO_MAX_LINK_IDX 0xFF
 
 /* Macros for handling unaligned memory accesses */
 
@@ -171,10 +107,18 @@ static inline void wlan_crypto_put_be64(u8 *a, u64 val)
 	((tx_ops)->crypto_tx_ops.defaultkey)
 #define WLAN_CRYPTO_TX_OPS_SET_KEY(tx_ops) \
 	((tx_ops)->crypto_tx_ops.set_key)
+#define WLAN_CRYPTO_TX_OPS_SET_VDEV_PARAM(tx_ops) \
+	((tx_ops)->crypto_tx_ops.set_vdev_param)
 #define WLAN_CRYPTO_TX_OPS_GETPN(tx_ops) \
 	((tx_ops)->crypto_tx_ops.getpn)
+#define WLAN_CRYPTO_TX_OPS_SET_LTF_KEYSEED(tx_ops) \
+	((tx_ops)->crypto_tx_ops.set_ltf_keyseed)
+#define WLAN_CRYPTO_TX_OPS_REGISTER_EVENTS(tx_ops) \
+	((tx_ops)->crypto_tx_ops.register_events)
+#define WLAN_CRYPTO_TX_OPS_DEREGISTER_EVENTS(tx_ops) \
+	((tx_ops)->crypto_tx_ops.deregister_events)
 
-/* unalligned little endian access */
+/* unaligned little endian access */
 #ifndef LE_READ_2
 #define LE_READ_2(p) \
 	((uint16_t)                          \
@@ -268,6 +212,9 @@ static inline void wlan_crypto_put_be64(u8 *a, u64 val)
 #define RSN_AUTH_KEY_MGMT_OWE           WLAN_RSN_SEL(18)
 #define RSN_AUTH_KEY_MGMT_FT_PSK_SHA384 WLAN_RSN_SEL(19)
 #define RSN_AUTH_KEY_MGMT_PSK_SHA384    WLAN_RSN_SEL(20)
+#define RSN_AUTH_KEY_MGMT_PASN          WLAN_RSN_SEL(21)
+#define RSN_AUTH_KEY_MGMT_SAE_EXT_KEY   WLAN_RSN_SEL(24)
+#define RSN_AUTH_KEY_MGMT_FT_SAE_EXT_KEY WLAN_RSN_SEL(25)
 
 #define RSN_AUTH_KEY_MGMT_CCKM          (WLAN_RSN_CCKM_AKM)
 #define RSN_AUTH_KEY_MGMT_OSEN          (0x019a6f50)
@@ -289,7 +236,7 @@ static inline void wlan_crypto_put_be64(u8 *a, u64 val)
 #define RESET_PARAM(__param)         ((__param) = 0)
 #define SET_PARAM(__param, __val)    ((__param) |= (1 << (__val)))
 #define HAS_PARAM(__param, __val)    ((__param) &  (1 << (__val)))
-#define CLEAR_PARAM(__param, __val)  ((__param) &= ((~1) << (__val)))
+#define CLEAR_PARAM(__param, __val)  ((__param) &= (~(1 << (__val))))
 
 
 #define RESET_AUTHMODE(_param)       ((_param)->authmodeset = 0)
@@ -316,7 +263,7 @@ static inline void wlan_crypto_put_be64(u8 *a, u64 val)
 #define HAS_UCAST_CIPHER(_param, _c)  ((_param)->ucastcipherset & (1 << (_c)))
 
 #define UCIPHER_IS_CLEAR(_param)   \
-		HAS_UCAST_CIPHER((_param), WLAN_CRYPTO_CIPHER_NONE)
+		((_param)->ucastcipherset == 0)
 #define UCIPHER_IS_WEP(_param)     \
 		HAS_UCAST_CIPHER((_param), WLAN_CRYPTO_CIPHER_WEP)
 #define UCIPHER_IS_TKIP(_param)    \
@@ -340,7 +287,7 @@ static inline void wlan_crypto_put_be64(u8 *a, u64 val)
 			((_param)->mcastcipherset &= (~(1)<<(_c)))
 
 #define MCIPHER_IS_CLEAR(_param)   \
-		HAS_MCAST_CIPHER((_param), WLAN_CRYPTO_CIPHER_NONE)
+		((_param)->mcastcipherset == 0)
 #define MCIPHER_IS_WEP(_param)     \
 		HAS_MCAST_CIPHER((_param), WLAN_CRYPTO_CIPHER_WEP)
 #define MCIPHER_IS_TKIP(_param)    \
@@ -356,8 +303,7 @@ static inline void wlan_crypto_put_be64(u8 *a, u64 val)
 #define MCIPHER_IS_SMS4(_param)    \
 		HAS_MCAST_CIPHER((_param), WLAN_CRYPTO_CIPHER_WAPI_SMS4)
 
-#define RESET_MGMT_CIPHERS(_param)   ((_param)->mgmtcipherset = \
-					(1 << WLAN_CRYPTO_CIPHER_NONE))
+#define RESET_MGMT_CIPHERS(_param)   ((_param)->mgmtcipherset = 0)
 #define SET_MGMT_CIPHER(_param, _c)  ((_param)->mgmtcipherset |= (1 << (_c)))
 #define HAS_MGMT_CIPHER(_param, _c)  ((_param)->mgmtcipherset & (1 << (_c)))
 #define IS_MGMT_CIPHER(_c)      ((_c == WLAN_CRYPTO_CIPHER_AES_CMAC) || \
@@ -367,6 +313,8 @@ static inline void wlan_crypto_put_be64(u8 *a, u64 val)
 
 #define IS_FILS_CIPHER(_c)      ((_c) == WLAN_CRYPTO_CIPHER_FILS_AEAD)
 
+#define MGMT_CIPHER_IS_CLEAR(_param)   \
+		((_param)->mgmtcipherset == 0)
 #define MGMT_CIPHER_IS_CMAC(_param)    \
 		HAS_MGMT_CIPHER((_param), WLAN_CRYPTO_CIPHER_AES_CMAC)
 #define MGMT_CIPHER_IS_CMAC256(_param) \
@@ -376,8 +324,7 @@ static inline void wlan_crypto_put_be64(u8 *a, u64 val)
 #define MGMT_CIPHER_IS_GMAC256(_param) \
 		HAS_MGMT_CIPHER((_param), WLAN_CRYPTO_CIPHER_AES_GMAC_256)
 
-#define RESET_KEY_MGMT(_param)   ((_param)->key_mgmt = \
-					(1 << WLAN_CRYPTO_KEY_MGMT_NONE))
+#define RESET_KEY_MGMT(_param)   ((_param)->key_mgmt = 0)
 #define SET_KEY_MGMT(_param, _c)  ((_param)->key_mgmt |= (1 << (_c)))
 #define HAS_KEY_MGMT(_param, _c)  ((_param)->key_mgmt & (1 << (_c)))
 
@@ -422,28 +369,50 @@ struct wlan_crypto_mmie {
 } __packed;
 
 /**
+ * struct crypto_add_key_result - add key result structure
+ * @vdev_id: unique id identifying the VDEV
+ * @key_ix: key index
+ * @key_flags: key flags
+ * @status: status of add key
+ * @peer_macaddr: MAC address of the peer
+ *
+ * Structure used for add key result.
+ */
+struct crypto_add_key_result {
+	uint32_t vdev_id;
+	uint32_t key_ix;
+	uint32_t key_flags;
+	uint32_t status;
+	uint8_t peer_macaddr[QDF_MAC_ADDR_SIZE];
+};
+
+/**
+ * typedef crypto_add_key_callback - add key callback
+ * @context: opaque context that the client can use to associate the
+ *  callback with the request
+ * @result: result of add key
+ */
+typedef void (*crypto_add_key_callback)(void *context,
+					struct crypto_add_key_result *result);
+
+/**
  * struct wlan_crypto_comp_priv - crypto component private structure
  * @crypto_params:    crypto params for the peer
- * @key:              key buffers for this peer
- * @igtk_key:         igtk key buffer for this peer
- * @bigtk_key:        bigtk key buffer for this peer
- * @igtk_key_type:    igtk key type
- * @def_tx_keyid:     default key used for this peer
- * @def_igtk_tx_keyid default igtk key used for this peer
- * @def_bigtk_tx_keyid default bigtk key used for this peer
- * @fils_aead_set     fils params for this peer
+ * @crypto_key: crypto keys structure for the peer
+ * @fils_aead_set:    fils params for this peer
+ * @add_key_ctx: Opaque context to be used by the caller to associate the
+ *  add key request with the response
+ * @add_key_cb: Callback function to be called with the add key result
+ * @rsno_crypto: crypto params of the RSNO IEs
  *
  */
 struct wlan_crypto_comp_priv {
 	struct wlan_crypto_params crypto_params;
-	struct wlan_crypto_key *key[WLAN_CRYPTO_MAX_VLANKEYIX];
-	struct wlan_crypto_key *igtk_key[WLAN_CRYPTO_MAXIGTKKEYIDX];
-	struct wlan_crypto_key *bigtk_key[WLAN_CRYPTO_MAXBIGTKKEYIDX];
-	enum wlan_crypto_cipher_type igtk_key_type;
-	uint8_t def_tx_keyid;
-	uint8_t def_igtk_tx_keyid;
-	uint8_t def_bigtk_tx_keyid;
+	struct wlan_crypto_keys crypto_key;
 	uint8_t fils_aead_set;
+	void *add_key_ctx;
+	crypto_add_key_callback add_key_cb;
+	struct wlan_crypto_params rsno_crypto[RSNO_GEN_WIFI7 - 1];
 };
 
 /**
@@ -578,4 +547,72 @@ static inline int wlan_get_tid(const void *data)
 	} else
 		return WLAN_NONQOS_SEQ;
 }
+
+struct crypto_psoc_priv_obj {
+	/** @crypto_key_lock: lock for crypto key table */
+	qdf_mutex_t crypto_key_lock;
+	/** @crypto_key_lock: lock for crypto key table */
+	qdf_atomic_t crypto_key_cnt;
+	struct {
+		/** @mask: mask bits */
+		uint32_t mask;
+		/** @idx_bits: index to shift bits */
+		uint32_t idx_bits;
+		/** @bins: crypto key table */
+		TAILQ_HEAD(, wlan_crypto_key_entry) * bins;
+	} crypto_key_holder;
+};
+
+/**
+ * struct pdev_crypto - pdev object structure for crypto
+ * @pdev_obj: pdev object
+ */
+struct pdev_crypto {
+	struct wlan_objmgr_pdev *pdev_obj;
+};
+
+/**
+ * crypto_add_entry - add key entry to hashing framework
+ * @psoc: psoc handler
+ * @link_id: link id
+ * @mac_addr: mac addr
+ * @crypto_key: crypto key
+ * @key_index: key index
+ * Return: zero on success
+ */
+QDF_STATUS crypto_add_entry(struct crypto_psoc_priv_obj *psoc,
+			    uint8_t link_id,
+			    uint8_t *mac_addr,
+			    struct wlan_crypto_key *crypto_key,
+			    uint8_t key_index);
+/**
+ * crypto_hash_find_by_linkid_and_macaddr - find crypto entry by link id
+ * @psoc: psoc handler
+ * @link_id: link id
+ * @mac_addr: mac addr
+ * Return: crypto key entry on success
+ */
+struct
+wlan_crypto_key_entry * crypto_hash_find_by_linkid_and_macaddr(
+				struct crypto_psoc_priv_obj *psoc,
+				uint8_t link_id,
+				uint8_t *mac_addr);
+
+#ifdef WLAN_FEATURE_11BE_MLO_ADV_FEATURE
+/**
+ * wlan_crypto_free_key_by_link_id - free key by link id
+ * @psoc: psoc handler
+ * @link_addr: link address
+ * @link_id: link id
+ */
+void wlan_crypto_free_key_by_link_id(struct wlan_objmgr_psoc *psoc,
+				     struct qdf_mac_addr *link_addr,
+				     uint8_t link_id);
+#else
+static inline
+void wlan_crypto_free_key_by_link_id(struct wlan_objmgr_psoc *psoc,
+				     struct qdf_mac_addr *link_addr,
+				     uint8_t link_id)
+{}
+#endif /* WLAN_FEATURE_11BE_MLO_ADV_FEATURE */
 #endif /* end of _WLAN_CRYPTO_DEF_I_H_ */

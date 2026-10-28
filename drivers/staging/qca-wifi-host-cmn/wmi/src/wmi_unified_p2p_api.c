@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2013-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -54,22 +55,6 @@ QDF_STATUS wmi_extract_p2p_noa_ev_param(wmi_unified_t wmi_handle,
 	if (wmi_handle->ops->extract_p2p_noa_ev_param)
 		return wmi_handle->ops->extract_p2p_noa_ev_param(
 				wmi_handle, evt_buf, param);
-
-	return QDF_STATUS_E_FAILURE;
-}
-
-QDF_STATUS
-wmi_send_set_mac_addr_rx_filter_cmd(wmi_unified_t wmi_handle,
-				    struct p2p_set_mac_filter *param)
-{
-	if (!wmi_handle) {
-		wmi_err("wmi handle is null");
-		return QDF_STATUS_E_INVAL;
-	}
-
-	if (wmi_handle->ops->set_mac_addr_rx_filter)
-		return wmi_handle->ops->set_mac_addr_rx_filter(
-				wmi_handle, param);
 
 	return QDF_STATUS_E_FAILURE;
 }
@@ -139,3 +124,40 @@ QDF_STATUS wmi_extract_p2p_lo_stop_ev_param(wmi_unified_t wmi_handle,
 }
 #endif /* End of FEATURE_P2P_LISTEN_OFFLOAD*/
 
+#if defined(FEATURE_WLAN_SUPPORT_USD) || defined(FEATURE_WLAN_SUPPORT_P2P_R2)
+QDF_STATUS
+wmi_unified_send_p2p_usd_req_cmd(wmi_unified_t wmi_handle,
+				 struct p2p_usd_attr_params *param)
+{
+	if (wmi_handle->ops->send_p2p_usd_req_cmd)
+		return wmi_handle->ops->send_p2p_usd_req_cmd(wmi_handle, param);
+
+	return QDF_STATUS_E_FAILURE;
+}
+#endif /* FEATURE_WLAN_SUPPORT_USD || FEATURE_WLAN_SUPPORT_P2P_R2 */
+
+QDF_STATUS
+wmi_unified_p2p_send_ap_assist_dfs_group_params(wmi_unified_t wmi_handle,
+						struct p2p_ap_assist_dfs_group_params *params)
+{
+	if (wmi_handle->ops->send_p2p_ap_assist_dfs_group_params)
+		return wmi_handle->ops->send_p2p_ap_assist_dfs_group_params(
+					wmi_handle, params);
+	return QDF_STATUS_E_FAILURE;
+}
+
+QDF_STATUS
+wmi_extract_p2p_ap_assist_dfs_group_bmiss(wmi_unified_t wmi_handle,
+					  void *ev_buf, uint8_t *data)
+{
+	if (!wmi_handle) {
+		wmi_err("wmi handle is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (wmi_handle->ops->extract_p2p_ap_assist_dfs_group_bmiss)
+		return wmi_handle->ops->extract_p2p_ap_assist_dfs_group_bmiss(
+				wmi_handle, ev_buf, data);
+
+	return QDF_STATUS_E_FAILURE;
+}

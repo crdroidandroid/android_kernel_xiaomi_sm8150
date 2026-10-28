@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -66,6 +66,8 @@
 #define PMO_MAC_ACTION_FST            18
 #define PMO_MAC_ACTION_RVS            19
 #define PMO_MAC_ACTION_VHT            21
+#define PMO_MAC_ACTION_EHT            36
+#define PMO_MAC_ACTION_PROT_EHT       37
 #define PMO_VENDOR_PROTECTED          126
 #define PMO_MAC_ACTION_MAX            256
 
@@ -98,6 +100,8 @@
  * PMO_ACTION_FST             18      1
  * PMO_ACTION_RVS             19      1
  * PMO_ACTION_VHT             21      1
+ * PMO_MAC_ACTION_EHT         36      1
+ * PMO_MAC_ACTION_PROT_EHT    37      1
  * PMO_VENDOR_PROTECTED       126     1
  * ----------------------------+------+-------+
  */
@@ -113,7 +117,9 @@
 			 (1 << PMO_MAC_ACTION_RVS) | \
 			 (1 << PMO_MAC_ACTION_VHT))
 
-#define ALLOWED_ACTION_FRAMES_BITMAP1   0x0
+#define ALLOWED_ACTION_FRAMES_BITMAP1 \
+			 ((1 << (PMO_MAC_ACTION_EHT % 32)) |\
+			 (1 << (PMO_MAC_ACTION_PROT_EHT % 32)))
 #define ALLOWED_ACTION_FRAMES_BITMAP2   0x0
 #define ALLOWED_ACTION_FRAMES_BITMAP3 \
 		(1 << (PMO_VENDOR_PROTECTED % 32))
@@ -143,6 +149,12 @@
 
 #define DROP_PUBLIC_ACTION_FRAME_BITMAP \
 		(1 << PMO_MAC_ACTION_MEASUREMENT_PILOT)
+
+/* Bitmask to drop BTM action frames */
+#define DROP_WNM_ACTION_FRAME_BITMAP \
+		((1 << WNM_BSS_TM_QUERY) | \
+		 (1 << WNM_BSS_TM_REQUEST) |\
+		 (1 << WNM_BSS_TM_RESPONSE))
 
 #ifndef ANI_SUPPORT_11H
 /*
@@ -188,13 +200,13 @@ struct pmo_action_wakeup_set_params {
 };
 
 /**
- * enum pmo_wow_action_wakeup_opertion: describe action wakeup operation
+ * enum pmo_wow_action_wakeup_operation - describe action wakeup operation
  * @pmo_action_wakeup_reset: reset
  * @pmo_action_wakeup_set: set
  * @pmo_action_wakeup_add_set: add and set
  * @pmo_action_wakeup_del_set: delete and set
  */
-enum pmo_wow_action_wakeup_opertion {
+enum pmo_wow_action_wakeup_operation {
 	pmo_action_wakeup_reset = 0,
 	pmo_action_wakeup_set,
 	pmo_action_wakeup_add_set,
@@ -230,7 +242,7 @@ enum pmo_wow_state {
  * @lphb_cache: lphb cache
  * @lphb_cb_ctx: callback context for lphb, kept as void* as
  *                        osif structures are opaque to pmo.
- * @pmo_lphb_callback: registered os if calllback function
+ * @lphb_cb: registered os if callback function
  * @ptrn_id_def: default pattern id counter for legacy firmware
  * @ptrn_id_usr: user pattern id counter for legacy firmware
  * @txrx_suspended: flag to determine if TX/RX is suspended
@@ -288,6 +300,7 @@ struct pmo_wow_add_pattern {
  * @enable: wow enable or disable flag
  * @can_suspend_link: flag to indicate if link can be suspended
  * @pause_iface_config: interface config
+ * @flags: bitmap of WMI_WOW_FLAG_* flags
  */
 struct pmo_wow_cmd_params {
 	bool enable;

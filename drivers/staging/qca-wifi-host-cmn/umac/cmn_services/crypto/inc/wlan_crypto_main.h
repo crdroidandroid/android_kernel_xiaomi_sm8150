@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2017-2018 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2018, 2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2023, 2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -16,27 +17,43 @@
  * PERFORMANCE OF THIS SOFTWARE.
  */
 
- /**
+/**
  * DOC: Private API for crypto service with object manager handler
  */
 #ifndef _WLAN_CRYPTO_MAIN_H_
 #define _WLAN_CRYPTO_MAIN_H_
+#include "wlan_crypto_global_def.h"
 
 /**
- * wlan_crypto_init - Init the crypto service with object manager
- *                    Called from umac init context.
+ * wlan_crypto_init() - Init the crypto service with object manager
+ *                      Called from umac init context.
  *
  * Return: QDF_STATUS_SUCCESS - in case of success
  */
 QDF_STATUS wlan_crypto_init(void);
 
 /**
- * wlan_crypto_deinit - Deinit the crypto service with object manager
- *                    Called from umac deinit context.
+ * wlan_crypto_deinit() - Deinit the crypto service with object manager
+ *                        Called from umac deinit context.
  *
  * Return: QDF_STATUS_SUCCESS - in case of success
  */
 QDF_STATUS wlan_crypto_deinit(void);
 
+/**
+ * wlan_crypto_psoc_enable() - psoc enable API for wlan crypto component
+ * @psoc: pointer to PSOC
+ *
+ * Return: status of operation
+ */
+QDF_STATUS wlan_crypto_psoc_enable(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * wlan_crypto_psoc_disable() - psoc disable API for wlan crypto component
+ * @psoc: pointer to PSOC
+ *
+ * Return: status of operation
+ */
+QDF_STATUS wlan_crypto_psoc_disable(struct wlan_objmgr_psoc *psoc);
 
 #endif /* end of _WLAN_CRYPTO_MAIN_H_ */

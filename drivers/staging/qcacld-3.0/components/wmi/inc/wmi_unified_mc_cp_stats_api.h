@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2013-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -98,6 +99,36 @@ wmi_extract_peer_stats_info(wmi_unified_t wmi_handle, void *evt_buf,
 			    uint32_t index,
 			    wmi_host_peer_stats_info *peer_stats_info);
 
+/**
+ * wmi_extract_peer_tx_pkt_per_mcs() - extract peer tx packets per MCS
+ * from event
+ * @wmi_handle: wmi handle
+ * @evt_buf: pointer to event buffer
+ * @index: Index to tx packets per MCS for current peer
+ * @peer_stats_info: Pointer to hold peer stats info
+ *
+ * Return: QDF_STATUS_SUCCESS on success and QDF_STATUS_E_FAILURE for failure
+ */
+QDF_STATUS
+wmi_extract_peer_tx_pkt_per_mcs(wmi_unified_t wmi_handle, void *evt_buf,
+				uint32_t index,
+				wmi_host_peer_stats_info *peer_stats_info);
+
+/**
+ * wmi_extract_peer_rx_pkt_per_mcs() - extract peer rx packets per MCS
+ * from event
+ * @wmi_handle: wmi handle
+ * @evt_buf: pointer to event buffer
+ * @index: Index to tx rate count for current peer
+ * @peer_stats_info: Pointer to hold peer stats info
+ *
+ * Return: QDF_STATUS_SUCCESS on success and QDF_STATUS_E_FAILURE for failure
+ */
+QDF_STATUS
+wmi_extract_peer_rx_pkt_per_mcs(wmi_unified_t wmi_handle, void *evt_buf,
+				uint32_t index,
+				wmi_host_peer_stats_info *peer_stats_info);
+
 #ifdef WLAN_FEATURE_BIG_DATA_STATS
 /**
  * wmi_extract_big_data_stats_param() - extract big data statsfrom event
@@ -112,4 +143,17 @@ wmi_extract_big_data_stats_param(wmi_unified_t wmi_handle, void *evt_buf,
 				 struct big_data_stats_event *stats_param);
 #endif
 
+/**
+ * wmi_extract_recv_bcn_stats() - extract receive beacon stats from event
+ * @wmi_handle: wmi handle
+ * @evt_buf: pointer to event buffer
+ * @index: index into recv bcn stats
+ * @recv_bcn_stats: pointer to hold recv bcn stats
+ *
+ * Return: QDF_STATUS_SUCCESS on success and QDF_STATUS_E_FAILURE for failure
+ */
+QDF_STATUS
+wmi_extract_recv_bcn_stats(wmi_unified_t wmi_handle, void *evt_buf,
+			   uint32_t index,
+			   struct wmi_host_recv_bcn_stats *recv_bcn_stats);
 #endif /* _WMI_UNIFIED_MC_CP_STATS_API_H_ */

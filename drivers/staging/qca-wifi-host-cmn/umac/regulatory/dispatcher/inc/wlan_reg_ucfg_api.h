@@ -1,7 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
- *
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -27,6 +26,9 @@
 #ifndef __WLAN_REG_UCFG_API_H
 #define __WLAN_REG_UCFG_API_H
 
+#ifdef CONFIG_AFC_SUPPORT
+#include <wlan_reg_afc.h>
+#endif
 #include <reg_services_public_struct.h>
 
 typedef QDF_STATUS (*reg_event_cb)(void *status_struct);
@@ -54,13 +56,13 @@ QDF_STATUS ucfg_reg_get_band(struct wlan_objmgr_pdev *pdev,
 
 /**
  * ucfg_reg_notify_sap_event() - Notify regulatory domain for sap event
- * @pdev: The physical dev to set the band for
+ * @pdev: The physical dev to notify
  * @sap_state: true for sap start else false
  *
  * Return: QDF_STATUS
  */
 QDF_STATUS ucfg_reg_notify_sap_event(struct wlan_objmgr_pdev *pdev,
-			bool sap_state);
+				     bool sap_state);
 
 /**
  * ucfg_reg_cache_channel_freq_state() - Cache the current state of the
@@ -113,8 +115,31 @@ void ucfg_reg_restore_cached_channels(struct wlan_objmgr_pdev *pdev)
 #endif
 
 /**
+ * ucfg_reg_get_keep_6ghz_sta_cli_connection() - Get keep 6ghz sta cli
+ *                                               connection flag
+ * @pdev: The physical pdev to get keep_6ghz_sta_cli_connection
+ *
+ * Return: Return true if keep 6ghz sta cli connection set else return flase
+ */
+bool ucfg_reg_get_keep_6ghz_sta_cli_connection(
+					struct wlan_objmgr_pdev *pdev);
+
+/**
+ * ucfg_reg_set_keep_6ghz_sta_cli_connection() - Set keep 6ghz sta cli
+ *                                               connection flag
+ * @pdev: The physical pdev to get keep_6ghz_sta_cli_connection
+ * @keep_6ghz_sta_cli_connection: Parameter to set
+ *
+ * Return: QDF_STATUS
+ */
+
+QDF_STATUS ucfg_reg_set_keep_6ghz_sta_cli_connection(
+					struct wlan_objmgr_pdev *pdev,
+					bool keep_6ghz_sta_cli_connection);
+/**
  * ucfg_reg_set_fcc_constraint() - apply fcc constraints on channels 12/13
  * @pdev: The physical pdev to reduce tx power for
+ * @fcc_constraint: true to apply the constraint, false to remove it
  *
  * This function adjusts the transmit power on channels 12 and 13, to comply
  * with FCC regulations in the USA.
@@ -122,7 +147,7 @@ void ucfg_reg_restore_cached_channels(struct wlan_objmgr_pdev *pdev)
  * Return: QDF_STATUS
  */
 QDF_STATUS ucfg_reg_set_fcc_constraint(struct wlan_objmgr_pdev *pdev,
-		bool fcc_constraint);
+				       bool fcc_constraint);
 
 /**
  * ucfg_reg_get_default_country() - Get the default regulatory country
@@ -132,7 +157,7 @@ QDF_STATUS ucfg_reg_set_fcc_constraint(struct wlan_objmgr_pdev *pdev,
  * Return: QDF_STATUS
  */
 QDF_STATUS ucfg_reg_get_default_country(struct wlan_objmgr_psoc *psoc,
-					       uint8_t *country_code);
+					uint8_t *country_code);
 
 /**
  * ucfg_reg_get_current_country() - Get the current regulatory country
@@ -142,26 +167,27 @@ QDF_STATUS ucfg_reg_get_default_country(struct wlan_objmgr_psoc *psoc,
  * Return: QDF_STATUS
  */
 QDF_STATUS ucfg_reg_get_current_country(struct wlan_objmgr_psoc *psoc,
-					       uint8_t *country_code);
+					uint8_t *country_code);
+
 /**
  * ucfg_reg_set_default_country() - Set the default regulatory country
  * @psoc: The physical SoC to set default country for
- * @country_code: The country information to configure
+ * @country: The country information to configure
  *
  * Return: QDF_STATUS
  */
 QDF_STATUS ucfg_reg_set_default_country(struct wlan_objmgr_psoc *psoc,
-					       uint8_t *country_code);
+					       uint8_t *country);
 
 /**
  * ucfg_reg_set_country() - Set the current regulatory country
  * @pdev: The physical dev to set current country for
- * @country_code: The country information to configure
+ * @country: The country information to configure
  *
  * Return: QDF_STATUS
  */
-QDF_STATUS ucfg_reg_set_country(struct wlan_objmgr_pdev *dev,
-				uint8_t *country_code);
+QDF_STATUS ucfg_reg_set_country(struct wlan_objmgr_pdev *pdev,
+				uint8_t *country);
 
 /**
  * ucfg_reg_reset_country() - Reset the regulatory country to default
@@ -174,11 +200,12 @@ QDF_STATUS ucfg_reg_reset_country(struct wlan_objmgr_psoc *psoc);
 /**
  * ucfg_reg_enable_dfs_channels() - Enable the use of DFS channels
  * @pdev: The physical dev to enable DFS channels for
+ * @dfs_enable: true to enable DFS channels, false to disable them
  *
  * Return: QDF_STATUS
  */
 QDF_STATUS ucfg_reg_enable_dfs_channels(struct wlan_objmgr_pdev *pdev,
-		bool dfs_enable);
+					bool dfs_enable);
 
 QDF_STATUS ucfg_reg_register_event_handler(uint8_t vdev_id, reg_event_cb cb,
 		void *arg);
@@ -186,8 +213,17 @@ QDF_STATUS ucfg_reg_unregister_event_handler(uint8_t vdev_id, reg_event_cb cb,
 		void *arg);
 QDF_STATUS ucfg_reg_init_handler(uint8_t pdev_id);
 
+#ifdef WLAN_REG_PARTIAL_OFFLOAD
+/**
+ * ucfg_reg_program_default_cc() - Program default country code
+ * @pdev: Pdev pointer
+ * @regdmn: Regdomain value
+ *
+ * Return: QDF_STATUS
+ */
 QDF_STATUS ucfg_reg_program_default_cc(struct wlan_objmgr_pdev *pdev,
 				       uint16_t regdmn);
+#endif
 
 /**
  * ucfg_reg_program_cc() - Program user country code or regdomain
@@ -232,7 +268,7 @@ QDF_STATUS ucfg_reg_get_current_chan_list(struct wlan_objmgr_pdev *pdev,
 /**
  * ucfg_reg_modify_chan_144() - Enable/Disable channel 144
  * @pdev: pdev pointer
- * @enable_chan_144: flag to disable/enable channel 144
+ * @enable_ch_144: flag to disable/enable channel 144
  *
  * Return: Success or Failure
  */
@@ -300,6 +336,108 @@ void ucfg_reg_register_chan_change_callback(struct wlan_objmgr_psoc *psoc,
 void ucfg_reg_unregister_chan_change_callback(struct wlan_objmgr_psoc *psoc,
 					      void *cbk);
 
+#ifdef CONFIG_AFC_SUPPORT
+/**
+ * ucfg_reg_register_afc_req_rx_callback () - add AFC request received callback
+ * @pdev: Pointer to pdev
+ * @cbf: Pointer to callback function
+ * @arg: Pointer to opaque argument
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS ucfg_reg_register_afc_req_rx_callback(struct wlan_objmgr_pdev *pdev,
+						 afc_req_rx_evt_handler cbf,
+						 void *arg);
+
+/**
+ * ucfg_reg_unregister_afc_req_rx_callback () - remove AFC request received
+ * callback
+ * @pdev: Pointer to pdev
+ * @cbf: Pointer to callback function
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS ucfg_reg_unregister_afc_req_rx_callback(struct wlan_objmgr_pdev *pdev,
+						   afc_req_rx_evt_handler cbf);
+
+/**
+ * ucfg_reg_get_afc_req_info() - Get the the frequency ranges and
+ * opclass + channel ranges. This is partial because in the AFC request there
+ * are a few more parameters: Longitude, Latitude a few other information
+ * @pdev: Pointer to PDEV object.
+ * @afc_req: Address of AFC request pointer.
+ * @req_id: AFC request ID.
+ *
+ * Return: QDF_STATUS_E_INVAL if unable to set and QDF_STATUS_SUCCESS is set.
+ */
+QDF_STATUS ucfg_reg_get_afc_req_info(struct wlan_objmgr_pdev *pdev,
+				     struct wlan_afc_host_request **afc_req,
+				     uint64_t req_id);
+
+/**
+ * ucfg_reg_free_afc_req() - Free the  memory allocated for AFC request
+ * structure and its members.
+ * @pdev: Pointer to pdev.
+ * @afc_req: Pointer to AFC request structure.
+ *
+ * Return: void
+ */
+void
+ucfg_reg_free_afc_req(struct wlan_objmgr_pdev *pdev,
+		      struct wlan_afc_host_request *afc_req);
+
+/**
+ * ucfg_reg_register_afc_power_event_callback() - add AFC power event received
+ * @pdev: Pointer to pdev
+ * @cbf: Pointer to callback function
+ * @arg: Pointer to opaque argument
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+ucfg_reg_register_afc_power_event_callback(struct wlan_objmgr_pdev *pdev,
+					   afc_power_tx_evt_handler cbf,
+					   void *arg);
+
+/**
+ * ucfg_reg_unregister_afc_power_event_callback() - remove AFC power event
+ * received callback
+ * @pdev: Pointer to pdev
+ * @cbf: Pointer to callback function
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+ucfg_reg_unregister_afc_power_event_callback(struct wlan_objmgr_pdev *pdev,
+					     afc_power_tx_evt_handler cbf);
+
+/**
+ * ucfg_reg_register_afc_payload_reset_event_callback() - Add AFC payload reset
+ * event received callback
+ * @pdev: Pointer to pdev
+ * @cbf: Pointer to callback function
+ * @arg: Pointer to opaque argument
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS ucfg_reg_register_afc_payload_reset_event_callback(
+		struct wlan_objmgr_pdev *pdev,
+		afc_payload_reset_tx_evt_handler cbf,
+		void *arg);
+
+/**
+ * ucfg_reg_unregister_afc_payload_reset_event_callback() - Remove AFC payload
+ * reset event received callback
+ * @pdev: Pointer to pdev
+ * @cbf: Pointer to callback function
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS ucfg_reg_unregister_afc_payload_reset_event_callback(
+		struct wlan_objmgr_pdev *pdev,
+		afc_payload_reset_tx_evt_handler cbf);
+#endif
+
 /**
  * ucfg_reg_get_cc_and_src () - get country code and src
  * @psoc: psoc ptr
@@ -334,13 +472,153 @@ void ucfg_reg_unit_simulate_ch_avoid(struct wlan_objmgr_psoc *psoc,
 void ucfg_reg_ch_avoid(struct wlan_objmgr_psoc *psoc,
 		       struct ch_avoid_ind_type *ch_avoid);
 
+#ifdef FEATURE_WLAN_CH_AVOID_EXT
+/**
+ * ucfg_reg_ch_avoid_ext () - Send channel avoid extend cmd to regulatory
+ * @psoc: psoc ptr
+ * @ch_avoid: ch_avoid_ind_type ranges
+ *
+ * This function send channel avoid extend cmd to regulatory from
+ * os_if/upper layer
+ *
+ * Return: void
+ */
+void ucfg_reg_ch_avoid_ext(struct wlan_objmgr_psoc *psoc,
+			   struct ch_avoid_ind_type *ch_avoid);
+#endif
+
+#if defined(CONFIG_BAND_6GHZ) && defined(CONFIG_AFC_SUPPORT)
+/**
+ * ucfg_reg_get_enable_6ghz_sp_mode_support() - Get enable 6 GHz SP mode support
+ * @psoc: psoc ptr
+ *
+ * Return: enable 6 GHz SP mode support flag
+ */
+bool ucfg_reg_get_enable_6ghz_sp_mode_support(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * ucfg_reg_set_enable_6ghz_sp_mode_support() - Set enable 6 GHz SP mode support
+ * @psoc: psoc ptr
+ * @value: value to be set
+ *
+ * Return: None
+ */
+void ucfg_reg_set_enable_6ghz_sp_mode_support(struct wlan_objmgr_psoc *psoc,
+					      bool value);
+
+/**
+ * ucfg_reg_get_afc_disable_timer_check() - Get AFC timer check disable flag
+ * @psoc: psoc ptr
+ *
+ * Return: AFC timer check disable flag
+ */
+bool ucfg_reg_get_afc_disable_timer_check(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * ucfg_reg_set_afc_disable_timer_check() - Set AFC timer check disable flag
+ * @psoc: psoc ptr
+ * @value: value to be set
+ *
+ * Return: None
+ */
+void ucfg_reg_set_afc_disable_timer_check(struct wlan_objmgr_psoc *psoc,
+					  bool value);
+
+/**
+ * ucfg_reg_get_afc_disable_request_id_check() - Get AFC request id check flag
+ * @psoc: psoc ptr
+ *
+ * Return: AFC request id check disable flag
+ */
+bool ucfg_reg_get_afc_disable_request_id_check(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * ucfg_reg_set_afc_disable_request_id_check() - Set AFC request id check flag
+ * @psoc: psoc ptr
+ * @value: value to be set
+ *
+ * Return: None
+ */
+void ucfg_reg_set_afc_disable_request_id_check(struct wlan_objmgr_psoc *psoc,
+					       bool value);
+
+/**
+ * ucfg_reg_get_afc_no_action() - Get AFC no action flag
+ * @psoc: psoc ptr
+ *
+ * Return: AFC no action flag
+ */
+bool ucfg_reg_get_afc_no_action(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * ucfg_reg_set_afc_no_action() - Set AFC no action flag
+ * @psoc: psoc ptr
+ * @value: value to be set
+ *
+ * Return: None
+ */
+void ucfg_reg_set_afc_no_action(struct wlan_objmgr_psoc *psoc, bool value);
+#else
+static inline
+bool ucfg_reg_get_enable_6ghz_sp_mode_support(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+
+static inline
+void ucfg_reg_set_enable_6ghz_sp_mode_support(struct wlan_objmgr_psoc *psoc,
+					      bool value)
+{
+}
+
+static inline
+bool ucfg_reg_get_afc_disable_timer_check(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+
+static inline
+void ucfg_reg_set_afc_disable_timer_check(struct wlan_objmgr_psoc *psoc,
+					  bool value)
+{
+}
+
+static inline
+bool ucfg_reg_get_afc_disable_request_id_check(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+
+static inline
+void ucfg_reg_set_afc_disable_request_id_check(struct wlan_objmgr_psoc *psoc,
+					       bool value)
+{
+}
+
+static inline
+bool ucfg_reg_get_afc_no_action(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+
+static inline
+void ucfg_reg_set_afc_no_action(struct wlan_objmgr_psoc *psoc, bool value)
+{
+}
+#endif
+
+#ifdef TARGET_11D_SCAN
 /**
  * ucfg_reg_11d_vdev_delete_update() - update vdev delete to regulatory
- * @vdev: vdev ptr
+ * @psoc: psoc pointer
+ * @op_mode: Operating mode of the deleted vdev
+ * @vdev_id: Vdev id of the deleted vdev
  *
  * Return: QDF_STATUS
  */
-QDF_STATUS ucfg_reg_11d_vdev_delete_update(struct wlan_objmgr_vdev *vdev);
+QDF_STATUS ucfg_reg_11d_vdev_delete_update(struct wlan_objmgr_psoc *psoc,
+					   enum QDF_OPMODE op_mode,
+					   uint32_t vdev_id);
 
 /**
  * ucfg_reg_11d_vdev_created_update() - update vdev create to regulatory
@@ -349,6 +627,32 @@ QDF_STATUS ucfg_reg_11d_vdev_delete_update(struct wlan_objmgr_vdev *vdev);
  * Return: QDF_STATUS
  */
 QDF_STATUS ucfg_reg_11d_vdev_created_update(struct wlan_objmgr_vdev *vdev);
+#else
+static inline
+QDF_STATUS ucfg_reg_11d_vdev_delete_update(struct wlan_objmgr_psoc *psoc,
+					   enum QDF_OPMODE op_mode,
+					   uint32_t vdev_id)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline
+QDF_STATUS ucfg_reg_11d_vdev_created_update(struct wlan_objmgr_vdev *vdev)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
+/**
+ * ucfg_reg_update_hal_cap_wireless_modes() - update wireless modes
+ * @psoc: psoc ptr
+ * @modes: value of modes to update
+ * @phy_id: phy id
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS ucfg_reg_update_hal_cap_wireless_modes(struct wlan_objmgr_psoc *psoc,
+					       uint64_t modes, uint8_t phy_id);
 
 /**
  * ucfg_reg_get_hal_reg_cap() - return hal reg cap
@@ -372,15 +676,22 @@ QDF_STATUS ucfg_reg_set_hal_reg_cap(struct wlan_objmgr_psoc *psoc,
 			uint16_t phy_cnt);
 
 /**
- * ucfg_reg_update_hal_reg_cap() - update hal reg cap
+ * ucfg_reg_update_hal_reg_range_caps() - update hal reg frequency range fields
  * @psoc: psoc ptr
- * @wireless_modes: 11AX wireless modes
+ * @low_2g_chan: low 2g channel
+ * @high_2g_chan: high 2g channel
+ * @low_5g_chan: low 5g channel
+ * @high_5g_chan: high 2g channel
  * @phy_id: phy id
  *
  * Return: QDF_STATUS
  */
-QDF_STATUS ucfg_reg_update_hal_reg_cap(struct wlan_objmgr_psoc *psoc,
-				       uint32_t wireless_modes, uint8_t phy_id);
+QDF_STATUS ucfg_reg_update_hal_reg_range_caps(struct wlan_objmgr_psoc *psoc,
+					      uint32_t low_2g_chan,
+					      uint32_t high_2g_chan,
+					      uint32_t low_5g_chan,
+					      uint32_t high_5g_chan,
+					      uint8_t phy_id);
 
 /**
  * ucfg_set_ignore_fw_reg_offload_ind() - API to set ignore regdb offload ind
@@ -414,7 +725,7 @@ ucfg_reg_get_unii_5g_bitmap(struct wlan_objmgr_pdev *pdev, uint8_t *bitmap)
  * ucfg_reg_get_cur_6g_ap_pwr_type() - Get the current 6G regulatory AP power
  * type.
  * @pdev: Pointer to PDEV object.
- * @reg_6g_ap_pwr_type: The current regulatory 6G AP type ie VLPI/LPI/SP.
+ * @reg_cur_6g_ap_pwr_type: The current regulatory 6G AP type ie VLPI/LPI/SP.
  *
  * Return: QDF_STATUS.
  */
@@ -426,13 +737,13 @@ ucfg_reg_get_cur_6g_ap_pwr_type(struct wlan_objmgr_pdev *pdev,
  * ucfg_reg_set_cur_6g_ap_pwr_type() - Set the current 6G regulatory AP power
  * type.
  * @pdev: Pointer to PDEV object.
- * @reg_6g_ap_pwr_type: Regulatory 6G AP type ie VLPI/LPI/SP.
+ * @reg_cur_6g_ap_pwr_type: Regulatory 6G AP type ie VLPI/LPI/SP.
  *
  * Return: QDF_STATUS_E_INVAL if unable to set and QDF_STATUS_SUCCESS is set.
  */
 QDF_STATUS
 ucfg_reg_set_cur_6g_ap_pwr_type(struct wlan_objmgr_pdev *pdev,
-				enum reg_6g_ap_type reg_cur_6g_ap_type);
+				enum reg_6g_ap_type reg_cur_6g_ap_pwr_type);
 #else
 static inline QDF_STATUS
 ucfg_reg_get_cur_6g_ap_pwr_type(struct wlan_objmgr_pdev *pdev,
@@ -449,4 +760,230 @@ ucfg_reg_set_cur_6g_ap_pwr_type(struct wlan_objmgr_pdev *pdev,
 	return QDF_STATUS_E_NOSUPPORT;
 }
 #endif
+
+#if defined(CONFIG_AFC_SUPPORT) && defined(CONFIG_BAND_6GHZ)
+/**
+ * ucfg_reg_send_afc_resp_rx_ind() - Send AFC response received indication to
+ * the FW.
+ * @pdev: pdev ptr
+ * @afc_ind_obj: Pointer to hold AFC indication
+ *
+ * Return: QDF_STATUS_SUCCESS if the WMI command is sent or QDF_STATUS_E_FAILURE
+ * otherwise
+ */
+QDF_STATUS
+ucfg_reg_send_afc_resp_rx_ind(struct wlan_objmgr_pdev *pdev,
+			      struct reg_afc_resp_rx_ind_info *afc_ind_obj);
+
+/**
+ * ucfg_reg_afc_start() - Start the AFC request from regulatory. This finally
+ *                   sends the request to registered callbacks
+ * @pdev: Pointer to pdev
+ * @req_id: The AFC request ID
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS ucfg_reg_afc_start(struct wlan_objmgr_pdev *pdev, uint64_t req_id);
+#endif
+
+#ifndef CONFIG_REG_CLIENT
+/**
+ * ucfg_reg_enable_disable_opclass_chans() - Disable or enable the input 20 MHz
+ * operating channels in the radio's current channel list.
+ * @pdev: Pointer to pdev
+ * @is_disable: Boolean to disable or enable the channels
+ * @opclass: Operating class. Only 20MHz opclasses are supported.
+ * @ieee_chan_list: Pointer to ieee_chan_list
+ * @chan_list_size: Size of ieee_chan_list
+ * @global_tbl_lookup: Whether to lookup global op class table
+ *
+ * Return - Return QDF_STATUS
+ */
+QDF_STATUS ucfg_reg_enable_disable_opclass_chans(struct wlan_objmgr_pdev *pdev,
+						 bool is_disable,
+						 uint8_t opclass,
+						 uint8_t *ieee_chan_list,
+						 uint8_t chan_list_size,
+						 bool global_tbl_lookup);
+
+static inline
+bool ucfg_reg_is_user_country_set_allowed(struct wlan_objmgr_psoc *psoc)
+{
+	return true;
+}
+
+static inline
+bool ucfg_reg_is_fcc_constraint_set(struct wlan_objmgr_pdev *pdev)
+{
+	return false;
+}
+#else
+static inline QDF_STATUS
+ucfg_reg_enable_disable_opclass_chans(struct wlan_objmgr_pdev *pdev,
+				      bool is_disable,
+				      uint8_t opclass,
+				      uint8_t *ieee_chan_list,
+				      uint8_t chan_list_size,
+				      bool global_tbl_lookup)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+/**
+ * ucfg_reg_is_user_country_set_allowed() - Checks whether user country is
+ * allowed to set
+ * @psoc: psoc ptr
+ *
+ * Return: bool
+ */
+bool ucfg_reg_is_user_country_set_allowed(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * ucfg_reg_is_fcc_constraint_set() - Check if fcc constraint is set
+ * @pdev: pointer to pdev
+ *
+ * Return: Return true if fcc constraint is set
+ */
+bool ucfg_reg_is_fcc_constraint_set(struct wlan_objmgr_pdev *pdev);
+#endif
+
+#if defined(CONFIG_BAND_6GHZ) && defined(CONFIG_REG_CLIENT)
+/**
+ * ucfg_reg_is_vlp_depriority_freq() - Check if the frequency is VLP deprority
+ * frequency.
+ *
+ * @pdev: Pointer to pdev
+ * @freq: Frequency in MHz
+ *
+ * Return: True if frequency is deprority frequency, else false.
+ */
+bool ucfg_reg_is_vlp_depriority_freq(struct wlan_objmgr_pdev *pdev,
+				     qdf_freq_t freq);
+
+/**
+ * ucfg_reg_get_num_rules_of_ap_pwr_type() - Get the number of reg rules present
+ * for a given ap power type
+ *
+ * @pdev: Pointer to pdev
+ * @ap_pwr_type: AP power type
+ *
+ * Return: Return the number of reg rules for a given ap power type.
+ */
+
+uint8_t
+ucfg_reg_get_num_rules_of_ap_pwr_type(struct wlan_objmgr_pdev *pdev,
+				      enum reg_6g_ap_type ap_pwr_type);
+#else
+static inline
+bool ucfg_reg_is_vlp_depriority_freq(struct wlan_objmgr_pdev *pdev,
+				     qdf_freq_t freq)
+{
+	return false;
+}
+
+static inline uint8_t
+ucfg_reg_get_num_rules_of_ap_pwr_type(struct wlan_objmgr_pdev *pdev,
+				      enum reg_6g_ap_type ap_pwr_type)
+{
+	return 0;
+}
+#endif
+
+#ifdef FEATURE_WLAN_TX_POWERBOOST
+/**
+ * ucfg_reg_txpb_send_dma_addr() - TxPB Send DMA address to Firmware
+ * @pdev: pdev pointer
+ * @dma: Pointer to DMA addresses
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS ucfg_reg_txpb_send_dma_addr(struct wlan_objmgr_pdev *pdev,
+				       struct reg_pdev_pb_dma_buf *dma);
+
+/**
+ * ucfg_reg_txpb_send_inference_cmd() - TxPB Send Inference command
+ * to Firmware
+ * @pdev: pdev pointer
+ * @params: Power boost params
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS ucfg_reg_txpb_send_inference_cmd(struct wlan_objmgr_pdev *pdev,
+			 struct reg_txpb_cmd_params *params);
+
+/**
+ * ucfg_reg_txpb_register_callback () - add tx powerboost callback
+ * @psoc: psoc ptr
+ * @cbk: callback
+ * @arg: argument
+ *
+ * Return: void
+ */
+void ucfg_reg_txpb_register_callback(struct wlan_objmgr_psoc *psoc,
+					    void *cbk, void *arg);
+
+/**
+ * ucfg_reg_txpb_unregister_callback () - remove tx powerboost callback
+ * @psoc: psoc ptr
+ *
+ * Return: void
+ */
+void ucfg_reg_txpb_unregister_callback(struct wlan_objmgr_psoc *psoc);
+#else
+static inline
+QDF_STATUS ucfg_reg_txpb_send_dma_addr(struct wlan_objmgr_pdev *pdev,
+				       struct reg_pdev_pb_dma_buf *dma)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline
+QDF_STATUS ucfg_reg_txpb_send_inference_cmd(struct wlan_objmgr_pdev *pdev,
+			 struct reg_txpb_cmd_params *params)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline
+void ucfg_reg_txpb_register_callback(struct wlan_objmgr_psoc *psoc,
+					    void *cbk, void *arg)
+{
+}
+
+static inline
+void ucfg_reg_txpb_unregister_callback(struct wlan_objmgr_psoc *psoc)
+{
+}
+#endif
+
+/**
+ * ucfg_reg_disable_unii_1_2a_for_current_cc() - Check if disable of UNII 1 and
+ * 2A bands  applicable to current country
+ *
+ * @pdev: Pointer to pdev
+ *
+ * Return: True if current country is CA else false
+ */
+bool ucfg_reg_disable_unii_1_2a_for_current_cc(struct wlan_objmgr_pdev *pdev);
+
+/**
+ * ucfg_reg_set_disable_unii_1_2a() - apply disable unii 1 and 2A
+ * @pdev: The physical pdev to reduce tx power for
+ * @disable_unii_1_2a: true to disable UNII 1/2A band, false to enable
+ *
+ * This function sets disable_unii_1_2a flag to enable/disable
+ * UNII 1/2A band.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS ucfg_reg_set_disable_unii_1_2a(struct wlan_objmgr_pdev *pdev,
+					  bool disable_unii_1_2a);
+
+/**
+ * ucfg_reg_get_disable_unii_1_2a() - Get disable unii 1 and 2A
+ * @pdev: Pointer to pdev
+ *
+ * Return: disable_unii_1_2a
+ */
+bool ucfg_reg_get_disable_unii_1_2a(struct wlan_objmgr_pdev *pdev);
 #endif

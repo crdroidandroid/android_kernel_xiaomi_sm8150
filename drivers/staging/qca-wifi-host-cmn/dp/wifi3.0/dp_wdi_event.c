@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2017-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -19,19 +20,14 @@
 
 #include "dp_internal.h"
 #include "qdf_mem.h"   /* qdf_mem_malloc,free */
+#ifdef WIFI_MONITOR_SUPPORT
+#include "dp_htt.h"
+#include <dp_mon.h>
+#endif
+#include <qdf_module.h>
 
 #ifdef WDI_EVENT_ENABLE
-void *dp_get_pldev(struct cdp_soc_t *soc_hdl, uint8_t pdev_id)
-{
-	struct dp_soc *soc = cdp_soc_t_to_dp_soc(soc_hdl);
-	struct dp_pdev *pdev = dp_get_pdev_from_soc_pdev_id_wifi3(soc, pdev_id);
-
-	if (!pdev)
-		return NULL;
-
-	return pdev->pl_dev;
-}
-/*
+/**
  * dp_wdi_event_next_sub() - Return handle for Next WDI event
  * @wdi_sub: WDI Event handle
  *
@@ -51,12 +47,13 @@ dp_wdi_event_next_sub(wdi_event_subscribe *wdi_sub)
 }
 
 
-/*
- * dp_wdi_event_del_subs() -Delete Event subscription
+/**
+ * dp_wdi_event_del_subs() - Delete Event subscription
  * @wdi_sub: WDI Event handle
  * @event_index: Event index from list
  *
  * This API will delete subscribed event from list
+ *
  * Return: None
  */
 static inline void
@@ -66,12 +63,12 @@ dp_wdi_event_del_subs(wdi_event_subscribe *wdi_sub, int event_index)
 }
 
 
-/*
+/**
  * dp_wdi_event_iter_sub() - Iterate through all WDI event in the list
  * and pass WDI event to callback function
  * @pdev: DP pdev handle
  * @event_index: Event index in list
- * @wdi_event: WDI event handle
+ * @wdi_sub: WDI event subscriber
  * @data: pointer to data
  * @peer_id: peer id number
  * @status: HTT rx status
@@ -99,19 +96,6 @@ dp_wdi_event_iter_sub(
 }
 
 
-/*
- * dp_wdi_event_handler() - Event handler for WDI event
- * @event: wdi event number
- * @soc: soc handle
- * @data: pointer to data
- * @peer_id: peer id number
- * @status: HTT rx status
- * @pdev_id: id of pdev
- *
- * It will be called to register WDI event
- *
- * Return: None
- */
 void
 dp_wdi_event_handler(
 	enum WDI_EVENT event,
@@ -126,7 +110,7 @@ dp_wdi_event_handler(
 	struct dp_soc *soc_t = (struct dp_soc *)soc;
 	txrx_pdev = dp_get_pdev_for_mac_id(soc_t, pdev_id);
 
-	if (!event) {
+	if (!event || event >= WDI_EVENT_LAST || event < WDI_EVENT_BASE) {
 		QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_ERROR,
 			"Invalid WDI event in %s", __func__);
 		return;
@@ -151,16 +135,8 @@ dp_wdi_event_handler(
 			peer_id, status);
 }
 
+qdf_export_symbol(dp_wdi_event_handler);
 
-/*
- * dp_wdi_event_sub() - Subscribe WDI event
- * @soc: soc handle
- * @pdev_id: id of pdev
- * @event_cb_sub_handle: subcribe evnet handle
- * @event: Event to be subscribe
- *
- * Return: 0 for success. nonzero for failure.
- */
 int
 dp_wdi_event_sub(
 	struct cdp_soc_t *soc, uint8_t pdev_id,
@@ -191,7 +167,8 @@ dp_wdi_event_sub(
 			"Invalid event in %s", __func__);
 		return -EINVAL;
 	}
-	dp_set_pktlog_wifi3(txrx_pdev, event, true);
+
+	dp_monitor_set_pktlog_wifi3(txrx_pdev, event, true);
 	event_index = event - WDI_EVENT_BASE;
 	wdi_sub = txrx_pdev->wdi_event_list[event_index];
 
@@ -224,23 +201,13 @@ dp_wdi_event_sub(
 
 }
 
-/*
- * dp_wdi_event_unsub() - WDI event unsubscribe
- * @soc: soc handle
- * @pdev_id: id of pdev
- * @event_cb_sub_handle: subscribed event handle
- * @event: Event to be unsubscribe
- *
- *
- * Return: 0 for success. nonzero for failure.
- */
 int
 dp_wdi_event_unsub(
 	struct cdp_soc_t *soc, uint8_t pdev_id,
 	wdi_event_subscribe *event_cb_sub_handle,
 	uint32_t event)
 {
-	uint32_t event_index = event - WDI_EVENT_BASE;
+	uint32_t event_index;
 	struct dp_pdev *txrx_pdev =
 		dp_get_pdev_from_soc_pdev_id_wifi3((struct dp_soc *)soc,
 						   pdev_id);
@@ -253,7 +220,15 @@ dp_wdi_event_unsub(
 		return -EINVAL;
 	}
 
-	dp_set_pktlog_wifi3(txrx_pdev, event, false);
+	if (!event || event >= WDI_EVENT_LAST || event < WDI_EVENT_BASE) {
+		QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_ERROR,
+			  "Invalid event in %s", __func__);
+		return -EINVAL;
+	}
+
+	event_index = event - WDI_EVENT_BASE;
+
+	dp_monitor_set_pktlog_wifi3(txrx_pdev, event, false);
 
 	if (!event_cb_sub->priv.prev) {
 		txrx_pdev->wdi_event_list[event_index] = event_cb_sub->priv.next;
@@ -272,12 +247,6 @@ dp_wdi_event_unsub(
 }
 
 
-/*
- * dp_wdi_event_attach() - Attach wdi event
- * @txrx_pdev: DP pdev handle
- *
- * Return: 0 for success. nonzero for failure.
- */
 int
 dp_wdi_event_attach(struct dp_pdev *txrx_pdev)
 {
@@ -299,13 +268,6 @@ dp_wdi_event_attach(struct dp_pdev *txrx_pdev)
 	return 0;
 }
 
-
-/*
- * dp_wdi_event_detach() - Detach WDI event
- * @txrx_pdev: DP pdev handle
- *
- * Return: 0 for success. nonzero for failure.
- */
 int
 dp_wdi_event_detach(struct dp_pdev *txrx_pdev)
 {
@@ -327,4 +289,4 @@ dp_wdi_event_detach(struct dp_pdev *txrx_pdev)
 	qdf_mem_free(txrx_pdev->wdi_event_list);
 	return 0;
 }
-#endif /* CONFIG_WIN */
+#endif

@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -45,20 +45,33 @@
 #include <hal_api.h>
 #include <hal_api_mon.h>
 #include "hal_rx.h"
-//#include "hal_rx_flow.h"
+#include <qdf_hrtimer.h>
+#ifdef DP_FEATURE_RX_BUFFER_RECYCLE
+#include "qdf_delayed_work.h"
+#endif
 
-#define MAX_BW 7
+struct dp_tx_queue;
+
+#define dp_init_alert(params...) QDF_TRACE_FATAL(QDF_MODULE_ID_DP_INIT, params)
+#define dp_init_err(params...) QDF_TRACE_ERROR(QDF_MODULE_ID_DP_INIT, params)
+#define dp_init_warn(params...) QDF_TRACE_WARN(QDF_MODULE_ID_DP_INIT, params)
+#define dp_init_info(params...) \
+	__QDF_TRACE_FL(QDF_TRACE_LEVEL_INFO_HIGH, QDF_MODULE_ID_DP_INIT, ## params)
+#define dp_init_debug(params...) QDF_TRACE_DEBUG(QDF_MODULE_ID_DP_INIT, params)
+
+#define dp_vdev_alert(params...) QDF_TRACE_FATAL(QDF_MODULE_ID_DP_VDEV, params)
+#define dp_vdev_err(params...) QDF_TRACE_ERROR(QDF_MODULE_ID_DP_VDEV, params)
+#define dp_vdev_warn(params...) QDF_TRACE_WARN(QDF_MODULE_ID_DP_VDEV, params)
+#define dp_vdev_info(params...) \
+	__QDF_TRACE_FL(QDF_TRACE_LEVEL_INFO_HIGH, QDF_MODULE_ID_DP_VDEV, ## params)
+#define dp_vdev_debug(params...) QDF_TRACE_DEBUG(QDF_MODULE_ID_DP_VDEV, params)
+
+#define MAX_BW 8
 #define MAX_RETRIES 4
 #define MAX_RECEPTION_TYPES 4
 
 #define MINIDUMP_STR_SIZE 25
-#ifndef REMOVE_PKT_LOG
-#include <pktlog.h>
-#endif
-
-#ifdef WLAN_TX_PKT_CAPTURE_ENH
-#include "dp_tx_capture.h"
-#endif
+#include <dp_umac_reset.h>
 
 #define REPT_MU_MIMO 1
 #define REPT_MU_OFDMA_MIMO 3
@@ -73,14 +86,28 @@
 #define DP_QOS_TID 0x0f
 #define DP_IPV6_PRIORITY_SHIFT 20
 #define MAX_MON_LINK_DESC_BANKS 2
-#define DP_VDEV_ALL 0xff
+#define DP_VDEV_ALL CDP_VDEV_ALL
+
+#define DP_INVALID_VDEV_ID 0xFF
 
 #if defined(WLAN_MAX_PDEVS) && (WLAN_MAX_PDEVS == 1)
-#define MAX_PDEV_CNT 1
 #define WLAN_DP_RESET_MON_BUF_RING_FILTER
+#if defined(QCA_WIFI_QCA6750) || defined(QCA_WIFI_WCN6450)
+#define MAX_TXDESC_POOLS 4
 #else
-#define MAX_PDEV_CNT 3
+#define MAX_TXDESC_POOLS 6
 #endif
+#else
+#define MAX_TXDESC_POOLS 4
+#endif
+#define DP_TXDESC_POOL_ANY 0xffff
+#define DP_RING_NUM_ANY 0xffff
+
+/* Max no of descriptors to handle special frames like EAPOL */
+#define MAX_TX_SPL_DESC 1024
+
+#define MAX_RXDESC_POOLS 4
+#define MAX_PPE_TXDESC_POOLS 1
 
 /* Max no. of VDEV per PSOC */
 #ifdef WLAN_PSOC_MAX_VDEVS
@@ -96,14 +123,18 @@
 #define DP_PDEV_MAX_VDEVS 17
 #endif
 
-#define MAX_TXDESC_POOLS 4
-#define MAX_RXDESC_POOLS 4
-#define MAX_REO_DEST_RINGS 4
 #define EXCEPTION_DEST_RING_ID 0
-#define MAX_TCL_DATA_RINGS 4
 #define MAX_IDLE_SCATTER_BUFS 16
 #define DP_MAX_IRQ_PER_CONTEXT 12
 #define DEFAULT_HW_PEER_ID 0xffff
+
+#define MAX_AST_AGEOUT_COUNT 128
+
+#ifdef TX_ADDR_INDEX_SEARCH
+#define DP_TX_ADDR_SEARCH_ADDR_POLICY HAL_TX_ADDR_INDEX_SEARCH
+#else
+#define DP_TX_ADDR_SEARCH_ADDR_POLICY HAL_TX_ADDR_SEARCH_DEFAULT
+#endif
 
 #define WBM_INT_ERROR_ALL 0
 #define WBM_INT_ERROR_REO_NULL_BUFFER 1
@@ -116,10 +147,24 @@
 /* Maximum retries for Delba per tid per peer */
 #define DP_MAX_DELBA_RETRY 3
 
+#ifdef AST_OFFLOAD_ENABLE
+#define AST_OFFLOAD_ENABLE_STATUS 1
+#else
+#define AST_OFFLOAD_ENABLE_STATUS 0
+#endif
+
+#ifdef FEATURE_MEC_OFFLOAD
+#define FW_MEC_FW_OFFLOAD_ENABLED 1
+#else
+#define FW_MEC_FW_OFFLOAD_ENABLED 0
+#endif
+
 #define PCP_TID_MAP_MAX 8
 #define MAX_MU_USERS 37
 
 #define REO_CMD_EVENT_HIST_MAX 64
+
+#define DP_MAX_SRNGS 64
 
 /* 2G PHYB */
 #define PHYB_2G_LMAC_ID 2
@@ -129,16 +174,126 @@
 #define DP_TX_HW_DSCP_TID_MAP_VALID 0x1
 #define DP_TXRX_HLOS_TID_OVERRIDE_ENABLED 0x2
 #define DP_TX_MESH_ENABLED 0x4
-
-#ifdef WLAN_SUPPORT_RX_FISA
-#define FISA_FLOW_MAX_AGGR_COUNT        16 /* max flow aggregate count */
-#endif
+#define DP_TX_INVALID_QOS_TAG 0xf
 
 #ifdef WLAN_FEATURE_RX_PREALLOC_BUFFER_POOL
-#define DP_RX_REFILL_BUFF_POOL_SIZE  2048
 #define DP_RX_REFILL_BUFF_POOL_BURST 64
-#define DP_RX_REFILL_THRD_THRESHOLD  512
 #endif
+
+#ifdef WLAN_SUPPORT_RX_FLOW_TAG
+
+#define DP_RX_FSE_FLOW_INVALID_VP	0xFF
+
+#define DP_RX_FSE_FLOW_MATCH_SFE	(0x0000 | DP_RX_FSE_FLOW_INVALID_VP)
+#define DP_RX_FSE_FLOW_VP_NUM_MASK	0x00FF
+#define DP_RX_FSE_FLOW_TID_MASK		0x0F00
+#define DP_RX_FSE_FLOW_EVT_REQ_MASK	0x1000
+#define DP_RX_FSE_FLOW_DROP_BIT_MASK		0x2000
+
+#define DP_RX_FSE_FLOW_VP_NUM_SHIFT	0
+#define DP_RX_FSE_FLOW_TID_SHIFT	8
+#define DP_RX_FSE_FLOW_EVT_REQ_SHIFT	12
+#define DP_RX_FSE_FLOW_DROP_BIT_SHIFT	13
+
+#define DP_RX_FSE_FLOW_UPDATE(mask, meta, val, shift) \
+		(((meta) & ~(mask)) | (((val) << (shift)) & (mask)))
+
+#define DP_RX_FSE_FLOW_EXTRACT(mask, meta, shift) \
+				(((meta) & (mask)) >> (shift))
+
+#define DP_RX_FSE_FLOW_UPDATE_TID(meta, tid) \
+	DP_RX_FSE_FLOW_UPDATE(DP_RX_FSE_FLOW_TID_MASK, \
+				meta, tid, DP_RX_FSE_FLOW_TID_SHIFT)
+
+#define DP_RX_FSE_FLOW_EXTRACT_TID(meta) \
+	DP_RX_FSE_FLOW_EXTRACT(DP_RX_FSE_FLOW_TID_MASK, meta, \
+				DP_RX_FSE_FLOW_TID_SHIFT)
+
+#define DP_RX_FSE_FLOW_UPDATE_VP_NUM(meta, vp_num) \
+	DP_RX_FSE_FLOW_UPDATE(DP_RX_FSE_FLOW_VP_NUM_MASK, \
+				meta, vp_num, DP_RX_FSE_FLOW_VP_NUM_SHIFT)
+
+#define DP_RX_FSE_FLOW_EXTRACT_VP_NUM(meta) \
+	DP_RX_FSE_FLOW_EXTRACT(DP_RX_FSE_FLOW_VP_NUM_MASK, meta, \
+				DP_RX_FSE_FLOW_VP_NUM_SHIFT)
+
+#define DP_RX_FSE_FLOW_UPDATE_EVT_REQ(meta, val) \
+	DP_RX_FSE_FLOW_UPDATE(DP_RX_FSE_FLOW_EVT_REQ_MASK, \
+				meta, val, DP_RX_FSE_FLOW_EVT_REQ_SHIFT)
+
+#define DP_RX_FSE_FLOW_EXTRACT_EVT_REQ(meta) \
+	DP_RX_FSE_FLOW_EXTRACT(DP_RX_FSE_FLOW_EVT_REQ_MASK, meta, \
+				DP_RX_FSE_FLOW_EVT_REQ_SHIFT)
+
+#define DP_RX_FSE_FLOW_UPDATE_DROP_BIT(meta, val) \
+	DP_RX_FSE_FLOW_UPDATE(DP_RX_FSE_FLOW_DROP_BIT_MASK, \
+				meta, val, DP_RX_FSE_FLOW_DROP_BIT_SHIFT)
+
+#define DP_RX_FSE_FLOW_EXTRACT_DROP_BIT(meta) \
+	DP_RX_FSE_FLOW_EXTRACT(DP_RX_FSE_FLOW_DROP_BIT_MASK, meta, \
+				DP_RX_FSE_FLOW_DROP_BIT_SHIFT)
+
+#endif
+
+#ifdef WLAN_VENDOR_SPECIFIC_BAR_UPDATE
+#define DP_SKIP_BAR_UPDATE_TIMEOUT 5000
+#endif
+
+#define DP_TX_MAGIC_PATTERN_INUSE	0xABCD1234
+#define DP_TX_MAGIC_PATTERN_FREE	0xDEADBEEF
+
+#define DP_INTR_POLL_TIMER_MS	5
+
+#ifdef IPA_OFFLOAD
+#define DP_PEER_REO_STATS_TID_SHIFT 16
+#define DP_PEER_REO_STATS_TID_MASK 0xFFFF0000
+#define DP_PEER_REO_STATS_PEER_ID_MASK 0x0000FFFF
+#define DP_PEER_GET_REO_STATS_TID(comb_peer_id_tid) \
+	((comb_peer_id_tid & DP_PEER_REO_STATS_TID_MASK) >> \
+	DP_PEER_REO_STATS_TID_SHIFT)
+#define DP_PEER_GET_REO_STATS_PEER_ID(comb_peer_id_tid) \
+	(comb_peer_id_tid & DP_PEER_REO_STATS_PEER_ID_MASK)
+#endif
+
+typedef void dp_ptnr_soc_iter_func(struct dp_soc *ptnr_soc, void *arg,
+				   int chip_id);
+
+#if defined(WLAN_FEATURE_11BE_MLO)
+#define DP_LINK_VDEV_ITER 1
+#define DP_ALL_VDEV_ITER 3
+#define IS_LINK_VDEV_ITER_REQUIRED(type) (type & DP_LINK_VDEV_ITER)
+#define DP_VDEV_ITERATE_SKIP_SELF 0
+#endif
+
+#if defined(WLAN_FEATURE_11BE_MLO) && defined(WLAN_MLO_MULTI_CHIP)
+#define DP_MLD_MODE_UNIFIED_NONBOND 0
+#define DP_MLD_MODE_UNIFIED_BOND    1
+#define DP_MLD_MODE_HYBRID_NONBOND  2
+#define DP_MLD_MODE_MAX             DP_MLD_MODE_HYBRID_NONBOND
+
+#define DP_BRIDGE_VDEV_ITER 2
+
+#define IS_BRIDGE_VDEV_ITER_REQUIRED(type) (type & DP_BRIDGE_VDEV_ITER)
+#define DP_VDEV_ITERATE_ALL 1
+#endif
+
+#define RX_SIDE 0
+#define TX_SIDE 1
+#define DP_MON_DEST_HIST_MAX 32
+#define DP_MON_DEST_PPDU_HIST_MAX 17
+
+/**
+ * enum dp_pkt_xmit_type - The type of ingress stats are being referred
+ *
+ * @DP_XMIT_LINK: Packet ingress-ed on Link
+ * @DP_XMIT_MLD: Packet ingress-ed on MLD
+ * @DP_XMIT_TOTAL: Packets ingress-ed on MLD and LINK
+ */
+enum dp_pkt_xmit_type {
+	DP_XMIT_LINK,
+	DP_XMIT_MLD,
+	DP_XMIT_TOTAL,
+};
 
 enum rx_pktlog_mode {
 	DP_RX_PKTLOG_DISABLED = 0,
@@ -158,7 +313,7 @@ enum m_copy_mode {
 struct msdu_list {
 	qdf_nbuf_t head;
 	qdf_nbuf_t tail;
-	uint32 sum_len;
+	uint32_t sum_len;
 };
 
 struct dp_soc_cmn;
@@ -172,9 +327,21 @@ struct cdp_soc_rate_stats_ctx;
 struct dp_rx_fst;
 struct dp_mon_filter;
 struct dp_mon_mpdu;
+#ifdef BE_PKTLOG_SUPPORT
+struct dp_mon_filter_be;
+#endif
+struct dp_peer;
+struct dp_txrx_peer;
 
 /**
- * enum for DP peer state
+ * enum dp_peer_state - DP peer states
+ * @DP_PEER_STATE_NONE:
+ * @DP_PEER_STATE_INIT:
+ * @DP_PEER_STATE_ACTIVE:
+ * @DP_PEER_STATE_LOGICAL_DELETE:
+ * @DP_PEER_STATE_INACTIVE:
+ * @DP_PEER_STATE_FREED:
+ * @DP_PEER_STATE_INVALID:
  */
 enum dp_peer_state {
 	DP_PEER_STATE_NONE,
@@ -187,33 +354,111 @@ enum dp_peer_state {
 };
 
 /**
- * enum for modules ids of
+ * enum dp_mod_id - DP module IDs
+ * @DP_MOD_ID_TX_RX:
+ * @DP_MOD_ID_TX_COMP:
+ * @DP_MOD_ID_RX:
+ * @DP_MOD_ID_HTT_COMP:
+ * @DP_MOD_ID_RX_ERR:
+ * @DP_MOD_ID_TX_PPDU_STATS:
+ * @DP_MOD_ID_RX_PPDU_STATS:
+ * @DP_MOD_ID_CDP:
+ * @DP_MOD_ID_GENERIC_STATS:
+ * @DP_MOD_ID_TX_MULTIPASS:
+ * @DP_MOD_ID_TX_CAPTURE:
+ * @DP_MOD_ID_NSS_OFFLOAD:
+ * @DP_MOD_ID_CONFIG:
+ * @DP_MOD_ID_HTT:
+ * @DP_MOD_ID_IPA:
+ * @DP_MOD_ID_AST:
+ * @DP_MOD_ID_MCAST2UCAST:
+ * @DP_MOD_ID_CHILD:
+ * @DP_MOD_ID_MESH:
+ * @DP_MOD_ID_TX_EXCEPTION:
+ * @DP_MOD_ID_TDLS:
+ * @DP_MOD_ID_MISC:
+ * @DP_MOD_ID_MSCS:
+ * @DP_MOD_ID_TX:
+ * @DP_MOD_ID_SAWF:
+ * @DP_MOD_ID_REINJECT:
+ * @DP_MOD_ID_SCS:
+ * @DP_MOD_ID_UMAC_RESET:
+ * @DP_MOD_ID_TX_MCAST:
+ * @DP_MOD_ID_DS:
+ * @DP_MOD_ID_MLO_DEV:
+ * @DP_MOD_ID_MAX:
  */
 enum dp_mod_id {
-	DP_MOD_ID_TX_COMP = 0,
-	DP_MOD_ID_RX = 1,
-	DP_MOD_ID_HTT_COMP = 2,
-	DP_MOD_ID_RX_ERR = 3,
-	DP_MOD_ID_TX_PPDU_STATS = 4,
-	DP_MOD_ID_RX_PPDU_STATS = 5,
-	DP_MOD_ID_CDP = 6,
-	DP_MOD_ID_GENERIC_STATS = 7,
-	DP_MOD_ID_TX_MULTIPASS = 8,
-	DP_MOD_ID_TX_CAPTURE = 9,
-	DP_MOD_ID_NSS_OFFLOAD = 10,
-	DP_MOD_ID_CONFIG = 11,
-	DP_MOD_ID_HTT = 12,
-	DP_MOD_ID_IPA = 13,
-	DP_MOD_ID_AST = 14,
-	DP_MOD_ID_MCAST2UCAST = 15,
-	DP_MOD_ID_CHILD = 16,
-	DP_MOD_ID_MESH = 17,
-	DP_MOD_ID_TX_EXCEPTION = 18,
-	DP_MOD_ID_TDLS = 19,
-	DP_MOD_ID_MISC = 20,
-	DP_MOD_ID_MSCS = 21,
-	DP_MOD_ID_TX = 22,
-	DP_MOD_ID_MAX = 23,
+	DP_MOD_ID_TX_RX,
+	DP_MOD_ID_TX_COMP,
+	DP_MOD_ID_RX,
+	DP_MOD_ID_HTT_COMP,
+	DP_MOD_ID_RX_ERR,
+	DP_MOD_ID_TX_PPDU_STATS,
+	DP_MOD_ID_RX_PPDU_STATS,
+	DP_MOD_ID_CDP,
+	DP_MOD_ID_GENERIC_STATS,
+	DP_MOD_ID_TX_MULTIPASS,
+	DP_MOD_ID_TX_CAPTURE,
+	DP_MOD_ID_NSS_OFFLOAD,
+	DP_MOD_ID_CONFIG,
+	DP_MOD_ID_HTT,
+	DP_MOD_ID_IPA,
+	DP_MOD_ID_AST,
+	DP_MOD_ID_MCAST2UCAST,
+	DP_MOD_ID_CHILD,
+	DP_MOD_ID_MESH,
+	DP_MOD_ID_TX_EXCEPTION,
+	DP_MOD_ID_TDLS,
+	DP_MOD_ID_MISC,
+	DP_MOD_ID_MSCS,
+	DP_MOD_ID_TX,
+	DP_MOD_ID_SAWF,
+	DP_MOD_ID_REINJECT,
+	DP_MOD_ID_SCS,
+	DP_MOD_ID_UMAC_RESET,
+	DP_MOD_ID_TX_MCAST,
+	DP_MOD_ID_DS,
+	DP_MOD_ID_MLO_DEV,
+	DP_MOD_ID_MAX,
+};
+
+/**
+ * enum dp_peer_type - DP peer type
+ * @DP_PEER_TYPE_LEGACY:
+ * @DP_PEER_TYPE_MLO_LINK:
+ * @DP_PEER_TYPE_MLO:
+ */
+enum dp_peer_type {
+	DP_PEER_TYPE_LEGACY,
+	DP_PEER_TYPE_MLO_LINK,
+	DP_PEER_TYPE_MLO,
+};
+
+/*
+ * dp_be_intrabss_params
+ *
+ * @dest_soc: dest soc to forward the packet to
+ * @tx_vdev_id: vdev id retrieved from dest peer
+ */
+struct dp_be_intrabss_params {
+	struct dp_soc *dest_soc;
+	uint8_t tx_vdev_id;
+};
+
+/**
+ * struct dp_be_intrabss_in_params - Input parameters
+ *
+ * @da_peer_id: Destination peer id
+ * @dest_chip_id: Destination chip id
+ * @dest_chip_pmac_id: Destination chips pmac id
+ * @da: Destination address
+ */
+struct dp_be_intrabss_in_params {
+	uint16_t da_peer_id;
+	uint8_t dest_chip_id;
+	uint8_t dest_chip_pmac_id;
+	uint8_t *da;
 };
 
 #define DP_PDEV_ITERATE_VDEV_LIST(_pdev, _vdev) \
@@ -223,7 +468,7 @@ enum dp_mod_id {
 	TAILQ_FOREACH((_peer), &(_vdev)->peer_list, peer_list_elem)
 
 #define DP_PEER_ITERATE_ASE_LIST(_peer, _ase, _temp_ase) \
-	TAILQ_FOREACH_SAFE((_ase), &peer->ast_entry_list, ase_list_elem, (_temp_ase))
+	TAILQ_FOREACH_SAFE((_ase), &_peer->ast_entry_list, ase_list_elem, (_temp_ase))
 
 #define DP_MUTEX_TYPE qdf_spinlock_t
 
@@ -241,16 +486,16 @@ enum dp_mod_id {
      (_a)[3] == 0xff &&                         \
      (_a)[4] == 0xff &&                         \
      (_a)[5] == 0xff)
-#define DP_FRAME_IS_SNAP(_llc) ((_llc)->llc_dsap == 0xaa && \
-		(_llc)->llc_ssap == 0xaa && \
-		(_llc)->llc_un.type_snap.control == 0x3)
+#define DP_FRAME_IS_SNAP(_llc) ((_llc)->dsap == 0xaa && \
+		(_llc)->ssap == 0xaa && \
+		(_llc)->cntl == 0x3)
 #define DP_FRAME_IS_LLC(typeorlen) ((typeorlen) >= 0x600)
 #define DP_FRAME_FC0_TYPE_MASK 0x0c
 #define DP_FRAME_FC0_TYPE_DATA 0x08
 #define DP_FRAME_IS_DATA(_frame) \
 	(((_frame)->i_fc[0] & DP_FRAME_FC0_TYPE_MASK) == DP_FRAME_FC0_TYPE_DATA)
 
-/**
+/*
  * macros to convert hw mac id to sw mac id:
  * mac ids used by hardware start from a value of 1 while
  * those in host software start from a value of 0. Use the
@@ -260,7 +505,7 @@ enum dp_mod_id {
 #define DP_SW2HW_MACID(id) ((id) + 1)
 #define DP_HW2SW_MACID(id) ((id) > 0 ? ((id) - 1) : 0)
 
-/**
+/*
  * Number of Tx Queues
  * enum and macro to define how many threshold levels is used
  * for the AC based flow control
@@ -279,16 +524,20 @@ enum dp_fl_ctrl_threshold {
 #define FL_TH_HI_PERCENTAGE (40)
 #endif
 
+#define NDP_TX_INVALID_BW_SUBQ_THRESH 0xFFFF
+
 /**
  * enum dp_intr_mode
  * @DP_INTR_INTEGRATED: Line interrupts
  * @DP_INTR_MSI: MSI interrupts
  * @DP_INTR_POLL: Polling
+ * @DP_INTR_LEGACY_VIRTUAL_IRQ:
  */
 enum dp_intr_mode {
 	DP_INTR_INTEGRATED = 0,
 	DP_INTR_MSI,
 	DP_INTR_POLL,
+	DP_INTR_LEGACY_VIRTUAL_IRQ,
 };
 
 /**
@@ -299,6 +548,7 @@ enum dp_intr_mode {
  * @dp_tx_frm_audio: Audio frames, a custom LLC/SNAP header added
  * @dp_tx_frm_me: Multicast to Unicast Converted frame
  * @dp_tx_frm_raw: Raw Frame
+ * @dp_tx_frm_rmnet:
  */
 enum dp_tx_frm_type {
 	dp_tx_frm_std = 0,
@@ -307,6 +557,7 @@ enum dp_tx_frm_type {
 	dp_tx_frm_audio,
 	dp_tx_frm_me,
 	dp_tx_frm_raw,
+	dp_tx_frm_rmnet,
 };
 
 /**
@@ -328,6 +579,7 @@ enum dp_ast_type {
  * @dp_nss_cfg_second_radio: Second radio offloaded
  * @dp_nss_cfg_dbdc: Dual radios offloaded
  * @dp_nss_cfg_dbtc: Three radios offloaded
+ * @dp_nss_cfg_max: max value
  */
 enum dp_nss_cfg {
 	dp_nss_cfg_default = 0x0,
@@ -343,7 +595,7 @@ enum dp_nss_cfg {
 #endif
 
 /**
- * dp_cpu_ring_map_type - dp tx cpu ring map
+ * enum dp_cpu_ring_map_types - dp tx cpu ring map
  * @DP_NSS_DEFAULT_MAP: Default mode with no NSS offloaded
  * @DP_NSS_FIRST_RADIO_OFFLOADED_MAP: Only First Radio is offloaded
  * @DP_NSS_SECOND_RADIO_OFFLOADED_MAP: Only second radio is offloaded
@@ -365,11 +617,12 @@ enum dp_cpu_ring_map_types {
 };
 
 /**
- * dp_rx_nbuf_frag_info - Hold vaddr and paddr for a buffer
+ * struct dp_rx_nbuf_frag_info - Hold vaddr and paddr for a buffer
  *
- * paddr: Physical address of buffer allocated.
- * nbuf: Allocated nbuf in case of nbuf approach.
- * vaddr: Virtual address of frag allocated in case of frag approach.
+ * @paddr: Physical address of buffer allocated.
+ * @virt_addr: union of virtual address representations
+ * @nbuf: Allocated nbuf in case of nbuf approach.
+ * @vaddr: Virtual address of frag allocated in case of frag approach.
  */
 struct dp_rx_nbuf_frag_info {
 	qdf_dma_addr_t paddr;
@@ -380,13 +633,29 @@ struct dp_rx_nbuf_frag_info {
 };
 
 /**
- * enum dp_ctxt - context type
+ * enum dp_ctxt_type - context type
  * @DP_PDEV_TYPE: PDEV context
  * @DP_RX_RING_HIST_TYPE: Datapath rx ring history
  * @DP_RX_ERR_RING_HIST_TYPE: Datapath rx error ring history
  * @DP_RX_REINJECT_RING_HIST_TYPE: Datapath reinject ring history
+ * @DP_TX_TCL_HIST_TYPE:
+ * @DP_TX_COMP_HIST_TYPE:
+ * @DP_FISA_RX_FT_TYPE:
  * @DP_RX_REFILL_RING_HIST_TYPE: Datapath rx refill ring history
  * @DP_TX_HW_DESC_HIST_TYPE: Datapath TX HW descriptor history
+ * @DP_MON_SOC_TYPE: Datapath monitor soc context
+ * @DP_MON_PDEV_TYPE: Datapath monitor pdev context
+ * @DP_MON_STATUS_BUF_HIST_TYPE: DP monitor status buffer history
+ * @DP_CFG_EVENT_HIST_TYPE: DP config events history
+ * @DP_MON_TX_DESC_POOL_TYPE: DP TX desc pool buffer
+ * @DP_MON_RX_DESC_POOL_TYPE: DP RX desc pool buffer
+ * @DP_STC_CONTEXT_TYPE: DP STC context
+ * @DP_STC_SAMPLING_TABLE_TYPE: DP STC sampling table
+ * @DP_STC_RX_FLOW_TABLE_TYPE: DP STC rx flow table
+ * @DP_STC_TX_FLOW_TABLE_TYPE: DP STC tx flow table
+ * @DP_STC_CLASSIFIED_FLOW_TABLE_TYPE: DP STC classified flow table
+ * @DP_TX_MON_BUF_HIST_TYPE: DP TX monitor buffer history
+ * @DP_MON_DEST_BUF_HIST_TYPE: DP monitor destination buffer history
  */
 enum dp_ctxt_type {
 	DP_PDEV_TYPE,
@@ -398,28 +667,19 @@ enum dp_ctxt_type {
 	DP_FISA_RX_FT_TYPE,
 	DP_RX_REFILL_RING_HIST_TYPE,
 	DP_TX_HW_DESC_HIST_TYPE,
-};
-
-/**
- * enum dp_desc_type - source type for multiple pages allocation
- * @DP_TX_DESC_TYPE: DP SW TX descriptor
- * @DP_TX_EXT_DESC_TYPE: DP TX msdu extension descriptor
- * @DP_TX_EXT_DESC_LINK_TYPE: DP link descriptor for msdu ext_desc
- * @DP_TX_TSO_DESC_TYPE: DP TX TSO descriptor
- * @DP_TX_TSO_NUM_SEG_TYPE: DP TX number of segments
- * @DP_RX_DESC_BUF_TYPE: DP RX SW descriptor
- * @DP_RX_DESC_STATUS_TYPE: DP RX SW descriptor for monitor status
- * @DP_HW_LINK_DESC_TYPE: DP HW link descriptor
- */
-enum dp_desc_type {
-	DP_TX_DESC_TYPE,
-	DP_TX_EXT_DESC_TYPE,
-	DP_TX_EXT_DESC_LINK_TYPE,
-	DP_TX_TSO_DESC_TYPE,
-	DP_TX_TSO_NUM_SEG_TYPE,
-	DP_RX_DESC_BUF_TYPE,
-	DP_RX_DESC_STATUS_TYPE,
-	DP_HW_LINK_DESC_TYPE,
+	DP_MON_SOC_TYPE,
+	DP_MON_PDEV_TYPE,
+	DP_MON_STATUS_BUF_HIST_TYPE,
+	DP_CFG_EVENT_HIST_TYPE,
+	DP_MON_TX_DESC_POOL_TYPE,
+	DP_MON_RX_DESC_POOL_TYPE,
+	DP_STC_CONTEXT_TYPE,
+	DP_STC_SAMPLING_TABLE_TYPE,
+	DP_STC_RX_FLOW_TABLE_TYPE,
+	DP_STC_TX_FLOW_TABLE_TYPE,
+	DP_STC_CLASSIFIED_FLOW_TABLE_TYPE,
+	DP_TX_MON_BUF_HIST_TYPE,
+	DP_MON_DEST_BUF_HIST_TYPE,
 };
 
 /**
@@ -434,7 +694,10 @@ enum dp_desc_type {
  * @buf_size: Buffer size
  * @buf_alignment: Buffer alignment
  * @rx_mon_dest_frag_enable: Enable frag processing for mon dest buffer
+ * @pf_cache: page frag cache
  * @desc_type: type of desc this pool serves
+ * @required_count: Required Rx descriptors for current connection
+ * @in_use_count: Rx descriptors are in use
  */
 struct rx_desc_pool {
 	uint32_t pool_size;
@@ -450,7 +713,12 @@ struct rx_desc_pool {
 	uint16_t buf_size;
 	uint8_t buf_alignment;
 	bool rx_mon_dest_frag_enable;
-	enum dp_desc_type desc_type;
+	qdf_frag_cache_t pf_cache;
+	enum qdf_dp_desc_type desc_type;
+#ifdef WLAN_DP_DYNAMIC_RESOURCE_MGMT
+	qdf_atomic_t required_count;
+	qdf_atomic_t in_use_count;
+#endif
 };
 
 /**
@@ -459,24 +727,35 @@ struct rx_desc_pool {
  * @vaddr: hlos virtual address pointer
  * @paddr: physical address pointer for descriptor
  * @flags: mark features for extension descriptor
+ * @me_buffer: Pointer to ME buffer - store this so that it can be freed on
+ *		Tx completion of ME packet
+ * @tso_desc: Pointer to Tso desc
+ * @tso_num_desc: Pointer to tso_num_desc
  */
 struct dp_tx_ext_desc_elem_s {
 	struct dp_tx_ext_desc_elem_s *next;
 	void *vaddr;
 	qdf_dma_addr_t paddr;
 	uint16_t flags;
+	struct dp_tx_me_buf_t *me_buffer;
+	struct qdf_tso_seg_elem_t *tso_desc;
+	struct qdf_tso_num_seg_elem_t *tso_num_desc;
 };
 
-/**
- * struct dp_tx_ext_desc_s - Tx Extension Descriptor Pool
+/*
+ * NB: intentionally not using kernel-doc comment because the kernel-doc
+ *     script does not handle the qdf_dma_mem_context macro
+ * struct dp_tx_ext_desc_pool_s - Tx Extension Descriptor Pool
  * @elem_count: Number of descriptors in the pool
  * @elem_size: Size of each descriptor
  * @num_free: Number of free descriptors
- * @msdu_ext_desc: MSDU extension descriptor
  * @desc_pages: multiple page allocation information for actual descriptors
  * @link_elem_size: size of the link descriptor in cacheable memory used for
  * 		    chaining the extension descriptors
  * @desc_link_pages: multiple page allocation information for link descriptors
+ * @freelist:
+ * @lock:
+ * @memctx:
  */
 struct dp_tx_ext_desc_pool_s {
 	uint16_t elem_count;
@@ -490,49 +769,121 @@ struct dp_tx_ext_desc_pool_s {
 	qdf_dma_mem_context(memctx);
 };
 
+#ifdef QCA_DP_OPTIMIZED_TX_DESC
 /**
  * struct dp_tx_desc_s - Tx Descriptor
  * @next: Next in the chain of descriptors in freelist or in the completion list
  * @nbuf: Buffer Address
- * @msdu_ext_desc: MSDU extension descriptor
- * @id: Descriptor ID
- * @vdev_id: vdev_id of vdev over which the packet was transmitted
- * @pdev: Handle to pdev
- * @pool_id: Pool ID - used when releasing the descriptor
+ * @length:
+ * @magic:
+ * @timestamp_tick:
+ * @deferred_timestamp: save the time delta of tx desc
  * @flags: Flags to track the state of descriptor and special frame handling
- * @comp: Pool ID - used when releasing the descriptor
+ * @id: Descriptor ID
+ * @dma_addr:
+ * @vdev_id: vdev_id of vdev over which the packet was transmitted
+ * @tx_status:
+ * @peer_id:
+ * @pdev: Handle to pdev
  * @tx_encap_type: Transmit encap type (i.e. Raw, Native Wi-Fi, Ethernet).
  * 		   This is maintained in descriptor to allow more efficient
  * 		   processing in completion event processing code.
- * 		    This field is filled in with the htt_pkt_type enum.
+ * 		   This field is filled in with the htt_pkt_type enum.
+ * @buffer_src: buffer source TQM, REO, FW etc.
+ * @reserved:
  * @frm_type: Frame Type - ToDo check if this is redundant
  * @pkt_offset: Offset from which the actual packet data starts
- * @me_buffer: Pointer to ME buffer - store this so that it can be freed on
- *		Tx completion of ME packet
- * @pool: handle to flow_pool this descriptor belongs to.
+ * @pool_id: Pool ID - used when releasing the descriptor
+ * @msdu_ext_desc: MSDU extension descriptor
+ * @timestamp:
+ * @driver_egress_ts: driver egress timestamp
+ * @driver_ingress_ts: driver ingress timestamp
+ * @comp:
+ * @tcl_cmd_vaddr: VADDR of the TCL descriptor, valid for soft-umac arch
+ * @tcl_cmd_paddr: PADDR of the TCL descriptor, valid for soft-umac arch
+ * @peer_bw: bandwidth associated with the corresponding peer
+ * @orig_nbuf: Reference of the network layer nbuf
  */
 struct dp_tx_desc_s {
 	struct dp_tx_desc_s *next;
 	qdf_nbuf_t nbuf;
 	uint16_t length;
-	uint16_t flags;
+#ifdef DP_TX_TRACKING
+	uint32_t magic;
+	uint64_t timestamp_tick;
+	uint16_t deferred_timestamp;
+#endif
+	uint16_t peer_id;
+	uint8_t vdev_id;
+	uint8_t tx_status:5,
+		buffer_src:3;
+	uint8_t frm_type:4,
+		pool_id:4;
+	uint8_t pkt_offset:6,
+		tx_encap_type:2;
+	uint32_t flags;
+	uint32_t id;
+	qdf_dma_addr_t dma_addr;
+	struct dp_pdev *pdev;
+	struct dp_tx_ext_desc_elem_s *msdu_ext_desc;
+	qdf_ktime_t timestamp;
+#ifdef WLAN_FEATURE_TX_LATENCY_STATS
+	qdf_ktime_t driver_egress_ts;
+	qdf_ktime_t driver_ingress_ts;
+#endif
+#ifdef WLAN_SOFTUMAC_SUPPORT
+	void *tcl_cmd_vaddr;
+	qdf_dma_addr_t tcl_cmd_paddr;
+#endif
+#ifdef NDP_TX_BW_FLOW_CTRL
+	enum cdp_peer_bw peer_bw;
+#endif
+#ifdef DP_FEATURE_TX_PAGE_POOL
+	qdf_nbuf_t orig_nbuf;
+#endif
+};
+#else /* QCA_DP_OPTIMIZED_TX_DESC */
+struct dp_tx_desc_s {
+	struct dp_tx_desc_s *next;
+	qdf_nbuf_t nbuf;
+	uint16_t length;
+#ifdef DP_TX_TRACKING
+	uint32_t magic;
+	uint64_t timestamp_tick;
+	uint16_t deferred_timestamp;
+#endif
+	uint32_t flags;
 	uint32_t id;
 	qdf_dma_addr_t dma_addr;
 	uint8_t vdev_id;
 	uint8_t tx_status;
 	uint16_t peer_id;
 	struct dp_pdev *pdev;
-	uint8_t tx_encap_type;
+	uint8_t tx_encap_type:2,
+		buffer_src:3,
+		reserved:3;
 	uint8_t frm_type;
 	uint8_t pkt_offset;
 	uint8_t  pool_id;
 	struct dp_tx_ext_desc_elem_s *msdu_ext_desc;
-	void *me_buffer;
-	void *tso_desc;
-	void *tso_num_desc;
-	uint64_t timestamp;
+	qdf_ktime_t timestamp;
+#ifdef WLAN_FEATURE_TX_LATENCY_STATS
+	qdf_ktime_t driver_egress_ts;
+	qdf_ktime_t driver_ingress_ts;
+#endif
 	struct hal_tx_desc_comp_s comp;
+#ifdef WLAN_SOFTUMAC_SUPPORT
+	void *tcl_cmd_vaddr;
+	qdf_dma_addr_t tcl_cmd_paddr;
+#endif
+#ifdef NDP_TX_BW_FLOW_CTRL
+	enum cdp_peer_bw peer_bw;
+#endif
+#ifdef DP_FEATURE_TX_PAGE_POOL
+	qdf_nbuf_t orig_nbuf;
+#endif
 };
+#endif /* QCA_DP_OPTIMIZED_TX_DESC */
 
 #ifdef QCA_AC_BASED_FLOW_CONTROL
 /**
@@ -541,6 +892,9 @@ struct dp_tx_desc_s {
  *				and network queues are unpaused
  * @FLOW_POOL_ACTIVE_PAUSED: pool is active (can take/put descriptors)
  *			   and network queues are paused
+ * @FLOW_POOL_BE_BK_PAUSED:
+ * @FLOW_POOL_VI_PAUSED:
+ * @FLOW_POOL_VO_PAUSED:
  * @FLOW_POOL_INVALID: pool is invalid (put descriptor)
  * @FLOW_POOL_INACTIVE: pool is inactive (pool is free)
  * @FLOW_POOL_ACTIVE_UNPAUSED_REATTACH: pool is reattached but network
@@ -564,6 +918,9 @@ enum flow_pool_status {
  *				and network queues are unpaused
  * @FLOW_POOL_ACTIVE_PAUSED: pool is active (can take/put descriptors)
  *			   and network queues are paused
+ * @FLOW_POOL_BE_BK_PAUSED:
+ * @FLOW_POOL_VI_PAUSED:
+ * @FLOW_POOL_VO_PAUSED:
  * @FLOW_POOL_INVALID: pool is invalid (put descriptor)
  * @FLOW_POOL_INACTIVE: pool is inactive (pool is free)
  */
@@ -596,7 +953,7 @@ struct dp_tx_tso_seg_pool_s {
 };
 
 /**
- * struct dp_tx_tso_num_seg_pool_s {
+ * struct dp_tx_tso_num_seg_pool_s - TSO Num seg pool
  * @num_seg_pool_size: total number of pool elements
  * @num_free: free element count
  * @freelist: first free element pointer
@@ -616,15 +973,36 @@ struct dp_tx_tso_num_seg_pool_s {
 /**
  * struct dp_tx_desc_pool_s - Tx Descriptor pool information
  * @elem_size: Size of each descriptor in the pool
- * @pool_size: Total number of descriptors in the pool
- * @num_free: Number of free descriptors
  * @num_allocated: Number of used descriptors
  * @freelist: Chain of free descriptors
  * @desc_pages: multiple page allocation information for actual descriptors
+ * @pool_size: Total number of descriptors in the pool
+ * @flow_pool_id:
  * @num_invalid_bin: Deleted pool with pending Tx completions.
- * @flow_pool_array_lock: Lock when operating on flow_pool_array.
- * @flow_pool_array: List of allocated flow pools
- * @lock- Lock for descriptor allocation/free from/to the pool
+ * @avail_desc:
+ * @status:
+ * @flow_type:
+ * @stop_th:
+ * @start_th:
+ * @max_pause_time:
+ * @latest_pause_time:
+ * @num_peers_bw: number of peers per bandwidth
+ * @prev_desc_dist: previous descriptor distribution across peers
+ * @curr_desc_dist: current descriptor distribution across peers
+ * @avail_desc_per_bw: available descriptors per bandwidth
+ * @stop_th_be_per_bw: BE/BK stop thresholds per bandwidth
+ * @start_th_be_per_bw: BE/BK start thresholds per bandwidth
+ * @vdev_op_mode: vdev operating mode
+ * @bw_queue_pause_bitmap: bitmap indicating bw queues that are paused
+ * @pkt_drop_no_desc:
+ * @flow_pool_lock:
+ * @pool_create_cnt:
+ * @pool_owner_ctx:
+ * @ref_cnt: reference count of the pool
+ * @elem_count:
+ * @num_free: Number of free descriptors
+ * @lock: Lock for descriptor allocation/free from/to the pool
+ * @comp: Tx completion status structure
  */
 struct dp_tx_desc_pool_s {
 	uint16_t elem_size;
@@ -643,6 +1021,16 @@ struct dp_tx_desc_pool_s {
 	uint16_t start_th[FL_TH_MAX];
 	qdf_time_t max_pause_time[FL_TH_MAX];
 	qdf_time_t latest_pause_time[FL_TH_MAX];
+#ifdef NDP_TX_BW_FLOW_CTRL
+	uint16_t num_peers_bw[CDP_PEER_BW_MAX];
+	int32_t prev_desc_dist[CDP_PEER_BW_MAX];
+	int32_t curr_desc_dist[CDP_PEER_BW_MAX];
+	int32_t avail_desc_per_bw[CDP_PEER_BW_MAX];
+	uint16_t stop_th_be_per_bw[CDP_PEER_BW_MAX];
+	uint16_t start_th_be_per_bw[CDP_PEER_BW_MAX];
+	enum wlan_op_mode vdev_op_mode;
+	uint8_t bw_queue_pause_bitmap;
+#endif
 #else
 	uint16_t stop_th;
 	uint16_t start_th;
@@ -651,10 +1039,14 @@ struct dp_tx_desc_pool_s {
 	qdf_spinlock_t flow_pool_lock;
 	uint8_t pool_create_cnt;
 	void *pool_owner_ctx;
+	qdf_atomic_t ref_cnt;
 #else
 	uint16_t elem_count;
 	uint32_t num_free;
 	qdf_spinlock_t lock;
+#endif
+#ifdef QCA_DP_OPTIMIZED_TX_DESC
+	struct hal_tx_desc_comp_s *comp;
 #endif
 };
 
@@ -681,6 +1073,11 @@ struct dp_txrx_pool_stats {
  * @cached: is the srng ring memory cached or un-cached memory
  * @irq: irq number of the srng ring
  * @num_entries: number of entries in the srng ring
+ * @stats: Structure to track the ring utilization stats
+ * @is_mem_prealloc: Is this srng memory pre-allocated
+ * @crit_thresh: Critical threshold for near-full processing of this srng
+ * @safe_thresh: Safe threshold for near-full processing of this srng
+ * @near_full: Flag to indicate srng is near-full
  */
 struct dp_srng {
 	hal_ring_handle_t hal_srng;
@@ -692,8 +1089,14 @@ struct dp_srng {
 	uint8_t cached;
 	int irq;
 	uint32_t num_entries;
+	struct ring_util_stats stats;
 #ifdef DP_MEM_PRE_ALLOC
 	uint8_t is_mem_prealloc;
+#endif
+#ifdef WLAN_FEATURE_NEAR_FULL_IRQ
+	uint16_t crit_thresh;
+	uint16_t safe_thresh;
+	qdf_atomic_t near_full;
 #endif
 };
 
@@ -711,6 +1114,43 @@ struct dp_reo_cmd_info {
 	void *data;
 	void (*handler)(struct dp_soc *, void *, union hal_reo_status *);
 	TAILQ_ENTRY(dp_reo_cmd_info) reo_cmd_list_elem;
+};
+
+struct dp_peer_delay_stats {
+	struct cdp_delay_tid_stats delay_tid_stats[CDP_MAX_DATA_TIDS]
+						  [CDP_MAX_TXRX_CTX];
+};
+
+/* Rx TID defrag*/
+struct dp_rx_tid_defrag {
+	/* TID */
+	int tid;
+
+	/* only used for defrag right now */
+	TAILQ_ENTRY(dp_rx_tid_defrag) defrag_waitlist_elem;
+
+	/* Store dst desc for reinjection */
+	hal_ring_desc_t dst_ring_desc;
+	struct dp_rx_desc *head_frag_desc;
+
+	/* Sequence and fragments that are being processed currently */
+	uint32_t curr_seq_num;
+	uint32_t curr_frag_num;
+
+	/* TODO: Check the following while adding defragmentation support */
+	struct dp_rx_reorder_array_elem *array;
+	/* base - single rx reorder element used for non-aggr cases */
+	struct dp_rx_reorder_array_elem base;
+	/* rx_tid lock */
+	qdf_spinlock_t defrag_tid_lock;
+
+	/* head PN number */
+	uint64_t pn128[2];
+
+	uint32_t defrag_timeout_ms;
+
+	/* defrag usage only, dp_peer pointer related with this tid */
+	struct dp_txrx_peer *defrag_peer;
 };
 
 /* Rx TID */
@@ -733,6 +1173,9 @@ struct dp_rx_tid {
 	/* Num of addba responses failed */
 	uint32_t num_addba_rsp_failed;
 
+	/* Num of addba requests rejected due to pending DELBA TX completion */
+	uint32_t num_addba_req_rejected;
+
 	/* pn size */
 	uint8_t pn_size;
 	/* REO TID queue descriptors */
@@ -750,34 +1193,13 @@ struct dp_rx_tid {
 
 	/* Starting sequence number in Addba request */
 	uint16_t startseqnum;
-
-	/* TODO: Check the following while adding defragmentation support */
-	struct dp_rx_reorder_array_elem *array;
-	/* base - single rx reorder element used for non-aggr cases */
-	struct dp_rx_reorder_array_elem base;
-
-	/* only used for defrag right now */
-	TAILQ_ENTRY(dp_rx_tid) defrag_waitlist_elem;
-
-	/* Store dst desc for reinjection */
-	hal_ring_desc_t dst_ring_desc;
-	struct dp_rx_desc *head_frag_desc;
-
-	/* rx_tid lock */
-	qdf_spinlock_t tid_lock;
-
-	/* Sequence and fragments that are being processed currently */
-	uint32_t curr_seq_num;
-	uint32_t curr_frag_num;
-
-	/* head PN number */
-	uint64_t pn128[2];
-
-	uint32_t defrag_timeout_ms;
 	uint16_t dialogtoken;
 	uint16_t statuscode;
 	/* user defined ADDBA response status code */
 	uint16_t userstatuscode;
+
+	/* rx_tid lock */
+	qdf_spinlock_t tid_lock;
 
 	/* Store ppdu_id when 2k exception is received */
 	uint32_t ppdu_id_2k;
@@ -797,9 +1219,11 @@ struct dp_rx_tid {
 
 	/* Coex Override preserved windows size 1 based */
 	uint16_t rx_ba_win_size_override;
+#ifdef IPA_OFFLOAD
+	/* rx msdu count per tid */
+	struct cdp_pkt_info rx_msdu_cnt;
+#endif
 
-	/* Peer TID statistics */
-	struct cdp_peer_tid_stats stats;
 };
 
 /**
@@ -812,8 +1236,20 @@ struct dp_rx_tid {
  * @num_reo_status_ring_masks: interrupts with reo_status_ring_mask set
  * @num_rxdma2host_ring_masks: interrupts with rxdma2host_ring_mask set
  * @num_host2rxdma_ring_masks: interrupts with host2rxdma_ring_mask set
- * @num_host2rxdma_ring_masks: interrupts with host2rxdma_ring_mask set
+ * @num_host2rxdma_mon_ring_masks: interrupts with host2rxdma_ring_mask set
+ * @num_rx_ring_near_full_masks: Near-full interrupts for REO DST ring
+ * @num_tx_comp_ring_near_full_masks: Near-full interrupts for TX completion
+ * @num_rx_wbm_rel_ring_near_full_masks: total number of times the wbm rel ring
+ *                                       near full interrupt was received
+ * @num_reo_status_ring_near_full_masks: total number of times the reo status
+ *                                       near full interrupt was received
+ * @num_near_full_masks: total number of times the near full interrupt
+ *                       was received
  * @num_masks: total number of times the interrupt was received
+ * @num_host2txmon_ring__masks: interrupts with host2txmon_ring_mask set
+ * @num_near_full_masks: total number of times the interrupt was received
+ * @num_masks: total number of times the near full interrupt was received
+ * @num_tx_mon_ring_masks: interrupts with num_tx_mon_ring_masks set
  *
  * Counter for individual masks are incremented only if there are any packets
  * on that ring.
@@ -827,8 +1263,47 @@ struct dp_intr_stats {
 	uint32_t num_reo_status_ring_masks;
 	uint32_t num_rxdma2host_ring_masks;
 	uint32_t num_host2rxdma_ring_masks;
+	uint32_t num_host2rxdma_mon_ring_masks;
+	uint32_t num_rx_ring_near_full_masks[MAX_REO_DEST_RINGS];
+	uint32_t num_tx_comp_ring_near_full_masks[MAX_TCL_DATA_RINGS];
+	uint32_t num_rx_wbm_rel_ring_near_full_masks;
+	uint32_t num_reo_status_ring_near_full_masks;
+	uint32_t num_host2txmon_ring__masks;
+	uint32_t num_near_full_masks;
 	uint32_t num_masks;
+	uint32_t num_tx_mon_ring_masks;
 };
+
+#ifdef DP_UMAC_HW_RESET_SUPPORT
+/**
+ * struct dp_intr_bkp - DP per interrupt context ring masks old state
+ * @tx_ring_mask: WBM Tx completion rings (0-2) associated with this napi ctxt
+ * @rx_ring_mask: Rx REO rings (0-3) associated with this interrupt context
+ * @rx_mon_ring_mask: Rx monitor ring mask (0-2)
+ * @rx_err_ring_mask: REO Exception Ring
+ * @rx_wbm_rel_ring_mask: WBM2SW Rx Release Ring
+ * @reo_status_ring_mask: REO command response ring
+ * @rxdma2host_ring_mask: RXDMA to host destination ring
+ * @host2rxdma_ring_mask: Host to RXDMA buffer ring
+ * @host2rxdma_mon_ring_mask: Host to RXDMA monitor  buffer ring
+ * @host2txmon_ring_mask: Tx monitor buffer ring
+ * @tx_mon_ring_mask: Tx monitor ring mask (0-2)
+ *
+ */
+struct dp_intr_bkp {
+	uint8_t tx_ring_mask;
+	uint8_t rx_ring_mask;
+	uint8_t rx_mon_ring_mask;
+	uint8_t rx_err_ring_mask;
+	uint8_t rx_wbm_rel_ring_mask;
+	uint8_t reo_status_ring_mask;
+	uint8_t rxdma2host_ring_mask;
+	uint8_t host2rxdma_ring_mask;
+	uint8_t host2rxdma_mon_ring_mask;
+	uint8_t host2txmon_ring_mask;
+	uint8_t tx_mon_ring_mask;
+};
+#endif
 
 /* per interrupt context  */
 struct dp_intr {
@@ -844,6 +1319,14 @@ struct dp_intr {
 	uint8_t host2rxdma_ring_mask; /* Host to RXDMA buffer ring */
 	/* Host to RXDMA monitor  buffer ring */
 	uint8_t host2rxdma_mon_ring_mask;
+	/* RX REO rings near full interrupt mask */
+	uint8_t rx_near_full_grp_1_mask;
+	/* RX REO rings near full interrupt mask */
+	uint8_t rx_near_full_grp_2_mask;
+	/* WBM TX completion rings near full interrupt mask */
+	uint8_t tx_ring_near_full_mask;
+	uint8_t host2txmon_ring_mask; /* Tx monitor buffer ring */
+	uint8_t tx_mon_ring_mask;  /* Tx monitor ring mask (0-2) */
 	struct dp_soc *soc;    /* Reference to SoC structure ,
 				to get DMA ring handles */
 	qdf_lro_ctx_t lro_ctx;
@@ -851,6 +1334,7 @@ struct dp_intr {
 
 	/* Interrupt Stats for individual masks */
 	struct dp_intr_stats intr_stats;
+	uint8_t umac_reset_intr_mask;  /* UMAC reset interrupt mask */
 };
 
 #define REO_DESC_FREELIST_SIZE 64
@@ -892,7 +1376,7 @@ struct reo_desc_deferred_freelist_node {
 struct reo_cmd_event_record {
 	enum hal_reo_cmd_type cmd_type;
 	uint8_t cmd_return_status;
-	uint32_t timestamp;
+	uint64_t timestamp;
 };
 
 /**
@@ -906,6 +1390,54 @@ struct reo_cmd_event_history {
 };
 #endif /* WLAN_FEATURE_DP_EVENT_HISTORY */
 
+/**
+ * struct htt_t2h_msg_stats: HTT T2H message stats
+ * @peer_map: Peer map event count
+ * @peer_unmap: Peer unmap event count (peer_unmap -= ml_peer_unmap)
+ * @invalid_peer_unmap: Peer unmap with invalid peer id
+ * @ml_peer_map: MLD peer map count
+ * @ml_peer_unmap: MLD peer unmap count
+ * @peer_unmap_add: unmap old peer manually and replace with new peer
+ */
+struct htt_t2h_msg_stats {
+	uint32_t peer_map;
+	uint32_t peer_unmap;
+	uint32_t invalid_peer_unmap;
+	uint32_t ml_peer_map;
+	uint32_t ml_peer_unmap;
+	uint32_t peer_unmap_add;
+};
+
+#ifdef WLAN_DP_LOAD_BALANCE_SUPPORT
+/**
+ * struct dp_rx_pkt_cnt_stats - per ring rx packet count statistics
+ * @pkt_cnt: packet count received on this ring
+ * @pkt_cnt_prev: previous packet count
+ * @avg_pkt_cnt: average packet count per second
+ * @last_avg_cal_ts: timestamp at which last packet average is computed
+ */
+struct dp_rx_pkt_cnt_stats {
+	uint64_t pkt_cnt;
+	uint64_t pkt_cnt_prev;
+	uint64_t avg_pkt_cnt;
+	uint64_t last_avg_cal_ts;
+};
+#endif
+
+/**
+ * enum dp_rx_path_tag - Tag indicating the RX path for a packet reception
+ * @DP_RX_PATH_REO: Regular RX path
+ * @DP_RX_PATH_REO_ERR: REO error RX path
+ * @DP_RX_PATH_WBM_ERR: WBM error RX path
+ * @DP_RX_PATH_MAX: MAX value (upper bound)
+ */
+enum dp_rx_path_tag {
+	DP_RX_PATH_REO,
+	DP_RX_PATH_REO_ERR,
+	DP_RX_PATH_WBM_ERR,
+	DP_RX_PATH_MAX,
+};
+
 /* SoC level data path statistics */
 struct dp_soc_stats {
 	struct {
@@ -916,10 +1448,17 @@ struct dp_soc_stats {
 		uint32_t ast_mismatch;
 	} ast;
 
+	struct {
+		uint32_t added;
+		uint32_t deleted;
+	} mec;
+
 	/* SOC level TX stats */
 	struct {
 		/* Total packets transmitted */
-		struct cdp_pkt_info egress;
+		struct cdp_pkt_info egress[MAX_TCL_DATA_RINGS];
+		/* Enqueues per tcl ring */
+		uint32_t tcl_enq[MAX_TCL_DATA_RINGS];
 		/* packets dropped on tx because of no peer */
 		struct cdp_pkt_info tx_invalid_peer;
 		/* descriptors in each tcl ring */
@@ -930,6 +1469,8 @@ struct dp_soc_stats {
 		uint32_t dropped_fw_removed;
 		/* tx completion release_src != TQM or FW */
 		uint32_t invalid_release_source;
+		/* TX descriptor from completion ring Desc is not valid */
+		uint32_t invalid_tx_comp_desc;
 		/* tx completion wbm_internal_error */
 		uint32_t wbm_internal_error[MAX_WBM_INT_ERROR_REASONS];
 		/* tx completion non_wbm_internal_error */
@@ -940,6 +1481,52 @@ struct dp_soc_stats {
 		uint32_t hp_oos2;
 		/* tx desc freed as part of vdev detach */
 		uint32_t tx_comp_exception;
+		/* Number of duplicate tx desc */
+		uint32_t tx_desc_duplicate;
+		/* Number of unused tx desc */
+		uint32_t tx_desc_unused;
+		/* Number of tx desc when pdev is down */
+		uint32_t tx_desc_pdev_down;
+		/* TQM drops after/during peer delete */
+		uint64_t tqm_drop_no_peer;
+		/* Number of tx completions reaped per WBM2SW release ring */
+		uint32_t tx_comp[MAX_TCL_DATA_RINGS];
+		/* Number of tx completions force freed */
+		uint32_t tx_comp_force_freed;
+		/* Tx completion ring near full */
+		uint32_t near_full;
+		/* Tx drops with buffer src as HAL_TX_COMP_RELEASE_SOURCE_FW */
+		uint32_t fw2wbm_tx_drop;
+#ifdef GLOBAL_ASSERT_AVOIDANCE
+		/* invalid encap type */
+		uint32_t invld_encap_type;
+		/* invalid security type */
+		uint32_t invld_sec_type;
+		/* invalid tso segment parameters */
+		uint32_t invld_tso_params;
+#endif
+#if !defined(WLAN_MAX_PDEVS) || (WLAN_MAX_PDEVS != 1)
+		/* Counters for Release Source Module count per ring
+		 * Indices 0-3 indicate the TCL rings
+		 * Index 4 indicates WBM2_SW_PPE_REL_RING_ID */
+		uint32_t rsm_cnt[MAX_TCL_DATA_RINGS][HAL_TX_COMP_RELEASE_SOURCE_MAX];
+		/* Counters for TQM Release Reason count per ring
+		 * Indices 0-3 indicate the TCL rings
+		 * Index 4 indicates WBM2_SW_PPE_REL_RING_ID */
+		uint32_t tqm_rr_cnt[MAX_TCL_DATA_RINGS][HAL_TX_TQM_RR_MAX];
+		/* Counters for FW Release status count per ring
+		 * Indices 0-3 indicate the TCL rings
+		 * Index 4 indicates WBM2_SW_PPE_REL_RING_ID */
+		uint32_t fw_rel_status_cnt[MAX_TCL_DATA_RINGS][HTT_TX_FW2WBM_TX_STATUS_MAX];
+#endif
+		/* Number of pkts transmitted through sw tso path */
+		uint32_t sw_tso_pkts;
+		/* Number of TSO packets failed to transmit in sw tso path */
+		uint32_t sw_tso_fail;
+#ifdef CONFIG_BORON
+		/* Drop count due to missing valid TXPT_CLASSIFY_INFO */
+		uint32_t inv_txpt_ci;
+#endif
 	} tx;
 
 	/* SOC level RX stats */
@@ -977,6 +1564,13 @@ struct dp_soc_stats {
 		uint32_t rxdma2rel_route_drop;
 		/* Number of frames routed from reo*/
 		uint32_t reo2rel_route_drop;
+		uint64_t fast_recycled;
+		/* Number of hw stats requested */
+		uint32_t rx_hw_stats_requested;
+		/* Number of hw stats request timeout */
+		uint32_t rx_hw_stats_timeout;
+		/* Dropped fragment count */
+		uint32_t rx_frag_drop_cnt;
 
 		struct {
 			/* Invalid RBM error count */
@@ -1024,16 +1618,28 @@ struct dp_soc_stats {
 			uint32_t ipa_smmu_unmap_dup;
 			/* ipa smmu unmap while ipa pipes is disabled */
 			uint32_t ipa_unmap_no_pipe;
+#ifdef FEATURE_DIRECT_LINK
+			/* audio smmu map duplicate count */
+			uint32_t audio_smmu_map_dup;
+			/* audio smmu unmap duplicate count */
+			uint32_t audio_smmu_unmap_dup;
+			/* audio smmu unmap while direct link is disabled */
+			uint32_t audio_unmap_no_link;
+#endif
 			/* REO cmd send fail/requeue count */
 			uint32_t reo_cmd_send_fail;
 			/* REO cmd send drain count */
 			uint32_t reo_cmd_send_drain;
 			/* RX msdu drop count due to scatter */
 			uint32_t scatter_msdu;
+			/* RX MPDU Desc with msdu_count 0 */
+			uint32_t msdu_count_zero;
 			/* RX msdu drop count due to invalid cookie */
 			uint32_t invalid_cookie;
 			/* Count of stale cookie read in RX path */
 			uint32_t stale_cookie;
+			/* Count of stale REO descriptor detected in RX path */
+			uint32_t stale_rx_desc;
 			/* Delba sent count due to RX 2k jump */
 			uint32_t rx_2k_jump_delba_sent;
 			/* RX 2k jump msdu indicated to stack count */
@@ -1062,27 +1668,70 @@ struct dp_soc_stats {
 			uint32_t nbuf_sanity_fail;
 			/* Duplicate link desc refilled */
 			uint32_t dup_refill_link_desc;
+			/* Incorrect msdu continuation bit in MSDU desc */
+			uint32_t msdu_continuation_err;
 			/* count of start sequence (ssn) updates */
 			uint32_t ssn_update_count;
 			/* count of bar handling fail */
 			uint32_t bar_handle_fail_count;
 			/* EAPOL drop count in intrabss scenario */
 			uint32_t intrabss_eapol_drop;
-			/* Non Eapol pkt drop cnt due to peer not authorized */
-			uint32_t peer_unauth_rx_pkt_drop;
+			/* PN check failed for 2K-jump or OOR error */
+			uint32_t pn_in_dest_check_fail;
 			/* MSDU len err count */
 			uint32_t msdu_len_err;
+			/* Rx flush count */
+			uint32_t rx_flush_count;
 			/* Rx invalid tid count */
 			uint32_t rx_invalid_tid_err;
+			/* Invalid address1 in defrag path*/
+			uint32_t defrag_ad1_invalid;
+			/* decrypt error drop */
+			uint32_t decrypt_err_drop;
+			/* unencrypt error drop */
+			uint32_t unencrypt_err_drop;
+#ifdef GLOBAL_ASSERT_AVOIDANCE
+			/* rx_desc NULL war count*/
+			uint32_t rx_desc_null;
+			/* wbm err invalid release buffer type */
+			uint32_t wbm_err_buf_rel_type;
+			/* Reo entry rx desc null */
+			uint32_t reo_err_rx_desc_null;
+			/* Invalid chip id received in intrabss path */
+			uint32_t intra_bss_bad_chipid;
+			/* Invalid fse flow id*/
+			uint32_t invalid_fse_flow_id;
+			/* HW fst deletion failed */
+			uint32_t hw_fst_del_failed;
+			/* cache invalidate for fst failed */
+			uint32_t cache_invl_fail_no_fst;
+			/* MEC packet drop due to invalid sa idx */
+			uint32_t mec_drop_sa_invld;
+			/* rx desc in use */
+			uint32_t rx_desc_in_use;
+
+#endif
+			/* HP Out of sync at the end of dp_rx_err_process */
+			uint32_t hp_oos2;
+			/* Rx exception ring near full */
+			uint32_t near_full;
 		} err;
+
+		/* Packets matching OPT_DP filters received to HOST */
+		uint64_t opt_dp_pkts[DP_RX_PATH_MAX];
 
 		/* packet count per core - per ring */
 		uint64_t ring_packets[NR_CPUS][MAX_REO_DEST_RINGS];
+#ifdef WLAN_DP_LOAD_BALANCE_SUPPORT
+		/* packet count per ring */
+		struct dp_rx_pkt_cnt_stats rx_pkt_cnt[MAX_REO_DEST_RINGS];
+#endif
 	} rx;
 
 #ifdef WLAN_FEATURE_DP_EVENT_HISTORY
 	struct reo_cmd_event_history cmd_event_history;
 #endif /* WLAN_FEATURE_DP_EVENT_HISTORY */
+	struct htt_t2h_msg_stats t2h_msg_stats;
 };
 
 union dp_align_mac_addr {
@@ -1118,8 +1767,8 @@ struct dp_ast_free_cb_params {
 	uint32_t flags;
 };
 
-/*
- * dp_ast_entry
+/**
+ * struct dp_ast_entry - AST entry
  *
  * @ast_idx: Hardware AST Index
  * @peer_id: Next Hop peer_id (for non-WDS nodes, this will be point to
@@ -1162,6 +1811,25 @@ struct dp_ast_entry {
 	TAILQ_ENTRY(dp_ast_entry) hash_list_elem;
 };
 
+/**
+ * struct dp_mec_entry - MEC entry
+ *
+ * @mac_addr:  MAC Address for this MEC entry
+ * @is_active: flag to indicate active data traffic on this node
+ *             (used for aging out/expiry)
+ * @pdev_id: pdev ID
+ * @vdev_id: vdev ID
+ * @hash_list_elem: node in soc MEC hash list (mac address used as hash)
+ */
+struct dp_mec_entry {
+	union dp_align_mac_addr mac_addr;
+	bool is_active;
+	uint8_t pdev_id;
+	uint8_t vdev_id;
+
+	TAILQ_ENTRY(dp_mec_entry) hash_list_elem;
+};
+
 /* SOC level htt stats */
 struct htt_t2h_stats {
 	/* lock to protect htt_stats_msg update */
@@ -1197,14 +1865,143 @@ struct rx_refill_buff_pool {
 	uint16_t tail;
 	struct dp_pdev *dp_pdev;
 	uint16_t max_bufq_len;
-	qdf_nbuf_t buf_elem[2048];
+	qdf_nbuf_t *buf_elem;
 };
+
+#if defined(DP_FEATURE_TX_PAGE_POOL) || defined(DP_FEATURE_RX_BUFFER_RECYCLE)
+
+#if PAGE_SIZE == 4096
+#define DP_PP_PAGE_SIZE_HIGHER_ORDER	(2 * DP_PP_PAGE_SIZE_MIDDLE_ORDER)
+#define DP_PP_PAGE_SIZE_MIDDLE_ORDER	(4 * DP_PP_PAGE_SIZE_LOWER_ORDER)
+#define DP_PP_PAGE_SIZE_LOWER_ORDER	PAGE_SIZE
+#elif PAGE_SIZE == 16384
+#define DP_PP_PAGE_SIZE_HIGHER_ORDER	(2 * DP_PP_PAGE_SIZE_MIDDLE_ORDER)
+#define DP_PP_PAGE_SIZE_MIDDLE_ORDER	DP_PP_PAGE_SIZE_LOWER_ORDER
+#define DP_PP_PAGE_SIZE_LOWER_ORDER	PAGE_SIZE
+#else
+#error "Unsupported kernel PAGE_SIZE"
+#endif
+
+/**
+ * struct dp_page_pool_t - TX/RX Page pool prealloc info
+ * @type: TX/RX page pool type
+ * @pp: Reference to the page pool
+ * @pool_size: Actual pool size the page pool is requested for during allocation
+ * @pp_size: Size of the page pool
+ * @page_size: Size of the page used in page pool
+ * @in_use: Where page pool is in use or not
+ * @pp_track_id: page pool tracker id to track in-flight buffers
+ */
+struct dp_page_pool_t {
+	enum qdf_dp_tx_pp_type type;
+	qdf_page_pool_t pp;
+	uint32_t pool_size;
+	size_t pp_size;
+	size_t page_size;
+	bool in_use;
+	int pp_track_id;
+};
+#endif
+
+#ifdef DP_FEATURE_RX_BUFFER_RECYCLE
+#define DP_PAGE_POOL_MAX 4
+
+#define DP_RX_PP_POOL_SIZE_THRES	 4096
+#define DP_RX_PP_AUX_POOL_SIZE           2048
+#define DP_RX_PP_INACTIVE_WORK_DELAY_MS	10000
+
+#ifdef IPA_OFFLOAD
+/**
+ * struct dp_rx_pp_ipa_map_cntr - IPA IOMMU map/unmap ref_cntrs for pp buffers
+ * @ref_cnt: Reference counter, inc/dec for every map/unmap
+ */
+struct dp_rx_pp_ipa_map_cntr {
+	qdf_atomic_t ref_cnt;
+};
+#endif
+
+struct dp_rx_pp_params {
+	qdf_list_node_t node;
+	qdf_page_pool_t pp;
+	size_t pool_size;
+	size_t pp_size;
+	uint8_t prealloc;
+	int pp_track_id;
+};
+
+struct dp_rx_page_pool {
+	struct dp_rx_pp_params main_pool[DP_PAGE_POOL_MAX];
+	struct dp_rx_pp_params aux_pool;
+	struct dp_soc *soc;
+	uint8_t active_pp_idx;
+	qdf_spinlock_t pp_lock;
+	size_t curr_pool_size;
+	size_t base_pool_size;
+	qdf_atomic_t update_in_progress;
+	struct qdf_delayed_work pool_inactivity_work;
+	qdf_list_t inactive_list;
+	bool page_pool_init;
+	uint64_t alloc_success;
+	uint64_t alloc_fail;
+#ifdef IPA_OFFLOAD
+	struct qdf_mem_multi_page_t iova_cntr_pages;
+	uint64_t iova_base_addr;
+	uint64_t iova_size;
+	uint32_t offset_mask;
+	uint16_t idx_shift;
+	bool ipa_cntrs_init;
+#endif
+	size_t buf_size;
+	int buf_align;
+};
+#endif
+
+#ifdef DP_FEATURE_TX_PAGE_POOL
+/**
+ * struct dp_tx_pp_params - TX Page pool parameters
+ * @pp: Reference to the page pool
+ * @pool_size: Actual pool size the page pool is requested for during allocation
+ * @pp_size: Size of the page pool
+ * @alloc_success: Page pool buffer allocation success stat
+ * @alloc_fail: Page pool buffer allocation failure stat
+ * @direct_alloc_fail: Buffer allocation failure stat for the buffers allocated
+ *			by invoking qdf_nbuf_alloc() directly
+ * @pp_err_nonlinear: Stat for non-linear packets entering TX page pool logic
+ */
+struct dp_tx_pp_params {
+	qdf_page_pool_t pp;
+	size_t pool_size;
+	size_t pp_size;
+	uint64_t alloc_success;
+	uint64_t alloc_fail;
+	uint64_t direct_alloc_fail;
+	uint64_t pp_err_nonlinear;
+};
+
+/**
+ * struct dp_tx_page_pool - TX Page pool info
+ * @tx_pool: TX page pool parameters
+ * @pp_lock: Lock protecting page pool parameters
+ * @page_pool_init: Page pool initialize or not
+ * @ref_cnt: Reference count for the page pool, delete pool if ref_cnt is zero
+ */
+struct dp_tx_page_pool {
+	struct dp_tx_pp_params tx_pool;
+	qdf_spinlock_t pp_lock;
+	bool page_pool_init;
+	qdf_atomic_t ref_cnt;
+};
+#endif
 
 #ifdef DP_TX_HW_DESC_HISTORY
 #define DP_TX_HW_DESC_HIST_MAX 6144
+#define DP_TX_HW_DESC_HIST_PER_SLOT_MAX 2048
+#define DP_TX_HW_DESC_HIST_MAX_SLOTS 3
+#define DP_TX_HW_DESC_HIST_SLOT_SHIFT 11
 
 struct dp_tx_hw_desc_evt {
 	uint8_t tcl_desc[HAL_TX_DESC_LEN_BYTES];
+	uint8_t tcl_ring_id;
 	uint64_t posted;
 	uint32_t hp;
 	uint32_t tp;
@@ -1215,9 +2012,85 @@ struct dp_tx_hw_desc_evt {
  * @entry: history entries
  */
 struct dp_tx_hw_desc_history {
-	uint64_t index;
-	struct dp_tx_hw_desc_evt entry[DP_TX_HW_DESC_HIST_MAX];
+	qdf_atomic_t index;
+	uint16_t num_entries_per_slot;
+	uint16_t allocated;
+	struct dp_tx_hw_desc_evt *entry[DP_TX_HW_DESC_HIST_MAX_SLOTS];
 };
+#endif
+
+/**
+ * enum dp_mon_status_process_event - Events for monitor status buffer record
+ * @DP_MON_STATUS_BUF_REAP: Monitor status buffer is reaped from ring
+ * @DP_MON_STATUS_BUF_ENQUEUE: Status buffer is enqueued to local queue
+ * @DP_MON_STATUS_BUF_DEQUEUE: Status buffer is dequeued from local queue
+ */
+enum dp_mon_status_process_event {
+	DP_MON_STATUS_BUF_REAP,
+	DP_MON_STATUS_BUF_ENQUEUE,
+	DP_MON_STATUS_BUF_DEQUEUE,
+};
+
+#ifdef WLAN_FEATURE_DP_MON_STATUS_RING_HISTORY
+#define DP_MON_STATUS_HIST_MAX	2048
+
+/**
+ * struct dp_mon_stat_info_record - monitor stat ring buffer info
+ * @hbi: HW ring buffer info
+ * @timestamp: timestamp when this entry was recorded
+ * @event: event
+ * @rx_desc: RX descriptor corresponding to the received buffer
+ * @nbuf: buffer attached to rx_desc, if event is REAP, else the buffer
+ *	  which was enqueued or dequeued.
+ * @rx_desc_nbuf_data: nbuf data pointer.
+ */
+struct dp_mon_stat_info_record {
+	struct hal_buf_info hbi;
+	uint64_t timestamp;
+	enum dp_mon_status_process_event event;
+	void *rx_desc;
+	qdf_nbuf_t nbuf;
+	uint8_t *rx_desc_nbuf_data;
+};
+
+/* struct dp_rx_history - rx ring hisotry
+ * @index: Index where the last entry is written
+ * @entry: history entries
+ */
+struct dp_mon_status_ring_history {
+	qdf_atomic_t index;
+	struct dp_mon_stat_info_record entry[DP_MON_STATUS_HIST_MAX];
+};
+#endif
+
+#ifdef DP_TX_MON_BUF_RING_HISTORY
+#define DP_TX_MON_BUF_HIST_MAX 2048
+/**
+ * struct dp_tx_mon_buf_info_record - TX monitor buffer info
+ * @hp: HP value after refill
+ * @tp: cached tail value during refill
+ * @num_req: number of buffers requested to refill
+ * @num_refill: number of buffers refilled to ring
+ * @timestamp: timestamp when this entry was recorded
+ */
+struct dp_tx_mon_buf_info_record {
+	uint32_t hp;
+	uint32_t tp;
+	uint32_t num_req;
+	uint32_t num_refill;
+	uint64_t timestamp;
+};
+
+/**
+ * struct dp_tx_mon_buf_ring_history - TX monitor buf ring history
+ * @index: Index where the last entry is written
+ * @entry: history entries
+ */
+struct dp_tx_mon_buf_ring_history {
+	qdf_atomic_t index;
+	struct dp_tx_mon_buf_info_record entry[DP_TX_MON_BUF_HIST_MAX];
+};
+
 #endif
 
 #ifdef WLAN_FEATURE_DP_RX_RING_HISTORY
@@ -1226,7 +2099,7 @@ struct dp_tx_hw_desc_history {
  * value being power of 2.
  */
 #define DP_RX_HIST_MAX 2048
-#define DP_RX_ERR_HIST_MAX 4096
+#define DP_RX_ERR_HIST_MAX 2048
 #define DP_RX_REINJECT_HIST_MAX 1024
 #define DP_RX_REFILL_HIST_MAX 2048
 
@@ -1270,7 +2143,8 @@ struct dp_refill_info_record {
 	uint64_t timestamp;
 };
 
-/* struct dp_rx_history - rx ring hisotry
+/**
+ * struct dp_rx_history - rx ring hisotry
  * @index: Index where the last entry is written
  * @entry: history entries
  */
@@ -1279,7 +2153,8 @@ struct dp_rx_history {
 	struct dp_buf_info_record entry[DP_RX_HIST_MAX];
 };
 
-/* struct dp_rx_err_history - rx err ring hisotry
+/**
+ * struct dp_rx_err_history - rx err ring hisotry
  * @index: Index where the last entry is written
  * @entry: history entries
  */
@@ -1288,7 +2163,8 @@ struct dp_rx_err_history {
 	struct dp_buf_info_record entry[DP_RX_ERR_HIST_MAX];
 };
 
-/* struct dp_rx_reinject_history - rx reinject ring hisotry
+/**
+ * struct dp_rx_reinject_history - rx reinject ring hisotry
  * @index: Index where the last entry is written
  * @entry: history entries
  */
@@ -1297,7 +2173,8 @@ struct dp_rx_reinject_history {
 	struct dp_buf_info_record entry[DP_RX_REINJECT_HIST_MAX];
 };
 
-/* struct dp_rx_refill_history - rx buf refill hisotry
+/**
+ * struct dp_rx_refill_history - rx buf refill hisotry
  * @index: Index where the last entry is written
  * @entry: history entries
  */
@@ -1306,6 +2183,212 @@ struct dp_rx_refill_history {
 	struct dp_refill_info_record entry[DP_RX_REFILL_HIST_MAX];
 };
 
+#endif
+
+/**
+ * enum dp_cfg_event_type - Datapath config events type
+ * @DP_CFG_EVENT_VDEV_ATTACH: vdev attach
+ * @DP_CFG_EVENT_VDEV_DETACH: vdev detach
+ * @DP_CFG_EVENT_VDEV_UNREF_DEL: vdev memory free after last ref is released
+ * @DP_CFG_EVENT_PEER_CREATE: peer create
+ * @DP_CFG_EVENT_PEER_DELETE: peer delete
+ * @DP_CFG_EVENT_PEER_UNREF_DEL: peer memory free after last ref is released
+ * @DP_CFG_EVENT_PEER_SETUP: peer setup
+ * @DP_CFG_EVENT_MLO_ADD_LINK: add link peer to mld peer
+ * @DP_CFG_EVENT_MLO_DEL_LINK: delete link peer from mld peer
+ * @DP_CFG_EVENT_MLO_SETUP: MLO peer setup
+ * @DP_CFG_EVENT_MLO_SETUP_VDEV_UPDATE: MLD peer vdev update
+ * @DP_CFG_EVENT_PEER_MAP: peer map
+ * @DP_CFG_EVENT_PEER_UNMAP: peer unmap
+ * @DP_CFG_EVENT_MLO_PEER_MAP: MLD peer map
+ * @DP_CFG_EVENT_MLO_PEER_UNMAP: MLD peer unmap
+ * @DP_CFG_EVENT_VDEV_REGISTER: vdev register
+ */
+enum dp_cfg_event_type {
+	DP_CFG_EVENT_VDEV_ATTACH,
+	DP_CFG_EVENT_VDEV_DETACH,
+	DP_CFG_EVENT_VDEV_UNREF_DEL,
+	DP_CFG_EVENT_PEER_CREATE,
+	DP_CFG_EVENT_PEER_DELETE,
+	DP_CFG_EVENT_PEER_UNREF_DEL,
+	DP_CFG_EVENT_PEER_SETUP,
+	DP_CFG_EVENT_MLO_ADD_LINK,
+	DP_CFG_EVENT_MLO_DEL_LINK,
+	DP_CFG_EVENT_MLO_SETUP,
+	DP_CFG_EVENT_MLO_SETUP_VDEV_UPDATE,
+	DP_CFG_EVENT_PEER_MAP,
+	DP_CFG_EVENT_PEER_UNMAP,
+	DP_CFG_EVENT_MLO_PEER_MAP,
+	DP_CFG_EVENT_MLO_PEER_UNMAP,
+	DP_CFG_EVENT_VDEV_REGISTER,
+};
+
+#ifdef WLAN_FEATURE_DP_CFG_EVENT_HISTORY
+/* Size must be in 2 power, for bitwise index rotation */
+#define DP_CFG_EVT_HISTORY_SIZE 0x800
+#define DP_CFG_EVT_HIST_PER_SLOT_MAX 256
+#define DP_CFG_EVT_HIST_MAX_SLOTS 8
+#define DP_CFG_EVT_HIST_SLOT_SHIFT 8
+
+/**
+ * struct dp_vdev_attach_detach_desc - vdev ops descriptor
+ * @vdev: DP vdev handle
+ * @mac_addr: vdev mac address
+ * @vdev_id: vdev id
+ * @ref_count: vdev ref count
+ * @osif_vdev: OSIF vdev handle
+ */
+struct dp_vdev_attach_detach_desc {
+	struct dp_vdev *vdev;
+	union dp_align_mac_addr mac_addr;
+	uint8_t vdev_id;
+	int32_t ref_count;
+	ol_osif_vdev_handle osif_vdev;
+};
+
+/**
+ * struct dp_peer_cmn_ops_desc - peer events descriptor
+ * @vdev_id: vdev_id of the vdev on which peer exists
+ * @is_reuse: indicates if its a peer reuse case, during peer create
+ * @peer: DP peer handle
+ * @vdev: DP vdev handle on which peer exists
+ * @mac_addr: peer mac address
+ * @vdev_mac_addr: vdev mac address
+ * @vdev_ref_count: vdev ref count
+ * @peer_ref_count: peer ref count
+ */
+struct dp_peer_cmn_ops_desc {
+	uint8_t vdev_id : 5,
+		is_reuse : 1;
+	struct dp_peer *peer;
+	struct dp_vdev *vdev;
+	union dp_align_mac_addr mac_addr;
+	union dp_align_mac_addr vdev_mac_addr;
+	int32_t vdev_ref_count;
+	int32_t peer_ref_count;
+};
+
+/**
+ * struct dp_mlo_add_del_link_desc - MLO add/del link event descriptor
+ * @idx: index at which link peer got added in MLD peer's list
+ * @num_links: num links added in the MLD peer's list
+ * @action_result: add/del was success or not
+ * @reserved: reserved bit
+ * @link_peer: link peer handle
+ * @mld_peer: MLD peer handle
+ * @link_mac_addr: link peer mac address
+ * @mld_mac_addr: MLD peer mac address
+ */
+struct dp_mlo_add_del_link_desc {
+	uint8_t idx : 3,
+		num_links : 3,
+		action_result : 1,
+		reserved : 1;
+	struct dp_peer *link_peer;
+	struct dp_peer *mld_peer;
+	union dp_align_mac_addr link_mac_addr;
+	union dp_align_mac_addr mld_mac_addr;
+};
+
+/**
+ * struct dp_mlo_setup_vdev_update_desc - MLD peer vdev update event desc
+ * @mld_peer: MLD peer handle
+ * @prev_vdev: previous vdev handle
+ * @new_vdev: new vdev handle
+ */
+struct dp_mlo_setup_vdev_update_desc {
+	struct dp_peer *mld_peer;
+	struct dp_vdev *prev_vdev;
+	struct dp_vdev *new_vdev;
+};
+
+/**
+ * struct dp_rx_peer_map_unmap_desc - peer map/unmap event descriptor
+ * @peer_id: peer id
+ * @ml_peer_id: ML peer id, if its an MLD peer
+ * @hw_peer_id: hw peer id
+ * @vdev_id: vdev id of the peer
+ * @is_ml_peer: is this MLD peer
+ * @mac_addr: mac address of the peer
+ * @peer: peer handle
+ */
+struct dp_rx_peer_map_unmap_desc {
+	uint16_t peer_id;
+	uint16_t ml_peer_id;
+	uint16_t hw_peer_id;
+	uint8_t vdev_id;
+	uint8_t is_ml_peer;
+	union dp_align_mac_addr mac_addr;
+	struct dp_peer *peer;
+};
+
+/**
+ * struct dp_peer_setup_desc - peer setup event descriptor
+ * @peer: DP peer handle
+ * @vdev: vdev handle on which peer exists
+ * @vdev_ref_count: vdev ref count
+ * @mac_addr: peer mac address
+ * @mld_mac_addr: MLD mac address
+ * @is_first_link: is the current link the first link created
+ * @is_primary_link: is the current link primary link
+ * @vdev_id: vdev id of the vdev on which the current link peer exists
+ * @reserved: reserved bit
+ */
+struct dp_peer_setup_desc {
+	struct dp_peer *peer;
+	struct dp_vdev *vdev;
+	int32_t vdev_ref_count;
+	union dp_align_mac_addr mac_addr;
+	union dp_align_mac_addr mld_mac_addr;
+	uint8_t is_first_link : 1,
+		is_primary_link : 1,
+		vdev_id : 5,
+		reserved : 1;
+};
+
+/**
+ * union dp_cfg_event_desc - DP config event descriptor
+ * @vdev_evt: vdev events desc
+ * @peer_cmn_evt: common peer events desc
+ * @peer_setup_evt: peer setup event desc
+ * @mlo_link_delink_evt: MLO link/delink event desc
+ * @mlo_setup_vdev_update: MLD peer vdev update event desc
+ * @peer_map_unmap_evt: peer map/unmap event desc
+ */
+union dp_cfg_event_desc {
+	struct dp_vdev_attach_detach_desc vdev_evt;
+	struct dp_peer_cmn_ops_desc peer_cmn_evt;
+	struct dp_peer_setup_desc peer_setup_evt;
+	struct dp_mlo_add_del_link_desc mlo_link_delink_evt;
+	struct dp_mlo_setup_vdev_update_desc mlo_setup_vdev_update;
+	struct dp_rx_peer_map_unmap_desc peer_map_unmap_evt;
+};
+
+/**
+ * struct dp_cfg_event - DP config event descriptor
+ * @timestamp: timestamp at which event was recorded
+ * @type: event type
+ * @event_desc: event descriptor
+ */
+struct dp_cfg_event {
+	uint64_t timestamp;
+	enum dp_cfg_event_type type;
+	union dp_cfg_event_desc event_desc;
+};
+
+/**
+ * struct dp_cfg_event_history - DP config event history
+ * @index: current index
+ * @num_entries_per_slot: number of entries per slot
+ * @allocated: Is the history allocated or not
+ * @entry: event history descriptors
+ */
+struct dp_cfg_event_history {
+	qdf_atomic_t index;
+	uint16_t num_entries_per_slot;
+	uint16_t allocated;
+	struct dp_cfg_event *entry[DP_CFG_EVT_HIST_MAX_SLOTS];
+};
 #endif
 
 enum dp_tx_event_type {
@@ -1322,7 +2405,15 @@ enum dp_tx_event_type {
 #ifdef WLAN_FEATURE_DP_TX_DESC_HISTORY
 /* Size must be in 2 power, for bitwise index rotation */
 #define DP_TX_TCL_HISTORY_SIZE 0x4000
+#define DP_TX_TCL_HIST_PER_SLOT_MAX 2048
+#define DP_TX_TCL_HIST_MAX_SLOTS 8
+#define DP_TX_TCL_HIST_SLOT_SHIFT 11
+
+/* Size must be in 2 power, for bitwise index rotation */
 #define DP_TX_COMP_HISTORY_SIZE 0x4000
+#define DP_TX_COMP_HIST_PER_SLOT_MAX 2048
+#define DP_TX_COMP_HIST_MAX_SLOTS 8
+#define DP_TX_COMP_HIST_SLOT_SHIFT 11
 
 struct dp_tx_desc_event {
 	qdf_nbuf_t skb;
@@ -1334,12 +2425,16 @@ struct dp_tx_desc_event {
 
 struct dp_tx_tcl_history {
 	qdf_atomic_t index;
-	struct dp_tx_desc_event entry[DP_TX_TCL_HISTORY_SIZE];
+	uint16_t num_entries_per_slot;
+	uint16_t allocated;
+	struct dp_tx_desc_event *entry[DP_TX_TCL_HIST_MAX_SLOTS];
 };
 
 struct dp_tx_comp_history {
 	qdf_atomic_t index;
-	struct dp_tx_desc_event entry[DP_TX_COMP_HISTORY_SIZE];
+	uint16_t num_entries_per_slot;
+	uint16_t allocated;
+	struct dp_tx_desc_event *entry[DP_TX_COMP_HIST_MAX_SLOTS];
 };
 #endif /* WLAN_FEATURE_DP_TX_DESC_HISTORY */
 
@@ -1355,10 +2450,12 @@ struct dp_last_op_info {
 
 /**
  * struct dp_swlm_tcl_data - params for tcl register write coalescing
- *			     descision making
+ *			     decision making
  * @nbuf: TX packet
  * @tid: tid for transmitting the current packet
  * @num_ll_connections: Number of low latency connections on this vdev
+ * @ring_id: TCL ring id
+ * @pkt_len: Packet length
  *
  * This structure contains the information required by the software
  * latency manager to decide on whether to coalesce the current TCL
@@ -1368,6 +2465,8 @@ struct dp_swlm_tcl_data {
 	qdf_nbuf_t nbuf;
 	uint8_t tid;
 	uint8_t num_ll_connections;
+	uint8_t ring_id;
+	uint32_t pkt_len;
 };
 
 /**
@@ -1390,6 +2489,7 @@ struct dp_swlm_ops {
 
 /**
  * struct dp_swlm_stats - Stats for Software Latency manager.
+ * @tcl: TCL stats
  * @tcl.timer_flush_success: Num TCL HP writes success from timer context
  * @tcl.timer_flush_fail: Num TCL HP writes failure from timer context
  * @tcl.tid_fail: Num TCL register write coalescing skips, since the pkt
@@ -1406,6 +2506,10 @@ struct dp_swlm_ops {
  *			   throughput did not meet session threshold
  * @tcl.coalesce_success: Num of TCL HP writes coalesced successfully.
  * @tcl.coalesce_fail: Num of TCL HP writes coalesces failed
+ * @tcl.timer_dom_coalesce_dis: Num times coalescing disabled by
+ *				timer-dominance monitor
+ * @tcl.timer_dom_coalesce_ena: Num times coalescing re-enabled by
+ *				timer-dominance monitor
  */
 struct dp_swlm_stats {
 	struct {
@@ -1419,43 +2523,84 @@ struct dp_swlm_stats {
 		uint32_t tput_criteria_fail;
 		uint32_t coalesce_success;
 		uint32_t coalesce_fail;
-	} tcl;
+		uint32_t timer_dom_coalesce_dis;
+		uint32_t timer_dom_coalesce_ena;
+	} tcl[MAX_TCL_DATA_RINGS];
+};
+
+/**
+ * struct dp_swlm_tcl_params: Parameters based on TCL for different modules
+ *			      in the Software latency manager.
+ * @soc: DP soc reference
+ * @ring_id: TCL ring id
+ * @flush_timer: Timer for flushing the coalesced TCL HP writes
+ * @sampling_session_tx_bytes: Num bytes transmitted in the sampling time
+ * @bytes_flush_thresh: Bytes threshold to flush the TCL HP register write
+ * @coalesce_end_time: End timestamp for current coalescing session
+ * @bytes_coalesced: Num bytes coalesced in the current session
+ * @prev_tx_packets: Previous TX packets accounted
+ * @prev_tx_bytes: Previous TX bytes accounted
+ * @prev_rx_bytes: Previous RX bytes accounted
+ * @expire_time: expiry time for sample
+ * @tput_pass_cnt: threshold throughput pass counter
+ * @consec_timer_flush_cnt: consecutive sessions ended via time threshold or
+ *		flush timer without an intervening bytes-threshold flush;
+ *		reset to 0 when a session ends via the bytes threshold
+ * @mon_win_ts: start timestamp (us) of the current monitor window
+ * @mon_bytes_flush_cnt: total bytes-thresh flush events in the window
+ * @mon_timer_flush_cnt: total timer-triggered flush events in the window
+ * @coalesce_disable: 1 if timer-dominance monitor has disabled coalescing
+ * @consec_timer_dom_cnt: consecutive windows with timer-dominance
+ *			  above threshold
+ * @coalesce_last_dis_ts: timestamp (us) when coalescing was last disabled
+ */
+struct dp_swlm_tcl_params {
+	struct dp_soc *soc;
+	uint32_t ring_id;
+	qdf_timer_t flush_timer;
+	uint32_t sampling_session_tx_bytes;
+	uint32_t bytes_flush_thresh;
+	uint64_t coalesce_end_time;
+	uint32_t bytes_coalesced;
+	uint32_t prev_tx_packets;
+	uint32_t prev_tx_bytes;
+	uint32_t prev_rx_bytes;
+	uint64_t expire_time;
+	uint32_t tput_pass_cnt;
+	uint32_t consec_timer_flush_cnt;
+	uint64_t mon_win_ts;
+	uint32_t mon_bytes_flush_cnt;
+	uint32_t mon_timer_flush_cnt;
+	uint8_t  coalesce_disable;
+	uint32_t consec_timer_dom_cnt;
+	uint64_t coalesce_last_dis_ts;
 };
 
 /**
  * struct dp_swlm_params: Parameters for different modules in the
  *			  Software latency manager.
- * @tcl.flush_timer: Timer for flushing the coalesced TCL HP writes
- * @tcl.rx_traffic_thresh: Threshold for RX traffic, to begin TCL register
+ * @rx_traffic_thresh: Threshold for RX traffic, to begin TCL register
  *			   write coalescing
- * @tcl.tx_traffic_thresh: Threshold for TX traffic, to begin TCL register
+ * @tx_traffic_thresh: Threshold for TX traffic, to begin TCL register
  *			   write coalescing
- * @tcl.sampling_time: Sampling time to test the throughput threshold
- * @tcl.sampling_session_tx_bytes: Num bytes transmitted in the sampling time
- * @tcl.bytes_flush_thresh: Bytes threshold to flush the TCL HP register write
- * @tcl.time_flush_thresh: Time threshold to flush the TCL HP register write
- * @tcl.tx_thresh_multiplier: Multiplier to deduce the bytes threshold after
+ * @sampling_time: Sampling time to test the throughput threshold
+ * @time_flush_thresh: Time threshold to flush the TCL HP register write
+ * @tx_thresh_multiplier: Multiplier to deduce the bytes threshold after
  *			      which the TCL HP register is written, thereby
  *			      ending the coalescing.
- * @tcl.coalesce_end_time: End timestamp for current coalescing session
- * @tcl.bytes_coalesced: Num bytes coalesced in the current session
- * @tcl.tx_pkt_thresh: Threshold for TX packet count, to begin TCL register
+ * @tx_pkt_thresh: Threshold for TX packet count, to begin TCL register
  *		       write coalescing
+ * @tcl: TCL ring specific params
  */
+
 struct dp_swlm_params {
-	struct {
-		qdf_timer_t flush_timer;
-		uint32_t rx_traffic_thresh;
-		uint32_t tx_traffic_thresh;
-		uint32_t sampling_time;
-		uint32_t sampling_session_tx_bytes;
-		uint32_t bytes_flush_thresh;
-		uint32_t time_flush_thresh;
-		uint32_t tx_thresh_multiplier;
-		uint64_t coalesce_end_time;
-		uint32_t bytes_coalesced;
-		uint32_t tx_pkt_thresh;
-	} tcl;
+	uint32_t rx_traffic_thresh;
+	uint32_t tx_traffic_thresh;
+	uint32_t sampling_time;
+	uint32_t time_flush_thresh;
+	uint32_t tx_thresh_multiplier;
+	uint32_t tx_pkt_thresh;
+	struct dp_swlm_tcl_params tcl[MAX_TCL_DATA_RINGS];
 };
 
 /**
@@ -1476,10 +2621,816 @@ struct dp_swlm {
 };
 #endif
 
+#ifdef IPA_OFFLOAD
+/* IPA uC datapath offload Wlan Tx resources */
+struct ipa_dp_tx_rsc {
+	/* Resource info to be passed to IPA */
+	qdf_dma_addr_t ipa_tcl_ring_base_paddr;
+	void *ipa_tcl_ring_base_vaddr;
+	uint32_t ipa_tcl_ring_size;
+	qdf_dma_addr_t ipa_tcl_hp_paddr;
+	uint32_t alloc_tx_buf_cnt;
+
+	qdf_dma_addr_t ipa_wbm_ring_base_paddr;
+	void *ipa_wbm_ring_base_vaddr;
+	uint32_t ipa_wbm_ring_size;
+	qdf_dma_addr_t ipa_wbm_tp_paddr;
+	/* WBM2SW HP shadow paddr */
+	qdf_dma_addr_t ipa_wbm_hp_shadow_paddr;
+
+	/* TX buffers populated into the WBM ring */
+	void **tx_buf_pool_vaddr_unaligned;
+	qdf_dma_addr_t *tx_buf_pool_paddr_unaligned;
+};
+
+/* IPA uC datapath offload Wlan Rx resources */
+struct ipa_dp_rx_rsc {
+	/* Resource info to be passed to IPA */
+	qdf_dma_addr_t ipa_reo_ring_base_paddr;
+	void *ipa_reo_ring_base_vaddr;
+	uint32_t ipa_reo_ring_size;
+	qdf_dma_addr_t ipa_reo_tp_paddr;
+
+	/* Resource info to be passed to firmware and IPA */
+	qdf_dma_addr_t ipa_rx_refill_buf_ring_base_paddr;
+	void *ipa_rx_refill_buf_ring_base_vaddr;
+	uint32_t ipa_rx_refill_buf_ring_size;
+	qdf_dma_addr_t ipa_rx_refill_buf_hp_paddr;
+};
+#endif
+
+struct dp_tx_msdu_info_s;
+
+#ifdef WLAN_SUPPORT_LAPB
+struct wlan_lapb_ops {
+	void (*wlan_dp_lapb_handle_frame)(struct dp_soc *soc, qdf_nbuf_t  nbuf,
+					  int *coalesce,
+					  struct dp_tx_msdu_info_s *msdu_info);
+};
+
+struct wlan_lapb_stats {
+	uint32_t pkt_recvd;
+	uint32_t timer_expired;
+	uint32_t app_spcl_ind_recvd;
+};
+
+struct wlan_lapb {
+	bool is_init;
+	uint8_t ring_id;
+	struct wlan_lapb_ops *ops;
+	struct dp_soc *soc;
+	qdf_hrtimer_data_t lapb_flow_timer;
+	struct wlan_lapb_stats stats;
+};
+#endif
+
+/**
+ * enum dp_context_type- DP Context Type
+ * @DP_CONTEXT_TYPE_SOC: Context type DP SOC
+ * @DP_CONTEXT_TYPE_PDEV: Context type DP PDEV
+ * @DP_CONTEXT_TYPE_VDEV: Context type DP VDEV
+ * @DP_CONTEXT_TYPE_PEER: Context type DP PEER
+ * @DP_CONTEXT_TYPE_MON_SOC: Context type DP MON SOC
+ * @DP_CONTEXT_TYPE_MON_PDEV: Context type DP MON PDEV
+ *
+ * Helper enums to be used to retrieve the size of the corresponding
+ * data structure by passing the type.
+ */
+enum dp_context_type {
+	DP_CONTEXT_TYPE_SOC,
+	DP_CONTEXT_TYPE_PDEV,
+	DP_CONTEXT_TYPE_VDEV,
+	DP_CONTEXT_TYPE_PEER,
+	DP_CONTEXT_TYPE_MON_SOC,
+	DP_CONTEXT_TYPE_MON_PDEV
+};
+
+/**
+ * struct dp_arch_ops - DP target specific arch ops
+ * @txrx_soc_attach:
+ * @txrx_soc_detach:
+ * @txrx_soc_init:
+ * @txrx_soc_deinit:
+ * @txrx_soc_srng_alloc:
+ * @txrx_soc_srng_init:
+ * @txrx_soc_srng_deinit:
+ * @txrx_soc_srng_free:
+ * @txrx_pdev_attach:
+ * @txrx_pdev_detach:
+ * @txrx_vdev_attach:
+ * @txrx_vdev_detach:
+ * @txrx_peer_map_attach:
+ * @txrx_peer_map_detach:
+ * @dp_rxdma_ring_sel_cfg:
+ * @soc_cfg_attach:
+ * @txrx_peer_setup:
+ * @peer_get_reo_hash:
+ * @reo_remap_config:
+ * @tx_hw_enqueue: enqueue TX data to HW
+ * @tx_comp_get_params_from_hal_desc: get software tx descriptor and release
+ * 				      source from HAL desc for wbm release ring
+ * @tx_comp_ring_desc_mark_invalid: Mark tx comp ring descriptors as invalid
+ * @dp_tx_mlo_mcast_send: Tx send handler for MLO multicast enhance
+ * @dp_tx_process_htt_completion:
+ * @dp_rx_process:
+ * @dp_tx_send_fast:
+ * @dp_tx_desc_pool_init:
+ * @dp_tx_desc_pool_deinit:
+ * @dp_rx_desc_pool_init:
+ * @dp_rx_desc_pool_deinit:
+ * @dp_wbm_get_rx_desc_from_hal_desc:
+ * @dp_rx_intrabss_mcast_handler:
+ * @dp_rx_word_mask_subscribe:
+ * @dp_rx_desc_cookie_2_va:
+ * @dp_service_near_full_srngs: Handler for servicing the near full IRQ
+ * @tx_implicit_rbm_set:
+ * @dp_rx_peer_metadata_peer_id_get:
+ * @dp_rx_chain_msdus:
+ * @txrx_set_vdev_param: target specific ops while setting vdev params
+ * @txrx_get_vdev_mcast_param: target specific ops for getting vdev
+ *			       params related to multicast
+ * @txrx_get_context_size:
+ * @txrx_get_mon_context_size:
+ * @dp_srng_test_and_update_nf_params: Check if the srng is in near full state
+ *				and set the near-full params.
+ * @mlo_umac_reset_notify_asserted_soc: Notify asserted soc info to other socs
+ * @dp_tx_mcast_handler:
+ * @dp_rx_mcast_handler:
+ * @dp_tx_is_mcast_primary:
+ * @dp_soc_get_by_idle_bm_id:
+ * @mlo_peer_find_hash_detach:
+ * @mlo_peer_find_hash_attach:
+ * @mlo_peer_find_hash_add:
+ * @mlo_peer_find_hash_remove:
+ * @mlo_peer_find_hash_find:
+ * @mlo_get_chip_id: get the MLO chip id
+ * @mlo_link_peer_find_hash_find_by_chip_id: return the link peer on the chip
+ * @get_hw_link_id:
+ * @dp_rx_peer_set_link_id: set link id in nbuf cb
+ * @get_reo_qdesc_addr:
+ * @get_rx_hash_key:
+ * @dp_set_rx_fst:
+ * @dp_get_rx_fst:
+ * @dp_rx_fst_deref:
+ * @dp_rx_fst_ref:
+ * @txrx_print_peer_stats:
+ * @dp_peer_rx_reorder_queue_setup: Dp peer reorder queue setup
+ * @dp_bank_reconfig:
+ * @dp_get_soc_by_chip_id: Get soc by chip id
+ * @dp_soc_get_num_soc:
+ * @dp_reconfig_tx_vdev_mcast_ctrl:
+ * @dp_cc_reg_cfg_init:
+ * @dp_tx_compute_hw_delay:
+ * @print_mlo_ast_stats:
+ * @dp_partner_chips_map:
+ * @dp_partner_chips_unmap:
+ * @ipa_get_bank_id: Get TCL bank id used by IPA
+ * @ipa_get_wdi_ver: Get WDI version
+ * @dp_tx_ipa_opt_dp_ctrl: Handle opt_dp_ctrl tx pkt
+ * @dp_txrx_ppeds_rings_status:
+ * @dp_tx_ppeds_inuse_desc:
+ * @dp_ppeds_clear_stats: Clear ppeds related stats
+ * @dp_tx_ppeds_cfg_astidx_cache_mapping:
+ * @dp_txrx_ppeds_rings_stats: Printing the util stats of ring
+ * @dp_txrx_ppeds_clear_rings_stats: Clearing the ring util stats
+ * @dp_tx_update_ppeds_tx_comp_stats: Update ppeds Tx completion stats
+ * @dp_tx_release_ds_tx_desc: Release the tx desc to pool
+ * @txrx_soc_ppeds_start:
+ * @txrx_soc_ppeds_stop:
+ * @dp_register_ppeds_interrupts:
+ * @dp_free_ppeds_interrupts:
+ * @dp_rx_wbm_err_reap_desc: Reap WBM Error Ring Descriptor
+ * @dp_rx_null_q_desc_handle: Handle Null Queue Exception Error
+ * @dp_tx_desc_pool_alloc: Allocate arch specific TX descriptor pool
+ * @dp_tx_desc_pool_free: Free arch specific TX descriptor pool
+ * @txrx_srng_init: Init txrx srng
+ * @dp_get_vdev_stats_for_unmap_peer: Get vdev stats pointer for unmap peer
+ * @dp_get_interface_stats: Get interface stats
+ * @dp_rx_intrabss_mlo_mcbc_fwd: Intrabss MLO multicast broadcast forwarding
+ * @dp_rx_intrabss_get_mcbc_params: Get intrabss multicast soc and vdev id param
+ * @dp_rx_intrabss_get_params: Get Intrabss parameters to forward the packets
+ * @ppeds_handle_attached:
+ * @txrx_soc_ppeds_interrupt_stop:
+ * @txrx_soc_ppeds_interrupt_start:
+ * @txrx_soc_ppeds_service_status_update:
+ * @txrx_soc_ppeds_enabled_check:
+ * @txrx_soc_ppeds_txdesc_pool_reset:
+ * @dp_update_ring_hptp: Update rings hptp during suspend/resume
+ * @dp_get_fst_cmem_base: Get CMEM base address for FISA
+ * @dp_flush_tx_ring: Flush TCL ring HP
+ * @dp_mlo_print_ptnr_info: print partner vdev info
+ * @dp_soc_interrupt_attach: DP interrupt attach
+ * @dp_soc_attach_poll: DP poll attach
+ * @dp_soc_interrupt_detach: DP interrupt detach
+ * @dp_service_srngs: Service DP interrupts
+ * @dp_mlo_tx_pool_map: TX desc pool map
+ * @dp_mlo_tx_pool_unmap: TX desc pool unmap
+ * @dp_tx_override_flow_pool_id: flow pool id override
+ * @dp_srng_rx_ring_desc_mark_invalid: Poison REO dest ring descriptors on init
+ */
+struct dp_arch_ops {
+	/* INIT/DEINIT Arch Ops */
+	QDF_STATUS (*txrx_soc_attach)(struct dp_soc *soc,
+				      struct cdp_soc_attach_params *params);
+	QDF_STATUS (*txrx_soc_detach)(struct dp_soc *soc);
+	void* (*txrx_soc_init)(struct dp_soc *soc, HTC_HANDLE htc_handle,
+			       struct hif_opaque_softc *hif_handle);
+	QDF_STATUS (*txrx_soc_deinit)(struct dp_soc *soc);
+	QDF_STATUS (*txrx_soc_srng_alloc)(struct dp_soc *soc);
+	QDF_STATUS (*txrx_soc_srng_init)(struct dp_soc *soc);
+	void (*txrx_soc_srng_deinit)(struct dp_soc *soc);
+	void (*txrx_soc_srng_free)(struct dp_soc *soc);
+	QDF_STATUS (*txrx_pdev_attach)(struct dp_pdev *pdev,
+				       struct cdp_pdev_attach_params *params);
+	QDF_STATUS (*txrx_pdev_detach)(struct dp_pdev *pdev);
+	QDF_STATUS (*txrx_vdev_attach)(struct dp_soc *soc,
+				       struct dp_vdev *vdev);
+	QDF_STATUS (*txrx_vdev_detach)(struct dp_soc *soc,
+				       struct dp_vdev *vdev);
+	QDF_STATUS (*txrx_peer_map_attach)(struct dp_soc *soc);
+	void (*txrx_peer_map_detach)(struct dp_soc *soc);
+	QDF_STATUS (*dp_rxdma_ring_sel_cfg)(struct dp_soc *soc);
+	void (*soc_cfg_attach)(struct dp_soc *soc);
+	QDF_STATUS (*txrx_peer_setup)(struct cdp_soc_t *soc_hdl,
+				      uint8_t vdev_id, uint8_t *peer_mac,
+				      struct cdp_peer_setup_info *setup_info);
+	void (*peer_get_reo_hash)(struct dp_vdev *vdev,
+				  struct cdp_peer_setup_info *setup_info,
+				  enum cdp_host_reo_dest_ring *reo_dest,
+				  bool *hash_based,
+				  uint8_t *lmac_peer_id_msb);
+	 bool (*reo_remap_config)(struct dp_soc *soc, uint32_t *remap0,
+				  uint32_t *remap1, uint32_t *remap2);
+
+	/* TX RX Arch Ops */
+	QDF_STATUS (*tx_hw_enqueue)(struct dp_soc *soc, struct dp_vdev *vdev,
+				    struct dp_tx_desc_s *tx_desc,
+				    uint16_t fw_metadata,
+				    struct cdp_tx_exception_metadata *metadata,
+				    struct dp_tx_msdu_info_s *msdu_info);
+
+	QDF_STATUS (*tx_comp_get_params_from_hal_desc)(
+				struct dp_soc *soc, void *tx_comp_hal_desc,
+				struct dp_tx_desc_s **desc);
+	void (*tx_comp_ring_desc_mark_invalid)(struct dp_soc *soc,
+					       struct dp_srng *srng);
+	qdf_nbuf_t (*dp_tx_mlo_mcast_send)(struct dp_soc *soc,
+					   struct dp_vdev *vdev,
+					   qdf_nbuf_t nbuf,
+					   struct cdp_tx_exception_metadata
+					   *tx_exc_metadata);
+
+	void (*dp_tx_process_htt_completion)(struct dp_soc *soc,
+					     struct dp_tx_desc_s *tx_desc,
+					     uint8_t *status,
+					     uint8_t ring_id);
+
+	uint32_t (*dp_rx_process)(struct dp_intr *int_ctx,
+				  hal_ring_handle_t hal_ring_hdl,
+				  uint8_t reo_ring_num, uint32_t quota);
+
+	qdf_nbuf_t (*dp_tx_send_fast)(struct cdp_soc_t *soc_hdl,
+				      uint8_t vdev_id,
+				      qdf_nbuf_t nbuf);
+
+	QDF_STATUS (*dp_tx_desc_pool_init)(struct dp_soc *soc,
+					   uint32_t num_elem,
+					   uint8_t pool_id,
+					   bool spcl_tx_desc);
+	void (*dp_tx_desc_pool_deinit)(
+				struct dp_soc *soc,
+				struct dp_tx_desc_pool_s *tx_desc_pool,
+				uint8_t pool_id,
+				bool spcl_tx_desc);
+
+	QDF_STATUS (*dp_rx_desc_pool_init)(struct dp_soc *soc,
+					   struct rx_desc_pool *rx_desc_pool,
+					   uint32_t pool_id);
+	void (*dp_rx_desc_pool_deinit)(struct dp_soc *soc,
+				       struct rx_desc_pool *rx_desc_pool,
+				       uint32_t pool_id);
+
+	QDF_STATUS (*dp_wbm_get_rx_desc_from_hal_desc)(
+						struct dp_soc *soc,
+						void *ring_desc,
+						struct dp_rx_desc **r_rx_desc);
+
+	bool
+	(*dp_rx_intrabss_mcast_handler)(struct dp_soc *soc,
+					struct dp_txrx_peer *ta_txrx_peer,
+					qdf_nbuf_t nbuf_copy,
+					struct cdp_tid_rx_stats *tid_stats,
+					uint8_t link_id);
+
+	void (*dp_rx_word_mask_subscribe)(
+				struct dp_soc *soc,
+				uint32_t *msg_word,
+				void *rx_filter);
+
+	struct dp_rx_desc *(*dp_rx_desc_cookie_2_va)(struct dp_soc *soc,
+						     uint32_t cookie);
+	uint32_t (*dp_service_near_full_srngs)(struct dp_soc *soc,
+					       struct dp_intr *int_ctx,
+					       uint32_t dp_budget);
+	void (*tx_implicit_rbm_set)(struct dp_soc *soc, uint8_t tx_ring_id,
+				    uint8_t bm_id);
+	uint16_t (*dp_rx_peer_metadata_peer_id_get)(struct dp_soc *soc,
+						    uint32_t peer_metadata);
+	bool (*dp_rx_chain_msdus)(struct dp_soc *soc, qdf_nbuf_t nbuf,
+				  uint8_t *rx_tlv_hdr, uint8_t mac_id);
+	/* Control Arch Ops */
+	QDF_STATUS (*txrx_set_vdev_param)(struct dp_soc *soc,
+					  struct dp_vdev *vdev,
+					  enum cdp_vdev_param_type param,
+					  cdp_config_param_type val);
+
+	QDF_STATUS (*txrx_get_vdev_mcast_param)(struct dp_soc *soc,
+						struct dp_vdev *vdev,
+						cdp_config_param_type *val);
+
+	/* Misc Arch Ops */
+	qdf_size_t (*txrx_get_context_size)(enum dp_context_type);
+#ifdef WIFI_MONITOR_SUPPORT
+	qdf_size_t (*txrx_get_mon_context_size)(enum dp_context_type);
+#endif
+	int (*dp_srng_test_and_update_nf_params)(struct dp_soc *soc,
+						 struct dp_srng *dp_srng,
+						 int *max_reap_limit);
+
+	QDF_STATUS (*mlo_umac_reset_notify_asserted_soc)(struct dp_soc *soc);
+
+	/* MLO ops */
+#ifdef WLAN_FEATURE_11BE_MLO
+#ifdef WLAN_MCAST_MLO
+	void (*dp_tx_mcast_handler)(struct dp_soc *soc, struct dp_vdev *vdev,
+				    qdf_nbuf_t nbuf);
+	bool (*dp_rx_mcast_handler)(struct dp_soc *soc, struct dp_vdev *vdev,
+				    struct dp_txrx_peer *peer, qdf_nbuf_t nbuf,
+				    uint8_t link_id);
+	bool (*dp_tx_is_mcast_primary)(struct dp_soc *soc,
+				       struct dp_vdev *vdev);
+#endif
+	struct dp_soc * (*dp_soc_get_by_idle_bm_id)(struct dp_soc *soc,
+						    uint8_t bm_id);
+
+	void (*mlo_peer_find_hash_detach)(struct dp_soc *soc);
+	QDF_STATUS (*mlo_peer_find_hash_attach)(struct dp_soc *soc);
+	void (*mlo_peer_find_hash_add)(struct dp_soc *soc,
+				       struct dp_peer *peer);
+	void (*mlo_peer_find_hash_remove)(struct dp_soc *soc,
+					  struct dp_peer *peer);
+
+	struct dp_peer *(*mlo_peer_find_hash_find)(struct dp_soc *soc,
+						   uint8_t *peer_mac_addr,
+						   int mac_addr_is_aligned,
+						   enum dp_mod_id mod_id,
+						   uint8_t vdev_id);
+#ifdef WLAN_MLO_MULTI_CHIP
+	uint8_t (*mlo_get_chip_id)(struct dp_soc *soc);
+	struct dp_peer *(*mlo_link_peer_find_hash_find_by_chip_id)
+						(struct dp_soc *soc,
+						 uint8_t *peer_mac_addr,
+						 int mac_addr_is_aligned,
+						 uint8_t vdev_id,
+						 uint8_t chip_id,
+						 enum dp_mod_id mod_id);
+#endif
+#endif
+	uint8_t (*get_hw_link_id)(struct dp_pdev *pdev);
+	void (*dp_rx_peer_set_link_id)(qdf_nbuf_t nbuf, uint32_t peer_mdata);
+	uint64_t (*get_reo_qdesc_addr)(hal_soc_handle_t hal_soc_hdl,
+				       uint8_t *dst_ring_desc,
+				       uint8_t *buf,
+				       struct dp_txrx_peer *peer,
+				       unsigned int tid);
+	void (*get_rx_hash_key)(struct dp_soc *soc,
+				struct cdp_lro_hash_config *lro_hash);
+	void (*dp_set_rx_fst)(struct dp_rx_fst *fst);
+	struct dp_rx_fst *(*dp_get_rx_fst)(void);
+	uint32_t (*dp_rx_fst_deref)(void);
+	void (*dp_rx_fst_ref)(void);
+	void (*txrx_print_peer_stats)(struct cdp_peer_stats *peer_stats,
+				      enum peer_stats_type stats_type);
+	QDF_STATUS (*dp_peer_rx_reorder_queue_setup)(struct dp_soc *soc,
+						     struct dp_peer *peer,
+						     uint32_t tid_bitmap,
+						     uint32_t ba_window_size,
+						     bool per_tid_ba);
+
+	struct dp_soc * (*dp_get_soc_by_chip_id)(struct dp_soc *soc,
+						 uint8_t chip_id);
+
+	uint8_t (*dp_soc_get_num_soc)(struct dp_soc *soc);
+
+	QDF_STATUS
+	(*dp_tx_compute_hw_delay)(struct dp_soc *soc,
+				  struct dp_vdev *vdev,
+				  struct hal_tx_completion_status *ts,
+				  uint32_t *delay_us);
+	void (*print_mlo_ast_stats)(struct dp_soc *soc);
+	void (*dp_partner_chips_map)(struct dp_soc *soc,
+				     struct dp_peer *peer,
+				     uint16_t peer_id);
+	void (*dp_partner_chips_unmap)(struct dp_soc *soc,
+				       uint16_t peer_id);
+	bool (*dp_rx_intrabss_mlo_mcbc_fwd)(struct dp_be_intrabss_params params,
+					    qdf_nbuf_t nbuf_copy,
+					    uint8_t link_id, uint16_t len,
+					    struct dp_txrx_peer *ta_txrx_peer,
+					    struct cdp_tid_rx_stats *tid_stats);
+	bool (*dp_rx_intrabss_get_mcbc_params)
+					(struct dp_soc *soc,
+					 struct dp_vdev *vdev,
+					 struct dp_be_intrabss_params *params);
+	bool (*dp_rx_intrabss_get_params)
+				(struct dp_soc *soc,
+				 struct dp_vdev *vdev,
+				 struct dp_txrx_peer *ta_peer,
+				 struct dp_be_intrabss_in_params params_in,
+				 struct dp_be_intrabss_params *params_out);
+#ifdef IPA_OFFLOAD
+	int8_t (*ipa_get_bank_id)(struct dp_soc *soc);
+	void (*ipa_get_wdi_ver)(uint8_t *wdi_ver);
+#endif
+#ifdef IPA_OPT_WIFI_DP_CTRL
+	void (*dp_tx_ipa_opt_dp_ctrl)(struct dp_soc *soc, uint8_t vdev_id,
+				      qdf_nbuf_t nbuf);
+#endif
+#ifdef WLAN_SUPPORT_PPEDS
+	void (*dp_txrx_ppeds_rings_status)(struct dp_soc *soc);
+	void (*dp_tx_ppeds_inuse_desc)(struct dp_soc *soc);
+	void (*dp_ppeds_clear_stats)(struct dp_soc *soc);
+	void (*dp_tx_ppeds_cfg_astidx_cache_mapping)(struct dp_soc *soc,
+						     struct dp_vdev *vdev,
+						     bool peer_map);
+	void (*dp_txrx_ppeds_rings_stats)(struct dp_soc *soc);
+	void (*dp_txrx_ppeds_clear_rings_stats)(struct dp_soc *soc);
+	void (*dp_tx_update_ppeds_tx_comp_stats)(struct dp_soc *soc,
+						 struct dp_txrx_peer *txrx_peer,
+						 struct hal_tx_completion_status *ts,
+						 struct dp_tx_desc_s *desc,
+						 uint8_t ring_id,
+						 uint16_t comp_index);
+	int (*dp_tx_release_ds_tx_desc)(struct dp_soc *soc,
+					struct dp_tx_desc_s *tx_desc,
+					uint8_t desc_pool_id);
+#endif
+	bool (*ppeds_handle_attached)(struct dp_soc *soc);
+	QDF_STATUS (*txrx_soc_ppeds_start)(struct dp_soc *soc);
+	void (*txrx_soc_ppeds_stop)(struct dp_soc *soc);
+	int (*dp_register_ppeds_interrupts)(struct dp_soc *soc,
+					    struct dp_srng *srng, int vector,
+					    int ring_type, int ring_num);
+	void (*dp_free_ppeds_interrupts)(struct dp_soc *soc,
+					 struct dp_srng *srng, int ring_type,
+					 int ring_num);
+	qdf_nbuf_t (*dp_rx_wbm_err_reap_desc)(struct dp_intr *int_ctx,
+					      struct dp_soc *soc,
+					      hal_ring_handle_t hal_ring_hdl,
+					      uint32_t quota,
+					      uint32_t *rx_bufs_used);
+	QDF_STATUS (*dp_rx_null_q_desc_handle)(struct dp_soc *soc,
+					       qdf_nbuf_t nbuf,
+					       uint8_t *rx_tlv_hdr,
+					       uint8_t pool_id,
+					       struct dp_txrx_peer *txrx_peer,
+					       bool is_reo_exception,
+					       uint8_t link_id);
+
+	QDF_STATUS (*dp_tx_desc_pool_alloc)(struct dp_soc *soc,
+					    uint32_t num_elem,
+					    uint8_t pool_id);
+	void (*dp_tx_desc_pool_free)(struct dp_soc *soc, uint8_t pool_id);
+
+	QDF_STATUS (*txrx_srng_init)(struct dp_soc *soc, struct dp_srng *srng,
+				     int ring_type, int ring_num, int mac_id);
+
+	void (*dp_get_vdev_stats_for_unmap_peer)(
+					struct dp_vdev *vdev,
+					struct dp_peer *peer);
+	QDF_STATUS (*dp_get_interface_stats)(struct cdp_soc_t *soc_hdl,
+					     uint8_t vdev_id,
+					     void *buf,
+					     bool is_aggregate);
+#ifdef WLAN_SUPPORT_PPEDS
+	void (*txrx_soc_ppeds_interrupt_stop)(struct dp_soc *soc);
+	void (*txrx_soc_ppeds_interrupt_start)(struct dp_soc *soc);
+	void (*txrx_soc_ppeds_service_status_update)(struct dp_soc *soc,
+						     bool enable);
+	bool (*txrx_soc_ppeds_enabled_check)(struct dp_soc *soc);
+	void (*txrx_soc_ppeds_txdesc_pool_reset)(struct dp_soc *soc,
+						 qdf_nbuf_t *nbuf_list);
+#endif
+	void (*dp_update_ring_hptp)(struct dp_soc *soc, bool force_flush_tx);
+	uint64_t (*dp_get_fst_cmem_base)(struct dp_soc *soc, uint64_t size);
+	int (*dp_flush_tx_ring)(struct dp_pdev *pdev, int ring_id);
+	void (*dp_mlo_print_ptnr_info)(struct dp_vdev *vdev);
+	QDF_STATUS (*dp_soc_interrupt_attach)(struct cdp_soc_t *txrx_soc);
+	QDF_STATUS (*dp_soc_attach_poll)(struct cdp_soc_t *txrx_soc);
+	void (*dp_soc_interrupt_detach)(struct cdp_soc_t *txrx_soc);
+	uint32_t (*dp_service_srngs)(void *dp_ctx, uint32_t dp_budget, int cpu);
+	bool (*dp_mlo_tx_pool_map)(struct dp_soc *soc, uint8_t vdev_id,
+				   enum dp_mod_id mod_id);
+	bool (*dp_mlo_tx_pool_unmap)(struct dp_soc *soc, uint8_t vdev_id,
+				     uint8_t *new_id,
+				     enum dp_mod_id mod_id);
+	void (*dp_tx_override_flow_pool_id)(struct dp_vdev *vdev,
+					    struct dp_tx_queue *queue);
+	void (*dp_srng_rx_ring_desc_mark_invalid)(struct dp_soc *soc,
+						  struct dp_srng *srng);
+};
+
+/**
+ * struct dp_soc_features: Data structure holding the SOC level feature flags.
+ * @pn_in_reo_dest: PN provided by hardware in the REO destination ring.
+ * @dmac_cmn_src_rxbuf_ring_enabled: Flag to indicate DMAC mode common Rx
+ *				     buffer source rings
+ * @rssi_dbm_conv_support: Rssi dbm conversion support param.
+ * @umac_hw_reset_support: UMAC HW reset support
+ * @wds_ext_ast_override_enable:
+ * @multi_rx_reorder_q_setup_support: multi rx reorder q setup at a time support
+ * @fw_support_ml_monitor: FW support ML monitor mode
+ * @dp_ipa_opt_dp_ctrl_refill: opt_dp_ctrl refill support
+ * @vdev_tx_nss_support: FW supports vdev Tx NSS report.
+ * @dyn_resource_mgr_support: Dynamic RX buffer allocation support
+ * @passthru_ampdu_support: passthru_ampdu_support
+ */
+struct dp_soc_features {
+	uint8_t pn_in_reo_dest:1,
+		dmac_cmn_src_rxbuf_ring_enabled:1;
+	bool rssi_dbm_conv_support;
+	bool umac_hw_reset_support;
+	bool wds_ext_ast_override_enable;
+	bool multi_rx_reorder_q_setup_support;
+	bool fw_support_ml_monitor;
+#ifdef IPA_OPT_WIFI_DP_CTRL
+	bool dp_ipa_opt_dp_ctrl_refill;
+#endif
+	bool vdev_tx_nss_support;
+	bool dyn_resource_mgr_support;
+#ifdef DRIVER_PASSTHRU_MODE
+	bool passthru_ampdu_support;
+#endif
+};
+
+enum sysfs_printing_mode {
+	PRINTING_MODE_DISABLED = 0,
+	PRINTING_MODE_ENABLED
+};
+
+enum dp_rx_ipa_smmu_map_caller {
+	DP_RX_IPA_SMMU_POOL_MAP_ENABLE_PIPE = 1,
+	DP_RX_IPA_SMMU_POOL_MAP_OPT_DP,
+	DP_RX_IPA_SMMU_MAP_REPLENISH,
+	DP_RX_IPA_SMMU_MAP_BUFF_ATTACH,
+	DP_RX_IPA_SMMU_MAP_REO_REINJECT,
+};
+
+/**
+ * typedef notify_pre_reset_fw_callback() - pre-reset callback
+ * @soc: DP SoC
+ */
+typedef void (*notify_pre_reset_fw_callback)(struct dp_soc *soc);
+
+#ifdef WLAN_SYSFS_DP_STATS
+/**
+ * struct sysfs_stats_config: Data structure holding stats sysfs config.
+ * @rw_stats_lock: Lock to read and write to stat_type and pdev_id.
+ * @sysfs_read_lock: Lock held while another stat req is being executed.
+ * @sysfs_write_user_buffer: Lock to change buff len, max buf len
+ * and *buf.
+ * @sysfs_txrx_fw_request_done: Event to wait for firmware response.
+ * @stat_type_requested: stat type requested.
+ * @mac_id: mac id for which stat type are requested.
+ * @vdev_id: vdev id for which stat type are request.
+ * @printing_mode: Should a print go through.
+ * @process_id: Process allowed to write to buffer.
+ * @curr_buffer_length: Curr length of buffer written
+ * @max_buffer_length: Max buffer length.
+ * @buf: Sysfs buffer.
+ */
+struct sysfs_stats_config {
+	/* lock held to read stats */
+	qdf_spinlock_t rw_stats_lock;
+	qdf_mutex_t sysfs_read_lock;
+	qdf_spinlock_t sysfs_write_user_buffer;
+	qdf_event_t sysfs_txrx_fw_request_done;
+	uint32_t stat_type_requested;
+	uint32_t mac_id;
+	uint8_t vdev_id;
+	enum sysfs_printing_mode printing_mode;
+	int process_id;
+	uint16_t curr_buffer_length;
+	uint16_t max_buffer_length;
+	char *buf;
+};
+#endif
+
+struct test_mem_free {
+	unsigned long ts_qdesc_mem_hdl;
+	qdf_dma_addr_t hw_qdesc_paddr;
+	void *hw_qdesc_vaddr_align;
+	void *hw_qdesc_vaddr_unalign;
+	uint32_t peer_id;
+	uint32_t tid;
+	uint8_t chip_id;
+	unsigned long ts_hw_flush_back;
+};
+
+struct test_qaddr_del {
+	unsigned long ts_qaddr_del;
+	uint32_t peer_id;
+	uint32_t paddr;
+	uint32_t tid;
+	uint8_t chip_id;
+};
+
+#ifdef DP_RX_MSDU_DONE_FAIL_HISTORY
+
+#define DP_MSDU_DONE_FAIL_HIST_MAX 128
+
+struct dp_msdu_done_fail_entry {
+	qdf_dma_addr_t paddr;
+	uint32_t sw_cookie;
+};
+
+struct dp_msdu_done_fail_history {
+	qdf_atomic_t index;
+	struct dp_msdu_done_fail_entry entry[DP_MSDU_DONE_FAIL_HIST_MAX];
+};
+#endif
+
+#ifdef DP_RX_PEEK_MSDU_DONE_WAR
+#define DP_MSDU_DONE_FAIL_DESCS_MAX 64
+
+struct dp_rx_msdu_done_fail_desc_list {
+	qdf_atomic_t index;
+	struct dp_rx_desc *msdu_done_fail_descs[DP_MSDU_DONE_FAIL_DESCS_MAX];
+};
+#endif
+
+/* struct dp_ipa_rx_desc_list: free desc list for ipa in opt_dp_ctrl
+ * @head: head pointer
+ * @tail: tail pointer
+ * @lock: spin lock
+ * @list_size: size of list
+ */
+struct dp_ipa_rx_desc_list {
+	union dp_rx_desc_list_elem_t *head;
+	union dp_rx_desc_list_elem_t *tail;
+	qdf_spinlock_t lock;
+	uint16_t list_size;
+};
+
+#ifdef IPA_OFFLOAD
+/**
+ * struct dp_ipa_resources - Resources needed for IPA
+ *
+ * @tx_ring: Tx data ring info
+ * @tx_num_alloc_buffer: Number of Tx buffer
+ * @tx_comp_ring: Tx comp ring info
+ * @rx_rdy_ring: Rx dst ring info
+ * @rx_refill_ring: Rx refill ring info
+ * @tx_comp_doorbell_paddr: Physical doorbell address for Tx compl ring
+ * @tx_comp_doorbell_vaddr: Virtual doorbell address for Tx compl ring
+ * @rx_ready_doorbell_paddr: Physical doorbell address for Rx dst ring
+ * @is_db_ddr_mapped: Doorbell is DDR mapped
+ * @tx_alt_ring: Tx Alt data ring info
+ * @tx_alt_ring_num_alloc_buffer: Number of Tx buffer Alt ring
+ * @tx_alt_comp_ring: Tx Alr comp ring info
+ * @tx_alt_comp_doorbell_paddr: Physical doorbell address for Tx Alt compl ring
+ * @tx_alt_comp_doorbell_vaddr: Virtual doorbell address for Tx Alt compl ring
+ * @rx_alt_rdy_ring: Rx Alt dst ring info
+ * @rx_alt_refill_ring: Rx Alt refill ring info
+ * @rx_alt_ready_doorbell_paddr: Physical doorbell address for Rx Alt dst ring
+ */
+struct dp_ipa_resources {
+	qdf_shared_mem_t tx_ring;
+	uint32_t tx_num_alloc_buffer;
+
+	qdf_shared_mem_t tx_comp_ring;
+	qdf_shared_mem_t rx_rdy_ring;
+	qdf_shared_mem_t rx_refill_ring;
+
+	/* IPA UC doorbell registers paddr */
+	qdf_dma_addr_t tx_comp_doorbell_paddr;
+	uint32_t *tx_comp_doorbell_vaddr;
+	qdf_dma_addr_t rx_ready_doorbell_paddr;
+
+	bool is_db_ddr_mapped;
+
+#ifdef IPA_WDI3_TX_TWO_PIPES
+	qdf_shared_mem_t tx_alt_ring;
+	uint32_t tx_alt_ring_num_alloc_buffer;
+	qdf_shared_mem_t tx_alt_comp_ring;
+
+	/* IPA UC doorbell registers paddr */
+	qdf_dma_addr_t tx_alt_comp_doorbell_paddr;
+	uint32_t *tx_alt_comp_doorbell_vaddr;
+#endif
+#ifdef IPA_WDI3_VLAN_SUPPORT
+	qdf_shared_mem_t rx_alt_rdy_ring;
+	qdf_shared_mem_t rx_alt_refill_ring;
+	qdf_dma_addr_t rx_alt_ready_doorbell_paddr;
+#endif
+};
+#endif
+
+#if defined(FEATURE_WDS) && !defined(FEATURE_AST) && \
+!defined(AST_OFFLOAD_ENABLE)
+#define FEATURE_WDS_AST_LEARNING 1
+
+#define DP_WDS_HASH_LOAD_MULTI 2
+#define DP_WDS_HASH_LOAD_SHIFT 0
+
+/**
+ * struct dp_wds_entry - WDS entry
+ *
+ * @mac_addr: WDS mac addr for this WDS entry. Same as @wds_macaddr in
+ *		struct wmi_peer_add_wds_entry_cmd_fixed_param
+ * @peer_id: peer id of @peer_macaddr in
+ *	       struct wmi_peer_add_wds_entry_cmd_fixed_param
+ * @hash_list_elem: node in soc WDS hash list (@mac_addr used as hash)
+ * @is_mapped: boolean flag to indicate if @mac_addr is mapped in target
+ *
+ * This structure is used under below driver configurations.
+ * FEATURE_WDS=y and FEATURE_AST=n and AST_OFFLOAD_ENABLE=n.
+ *
+ * Each entry contains mac_addr that is a WDS peer connected
+ * behind the repeater. @peer_id is the peer id of the STA vdev
+ * of the repeater which is directly connected to SAP vdev with
+ * @vdev_id.
+ */
+struct dp_wds_entry {
+	union dp_align_mac_addr mac_addr;
+	uint16_t peer_id;
+	bool is_mapped;
+
+	TAILQ_ENTRY(dp_wds_entry) hash_list_elem;
+};
+#endif
+
+#ifdef IPA_OPT_WIFI_DP
+#define DP_IPV6_SRC_IP_LEN 16
+#define DP_OPT_DP_NUM_FILTER 2
+
+/**
+ * struct dp_opt_dp_flt - OPT_DP filters which are installed
+ * @opt_dp_src_ipv4: IPv4 source IP
+ * @opt_dp_src_ipv6: IPv6 source IP
+ * @l3_type: L3 type (IPv4/IPv6)
+ */
+struct dp_opt_dp_flt {
+	uint32_t opt_dp_src_ipv4;
+	uint8_t opt_dp_src_ipv6[DP_IPV6_SRC_IP_LEN];
+	uint16_t l3_type;
+};
+#endif
+
+/**
+ * struct dp_stale_entry - Stale entry detection structure
+ * @detected: Flag to indicate stale entry detection is in progress
+ * @start_time: Timestamp when stale entry detection started
+ */
+struct dp_stale_entry {
+	uint32_t detected;
+	uint64_t start_time;
+};
+
+#ifdef WLAN_FEATURE_DP_MON_DEST_RING_HISTORY
+/**
+ * struct dp_mon_dest_stats_record - DP mon destination ring stats entry
+ * @link_desc_va: link desc virtual address of last mismatched ppdu
+ * @ppdu_id: ppdu id from last mismatch
+ * @ppdu_list: list of mismatched ppdu id before reaching max count
+ * @timestamp: timestamp when this entry was recorded
+ */
+struct dp_mon_dest_stats_record {
+	void *link_desc_va;
+	uint32_t ppdu_id;
+	uint32_t ppdu_list[DP_MON_DEST_PPDU_HIST_MAX];
+	uint64_t timestamp;
+};
+
+/**
+ * struct dp_mon_dest_ring_history - DP mon destination ring stats
+ * @entry: history entries
+ * @index: Index where the last entry is written
+ * @current_ppdu_list: list of mismatched ppdu id before max count
+ * @ppdu_index: Index where the last ppdu id is written
+ */
+struct dp_mon_dest_ring_history {
+	struct dp_mon_dest_stats_record entry[DP_MON_DEST_HIST_MAX];
+	qdf_atomic_t index;
+	uint32_t current_ppdu_list[DP_MON_DEST_PPDU_HIST_MAX];
+	qdf_atomic_t ppdu_index;
+};
+#endif
+
 /* SOC level structure for data path */
 struct dp_soc {
 	/**
-	 * re-use memory section starts
+	 * reuse memory section starts
 	 */
 
 	/* Common base structure - Should be the first member */
@@ -1493,7 +3444,9 @@ struct dp_soc {
 
 	/*cce disable*/
 	bool cce_disable;
-
+#ifdef QCA_DP_PROTOCOL_STATS
+	bool dp_proto_stats_en;
+#endif
 	/* WLAN config context */
 	struct wlan_cfg_dp_soc_ctxt *wlan_cfg_ctx;
 
@@ -1526,6 +3479,9 @@ struct dp_soc {
 	/* RXDMA monitor status ring. TBD: Check format of this ring */
 	struct dp_srng rxdma_mon_status_ring[MAX_NUM_LMAC_HW];
 
+	/* Ring to handover links to hw in monitor mode for SOFTUMAC arch */
+	struct dp_srng sw2rxdma_link_ring[MAX_NUM_LMAC_HW];
+
 	/* Number of PDEVs */
 	uint8_t pdev_count;
 
@@ -1538,6 +3494,18 @@ struct dp_soc {
 	/* HAL SOC handle */
 	hal_soc_handle_t hal_soc;
 
+	/* rx monitor pkt tlv size */
+	uint16_t rx_mon_pkt_tlv_size;
+	/* rx pkt tlv size */
+	uint16_t rx_pkt_tlv_size;
+	/* rx pkt tlv size in current operation mode */
+	uint16_t curr_rx_pkt_tlv_size;
+
+	/* enable/disable dp debug logs */
+	bool dp_debug_log_en;
+
+	struct dp_arch_ops arch_ops;
+
 	/* Device ID coming from Bus sub-system */
 	uint32_t device_id;
 
@@ -1546,17 +3514,6 @@ struct dp_soc {
 
 	/* total link descriptors for regular RX and TX */
 	uint32_t total_link_descs;
-
-	/* monitor link descriptor pages */
-	struct qdf_mem_multi_page_t mon_link_desc_pages[MAX_NUM_LMAC_HW];
-
-	/* total link descriptors for monitor mode for each radio */
-	uint32_t total_mon_link_descs[MAX_NUM_LMAC_HW];
-
-	/* Monitor Link descriptor memory banks */
-	struct link_desc_bank
-		mon_link_desc_banks[MAX_NUM_LMAC_HW][MAX_MON_LINK_DESC_BANKS];
-	uint32_t num_mon_link_desc_banks[MAX_NUM_LMAC_HW];
 
 	/* Link descriptor Idle list for HW internal use (SRNG mode) */
 	struct dp_srng wbm_idle_link_ring;
@@ -1600,10 +3557,15 @@ struct dp_soc {
 	/* TCL data ring */
 	struct dp_srng tcl_data_ring[MAX_TCL_DATA_RINGS];
 
+	/* Number of Tx comp rings */
+	uint8_t num_tx_comp_rings;
+
 	/* Number of TCL data rings */
 	uint8_t num_tcl_data_rings;
 
 	/* TCL CMD_CREDIT ring */
+	bool init_tcl_cmd_cred_ring;
+
 	/* It is used as credit based ring on QCN9000 else command ring */
 	struct dp_srng tcl_cmd_credit_ring;
 
@@ -1644,10 +3606,16 @@ struct dp_soc {
 	struct dp_txrx_pool_stats pool_stats;
 #endif /* !QCA_LL_TX_FLOW_CONTROL_V2 */
 
+	notify_pre_reset_fw_callback notify_fw_callback;
+
+	unsigned long service_rings_running;
+
 	uint32_t wbm_idle_scatter_buf_size;
 
 	/* VDEVs on this SOC */
 	struct dp_vdev *vdev_id_map[MAX_VDEV_CNT];
+
+	uint8_t hw_txrx_stats_en:1;
 
 	/* Tx H/W queues lock */
 	qdf_spinlock_t tx_queue_lock[MAX_TX_HW_QUEUES];
@@ -1670,7 +3638,7 @@ struct dp_soc {
 	/* rx defrag state – TBD: do we need this per radio? */
 	struct {
 		struct {
-			TAILQ_HEAD(, dp_rx_tid) waitlist;
+			TAILQ_HEAD(, dp_rx_tid_defrag) waitlist;
 			uint32_t timeout_ms;
 			uint32_t next_flush_ms;
 			qdf_spinlock_t defrag_lock;
@@ -1705,12 +3673,48 @@ struct dp_soc {
 	/* Protect peer_id_to_objmap */
 	DP_MUTEX_TYPE peer_map_lock;
 
-	/* maximum value for peer_id */
+	/* maximum number of supported peers */
 	uint32_t max_peers;
+	/* maximum value for peer_id */
+	uint32_t max_peer_id;
+
+#ifdef DP_USE_REDUCED_PEER_ID_FIELD_WIDTH
+	uint32_t peer_id_shift;
+	uint32_t peer_id_mask;
+#endif
+
+#ifdef DP_PEER_UNMAP_TRACK
+	/* flag to indicate if the timer start already */
+	bool peer_unmap_track_timer_start;
+	/* flag to indicate if the timer has to be suspended */
+	bool peer_unmap_track_timer_suspend;
+	/* protect peer_unmap_track_list */
+	qdf_spinlock_t peer_unmap_track_lock;
+	/* list to store dp_peer_unmap_track_elem */
+	qdf_list_t peer_unmap_track_list;
+	/* timer for peer unmap tracking */
+	qdf_timer_t peer_unmap_track_timer;
+	/* global source cookie for peer initialization */
+	qdf_atomic_t peer_unmap_track_cookie;
+#endif
+	/* rx peer metadata field shift and mask configuration */
+	uint8_t htt_peer_id_s;
+	uint32_t htt_peer_id_m;
+	uint8_t htt_vdev_id_s;
+	uint32_t htt_vdev_id_m;
+	uint8_t htt_mld_peer_valid_s;
+	uint32_t htt_mld_peer_valid_m;
+	uint8_t htt_passthru_pkt_s;
+	uint32_t htt_passthru_pkt_m;
+	/* rx peer metadata version */
+	uint8_t rx_peer_metadata_ver;
 
 	/* SoC level data path statistics */
 	struct dp_soc_stats stats;
-
+#ifdef WLAN_SYSFS_DP_STATS
+	/* sysfs config for DP stats */
+	struct sysfs_stats_config *sysfs_config;
+#endif
 	/* timestamp to keep track of msdu buffers received on reo err ring */
 	uint64_t rx_route_err_start_pkt_ts;
 
@@ -1728,7 +3732,7 @@ struct dp_soc {
 	} ast_hash;
 
 #ifdef DP_TX_HW_DESC_HISTORY
-	struct dp_tx_hw_desc_history *tx_hw_desc_history;
+	struct dp_tx_hw_desc_history tx_hw_desc_history;
 #endif
 
 #ifdef WLAN_FEATURE_DP_RX_RING_HISTORY
@@ -1738,79 +3742,94 @@ struct dp_soc {
 	struct dp_rx_reinject_history *rx_reinject_ring_history;
 #endif
 
+#ifdef DP_TX_MON_BUF_RING_HISTORY
+	struct dp_tx_mon_buf_ring_history *tx_mon_buf_ring_history;
+#endif
+
+#ifdef WLAN_FEATURE_DP_MON_STATUS_RING_HISTORY
+	struct dp_mon_status_ring_history *mon_status_ring_history;
+#endif
+
 #ifdef WLAN_FEATURE_DP_TX_DESC_HISTORY
-	struct dp_tx_tcl_history *tx_tcl_history;
-	struct dp_tx_comp_history *tx_comp_history;
+	struct dp_tx_tcl_history tx_tcl_history;
+	struct dp_tx_comp_history tx_comp_history;
+#endif
+
+#ifdef WLAN_FEATURE_DP_CFG_EVENT_HISTORY
+	struct dp_cfg_event_history cfg_event_history;
 #endif
 
 	qdf_spinlock_t ast_lock;
-	/*Timer for AST entry ageout maintainance */
+	/*Timer for AST entry ageout maintenance */
 	qdf_timer_t ast_aging_timer;
+
+#ifdef CONFIG_SAWF
+	qdf_spinlock_t sawf_flow_sync_lock;
+	/*
+	 * Timer variable for SAWF MSDU Queue state maintenance and HTT
+	 * response timeout
+	 */
+	qdf_timer_t sawf_msduq_timer;
+	bool sawf_msduq_timer_enabled;
+#endif
 
 	/*Timer counter for WDS AST entry ageout*/
 	uint8_t wds_ast_aging_timer_cnt;
+	bool pending_ageout;
+	bool ast_offload_support;
+	bool host_ast_db_enable;
+	uint32_t max_ast_ageout_count;
+	uint8_t eapol_over_control_port;
 
-	/*interrupt timer*/
-	qdf_timer_t mon_reap_timer;
-	uint8_t reap_timer_init;
+	uint8_t sta_mode_search_policy;
 	qdf_timer_t lmac_reap_timer;
 	uint8_t lmac_timer_init;
 	qdf_timer_t int_timer;
 	uint8_t intr_mode;
 	uint8_t lmac_polled_mode;
-	qdf_timer_t mon_vdev_timer;
-	uint8_t mon_vdev_timer_state;
 
 	qdf_list_t reo_desc_freelist;
 	qdf_spinlock_t reo_desc_freelist_lock;
-
+#ifdef IPA_OPT_WIFI_DP_CTRL
+	struct dp_ipa_rx_desc_list ipa_rx_desc_freelist;
+#endif
 	/* htt stats */
 	struct htt_t2h_stats htt_stats;
 
 	void *external_txrx_handle; /* External data path handle */
+	qdf_atomic_t ipa_map_allowed;
 #ifdef IPA_OFFLOAD
-	/* IPA uC datapath offload Wlan Tx resources */
-	struct {
-		/* Resource info to be passed to IPA */
-		qdf_dma_addr_t ipa_tcl_ring_base_paddr;
-		void *ipa_tcl_ring_base_vaddr;
-		uint32_t ipa_tcl_ring_size;
-		qdf_dma_addr_t ipa_tcl_hp_paddr;
-		uint32_t alloc_tx_buf_cnt;
+	struct ipa_dp_tx_rsc ipa_uc_tx_rsc;
+#ifdef IPA_WDI3_TX_TWO_PIPES
+	/* Resources for the alternative IPA TX pipe */
+	struct ipa_dp_tx_rsc ipa_uc_tx_rsc_alt;
+#endif
 
-		qdf_dma_addr_t ipa_wbm_ring_base_paddr;
-		void *ipa_wbm_ring_base_vaddr;
-		uint32_t ipa_wbm_ring_size;
-		qdf_dma_addr_t ipa_wbm_tp_paddr;
-		/* WBM2SW HP shadow paddr */
-		qdf_dma_addr_t ipa_wbm_hp_shadow_paddr;
-
-		/* TX buffers populated into the WBM ring */
-		void **tx_buf_pool_vaddr_unaligned;
-		qdf_dma_addr_t *tx_buf_pool_paddr_unaligned;
-	} ipa_uc_tx_rsc;
-
-	/* IPA uC datapath offload Wlan Rx resources */
-	struct {
-		/* Resource info to be passed to IPA */
-		qdf_dma_addr_t ipa_reo_ring_base_paddr;
-		void *ipa_reo_ring_base_vaddr;
-		uint32_t ipa_reo_ring_size;
-		qdf_dma_addr_t ipa_reo_tp_paddr;
-
-		/* Resource info to be passed to firmware and IPA */
-		qdf_dma_addr_t ipa_rx_refill_buf_ring_base_paddr;
-		void *ipa_rx_refill_buf_ring_base_vaddr;
-		uint32_t ipa_rx_refill_buf_ring_size;
-		qdf_dma_addr_t ipa_rx_refill_buf_hp_paddr;
-	} ipa_uc_rx_rsc;
-
+	struct ipa_dp_rx_rsc ipa_uc_rx_rsc;
+#ifdef IPA_WDI3_VLAN_SUPPORT
+	struct ipa_dp_rx_rsc ipa_uc_rx_rsc_alt;
+	/* Third ring used to replenish rx buffers */
+	struct dp_srng rx_refill_buf_ring3;
+#endif
 	qdf_atomic_t ipa_pipes_enabled;
 	bool ipa_first_tx_db_access;
-	qdf_spinlock_t ipa_rx_buf_map_lock;
-	bool ipa_rx_buf_map_lock_initialized;
-	uint8_t ipa_reo_ctx_lock_required[MAX_REO_DEST_RINGS];
+	struct dp_ipa_resources ipa_resource;
+	ipa_uc_op_cb_type ipa_uc_op_cb;
+	void *usr_ctxt;
+#endif /* IPA_OFFLOAD */
+	bool is_opt_dp_filter_active;
+
+#ifdef IPA_OPT_WIFI_DP
+	struct dp_opt_dp_flt ipa_flt[DP_OPT_DP_NUM_FILTER];
 #endif
+
+#if defined(IPA_OFFLOAD) || defined(FEATURE_DIRECT_LINK)
+	qdf_spinlock_t rx_buf_map_lock;
+	uint8_t reo_ctx_lock_required[MAX_REO_DEST_RINGS];
+#endif
+
+	/* Second ring used to replenish rx buffers */
+	struct dp_srng rx_refill_buf_ring2;
 
 #ifdef WLAN_FEATURE_STATS_EXT
 	struct {
@@ -1820,22 +3839,23 @@ struct dp_soc {
 	qdf_event_t rx_hw_stats_event;
 	qdf_spinlock_t rx_hw_stats_lock;
 	bool is_last_stats_ctx_init;
+	struct dp_req_rx_hw_stats_t *rx_hw_stats;
 #endif /* WLAN_FEATURE_STATS_EXT */
 
-	/* Smart monitor capability for HKv2 */
-	uint8_t hw_nac_monitor_support;
-	/* Flag to indicate if HTT v2 is enabled*/
-	bool is_peer_map_unmap_v2;
+	/* Indicates HTT map/unmap versions*/
+	uint8_t peer_map_unmap_versions;
 	/* Per peer per Tid ba window size support */
 	uint8_t per_tid_basize_max_tid;
 	/* Soc level flag to enable da_war */
 	uint8_t da_war_enabled;
 	/* number of active ast entries */
 	uint32_t num_ast_entries;
-	/* rdk rate statistics context at soc level*/
+	/* number of WDS ast entries */
+	uint32_t num_wds_ast_entries;
+	/* peer extended rate statistics context at soc level*/
 	struct cdp_soc_rate_stats_ctx *rate_stats_ctx;
-	/* rdk rate statistics control flag */
-	bool rdkstats_enabled;
+	/* peer extended rate statistics control flag */
+	bool peerstats_enabled;
 
 	/* 8021p PCP-TID map values */
 	uint8_t pcp_tid_map[PCP_TID_MAP_MAX];
@@ -1849,6 +3869,10 @@ struct dp_soc {
 	qdf_atomic_t num_tx_exception;
 	/* Num Tx allowed */
 	uint32_t num_tx_allowed;
+	/* Num Regular Tx allowed */
+	uint32_t num_reg_tx_allowed;
+	/* Num Tx allowed for special frames*/
+	uint32_t num_tx_spl_allowed;
 	/* Preferred HW mode */
 	uint8_t preferred_hw_mode;
 
@@ -1857,27 +3881,14 @@ struct dp_soc {
 	 * invalidation bug is enabled or not
 	 */
 	bool is_rx_fse_full_cache_invalidate_war_enabled;
-#if defined(WLAN_SUPPORT_RX_FLOW_TAG) || defined(WLAN_SUPPORT_RX_FISA)
+#if defined(WLAN_SUPPORT_RX_FLOW_TAG)
 	/**
 	 * Pointer to DP RX Flow FST at SOC level if
 	 * is_rx_flow_search_table_per_pdev is false
 	 * TBD: rx_fst[num_macs] if we decide to have per mac FST
 	 */
 	struct dp_rx_fst *rx_fst;
-#ifdef WLAN_SUPPORT_RX_FISA
-	uint8_t fisa_enable;
-
-	/**
-	 * Params used for controlling the fisa aggregation dynamically
-	 */
-	struct {
-		qdf_atomic_t skip_fisa;
-		uint8_t fisa_force_flush[MAX_REO_DEST_RINGS];
-	} skip_fisa_param;
-#endif
-#endif /* WLAN_SUPPORT_RX_FLOW_TAG || WLAN_SUPPORT_RX_FISA */
-	/* Full monitor mode support */
-	bool full_mon_mode;
+#endif /* WLAN_SUPPORT_RX_FLOW_TAG */
 	/* SG supported for msdu continued packets from wbm release ring */
 	bool wbm_release_desc_rx_sg_support;
 	bool peer_map_attach_success;
@@ -1916,9 +3927,35 @@ struct dp_soc {
 #ifdef WLAN_DP_FEATURE_SW_LATENCY_MGR
 	struct dp_swlm swlm;
 #endif
+
+#ifdef WLAN_SUPPORT_LAPB
+	struct wlan_lapb lapb;
+#endif
+
 #ifdef FEATURE_RUNTIME_PM
+	/* DP Rx timestamp */
+	qdf_time_t rx_last_busy;
 	/* Dp runtime refcount */
 	qdf_atomic_t dp_runtime_refcount;
+	/* Dp tx pending count in RTPM */
+	qdf_atomic_t tx_pending_rtpm;
+#endif
+	/* Invalid buffer that allocated for RX buffer */
+	qdf_nbuf_queue_t invalid_buf_queue;
+
+#ifdef FEATURE_MEC
+	/** @mec_lock: spinlock for MEC table */
+	qdf_spinlock_t mec_lock;
+	/** @mec_cnt: number of active mec entries */
+	qdf_atomic_t mec_cnt;
+	struct {
+		/** @mask: mask bits */
+		uint32_t mask;
+		/** @idx_bits: index to shift bits */
+		uint32_t idx_bits;
+		/** @bins: MEC table */
+		TAILQ_HEAD(, dp_mec_entry) * bins;
+	} mec_hash;
 #endif
 
 #ifdef WLAN_DP_FEATURE_DEFERRED_REO_QDESC_DESTROY
@@ -1926,28 +3963,142 @@ struct dp_soc {
 	qdf_spinlock_t reo_desc_deferred_freelist_lock;
 	bool reo_desc_deferred_freelist_init;
 #endif
+	/* BM id for first WBM2SW  ring */
+	uint32_t wbm_sw0_bm_id;
+
+	/* Store arch_id from device_id */
+	uint16_t arch_id;
+
+	/* link desc ID start per device type */
+	uint32_t link_desc_id_start;
+
+	/* CMEM buffer target reserved for host usage */
+	uint64_t cmem_base;
+	/* CMEM size in bytes */
+	uint64_t cmem_total_size;
+	/* CMEM free size in bytes */
+	uint64_t cmem_avail_size;
+
+	/* SOC level feature flags */
+	struct dp_soc_features features;
+
+#ifdef WIFI_MONITOR_SUPPORT
+	struct dp_mon_soc *monitor_soc;
+#endif
+	uint8_t rxdma2sw_rings_not_supported:1,
+		wbm_sg_last_msdu_war:1,
+		mec_fw_offload:1,
+		multi_peer_grp_cmd_supported:1,
+		umac_reset_supported:1;
+
+	/* Number of Rx refill rings */
+	uint8_t num_rx_refill_buf_rings;
+#ifdef FEATURE_RUNTIME_PM
+	/* flag to indicate vote for runtime_pm for high tput castt*/
+	qdf_atomic_t rtpm_high_tput_flag;
+#endif
+	/* Buffer manager ID for idle link descs */
+	uint8_t idle_link_bm_id;
+	qdf_atomic_t ref_count;
+
+	unsigned long vdev_stats_id_map;
+	bool txmon_hw_support;
+
+#ifdef DP_UMAC_HW_RESET_SUPPORT
+	struct dp_soc_umac_reset_ctx umac_reset_ctx;
+#endif
+	/* PPDU to link_id mapping parameters */
+	uint8_t link_id_offset;
+	uint8_t link_id_bits;
+#ifdef FEATURE_RX_LINKSPEED_ROAM_TRIGGER
+	/* A flag using to decide the switch of rx link speed  */
+	bool high_throughput;
+#endif
 	bool is_tx_pause;
+
+	/* Reo queue ref table items */
+	struct reo_queue_ref_table reo_qref;
+#ifdef DP_TX_PACKET_INSPECT_FOR_ILP
+	/* Flag to show if TX ILP is enabled */
+	bool tx_ilp_enable;
+#endif
+#if defined(WLAN_FEATURE_11BE_MLO) && defined(WLAN_MLO_MULTI_CHIP)
+	uint8_t mld_mode_ap;
+#endif
+	struct test_qaddr_del *list_shared_qaddr_del;
+	struct test_qaddr_del *reo_write_list;
+	struct test_mem_free *list_qdesc_addr_free;
+	struct test_mem_free *list_qdesc_addr_alloc;
+	uint64_t free_addr_list_idx;
+	uint64_t alloc_addr_list_idx;
+	uint64_t shared_qaddr_del_idx;
+	uint64_t write_paddr_list_idx;
+
+#ifdef WLAN_FEATURE_TX_LATENCY_STATS
+	/* callback function for tx latency stats */
+	cdp_tx_latency_cb tx_latency_cb;
+#endif
+
+#ifdef FEATURE_WDS_AST_LEARNING
+	/** @wds_lock: spinlock for WDS hash table */
+	qdf_spinlock_t wds_hash_lock;
+	struct {
+		/** @mask: mask bits */
+		uint32_t mask;
+		/** @idx_bits: index to shift bits */
+		uint32_t idx_bits;
+		/** @bins: WDS hash table */
+		TAILQ_HEAD(, dp_wds_entry) * bins;
+	} wds_hash;
+#endif
+
+#ifdef DP_TX_COMP_RING_DESC_SANITY_CHECK
+	struct dp_stale_entry tx_comp_stale_entry[MAX_TCL_DATA_RINGS];
+#endif
+#ifdef DP_RX_RING_DESC_SANITY_CHECK
+	struct dp_stale_entry rx_stale_entry[MAX_REO_DEST_RINGS];
+#endif
+	/* TX Monitor stale entry tracking - one per MAC ID */
+	struct dp_stale_entry tx_mon_stale_entry[MAX_NUM_LMAC_HW];
+#ifdef DP_RX_MSDU_DONE_FAIL_HISTORY
+	struct dp_msdu_done_fail_history *msdu_done_fail_hist;
+#endif
+	uint8_t stale_link_desc;
+#ifdef DP_RX_PEEK_MSDU_DONE_WAR
+	struct dp_rx_msdu_done_fail_desc_list msdu_done_fail_desc_list;
+#endif
+#ifdef FEATURE_DIRECT_LINK
+	qdf_atomic_t direct_link_active;
+#endif
+	/* Placeholder for pcie slot for every radio attached */
+	int8_t pcie_slot;
+	/* monitor interface flags */
+	uint32_t mon_flags;
+	bool scan_radio_support;
+
+#ifdef DP_FEATURE_RX_BUFFER_RECYCLE
+	struct dp_rx_page_pool rx_pp[MAX_RXDESC_POOLS];
+#endif
+
+#ifdef DP_FEATURE_TX_PAGE_POOL
+	struct dp_tx_page_pool *tx_pp[MAX_VDEV_CNT];
+	qdf_spinlock_t tx_pp_lock;
+#endif
+	/* flag to check if wds is not supported */
+	bool wds_not_supported;
+#ifdef WLAN_FEATURE_DP_MON_DEST_RING_HISTORY
+	struct dp_mon_dest_ring_history *mon_dest_ring_history[MAX_NUM_LMAC_HW];
+#endif
 };
 
-#ifdef IPA_OFFLOAD
-/**
- * dp_ipa_resources - Resources needed for IPA
+/*
+ * cpu id is used as an index to set bits in service_rings_running
+ * in the service srng API. We need to make sure that the size of
+ * service_rings_running variable is big enough
  */
-struct dp_ipa_resources {
-	qdf_shared_mem_t tx_ring;
-	uint32_t tx_num_alloc_buffer;
-
-	qdf_shared_mem_t tx_comp_ring;
-	qdf_shared_mem_t rx_rdy_ring;
-	qdf_shared_mem_t rx_refill_ring;
-
-	/* IPA UC doorbell registers paddr */
-	qdf_dma_addr_t tx_comp_doorbell_paddr;
-	uint32_t *tx_comp_doorbell_vaddr;
-	qdf_dma_addr_t rx_ready_doorbell_paddr;
-
-	bool is_db_ddr_mapped;
-};
+#ifndef CONFIG_X86
+QDF_COMPILE_TIME_ASSERT(num_cpu_check,
+	NR_CPUS <= (sizeof(((struct dp_soc *)0)->service_rings_running) * 8));
 #endif
 
 #define MAX_RX_MAC_RINGS 2
@@ -1960,6 +4111,7 @@ struct dp_ipa_resources {
  * 3 bits page id 0 ~ 7 for WIN
  * WBM Idle List Desc size = 128,
  * Num descs per page = 4096/128 = 32 for MCL
+ * Num descs per page = 16384/128 = 128 for MCL with page size of 16K
  * Num descs per page = 2MB/128 = 16384 for WIN
  */
 /*
@@ -1969,21 +4121,50 @@ struct dp_ipa_resources {
  * be useful in debugging
  */
 #ifdef MAX_ALLOC_PAGE_SIZE
+#if PAGE_SIZE == 4096
+#ifdef CONFIG_BORON
+#define LINK_DESC_PAGE_ID_MASK  0x00FFE0
+#else
 #define LINK_DESC_PAGE_ID_MASK  0x007FE0
+#endif
 #define LINK_DESC_ID_SHIFT      5
-#define LINK_DESC_COOKIE(_desc_id, _page_id) \
-	((((_page_id) + LINK_DESC_ID_START) << LINK_DESC_ID_SHIFT) | (_desc_id))
+#define LINK_DESC_ID_START_21_BITS_COOKIE 0x8000
+#define LINK_DESC_ID_START_20_BITS_COOKIE 0x4000
+#elif PAGE_SIZE == 16384
+#ifdef CONFIG_BORON
+#define LINK_DESC_PAGE_ID_MASK 0x00FF80
+#else
+#define LINK_DESC_PAGE_ID_MASK 0x007F80
+#endif
+#define LINK_DESC_ID_SHIFT      7
+#define LINK_DESC_ID_START_21_BITS_COOKIE 0x2000
+#define LINK_DESC_ID_START_20_BITS_COOKIE 0x1000
+#elif PAGE_SIZE == 65536
+#ifdef CONFIG_BORON
+#define LINK_DESC_PAGE_ID_MASK  0x00FE00
+#else
+#define LINK_DESC_PAGE_ID_MASK  0x007E00
+#endif
+#define LINK_DESC_ID_SHIFT      9
+#define LINK_DESC_ID_START_21_BITS_COOKIE 0x800
+#define LINK_DESC_ID_START_20_BITS_COOKIE 0x400
+#else
+#error "Unsupported kernel PAGE_SIZE"
+#endif
+#define LINK_DESC_COOKIE(_desc_id, _page_id, _desc_id_start) \
+	((((_page_id) + (_desc_id_start)) << LINK_DESC_ID_SHIFT) | (_desc_id))
 #define LINK_DESC_COOKIE_PAGE_ID(_cookie) \
 	(((_cookie) & LINK_DESC_PAGE_ID_MASK) >> LINK_DESC_ID_SHIFT)
 #else
 #define LINK_DESC_PAGE_ID_MASK  0x7
 #define LINK_DESC_ID_SHIFT      3
-#define LINK_DESC_COOKIE(_desc_id, _page_id) \
-	((((_desc_id) + LINK_DESC_ID_START) << LINK_DESC_ID_SHIFT) | (_page_id))
+#define LINK_DESC_COOKIE(_desc_id, _page_id, _desc_id_start) \
+	((((_desc_id) + (_desc_id_start)) << LINK_DESC_ID_SHIFT) | (_page_id))
 #define LINK_DESC_COOKIE_PAGE_ID(_cookie) \
 	((_cookie) & LINK_DESC_PAGE_ID_MASK)
+#define LINK_DESC_ID_START_21_BITS_COOKIE 0x8000
+#define LINK_DESC_ID_START_20_BITS_COOKIE 0x4000
 #endif
-#define LINK_DESC_ID_START 0x8000
 
 /* same as ieee80211_nac_param */
 enum dp_nac_param_cmd {
@@ -1998,17 +4179,16 @@ enum dp_nac_param_cmd {
 /**
  * struct dp_neighbour_peer - neighbour peer list type for smart mesh
  * @neighbour_peers_macaddr: neighbour peer's mac address
- * @neighbour_peer_list_elem: neighbour peer list TAILQ element
+ * @vdev: associated vdev
  * @ast_entry: ast_entry for neighbour peer
  * @rssi: rssi value
+ * @neighbour_peer_list_elem: neighbour peer list TAILQ element
  */
 struct dp_neighbour_peer {
-	/* MAC address of neighbour's peer */
 	union dp_align_mac_addr neighbour_peers_macaddr;
 	struct dp_vdev *vdev;
 	struct dp_ast_entry *ast_entry;
 	uint8_t rssi;
-	/* node in the list of neighbour's peer */
 	TAILQ_ENTRY(dp_neighbour_peer) neighbour_peer_list_elem;
 };
 
@@ -2023,15 +4203,21 @@ struct dp_neighbour_peer {
  * @ppdu_id: Unique ppduid assigned by firmware for every tx packet
  * @sched_cmdid: schedule command id, which will be same in a burst
  * @max_ppdu_id: wrap around for ppdu id
+ * @tsf_l32:
+ * @tlv_bitmap:
  * @last_tlv_cnt: Keep track for missing ppdu tlvs
  * @last_user: last ppdu processed for user
  * @is_ampdu: set if Ampdu aggregate
  * @nbuf: ppdu descriptor payload
  * @ppdu_desc: ppdu descriptor
+ * @ulist: Union of lists
+ * @ppdu_info_dlist_elem: linked list of ppdu tlvs
+ * @ppdu_info_slist_elem: Singly linked list (queue) of ppdu tlvs
  * @ppdu_info_list_elem: linked list of ppdu tlvs
  * @ppdu_info_queue_elem: Singly linked list (queue) of ppdu tlvs
- * @mpdu_compltn_common_tlv: Successful tlv counter from COMPLTN COMMON tlv
- * @mpdu_ack_ba_tlv: Successful tlv counter from ACK BA tlv
+ * @compltn_common_tlv: Successful tlv counter from COMPLTN COMMON tlv
+ * @ack_ba_tlv: Successful tlv counter from ACK BA tlv
+ * @done:
  */
 struct ppdu_info {
 	uint32_t ppdu_id;
@@ -2061,15 +4247,15 @@ struct ppdu_info {
 
 /**
  * struct msdu_completion_info - wbm msdu completion info
- * @ppdu_id            - Unique ppduid assigned by firmware for every tx packet
- * @peer_id            - peer_id
- * @tid                - tid which used during transmit
- * @first_msdu         - first msdu indication
- * @last_msdu          - last msdu indication
- * @msdu_part_of_amsdu - msdu part of amsdu
- * @transmit_cnt       - retried count
- * @status             - transmit status
- * @tsf                - timestamp which it transmitted
+ * @ppdu_id: Unique ppduid assigned by firmware for every tx packet
+ * @peer_id: peer_id
+ * @tid: tid which used during transmit
+ * @first_msdu: first msdu indication
+ * @last_msdu: last msdu indication
+ * @msdu_part_of_amsdu: msdu part of amsdu
+ * @transmit_cnt: retried count
+ * @status: transmit status
+ * @tsf: timestamp which it transmitted
  */
 struct msdu_completion_info {
 	uint32_t ppdu_id;
@@ -2090,6 +4276,10 @@ struct rx_protocol_tag_map {
 };
 
 #ifdef WLAN_SUPPORT_RX_TAG_STATISTICS
+/**
+ * struct rx_protocol_tag_stats - protocol statistics
+ * @tag_ctr: number of rx msdus matching this tag
+ */
 struct rx_protocol_tag_stats {
 	uint32_t tag_ctr;
 };
@@ -2097,13 +4287,6 @@ struct rx_protocol_tag_stats {
 
 #endif /* WLAN_SUPPORT_RX_PROTOCOL_TYPE_TAG */
 
-#ifndef WLAN_TX_PKT_CAPTURE_ENH
-struct dp_pdev_tx_capture {
-};
-
-struct dp_peer_tx_capture {
-};
-#endif
 #ifdef WLAN_RX_PKT_CAPTURE_ENH
 /* Template data to be set for Enhanced RX Monitor packets */
 #define RX_MON_CAP_ENH_TRAILER 0xdeadc0dedeadda7a
@@ -2128,7 +4311,8 @@ struct dp_rx_mon_enh_trailer_data {
 /* Number of debugfs entries created for HTT stats */
 #define PDEV_HTT_STATS_DBGFS_SIZE HTT_DBG_NUM_EXT_STATS
 
-/* struct pdev_htt_stats_dbgfs_priv - Structure to maintain debugfs information
+/**
+ * struct pdev_htt_stats_dbgfs_priv - Structure to maintain debugfs information
  * of HTT stats
  * @pdev: dp pdev of debugfs entry
  * @stats_id: stats id of debugfs entry
@@ -2138,7 +4322,8 @@ struct pdev_htt_stats_dbgfs_priv {
 	uint16_t stats_id;
 };
 
-/* struct pdev_htt_stats_dbgfs_cfg - PDEV level data structure for debugfs
+/**
+ * struct pdev_htt_stats_dbgfs_cfg - PDEV level data structure for debugfs
  * support for HTT stats
  * @debugfs_entry: qdf_debugfs directory entry
  * @m: qdf debugfs file handler
@@ -2160,28 +4345,80 @@ struct pdev_htt_stats_dbgfs_cfg {
 };
 #endif /* HTT_STATS_DEBUGFS_SUPPORT */
 
+struct dp_srng_ring_state {
+	enum hal_ring_type ring_type;
+	uint32_t sw_head;
+	uint32_t sw_tail;
+	uint32_t hw_head;
+	uint32_t hw_tail;
+
+};
+
+struct dp_soc_srngs_state {
+	uint32_t seq_num;
+	uint32_t max_ring_id;
+	struct dp_srng_ring_state ring_state[DP_MAX_SRNGS];
+	TAILQ_ENTRY(dp_soc_srngs_state) list_elem;
+};
+
+#ifdef WLAN_FEATURE_11BE_MLO
+/* struct dp_mlo_sync_timestamp - PDEV level data structure for storing
+ * MLO timestamp received via HTT msg.
+ * msg_type: This would be set to HTT_T2H_MSG_TYPE_MLO_TIMESTAMP_OFFSET_IND
+ * pdev_id: pdev_id
+ * chip_id: chip_id
+ * mac_clk_freq: mac clock frequency of the mac HW block in MHz
+ * sync_tstmp_lo_us: lower 32 bits of the WLAN global time stamp (in us) at
+ *                   which last sync interrupt was received
+ * sync_tstmp_hi_us: upper 32 bits of the WLAN global time stamp (in us) at
+ *                   which last sync interrupt was received
+ * mlo_offset_lo_us: lower 32 bits of the MLO time stamp offset in us
+ * mlo_offset_hi_us: upper 32 bits of the MLO time stamp offset in us
+ * mlo_offset_clks:  MLO time stamp offset in clock ticks for sub us
+ * mlo_comp_us:      MLO time stamp compensation applied in us
+ * mlo_comp_clks:    MLO time stamp compensation applied in clock ticks
+ *                   for sub us resolution
+ * mlo_comp_timer:   period of MLO compensation timer at which compensation
+ *                   is applied, in us
+ */
+struct dp_mlo_sync_timestamp {
+	uint32_t msg_type:8,
+		 pdev_id:2,
+		 chip_id:2,
+		 rsvd1:4,
+		 mac_clk_freq:16;
+	uint32_t sync_tstmp_lo_us;
+	uint32_t sync_tstmp_hi_us;
+	uint32_t mlo_offset_lo_us;
+	uint32_t mlo_offset_hi_us;
+	uint32_t mlo_offset_clks;
+	uint32_t mlo_comp_us:16,
+		 mlo_comp_clks:10,
+		 rsvd2:6;
+	uint32_t mlo_comp_timer:22,
+		 rsvd3:10;
+};
+#endif
+
 /* PDEV level structure for data path */
 struct dp_pdev {
 	/**
-	 * Re-use Memory Section Starts
+	 * Reuse Memory Section Starts
 	 */
 
 	/* PDEV Id */
-	int pdev_id;
+	uint8_t pdev_id;
 
 	/* LMAC Id */
-	int lmac_id;
+	uint8_t lmac_id;
 
 	/* Target pdev  Id */
-	int target_pdev_id;
+	uint8_t target_pdev_id;
+
+	bool pdev_deinit;
 
 	/* TXRX SOC handle */
 	struct dp_soc *soc;
-
-	/* Stuck count on monitor destination ring MPDU process */
-	uint32_t mon_dest_ring_stuck_cnt;
-
-	bool pdev_deinit;
 
 	/* pdev status down or up required to handle dynamic hw
 	 * mode switch between DBS and DBS_SBS.
@@ -2190,8 +4427,20 @@ struct dp_pdev {
 	 */
 	bool is_pdev_down;
 
-	/* Second ring used to replenish rx buffers */
-	struct dp_srng rx_refill_buf_ring2;
+	/* Enhanced Stats is enabled */
+	uint8_t enhanced_stats_en:1,
+		link_peer_stats:1;
+
+	/* Flag to indicate fast path Tx flags */
+	uint32_t tx_fast_flag;
+
+	/* Flag to indicate fast RX */
+	bool rx_fast_flag;
+
+#ifdef FEATURE_DIRECT_LINK
+	/* Fourth ring used to replenish rx buffers */
+	struct dp_srng rx_refill_buf_ring4;
+#endif
 
 	/* Empty ring used by firmware to post rx buffers to the MAC */
 	struct dp_srng rx_mac_buf_ring[MAX_RX_MAC_RINGS];
@@ -2204,7 +4453,7 @@ struct dp_pdev {
 	/**
 	 * TODO: See if we need a ring map here for LMAC rings.
 	 * 1. Monitor rings are currently planning to be processed on receiving
-	 * PPDU end interrupts and hence wont need ring based interrupts.
+	 * PPDU end interrupts and hence won't need ring based interrupts.
 	 * 2. Rx buffer rings will be replenished during REO destination
 	 * processing and doesn't require regular interrupt handling - we will
 	 * only handle low water mark interrupts which is not expected
@@ -2223,42 +4472,9 @@ struct dp_pdev {
 	/* PDEV transmit lock */
 	qdf_spinlock_t tx_lock;
 
-#ifndef REMOVE_PKT_LOG
-	bool pkt_log_init;
-	/* Pktlog pdev */
-	struct pktlog_dev_t *pl_dev;
-#endif /* #ifndef REMOVE_PKT_LOG */
-
-	/* Monitor mode interface and status storage */
-	struct dp_vdev *monitor_vdev;
-
-	/* Monitor mode operation channel */
-	int mon_chan_num;
-
-	/* Monitor mode operation frequency */
-	qdf_freq_t mon_chan_freq;
-
-	/* Monitor mode band */
-	enum reg_wifi_band mon_chan_band;
-
-	/* monitor mode lock */
-	qdf_spinlock_t mon_lock;
-
 	/*tx_mutex for me*/
 	DP_MUTEX_TYPE tx_mutex;
 
-	/* monitor */
-	bool monitor_configured;
-
-	/* Smart Mesh */
-	bool filter_neighbour_peers;
-
-	/*flag to indicate neighbour_peers_list not empty */
-	bool neighbour_peers_added;
-	/* smart mesh mutex */
-	qdf_spinlock_t neighbour_peer_mutex;
-	/* Neighnour peer list */
-	TAILQ_HEAD(, dp_neighbour_peer) neighbour_peers_list;
 	/* msdu chain head & tail */
 	qdf_nbuf_t invalid_peer_head_msdu;
 	qdf_nbuf_t invalid_peer_tail_msdu;
@@ -2272,20 +4488,8 @@ struct dp_pdev {
 	/* Global RX decap mode for the device */
 	enum htt_pkt_type rx_decap_mode;
 
-	/* Enhanced Stats is enabled */
-	bool enhanced_stats_en;
-
-	/* advance filter mode and type*/
-	uint8_t mon_filter_mode;
-	uint16_t fp_mgmt_filter;
-	uint16_t fp_ctrl_filter;
-	uint16_t fp_data_filter;
-	uint16_t mo_mgmt_filter;
-	uint16_t mo_ctrl_filter;
-	uint16_t mo_data_filter;
-	uint16_t md_data_filter;
-
 	qdf_atomic_t num_tx_outstanding;
+	int32_t tx_descs_max;
 
 	qdf_atomic_t num_tx_exception;
 
@@ -2300,8 +4504,6 @@ struct dp_pdev {
 	/* dscp_tid_map_*/
 	uint8_t dscp_tid_map[DP_MAX_TID_MAPS][DSCP_TID_MAP_MAX];
 
-	struct hal_rx_ppdu_info ppdu_info;
-
 	/* operating channel */
 	struct {
 		uint8_t num;
@@ -2309,32 +4511,6 @@ struct dp_pdev {
 		uint16_t freq;
 	} operating_channel;
 
-	qdf_nbuf_queue_t rx_status_q;
-	uint32_t mon_ppdu_status;
-	struct cdp_mon_status rx_mon_recv_status;
-	/* monitor mode status/destination ring PPDU and MPDU count */
-	struct cdp_pdev_mon_stats rx_mon_stats;
-	/* to track duplicate link descriptor indications by HW for a WAR */
-	uint64_t mon_last_linkdesc_paddr;
-	/* to track duplicate buffer indications by HW for a WAR */
-	uint32_t mon_last_buf_cookie;
-	/* 128 bytes mpdu header queue per user for ppdu */
-	qdf_nbuf_queue_t mpdu_q[MAX_MU_USERS];
-	/* is this a mpdu header TLV and not msdu header TLV */
-	bool is_mpdu_hdr[MAX_MU_USERS];
-	/* per user 128 bytes msdu header list for MPDU */
-	struct msdu_list msdu_list[MAX_MU_USERS];
-	/* RX enhanced capture mode */
-	uint8_t rx_enh_capture_mode;
-	/* Rx per peer enhanced capture mode */
-	bool rx_enh_capture_peer;
-	struct dp_vdev *rx_enh_monitor_vdev;
-	/* RX enhanced capture trailer enable/disable flag */
-	bool is_rx_enh_capture_trailer_enabled;
-#ifdef WLAN_RX_PKT_CAPTURE_ENH
-	/* RX per MPDU/PPDU information */
-	struct cdp_rx_indication_mpdu mpdu_ind;
-#endif
 	/* pool addr for mcast enhance buff */
 	struct {
 		int size;
@@ -2353,74 +4529,26 @@ struct dp_pdev {
 
 	qdf_atomic_t stats_cmd_complete;
 
-#ifdef IPA_OFFLOAD
-	ipa_uc_op_cb_type ipa_uc_op_cb;
-	void *usr_ctxt;
-	struct dp_ipa_resources ipa_resource;
-#endif
-
 	/* TBD */
 
 	/* map this pdev to a particular Reo Destination ring */
 	enum cdp_host_reo_dest_ring reo_dest;
 
-	/* Packet log mode */
-	uint8_t rx_pktlog_mode;
-
 	/* WDI event handlers */
 	struct wdi_event_subscribe_t **wdi_event_list;
 
-	/* ppdu_id of last received HTT TX stats */
-	uint32_t last_ppdu_id;
-	struct {
-		uint8_t last_user;
-		qdf_nbuf_t buf;
-	} tx_ppdu_info;
-
-	bool tx_sniffer_enable;
-	/* mirror copy mode */
-	enum m_copy_mode mcopy_mode;
 	bool cfr_rcc_mode;
-	bool enable_reap_timer_non_pkt;
-	bool bpr_enable;
 
 	/* enable time latency check for tx completion */
 	bool latency_capture_enable;
 
 	/* enable calculation of delay stats*/
 	bool delay_stats_flag;
-	struct {
-		uint32_t tx_ppdu_id;
-		uint16_t tx_peer_id;
-		uint32_t rx_ppdu_id;
-	} m_copy_id;
-
-	/* To check if PPDU Tx stats are enabled for Pktlog */
-	bool pktlog_ppdu_stats;
-
+	/* vow stats */
+	bool vow_stats;
 	void *dp_txrx_handle; /* Advanced data path handle */
-
-#ifdef ATH_SUPPORT_NAC_RSSI
-	bool nac_rssi_filtering;
-#endif
-	/* list of ppdu tlvs */
-	TAILQ_HEAD(, ppdu_info) ppdu_info_list;
-	TAILQ_HEAD(, ppdu_info) sched_comp_ppdu_list;
-
-	uint32_t sched_comp_list_depth;
-	uint16_t delivered_sched_cmdid;
-	uint16_t last_sched_cmdid;
-	uint32_t tlv_count;
-	uint32_t list_depth;
 	uint32_t ppdu_id;
 	bool first_nbuf;
-	struct {
-		qdf_nbuf_t last_nbuf; /*Ptr to mgmt last buf */
-		uint8_t *mgmt_buf; /* Ptr to mgmt. payload in HTT ppdu stats */
-		uint32_t mgmt_buf_len; /* Len of mgmt. payload in ppdu stats */
-		uint32_t ppdu_id;
-	} mgmtctrl_frm_info;
-
 	/* Current noise-floor reading for the pdev channel */
 	int16_t chan_noise_floor;
 
@@ -2435,29 +4563,43 @@ struct dp_pdev {
 	 * with same MAC address across 2 radios
 	 */
 	uint8_t is_primary;
-	/* Context of cal client timer */
-	struct cdp_cal_client *cal_client_ctx;
 	struct cdp_tx_sojourn_stats sojourn_stats;
 	qdf_nbuf_t sojourn_buf;
 
-	/* peer pointer for collecting invalid peer stats */
-	struct dp_peer *invalid_peer;
-
 	union dp_rx_desc_list_elem_t *free_list_head;
 	union dp_rx_desc_list_elem_t *free_list_tail;
-	/* Pdev level flag to check peer based pktlog enabled or
-	 * disabled
-	 */
-	uint8_t dp_peer_based_pktlog;
-
 	/* Cached peer_id from htt_peer_details_tlv */
 	uint16_t fw_stats_peer_id;
 
 	/* qdf_event for fw_peer_stats */
 	qdf_event_t fw_peer_stats_event;
 
+	/* qdf_event for fw_stats */
+	qdf_event_t fw_stats_event;
+
+	/* qdf_event for fw__obss_stats */
+	qdf_event_t fw_obss_stats_event;
+
+	/* To check if request is already sent for obss stats */
+	bool pending_fw_obss_stats_response;
+
+	/* qdf_event for vdev tx nss stats */
+	qdf_event_t vdev_tx_nss_stats_event;
+
+	/* To check if request is already sent for vdev tx nss stats */
+	bool pending_tx_nss_response;
+
 	/* User configured max number of tx buffers */
 	uint32_t num_tx_allowed;
+
+	/*
+	 * User configured max num of tx buffers excluding the
+	 * number of buffers reserved for handling special frames
+	 */
+	uint32_t num_reg_tx_allowed;
+
+	/* User configured max number of tx buffers for the special frames*/
+	uint32_t num_tx_spl_allowed;
 
 	/* unique cookie required for peer session */
 	uint32_t next_peer_cookie;
@@ -2482,17 +4624,13 @@ struct dp_pdev {
 	 */
 	struct rx_protocol_tag_stats
 		reo_proto_tag_stats[MAX_REO_DEST_RINGS][RX_PROTOCOL_TAG_MAX];
-	/* Track msdus received from expection ring separately */
+	/* Track msdus received from exception ring separately */
 	struct rx_protocol_tag_stats
 		rx_err_proto_tag_stats[RX_PROTOCOL_TAG_MAX];
+	struct rx_protocol_tag_stats
+		mon_proto_tag_stats[RX_PROTOCOL_TAG_MAX];
 #endif /* WLAN_SUPPORT_RX_TAG_STATISTICS */
 #endif /* WLAN_SUPPORT_RX_PROTOCOL_TYPE_TAG */
-
-	/* tx packet capture enhancement */
-	enum cdp_tx_enh_capture_mode tx_capture_enabled;
-	struct dp_pdev_tx_capture tx_capture;
-
-	uint32_t *ppdu_tlv_buf; /* Buffer to hold HTT ppdu stats TLVs*/
 
 #ifdef WLAN_SUPPORT_RX_FLOW_TAG
 	/**
@@ -2511,51 +4649,175 @@ struct dp_pdev {
 	data_stall_detect_cb data_stall_detect_callback;
 #endif /* WLAN_SUPPORT_DATA_STALL */
 
-	struct dp_mon_filter **filter;	/* Monitor Filter pointer */
-
-#ifdef QCA_SUPPORT_FULL_MON
-	/* List to maintain all MPDUs for a PPDU in monitor mode */
-	TAILQ_HEAD(, dp_mon_mpdu) mon_mpdu_q;
-
-	/* TODO: define per-user mpdu list
-	 * struct dp_mon_mpdu_list mpdu_list[MAX_MU_USERS];
-	 */
-	struct hal_rx_mon_desc_info *mon_desc;
-#endif
-	qdf_nbuf_t mcopy_status_nbuf;
-
 	/* flag to indicate whether LRO hash command has been sent to FW */
 	uint8_t is_lro_hash_configured;
 
-	/* Flag to hold on to monitor destination ring */
-	bool hold_mon_dest_ring;
-
-#ifdef WLAN_ATF_ENABLE
-	/* ATF stats enable */
-	bool dp_atf_stats_enable;
-#endif
-
-	/* Maintains first status buffer's paddr of a PPDU */
-	uint64_t status_buf_addr;
 #ifdef HTT_STATS_DEBUGFS_SUPPORT
 	/* HTT stats debugfs params */
 	struct pdev_htt_stats_dbgfs_cfg *dbgfs_cfg;
 #endif
+	struct {
+		qdf_work_t work;
+		qdf_workqueue_t *work_queue;
+		uint32_t seq_num;
+		uint8_t queue_depth;
+		qdf_spinlock_t list_lock;
+
+		TAILQ_HEAD(, dp_soc_srngs_state) list;
+	} bkp_stats;
+#ifdef WIFI_MONITOR_SUPPORT
+	struct dp_mon_pdev *monitor_pdev;
+#endif
+#ifdef WLAN_FEATURE_11BE_MLO
+	struct dp_mlo_sync_timestamp timestamp;
+#endif
+	/* Is isolation mode enabled */
+	bool  isolation;
+#ifdef WLAN_FEATURE_MARK_FIRST_WAKEUP_PACKET
+	uint8_t is_first_wakeup_packet;
+#endif
+#ifdef CONNECTIVITY_PKTLOG
+	/* packetdump callback functions */
+	ol_txrx_pktdump_cb dp_tx_packetdump_cb;
+	ol_txrx_pktdump_cb dp_rx_packetdump_cb;
+#endif
+
+	/* Firmware Stats for TLV received from Firmware */
+	uint64_t fw_stats_tlv_bitmap_rcvd;
+
+	/* For Checking Pending Firmware Response */
+	bool pending_fw_stats_response;
 };
 
 struct dp_peer;
 
 #ifdef DP_RX_UDP_OVER_PEER_ROAM
 #define WLAN_ROAM_PEER_AUTH_STATUS_NONE 0x0
-/**
+/*
  * This macro is equivalent to macro ROAM_AUTH_STATUS_AUTHENTICATED used
  * in connection mgr
  */
 #define WLAN_ROAM_PEER_AUTH_STATUS_AUTHENTICATED 0x2
 #endif
 
+#ifdef WLAN_FEATURE_TX_LATENCY_STATS
+/**
+ * struct dp_tx_latency_config - configuration for per-link transmit latency
+ * statistics
+ * @enabled: the feature is enabled or not
+ * @report: async report is enabled or not
+ * @granularity: granularity(in microseconds) of the distribution for the types
+ */
+struct dp_tx_latency_config {
+	qdf_atomic_t enabled;
+	qdf_atomic_t report;
+	qdf_atomic_t granularity[CDP_TX_LATENCY_TYPE_MAX];
+};
+
+/**
+ * struct dp_tx_latency_stats - transmit latency distribution for a type
+ * @latency_accum: accumulated latencies
+ * @msdus_accum: accumulated number of msdus
+ * @distribution: distribution of latencies
+ */
+struct dp_tx_latency_stats {
+	qdf_atomic_t latency_accum;
+	qdf_atomic_t msdus_accum;
+	qdf_atomic_t distribution[CDP_TX_LATENCY_DISTR_LV_MAX];
+};
+
+/**
+ * struct dp_tx_latency - transmit latency statistics for remote link peer
+ * @cur_idx: current row index of the 2D stats array
+ * @stats: two-dimensional array, to store the transmit latency statistics.
+ *  one row is used to store the stats of the current cycle, it's indicated
+ *  by cur_idx, the other is for the last cycle.
+ */
+struct dp_tx_latency {
+	uint8_t cur_idx;
+	struct dp_tx_latency_stats stats[2][CDP_TX_LATENCY_TYPE_MAX];
+};
+#endif
+
+/**
+ * struct dp_vdev_stats - vdev stats structure for dp vdev
+ * @tx_i: ingress tx stats, contains legacy and MLO ingress tx stats
+ * @rx_i: ingress rx stats
+ * @tx: cdp tx stats
+ * @rx: cdp rx stats
+ * @tso_stats: tso stats
+ * @tid_tx_stats: tid tx stats
+ */
+struct dp_vdev_stats {
+	struct cdp_tx_ingress_stats tx_i[DP_INGRESS_STATS_MAX_SIZE];
+	struct cdp_rx_ingress_stats rx_i;
+	struct cdp_tx_stats tx;
+	struct cdp_rx_stats rx;
+	struct cdp_tso_stats tso_stats;
+#ifdef HW_TX_DELAY_STATS_ENABLE
+	struct cdp_tid_tx_stats tid_tx_stats[CDP_MAX_TX_COMP_RINGS]
+					    [CDP_MAX_DATA_TIDS];
+#endif
+};
+
+/* enum ul_delay_client_id - UL Delay calculation control ID
+ * @UL_DELAY_CALC_ID_TSF: TSF request report ID
+ * @UL_DELAY_CALC_ID_FW: FW request report ID
+ * @UL_DELAY_CALC_ID_QOS: QoS latency stats ID
+ * @UL_DELAY_CALC_ID_INTERNAL: DP internal stats ID
+ * @UL_DELAY_CALC_ID_MAX: Max ID
+ **/
+enum ul_delay_client_id {
+	UL_DELAY_CALC_ID_TSF,
+	UL_DELAY_CALC_ID_FW,
+	UL_DELAY_CALC_ID_QOS,
+	UL_DELAY_CALC_ID_INTERNAL,
+	UL_DELAY_CALC_ID_MAX
+};
+
+/**
+ * struct dp_latency_stats - Latency Stats request
+ * @enable_report: latency report is enabled
+ * @report_interval: Report interval
+ * @last_report_time: Indicate last report time in ms
+ */
+struct dp_latency_stats {
+	qdf_atomic_t enable_report;
+	uint16_t report_interval;
+	uint64_t last_report_time;
+};
+
+/**
+ * struct dp_ul_delay_stats - Delay stats for bus bw
+ * and opt_dp
+ * @prev_delay_accum: Total delay during last poll
+ * @prev_pkt_accum: pkt accumulated during last poll
+ */
+struct dp_ul_delay_stats {
+	uint32_t prev_delay_accum;
+	uint32_t prev_pkt_accum;
+};
+
+#define PERC_BUCKET_SIZE 26
+
+/**
+ * struct dp_qos_latency_report - QoS latency stats report
+ * @type: Report type
+ * @method: Report method
+ * @enable: Repoert enabled
+ * @stats: Stats pointer
+ *
+ */
+struct dp_qos_latency_report {
+	enum cdp_report_type type;
+	enum cdp_report_method method;
+	qdf_atomic_t enable;
+	uint64_t **stats;
+};
+
 /* VDEV structure for data path state */
 struct dp_vdev {
+	struct cdp_vdev cdp_vdev;
 	/* OS device abstraction */
 	qdf_device_t osdev;
 
@@ -2582,8 +4844,14 @@ struct dp_vdev {
 
 #ifdef QCA_SUPPORT_WDS_EXTENDED
 	bool wds_ext_enabled;
+	bool drop_tx_mcast;
+	bool wds_ext_ap_bridge;
 #endif /* QCA_SUPPORT_WDS_EXTENDED */
-
+	bool drop_3addr_mcast;
+#ifdef WLAN_VENDOR_SPECIFIC_BAR_UPDATE
+	bool skip_bar_update;
+	unsigned long skip_bar_update_last_ts;
+#endif
 	/* WDS Aging timer period */
 	uint32_t wds_aging_timer_val;
 
@@ -2603,6 +4871,12 @@ struct dp_vdev {
 	/* TBD: check alignment constraints */
 	uint16_t htt_tcl_metadata;
 
+	/* vdev lmac_id */
+	uint8_t lmac_id;
+
+	/* vdev bank_id */
+	uint8_t bank_id;
+
 	/* Mesh mode vdev */
 	uint32_t mesh_vdev;
 
@@ -2621,11 +4895,14 @@ struct dp_vdev {
 	 */
 	uint8_t skip_sw_tid_classification;
 
+	/* Flag to enable peer authorization */
+	uint8_t peer_authorize;
+
 	/* AST hash value for BSS peer in HW valid for STA VAP*/
 	uint16_t bss_ast_hash;
 
-	/* vdev lmac_id */
-	int lmac_id;
+	/* AST hash index for BSS peer in HW valid for STA VAP*/
+	uint16_t bss_ast_idx;
 
 	bool multipass_en;
 
@@ -2637,6 +4914,16 @@ struct dp_vdev {
 
 	/* MAC address */
 	union dp_align_mac_addr mac_addr;
+
+#ifdef WLAN_FEATURE_11BE_MLO
+	/* MLO MAC address corresponding to vdev */
+	union dp_align_mac_addr mld_mac_addr;
+#if defined(WLAN_MLO_MULTI_CHIP) && defined(WLAN_MCAST_MLO)
+	uint8_t mlo_vdev:1,
+		is_bridge_vdev:1,
+		reserved_1:6;
+#endif
+#endif
 
 	/* node in the pdev's list of vdevs */
 	TAILQ_ENTRY(dp_vdev) vdev_list_elem;
@@ -2650,6 +4937,10 @@ struct dp_vdev {
 	ol_txrx_rx_gro_flush_ind_fp osif_gro_flush;
 	/* default RX call back function called by dp */
 	ol_txrx_rx_fp osif_rx;
+#ifdef QCA_SUPPORT_EAPOL_OVER_CONTROL_PORT
+	/* callback to receive eapol frames */
+	ol_txrx_rx_fp osif_rx_eapol;
+#endif
 	/* callback to deliver rx frames to the OS */
 	ol_txrx_rx_fp osif_rx_stack;
 	/* Callback to handle rx fisa frames */
@@ -2670,13 +4961,18 @@ struct dp_vdev {
 	/* proxy arp function */
 	ol_txrx_proxy_arp_fp osif_proxy_arp;
 
-	/* callback to hand rx monitor 802.11 MPDU to the OS shim */
-	ol_txrx_rx_mon_fp osif_rx_mon;
-
 	ol_txrx_mcast_me_fp me_convert;
 
 	/* completion function used by this vdev*/
 	ol_txrx_completion_fp tx_comp;
+
+	ol_txrx_get_tsf_time get_tsf_time;
+
+	/* callback to classify critical packets */
+	ol_txrx_classify_critical_pkt_fp tx_classify_critical_pkt_cb;
+
+	/* delete notifier to DP component */
+	ol_txrx_vdev_del_notify_cb vdev_del_notify;
 
 	/* deferred vdev deletion state */
 	struct {
@@ -2717,13 +5013,22 @@ struct dp_vdev {
 	struct dp_tx_desc_pool_s *tx_desc;
 	struct dp_tx_ext_desc_pool_s *tx_ext_desc;
 
+	/* Capture timestamp of previous tx packet enqueued */
+	uint64_t prev_tx_enq_tstamp;
+
+	/* Capture timestamp of previous rx packet delivered */
+	uint64_t prev_rx_deliver_tstamp;
+
+	bool dp_proto_stats;
+
 	/* VDEV Stats */
-	struct cdp_vdev_stats stats;
+	struct dp_vdev_stats stats;
 
 	/* Is this a proxySTA VAP */
-	bool proxysta_vdev;
-	/* Is isolation mode enabled */
-	bool isolation_vdev;
+	uint8_t proxysta_vdev : 1, /* Is this a proxySTA VAP */
+		wrap_vdev : 1, /* Is this a QWRAP AP VAP */
+		isolation_vdev : 1, /* Is this a QWRAP AP VAP */
+		reserved : 5; /* Reserved */
 
 #ifdef QCA_LL_TX_FLOW_CONTROL_V2
 	struct dp_tx_desc_pool_s *pool;
@@ -2736,15 +5041,6 @@ struct dp_vdev {
 	/* SWAR for HW: Enable WEP bit in the AMSDU frames for RAW mode */
 	bool raw_mode_war;
 
-
-	/* AST hash index for BSS peer in HW valid for STA VAP*/
-	uint16_t bss_ast_idx;
-
-	/* Capture timestamp of previous tx packet enqueued */
-	uint64_t prev_tx_enq_tstamp;
-
-	/* Capture timestamp of previous rx packet delivered */
-	uint64_t prev_rx_deliver_tstamp;
 
 	/* 8021p PCP-TID mapping table ID */
 	uint8_t tidmap_tbl_id;
@@ -2759,7 +5055,7 @@ struct dp_vdev {
 	uint16_t *iv_vlan_map;
 
 	/* dp_peer special list */
-	TAILQ_HEAD(, dp_peer) mpass_peer_list;
+	TAILQ_HEAD(, dp_txrx_peer) mpass_peer_list;
 	DP_MUTEX_TYPE mpass_peer_mutex;
 #endif
 	/* Extended data path handle */
@@ -2799,20 +5095,98 @@ struct dp_vdev {
 	qdf_atomic_t ref_cnt;
 	qdf_atomic_t mod_refs[DP_MOD_ID_MAX];
 	uint8_t num_latency_critical_conn;
-#ifdef WLAN_FEATURE_TSF_UPLINK_DELAY
-	/* Indicate if uplink delay report is enabled or not */
-	qdf_atomic_t ul_delay_report;
+#ifdef WLAN_SUPPORT_MESH_LATENCY
+	uint8_t peer_tid_latency_enabled;
+	/* tid latency configuration parameters */
+	struct {
+		uint32_t service_interval;
+		uint32_t burst_size;
+		uint8_t latency_tid;
+	} mesh_tid_latency_config;
+#endif
+#ifdef WIFI_MONITOR_SUPPORT
+	struct dp_mon_vdev *monitor_vdev;
+#endif
+#if defined(WLAN_FEATURE_TSF_AUTO_REPORT) || defined(WLAN_CONFIG_TX_DELAY)
 	/* Delta between TQM clock and TSF clock */
 	uint32_t delta_tsf;
+#endif
+#ifdef WLAN_FEATURE_TSF_UPLINK_DELAY
+	/* UL delay lock */
+	qdf_spinlock_t ul_delay_lock;
+	/* Enable UL delay calculation */
+	qdf_atomic_t enable_ul_delay;
 	/* accumulative delay for every TX completion */
 	qdf_atomic_t ul_delay_accum;
 	/* accumulative number of packets delay has accumulated */
 	qdf_atomic_t ul_pkts_accum;
-#endif /* WLAN_FEATURE_TSF_UPLINK_DELAY */
+	/* UL delay Enable client ID */
+	bool ul_delay_cal_ctrl[UL_DELAY_CALC_ID_MAX];
+	/* Indicate if uplink delay report is enabled or not */
+	qdf_atomic_t tsf_ul_delay_report;
+	/* Latency stats requested by FW */
+	struct dp_latency_stats latency_stats;
 
+	/* Enable Histogram QoS latency stats */
+	qdf_atomic_t ul_delay_histogram;
+	/* Histogram QoS latency stats bucket */
+	uint64_t tx_latency_stats_hist[CDP_MAX_DATA_TIDS][CDP_HIST_BUCKET_SIZE];
+	/* Enable percentile QoS latency stats */
+	qdf_atomic_t ul_delay_percentile;
+	/* Percentile QoS latency stats bucket */
+	uint64_t tx_latency_stats_per[CDP_MAX_DATA_TIDS][PERC_BUCKET_SIZE];
+	/* QoS Latency stats report */
+	struct dp_qos_latency_report qos_latency_report[SOLICITED_MAX];
+#endif /* WLAN_FEATURE_TSF_UPLINK_DELAY */
+#ifdef WLAN_FEATURE_UL_JITTER
+	/* accumulative delay jitter for every TX completion */
+	qdf_atomic_t ul_jitter_accum;
+	/* accumulative number of packets jitter has accumulated */
+	qdf_atomic_t ul_jitter_pkts_accum;
+	/* previous delay to calculate jitter */
+	qdf_atomic_t prev_delay;
+#endif /* WLAN_FEATURE_UL_JITTER */
+	/* vdev_stats_id - ID used for stats collection by FW from HW*/
+	uint8_t vdev_stats_id;
+#ifdef HW_TX_DELAY_STATS_ENABLE
+	/* hw tx delay stats enable */
+	uint8_t hw_tx_delay_stats_enabled;
+#endif
 #ifdef DP_RX_UDP_OVER_PEER_ROAM
 	uint32_t roaming_peer_status;
 	union dp_align_mac_addr roaming_peer_mac;
+#endif
+#ifdef DP_TRAFFIC_END_INDICATION
+	/* per vdev feature enable/disable status */
+	bool traffic_end_ind_en;
+	/* per vdev nbuf queue for traffic end indication packets */
+	qdf_nbuf_queue_t end_ind_pkt_q;
+#endif
+#ifdef FEATURE_DIRECT_LINK
+	/* Flag to indicate if to_fw should be set for tx pkts on this vdev */
+	bool to_fw;
+#endif
+	/* QDF VDEV operating mode  */
+	enum QDF_OPMODE qdf_opmode;
+
+#ifdef WLAN_TX_PKT_CAPTURE_ENH
+	/* TX capture feature to over ride return buffer manager */
+	bool is_override_rbm_id;
+	/* Return buffer manager ID */
+	uint8_t rbm_id;
+#endif
+
+#ifdef WLAN_FEATURE_TX_LATENCY_STATS
+	/* configuration for tx latency stats */
+	struct dp_tx_latency_config tx_latency_cfg;
+#endif
+	bool eapol_over_control_port_disable;
+	bool dp_eapol_stats;
+	/* Tx NSS stats received from FW */
+	struct cdp_htt_stats_tx_vdev_nss_tlv tx_vdev_nss;
+	struct dp_ul_delay_stats ul_delay_stats[UL_DELAY_CALC_ID_MAX];
+#ifdef DRIVER_PASSTHRU_MODE
+	qdf_freq_t passthru_freq;
 #endif
 };
 
@@ -2832,11 +5206,11 @@ typedef struct {
 } dp_ecm_policy;
 #endif
 
-/*
+/**
  * struct dp_peer_cached_bufq - cached_bufq to enqueue rx packets
  * @cached_bufq: nbuff list to enqueue rx packets
  * @bufq_lock: spinlock for nbuff list access
- * @thres: maximum threshold for number of rx buff to enqueue
+ * @thresh: maximum threshold for number of rx buff to enqueue
  * @entries: number of entries
  * @dropped: number of packets dropped
  */
@@ -2854,6 +5228,7 @@ struct dp_peer_cached_bufq {
  * @DP_PEER_AST_FLOWQ_LOW_PRIO: Low priority flow queue
  * @DP_PEER_AST_FLOWQ_UDP: flow queue type is UDP
  * @DP_PEER_AST_FLOWQ_NON_UDP: flow queue type is Non UDP
+ * @DP_PEER_AST_FLOWQ_MAX: max value
  */
 enum dp_peer_ast_flowq {
 	DP_PEER_AST_FLOWQ_HI_PRIO,
@@ -2863,13 +5238,13 @@ enum dp_peer_ast_flowq {
 	DP_PEER_AST_FLOWQ_MAX,
 };
 
-/*
+/**
  * struct dp_ast_flow_override_info - ast override info
- * @ast_index - ast indexes in peer map message
- * @ast_valid_mask - ast valid mask for each ast index
- * @ast_flow_mask - ast flow mask for each ast index
- * @tid_valid_low_pri_mask - per tid mask for low priority flow
- * @tid_valid_hi_pri_mask - per tid mask for hi priority flow
+ * @ast_idx: ast indexes in peer map message
+ * @ast_valid_mask: ast valid mask for each ast index
+ * @ast_flow_mask: ast flow mask for each ast index
+ * @tid_valid_low_pri_mask: per tid mask for low priority flow
+ * @tid_valid_hi_pri_mask: per tid mask for hi priority flow
  */
 struct dp_ast_flow_override_info {
 	uint16_t ast_idx[DP_PEER_AST_FLOWQ_MAX];
@@ -2879,12 +5254,30 @@ struct dp_ast_flow_override_info {
 	uint8_t tid_valid_hi_pri_mask;
 };
 
-/*
+#if defined(WLAN_FEATURE_11BE_MLO) && defined(DP_MLO_LINK_STATS_SUPPORT)
+/**
+ * struct dp_peer_ext_evt_info - peer extended event info
+ * @peer_id: peer_id from firmware
+ * @vdev_id: vdev ID
+ * @link_id: Link ID
+ * @link_id_valid: link_id_valid
+ * @peer_mac_addr: mac address of the peer
+ */
+struct dp_peer_ext_evt_info {
+	uint16_t peer_id;
+	uint8_t vdev_id;
+	uint8_t link_id;
+	bool link_id_valid;
+	uint8_t *peer_mac_addr;
+};
+#endif
+
+/**
  * struct dp_peer_ast_params - ast parameters for a msdu flow-queue
- * @ast_index - ast index populated by FW
- * @is_valid - ast flow valid mask
- * @valid_tid_mask - per tid mask for this ast index
- * @flowQ - flow queue id associated with this ast index
+ * @ast_idx: ast index populated by FW
+ * @is_valid: ast flow valid mask
+ * @valid_tid_mask: per tid mask for this ast index
+ * @flowQ: flow queue id associated with this ast index
  */
 struct dp_peer_ast_params {
 	uint16_t ast_idx;
@@ -2893,20 +5286,48 @@ struct dp_peer_ast_params {
 	uint8_t flowQ;
 };
 
+#define DP_MLO_FLOW_INFO_MAX	3
+
+/**
+ * struct dp_mlo_flow_override_info - Flow override info
+ * @ast_idx: Primary TCL AST Index
+ * @ast_idx_valid: Is AST index valid
+ * @chip_id: CHIP ID
+ * @tidmask: tidmask
+ * @cache_set_num: Cache set number
+ */
+struct dp_mlo_flow_override_info {
+	uint16_t ast_idx;
+	uint8_t ast_idx_valid;
+	uint8_t chip_id;
+	uint8_t tidmask;
+	uint8_t cache_set_num;
+};
+
+/**
+ * struct dp_mlo_link_info - Link info
+ * @peer_chip_id: Peer Chip ID
+ * @vdev_id: Vdev ID
+ */
+struct dp_mlo_link_info {
+	uint8_t peer_chip_id;
+	uint8_t vdev_id;
+};
+
 #ifdef WLAN_SUPPORT_MSCS
 /*MSCS Procedure based macros */
 #define IEEE80211_MSCS_MAX_ELEM_SIZE    5
 #define IEEE80211_TCLAS_MASK_CLA_TYPE_4  4
-/*
+/**
  * struct dp_peer_mscs_parameter - MSCS database obtained from
  * MSCS Request and Response in the control path. This data is used
  * by the AP to find out what priority to set based on the tuple
  * classification during packet processing.
- * @user_priority_bitmap - User priority bitmap obtained during
+ * @user_priority_bitmap: User priority bitmap obtained during
  * handshake
- * @user_priority_limit - User priority limit obtained during
+ * @user_priority_limit: User priority limit obtained during
  * handshake
- * @classifier_mask - params to be compared during processing
+ * @classifier_mask: params to be compared during processing
  */
 struct dp_peer_mscs_parameter {
 	uint8_t user_priority_bitmap;
@@ -2924,7 +5345,7 @@ struct dp_peer_mscs_parameter {
  * both compile time and run time. It is created
  * when 1st 4 address frame is received from
  * wds backhaul.
- * @osif_vdev: Handle to the OS shim SW's virtual device
+ * @osif_peer: Handle to the OS shim SW's virtual device
  * @init: wds ext netdev state
  */
 struct dp_wds_ext_peer {
@@ -2933,17 +5354,686 @@ struct dp_wds_ext_peer {
 };
 #endif /* QCA_SUPPORT_WDS_EXTENDED */
 
+#ifdef WLAN_SUPPORT_MESH_LATENCY
+/*Advanced Mesh latency feature based macros */
+
+/**
+ * struct dp_peer_mesh_latency_parameter - Mesh latency related
+ * parameters. This data is updated per peer per TID based on
+ * the flow tuple classification in external rule database
+ * during packet processing.
+ * @service_interval_dl: Service interval associated with TID in DL
+ * @burst_size_dl: Burst size additive over multiple flows in DL
+ * @service_interval_ul: Service interval associated with TID in UL
+ * @burst_size_ul: Burst size additive over multiple flows in UL
+ * @ac: custom ac derived from service interval
+ * @msduq: MSDU queue number within TID
+ */
+struct dp_peer_mesh_latency_parameter {
+	uint32_t service_interval_dl;
+	uint32_t burst_size_dl;
+	uint32_t service_interval_ul;
+	uint32_t burst_size_ul;
+	uint8_t ac;
+	uint8_t msduq;
+};
+#endif
+
+#ifdef WLAN_FEATURE_11BE_MLO
+/* Max number of links for MLO connection */
+#define DP_MAX_MLO_LINKS 4
+
+/**
+ * struct dp_peer_link_info - link peer information for MLO
+ * @mac_addr: Mac address
+ * @vdev_id: Vdev ID for current link peer
+ * @is_valid: flag for link peer info valid or not
+ * @chip_id: chip id
+ * @is_bridge_peer: flag to indicate if peer is bridge peer
+ */
+struct dp_peer_link_info {
+	union dp_align_mac_addr mac_addr;
+	uint8_t vdev_id;
+	uint8_t is_valid;
+	uint8_t chip_id;
+	uint8_t is_bridge_peer;
+};
+
+/**
+ * struct dp_mld_link_peers - this structure is used to get link peers
+ *			      pointer from mld peer
+ * @link_peers: link peers pointer array
+ * @num_links: number of link peers fetched
+ */
+struct dp_mld_link_peers {
+	struct dp_peer *link_peers[DP_MAX_MLO_LINKS];
+	uint8_t num_links;
+};
+#else
+#define DP_MAX_MLO_LINKS 0
+#endif
+
+/**
+ * struct dp_peer_setup_info - MLD peer setup information
+ * @mld_mac_addr: mld peer mac address
+ * @is_first_link: set true for first MLO link peer
+ * @is_primary_link: set true for MLO primary link peer
+ * @primary_umac_id: primary umac_id
+ * @num_links: number of links in MLO
+ * @is_bridge_peer: flag to indicate if peer is bridge peer or not
+ */
+struct dp_peer_setup_info {
+	union dp_align_mac_addr mld_mac_addr;
+	uint8_t is_first_link:1,
+		is_primary_link:1;
+	uint8_t primary_umac_id;
+	uint8_t num_links;
+	uint8_t is_bridge_peer;
+};
+
+typedef void *dp_txrx_ref_handle;
+
+/**
+ * struct dp_peer_per_pkt_tx_stats- Peer Tx stats updated in per pkt
+ *				Tx completion path
+ * @ucast: Unicast Packet Count
+ * @mcast: Multicast Packet Count
+ * @bcast: Broadcast Packet Count
+ * @nawds_mcast: NAWDS Multicast Packet Count
+ * @tx_success: Successful Tx Packets
+ * @nawds_mcast_drop: NAWDS Multicast Drop Count
+ * @ofdma: Total Packets as ofdma
+ * @non_amsdu_cnt: Number of MSDUs with no MSDU level aggregation
+ * @amsdu_cnt: Number of MSDUs part of AMSDU
+ * @tqm_rr_counter: Counters for dropped packet statistics
+ * @tqm_rr_counter.fw_rem: Discarded by firmware
+ * @tqm_rr_counter.fw_rem_notx: firmware_discard_untransmitted
+ * @tqm_rr_counter.fw_rem_tx: firmware_discard_transmitted
+ * @tqm_rr_counter.age_out: aged out in mpdu/msdu queues
+ * @tqm_rr_counter.fw_reason1: discarded by firmware reason 1
+ * @tqm_rr_counter.fw_reason2: discarded by firmware reason 2
+ * @tqm_rr_counter.fw_reason3: discarded by firmware reason  3
+ * @tqm_rr_counter.fw_rem_no_match: dropped due to fw no match command
+ * @tqm_rr_counter.drop_threshold: dropped due to HW threshold
+ * @tqm_rr_counter.drop_link_desc_na: dropped due resource
+ * not available in HW
+ * @tqm_rr_counter.invalid_drop: Invalid msdu drop
+ * @tqm_rr_counter.mcast_vdev_drop: MCAST drop configured for VDEV in HW
+ * @tqm_rr_counter.invalid_rr: Invalid TQM release reason
+ * @mpdu_retries: number of mpdu retries
+ * @total_mpdu_retries: total number of mpdu retries
+ * @failed_retry_count: packets failed due to retry above 802.11 retry limit
+ * @retry_count: packets successfully send after one or more retry
+ * @total_msdu_retries: total number of msdu packets retransmittions
+ * @multiple_retry_count: packets successfully sent after more than one retry
+ * @no_ack_count: no ack pkt count for different protocols
+ * @tx_success_twt: Successful Tx Packets in TWT session
+ * @last_tx_ts: last timestamp in jiffies when tx comp occurred
+ * @avg_sojourn_msdu: Avg sojourn msdu stat
+ * @protocol_trace_cnt: per-peer protocol counter
+ * @release_src_not_tqm: Counter to keep track of release source is not TQM
+ *			 in TX completion status processing
+ * @inval_link_id_pkt_cnt: Counter to capture Invalid Link Id
+ * @eapol_tx_comp_failures: Eapol Tx completion count
+ * @rekey_tx_comp_failures: GroupRekey Tx completion count
+ */
+struct dp_peer_per_pkt_tx_stats {
+	struct cdp_pkt_info ucast;
+	struct cdp_pkt_info mcast;
+	struct cdp_pkt_info bcast;
+	struct cdp_pkt_info nawds_mcast;
+	struct cdp_pkt_info tx_success;
+	uint32_t nawds_mcast_drop;
+	uint32_t ofdma;
+	uint32_t non_amsdu_cnt;
+	uint32_t amsdu_cnt;
+	union {
+		struct {
+			uint32_t frame_acked;
+			uint32_t fw_rem;
+			uint32_t fw_rem_tx;
+			uint32_t fw_rem_notx;
+			uint32_t age_out;
+			uint32_t fw_reason1;
+			uint32_t fw_reason2;
+			uint32_t fw_reason3;
+			uint32_t fw_rem_queue_disable;
+			uint32_t fw_rem_no_match;
+			uint32_t drop_threshold;
+			uint32_t drop_link_desc_na;
+			uint32_t invalid_drop;
+			uint32_t mcast_vdev_drop;
+			uint32_t vdev_mismatch_drop;
+			uint32_t invalid_rr;
+			uint64_t fw_rem_bytes;
+			uint64_t fw_rem_tx_bytes;
+		} res;
+		struct {
+			/* Above res structure and tqm_rr_update structure
+			 * should be mapped */
+			uint32_t drop_stats[HAL_TX_TQM_RR_MAX + 1];
+			uint64_t fw_rem_bytes;
+			uint64_t fw_rem_tx_bytes;
+		} tqm_rr_update;
+	} tqm_rr_counter;
+	uint32_t mpdu_retries;
+	uint32_t total_mpdu_retries;
+	uint32_t failed_retry_count;
+	uint32_t retry_count;
+	uint32_t total_msdu_retries;
+	uint32_t multiple_retry_count;
+	uint32_t no_ack_count[QDF_PROTO_SUBTYPE_MAX];
+	struct cdp_pkt_info tx_success_twt;
+	unsigned long last_tx_ts;
+	qdf_ewma_tx_lag avg_sojourn_msdu[CDP_DATA_TID_MAX];
+#ifdef VDEV_PEER_PROTOCOL_COUNT
+	struct protocol_trace_count protocol_trace_cnt[CDP_TRACE_MAX];
+#endif
+	uint32_t release_src_not_tqm;
+	uint32_t inval_link_id_pkt_cnt;
+	uint32_t eapol_tx_comp_failures[MAX_EAPOL_TX_COMP_STATUS];
+	uint32_t rekey_tx_comp_failures[MAX_EAPOL_TX_COMP_STATUS];
+};
+
+/**
+ * struct dp_peer_extd_tx_stats - Peer Tx stats updated in either
+ *	per pkt Tx completion path when macro QCA_ENHANCED_STATS_SUPPORT is
+ *	disabled or in HTT Tx PPDU completion path when macro is enabled
+ * @stbc: Packets in STBC
+ * @ldpc: Packets in LDPC
+ * @retries: Packet retries
+ * @pkt_type: pkt count for different .11 modes
+ * @wme_ac_type: Wireless Multimedia type Count
+ * @excess_retries_per_ac: Wireless Multimedia type Count
+ * @ampdu_cnt: completion of aggregation
+ * @non_ampdu_cnt: tx completion not aggregated
+ * @num_ppdu_cookie_valid: no. of valid ppdu cookies rcvd from FW
+ * @tx_ppdus: ppdus in tx
+ * @tx_mpdus_success: mpdus successful in tx
+ * @tx_mpdus_tried: mpdus tried in tx
+ * @tx_rate: Tx Rate in kbps
+ * @last_tx_rate: Last tx rate for unicast packets
+ * @last_tx_rate_mcs: Tx rate mcs for unicast packets
+ * @mcast_last_tx_rate: Last tx rate for multicast packets
+ * @mcast_last_tx_rate_mcs: Last tx rate mcs for multicast
+ * @rnd_avg_tx_rate: Rounded average tx rate
+ * @avg_tx_rate: Average TX rate
+ * @tx_ratecode: Tx rate code of last frame
+ * @pream_punct_cnt: Preamble Punctured count
+ * @sgi_count: SGI count
+ * @nss: Packet count for different num_spatial_stream values
+ * @bw: Packet Count for different bandwidths
+ * @ru_start: RU start index
+ * @ru_tones: RU tones size
+ * @ru_loc: pkt info for RU location 26/ 52/ 106/ 242/ 484 counter
+ * @transmit_type: pkt info for tx transmit type
+ * @mu_group_id: mumimo mu group id
+ * @last_ack_rssi: RSSI of last acked packet
+ * @avg_ack_rssi: Averaged RSSI of acked packets
+ * @prev_ack_rssi: Previous RSSI of last acked packet
+ * @nss_info: NSS 1,2, ...8
+ * @mcs_info: MCS index
+ * @bw_info: Bandwidth
+ *       <enum 0 bw_20_MHz>
+ *       <enum 1 bw_40_MHz>
+ *       <enum 2 bw_80_MHz>
+ *       <enum 3 bw_160_MHz>
+ * @gi_info: <enum 0     0_8_us_sgi > Legacy normal GI
+ *       <enum 1     0_4_us_sgi > Legacy short GI
+ *       <enum 2     1_6_us_sgi > HE related GI
+ *       <enum 3     3_2_us_sgi > HE
+ * @preamble_info: preamble
+ * @tx_ucast_total: total ucast count
+ * @tx_ucast_success: total ucast success count
+ * @retries_mpdu: mpdu number of successfully transmitted after retries
+ * @mpdu_success_with_retries: mpdu retry count in case of successful tx
+ * @su_be_ppdu_cnt: SU Tx packet count for 11BE
+ * @mu_be_ppdu_cnt: MU Tx packet count for 11BE
+ * @punc_bw: MSDU count for punctured bw
+ * @rts_success: RTS success count
+ * @rts_failure: RTS failure count
+ * @bar_cnt: Block ACK Request frame count
+ * @ndpa_cnt: NDP announcement frame count
+ * @rssi_chain: rssi chain
+ * @wme_ac_type_bytes: Wireless Multimedia bytes Count
+ * @tx_ppdu_duration: Tx PPDU Duration
+ */
+struct dp_peer_extd_tx_stats {
+	uint32_t stbc;
+	uint32_t ldpc;
+	uint32_t retries;
+	struct cdp_pkt_type pkt_type[DOT11_MAX];
+	uint32_t wme_ac_type[WME_AC_MAX];
+	uint32_t excess_retries_per_ac[WME_AC_MAX];
+	uint32_t ampdu_cnt;
+	uint32_t non_ampdu_cnt;
+	uint32_t num_ppdu_cookie_valid;
+	uint32_t tx_ppdus;
+	uint32_t tx_mpdus_success;
+	uint32_t tx_mpdus_tried;
+
+	uint32_t tx_rate;
+	uint32_t last_tx_rate;
+	uint32_t last_tx_rate_mcs;
+	uint32_t mcast_last_tx_rate;
+	uint32_t mcast_last_tx_rate_mcs;
+	uint64_t rnd_avg_tx_rate;
+	uint64_t avg_tx_rate;
+	uint16_t tx_ratecode;
+
+	uint32_t sgi_count[MAX_GI];
+	uint32_t pream_punct_cnt;
+	uint32_t nss[SS_COUNT];
+	uint32_t bw[MAX_BW];
+	uint32_t ru_start;
+	uint32_t ru_tones;
+	struct cdp_tx_pkt_info ru_loc[MAX_RU_LOCATIONS];
+
+	struct cdp_tx_pkt_info transmit_type[MAX_TRANSMIT_TYPES];
+	uint32_t mu_group_id[MAX_MU_GROUP_ID];
+
+	uint32_t last_ack_rssi;
+	uint32_t avg_ack_rssi;
+	uint32_t prev_ack_rssi;
+
+	uint32_t nss_info:4,
+		 mcs_info:4,
+		 bw_info:4,
+		 gi_info:4,
+		 preamble_info:4;
+
+	uint32_t retries_mpdu;
+	uint32_t mpdu_success_with_retries;
+	struct cdp_pkt_info tx_ucast_total;
+	struct cdp_pkt_info tx_ucast_success;
+#ifdef WLAN_FEATURE_11BE
+	struct cdp_pkt_type su_be_ppdu_cnt;
+	struct cdp_pkt_type mu_be_ppdu_cnt[TXRX_TYPE_MU_MAX];
+	uint32_t punc_bw[MAX_PUNCTURED_MODE];
+#endif
+	uint32_t rts_success;
+	uint32_t rts_failure;
+	uint32_t bar_cnt;
+	uint32_t ndpa_cnt;
+	int32_t rssi_chain[CDP_RSSI_CHAIN_LEN];
+	uint64_t wme_ac_type_bytes[WME_AC_MAX];
+	uint64_t tx_ppdu_duration;
+};
+
+struct dp_peer_ezmesh_tx_stats {
+	uint32_t tx_rate;
+	uint32_t last_tx_rate;
+	uint32_t last_ack_rssi;
+	uint32_t avg_ack_rssi;
+	uint32_t prev_ack_rssi;
+};
+
+/**
+ * struct dp_peer_per_pkt_rx_stats - Peer Rx stats updated in per pkt Rx path
+ * @rcvd_reo: Packets received on the reo ring
+ * @rx_lmac: Packets received on each lmac
+ * @unicast: Total unicast packets
+ * @multicast: Total multicast packets
+ * @bcast:  Broadcast Packet Count
+ * @raw: Raw Packets received
+ * @nawds_mcast_drop: Total NAWDS multicast packets dropped
+ * @mec_drop: Total MEC packets dropped
+ * @ppeds_drop: Total DS packets dropped
+ * @last_rx_ts: last timestamp in jiffies when RX happened
+ * @intra_bss: Intra BSS statistics
+ * @intra_bss.pkts: Intra BSS packets received
+ * @intra_bss.fail: Intra BSS packets failed
+ * @intra_bss.mdns_no_fws: Intra BSS MDNS packets not forwarded
+ * @err: error counters
+ * @err.mic_err: Rx MIC errors CCMP
+ * @err.decrypt_err: Rx Decryption Errors CRC
+ * @err.fcserr: rx MIC check failed (CCMP)
+ * @err.pn_err: pn check failed
+ * @err.oor_err: Rx OOR errors
+ * @err.jump_2k_err: 2k jump errors
+ * @err.rxdma_wifi_parse_err: rxdma wifi parse errors
+ * @non_amsdu_cnt: Number of MSDUs with no MSDU level aggregation
+ * @amsdu_cnt: Number of MSDUs part of AMSDU
+ * @rx_retries: retries of packet in rx
+ * @multipass_rx_pkt_drop: Dropped multipass rx pkt
+ * @peer_unauth_rx_pkt_drop: Unauth rx packet drops
+ * @policy_check_drop: policy check drops
+ * @to_stack_twt: Total packets sent up the stack in TWT session
+ * @rx_success: Total RX success count
+ * @protocol_trace_cnt: per-peer protocol counters
+ * @mcast_3addr_drop:
+ * @rx_total: total rx count
+ * @inval_link_id_pkt_cnt: Counter to capture Invalid Link Id
+ * @proto: Datapath protocol statistics per-peer
+ */
+struct dp_peer_per_pkt_rx_stats {
+	struct cdp_pkt_info rcvd_reo[CDP_MAX_RX_RINGS];
+	struct cdp_pkt_info rx_lmac[CDP_MAX_LMACS];
+	struct cdp_pkt_info unicast;
+	struct cdp_pkt_info multicast;
+	struct cdp_pkt_info bcast;
+	struct cdp_pkt_info raw;
+	uint32_t nawds_mcast_drop;
+	struct cdp_pkt_info mec_drop;
+	struct cdp_pkt_info ppeds_drop;
+	unsigned long last_rx_ts;
+	struct {
+		struct cdp_pkt_info pkts;
+		struct cdp_pkt_info fail;
+		uint32_t mdns_no_fwd;
+	} intra_bss;
+	struct {
+		uint32_t mic_err;
+		uint32_t decrypt_err;
+		uint32_t fcserr;
+		uint32_t pn_err;
+		uint32_t oor_err;
+		uint32_t jump_2k_err;
+		uint32_t rxdma_wifi_parse_err;
+	} err;
+	uint32_t non_amsdu_cnt;
+	uint32_t amsdu_cnt;
+	uint32_t rx_retries;
+	uint32_t multipass_rx_pkt_drop;
+	uint32_t peer_unauth_rx_pkt_drop;
+	uint32_t policy_check_drop;
+	struct cdp_pkt_info to_stack_twt;
+	struct cdp_pkt_info rx_success;
+#ifdef VDEV_PEER_PROTOCOL_COUNT
+	struct protocol_trace_count protocol_trace_cnt[CDP_TRACE_MAX];
+#endif
+	uint32_t mcast_3addr_drop;
+#ifdef IPA_OFFLOAD
+	struct cdp_pkt_info rx_total;
+#endif
+	uint32_t inval_link_id_pkt_cnt;
+#ifdef QCA_DP_PROTOCOL_STATS
+	struct cdp_rx_proto_stats proto;
+#endif
+};
+
+/**
+ * struct dp_peer_extd_rx_stats - Peer Rx stats updated in either
+ *	per pkt Rx path when macro QCA_ENHANCED_STATS_SUPPORT is disabled or in
+ *	Rx monitor patch when macro is enabled
+ * @pkt_type: pkt counter for different .11 modes
+ * @wme_ac_type: Wireless Multimedia type Count
+ * @mpdu_cnt_fcs_ok: SU Rx success mpdu count
+ * @mpdu_cnt_fcs_err: SU Rx fail mpdu count
+ * @non_ampdu_cnt: Number of MSDUs with no MPDU level aggregation
+ * @ampdu_cnt: Number of MSDUs part of AMSPU
+ * @rx_mpdus: mpdu in rx
+ * @rx_ppdus: ppdu in rx
+ * @su_ax_ppdu_cnt: SU Rx packet count for .11ax
+ * @rx_mu: Rx MU stats
+ * @reception_type: Reception type of packets
+ * @ppdu_cnt: PPDU packet count in reception type
+ * @sgi_count: sgi count
+ * @nss: packet count in spatiel Streams
+ * @ppdu_nss: PPDU packet count in spatial streams
+ * @bw: Packet Count in different bandwidths
+ * @rx_mpdu_cnt: rx mpdu count per MCS rate
+ * @rx_rate: Rx rate
+ * @last_rx_rate: Previous rx rate
+ * @rnd_avg_rx_rate: Rounded average rx rate
+ * @avg_rx_rate: Average Rx rate
+ * @rx_ratecode: Rx rate code of last frame
+ * @avg_snr: Average snr
+ * @rx_snr_measured_time: Time at which snr is measured
+ * @snr: SNR of received signal
+ * @last_snr: Previous snr
+ * @nss_info: NSS 1,2, ...8
+ * @mcs_info: MCS index
+ * @bw_info: Bandwidth
+ *       <enum 0 bw_20_MHz>
+ *       <enum 1 bw_40_MHz>
+ *       <enum 2 bw_80_MHz>
+ *       <enum 3 bw_160_MHz>
+ * @gi_info: <enum 0     0_8_us_sgi > Legacy normal GI
+ *       <enum 1     0_4_us_sgi > Legacy short GI
+ *       <enum 2     1_6_us_sgi > HE related GI
+ *       <enum 3     3_2_us_sgi > HE
+ * @preamble_info: preamble
+ * @mpdu_retry_cnt: retries of mpdu in rx
+ * @su_be_ppdu_cnt: SU Rx packet count for BE
+ * @mu_be_ppdu_cnt: MU rx packet count for BE
+ * @punc_bw: MSDU count for punctured bw
+ * @bar_cnt: Block ACK Request frame count
+ * @ndpa_cnt: NDP announcement frame count
+ * @wme_ac_type_bytes: Wireless Multimedia type Bytes Count
+ * @rx_ppdu_duration: Rx PPDU Duration
+ * @retried_msdu_count: rx msdu retries count
+ * @rx_total: total rx count
+ */
+struct dp_peer_extd_rx_stats {
+	struct cdp_pkt_type pkt_type[DOT11_MAX];
+	uint32_t wme_ac_type[WME_AC_MAX];
+	uint32_t mpdu_cnt_fcs_ok;
+	uint32_t mpdu_cnt_fcs_err;
+	uint32_t non_ampdu_cnt;
+	uint32_t ampdu_cnt;
+	uint32_t rx_mpdus;
+	uint32_t rx_ppdus;
+
+	struct cdp_pkt_type su_ax_ppdu_cnt;
+	struct cdp_rx_mu rx_mu[TXRX_TYPE_MU_MAX];
+	uint32_t reception_type[MAX_RECEPTION_TYPES];
+	uint32_t ppdu_cnt[MAX_RECEPTION_TYPES];
+
+	uint32_t sgi_count[MAX_GI];
+	uint32_t nss[SS_COUNT];
+	uint32_t ppdu_nss[SS_COUNT];
+	uint32_t bw[MAX_BW];
+	uint32_t rx_mpdu_cnt[MAX_MCS];
+
+	uint32_t rx_rate;
+	uint32_t last_rx_rate;
+	uint32_t rnd_avg_rx_rate;
+	uint32_t avg_rx_rate;
+	uint32_t rx_ratecode;
+
+	uint32_t avg_snr;
+	unsigned long rx_snr_measured_time;
+	uint8_t snr;
+	uint8_t last_snr;
+
+	uint32_t nss_info:4,
+		 mcs_info:4,
+		 bw_info:4,
+		 gi_info:4,
+		 preamble_info:4;
+
+	uint32_t mpdu_retry_cnt;
+#ifdef WLAN_FEATURE_11BE
+	struct cdp_pkt_type su_be_ppdu_cnt;
+	struct cdp_pkt_type mu_be_ppdu_cnt[TXRX_TYPE_MU_MAX];
+	uint32_t punc_bw[MAX_PUNCTURED_MODE];
+#endif
+	uint32_t bar_cnt;
+	uint32_t ndpa_cnt;
+	uint64_t wme_ac_type_bytes[WME_AC_MAX];
+	uint64_t rx_ppdu_duration;
+	uint32_t retried_msdu_count;
+	struct cdp_pkt_info rx_total;
+};
+
+struct dp_peer_ezmesh_rx_stats {
+	uint32_t avg_snr;
+	uint8_t snr;
+	uint8_t last_snr;
+};
+
+/**
+ * struct dp_peer_per_pkt_stats - Per pkt stats for peer
+ * @tx: Per pkt Tx stats
+ * @rx: Per pkt Rx stats
+ */
+struct dp_peer_per_pkt_stats {
+	struct dp_peer_per_pkt_tx_stats tx;
+	struct dp_peer_per_pkt_rx_stats rx;
+};
+
+/**
+ * struct dp_peer_extd_stats - Stats from extended path for peer
+ * @tx: Extended path tx stats
+ * @rx: Extended path rx stats
+ */
+struct dp_peer_extd_stats {
+	struct dp_peer_extd_tx_stats tx;
+	struct dp_peer_extd_rx_stats rx;
+};
+
+struct dp_peer_ezmesh_stats {
+	struct dp_peer_ezmesh_tx_stats tx;
+	struct dp_peer_ezmesh_rx_stats rx;
+};
+
+/**
+ * struct dp_peer_stats - Peer stats
+ * @per_pkt_stats: Per packet path stats
+ * @extd_stats: Extended path stats
+ * @tx_latency: transmit latency stats
+ * @ezmesh_stats: stats for ezmesh
+ */
+struct dp_peer_stats {
+	struct dp_peer_per_pkt_stats per_pkt_stats;
+#ifndef QCA_ENHANCED_STATS_SUPPORT
+	struct dp_peer_extd_stats extd_stats;
+#endif
+#ifdef WLAN_FEATURE_TX_LATENCY_STATS
+	struct dp_tx_latency tx_latency;
+#endif
+#ifdef WLAN_FEATURE_SON
+	struct dp_peer_ezmesh_stats ezmesh_stats;
+#endif
+};
+
+/**
+ * struct dp_local_link_id_peer_map - Mapping table entry for link peer mac
+ *				      address to local_link_id
+ * @in_use: set if this entry is having valid mapping between local_link_id
+ *	    and the link peer mac address.
+ * @local_link_id: local_link_id assigned to the link peer
+ * @mac_addr: link peer mac address
+ */
+struct dp_local_link_id_peer_map {
+	uint8_t in_use;
+	uint8_t local_link_id;
+	union dp_align_mac_addr mac_addr;
+};
+
+/**
+ * struct dp_txrx_peer: DP txrx_peer structure used in per pkt path
+ * @vdev: VDEV to which this peer is associated
+ * @peer_id: peer ID for this peer
+ * @authorize: Set when authorized
+ * @in_twt: in TWT session
+ * @hw_txrx_stats_en: Indicate HW offload vdev stats
+ * @is_mld_peer:1: MLD peer
+ * @tx_failed: Total Tx failure
+ * @comp_pkt: Pkt Info for which completions were received
+ * @to_stack: Total packets sent up the stack
+ * @delay_stats: Peer delay stats
+ * @jitter_stats: Peer jitter stats
+ * @security: Security credentials
+ * @nawds_enabled: NAWDS flag
+ * @bss_peer: set for bss peer
+ * @isolation: enable peer isolation for this peer
+ * @wds_enabled: WDS peer
+ * @is_dms: DMS enabled peer
+ * @wds_ecm:
+ * @flush_in_progress:
+ * @bufq_info:
+ * @mpass_peer_list_elem: node in the special peer list element
+ * @vlan_id: vlan id for key
+ * @wds_ext:
+ * @osif_rx:
+ * @rx_tid:
+ * @sawf_stats:
+ * @bw: bandwidth of peer connection
+ * @mpdu_retry_threshold: MPDU retry threshold to increment tx bad count
+ * @band: Link ID to band mapping
+ * @ll_id_peer_map: Mapping table for link peer mac address to local_link_id
+ * @ll_band: Local link id band mapping
+ * @stats_arr_size: peer stats array size
+ * @stats: Peer link and mld statistics
+ */
+struct dp_txrx_peer {
+	struct dp_vdev *vdev;
+	uint16_t peer_id;
+	uint8_t authorize:1,
+		in_twt:1,
+		hw_txrx_stats_en:1,
+		is_mld_peer:1;
+	uint32_t tx_failed;
+	struct cdp_pkt_info comp_pkt;
+	struct cdp_pkt_info to_stack;
+
+	struct dp_peer_delay_stats *delay_stats;
+
+	struct cdp_peer_tid_stats *jitter_stats;
+
+	struct {
+		enum cdp_sec_type sec_type;
+		u_int32_t michael_key[2]; /* relevant for TKIP */
+	} security[2]; /* 0 -> multicast, 1 -> unicast */
+
+	uint16_t nawds_enabled:1,
+		bss_peer:1,
+		isolation:1,
+		wds_enabled:1,
+		is_dms:1;
+#ifdef WDS_VENDOR_EXTENSION
+	dp_ecm_policy wds_ecm;
+#endif
+#ifdef PEER_CACHE_RX_PKTS
+	qdf_atomic_t flush_in_progress;
+	struct dp_peer_cached_bufq bufq_info;
+#endif
+#ifdef QCA_MULTIPASS_SUPPORT
+	TAILQ_ENTRY(dp_txrx_peer) mpass_peer_list_elem;
+	uint16_t vlan_id;
+#endif
+#ifdef QCA_SUPPORT_WDS_EXTENDED
+	struct dp_wds_ext_peer wds_ext;
+	ol_txrx_rx_fp osif_rx;
+#endif
+	struct dp_rx_tid_defrag rx_tid[DP_MAX_TIDS];
+#ifdef CONFIG_SAWF
+	struct dp_peer_sawf_stats *sawf_stats;
+#endif
+#ifdef DP_PEER_EXTENDED_API
+	enum cdp_peer_bw bw;
+	uint8_t mpdu_retry_threshold;
+#endif
+#if defined WLAN_FEATURE_11BE_MLO && defined DP_MLO_LINK_STATS_SUPPORT
+	/* Link ID to band mapping, (1 MLD + DP_MAX_MLO_LINKS) */
+	uint8_t band[DP_MAX_MLO_LINKS + 1];
+
+	struct dp_local_link_id_peer_map ll_id_peer_map[DP_MAX_MLO_LINKS];
+	uint8_t ll_band[DP_MAX_MLO_LINKS + 1];
+#endif
+	uint8_t stats_arr_size;
+
+	/* dp_peer_stats should be the last member in the structure */
+	struct dp_peer_stats stats[];
+};
+
 /* Peer structure for data path state */
 struct dp_peer {
+	struct dp_txrx_peer *txrx_peer;
+#ifdef WIFI_MONITOR_SUPPORT
+	struct dp_mon_peer *monitor_peer;
+#endif
+	/* peer ID for this peer */
+	uint16_t peer_id;
+
 	/* VDEV to which this peer is associated */
 	struct dp_vdev *vdev;
 
 	struct dp_ast_entry *self_ast_entry;
 
 	qdf_atomic_t ref_cnt;
-
-	/* peer ID for this peer */
-	uint16_t peer_id;
 
 	union dp_align_mac_addr mac_addr;
 
@@ -2952,10 +6042,8 @@ struct dp_peer {
 	/* node in the hash table bin's list of peers */
 	TAILQ_ENTRY(dp_peer) hash_list_elem;
 
-	/* TID structures */
-	struct dp_rx_tid rx_tid[DP_MAX_TIDS];
-	struct dp_peer_tx_capture tx_capture;
-
+	/* TID structures pointer */
+	struct dp_rx_tid *rx_tid;
 
 	/* TBD: No transmit TID state required? */
 
@@ -2965,39 +6053,30 @@ struct dp_peer {
 	} security[2]; /* 0 -> multicast, 1 -> unicast */
 
 	/* NAWDS Flag and Bss Peer bit */
-	uint16_t nawds_enabled:1, /* NAWDS flag */
-		bss_peer:1, /* set for bss peer */
-		wds_enabled:1, /* WDS peer */
+	uint16_t bss_peer:1, /* set for bss peer */
 		authorize:1, /* Set when authorized */
-		nac:1, /* NAC Peer*/
-		tx_cap_enabled:1, /* Peer's tx-capture is enabled */
-		rx_cap_enabled:1, /* Peer's rx-capture is enabled */
 		valid:1, /* valid bit */
-		in_twt:1, /* in TWT session */
 		delete_in_progress:1, /* Indicate kickout sent */
-		sta_self_peer:1; /* Indicate STA self peer */
-
-#ifdef QCA_SUPPORT_PEER_ISOLATION
-	bool isolation; /* enable peer isolation for this peer */
-#endif
+		sta_self_peer:1, /* Indicate STA self peer */
+		is_tdls_peer:1; /* Indicate TDLS peer */
 
 	/* MCL specific peer local id */
 	uint16_t local_id;
 	enum ol_txrx_peer_state state;
+
+#ifdef WLAN_FEATURE_11BE_MLO
+	uint8_t first_link:1, /* first link peer for MLO */
+		primary_link:1; /* primary link for MLO */
+#endif
+
 	qdf_spinlock_t peer_info_lock;
+	qdf_spinlock_t txrx_peer_lock;
 
-	/* Peer Stats */
-	struct cdp_peer_stats stats;
-
-	/* Peer extended stats */
-	struct cdp_peer_ext_stats *pext_stats;
+	/* Peer calibrated stats */
+	struct cdp_calibr_stats stats;
 
 	TAILQ_HEAD(, dp_ast_entry) ast_entry_list;
 	/* TBD */
-
-#ifdef WDS_VENDOR_EXTENSION
-	dp_ecm_policy wds_ecm;
-#endif
 
 	/* Active Block ack sessions */
 	uint16_t active_ba_session_cnt;
@@ -3011,35 +6090,7 @@ struct dp_peer {
 	 */
 	uint8_t kill_256_sessions;
 	qdf_atomic_t is_default_route_set;
-	/* Peer level flag to check peer based pktlog enabled or
-	 * disabled
-	 */
-	uint8_t peer_based_pktlog_filter;
 
-	/* rdk statistics context */
-	struct cdp_peer_rate_stats_ctx *rdkstats_ctx;
-	/* average sojourn time */
-	qdf_ewma_tx_lag avg_sojourn_msdu[CDP_DATA_TID_MAX];
-
-#ifdef QCA_MULTIPASS_SUPPORT
-	/* node in the special peer list element */
-	TAILQ_ENTRY(dp_peer) mpass_peer_list_elem;
-	/* vlan id for key */
-	uint16_t vlan_id;
-#endif
-
-#ifdef PEER_CACHE_RX_PKTS
-	qdf_atomic_t flush_in_progress;
-	struct dp_peer_cached_bufq bufq_info;
-#endif
-#ifdef FEATURE_PERPKT_INFO
-	/* delayed ba ppdu stats handling */
-	struct cdp_delayed_tx_completion_ppdu_user delayed_ba_ppdu_stats;
-	/* delayed ba flag */
-	bool last_delayed_ba;
-	/* delayed ba ppdu id */
-	uint32_t last_delayed_ba_ppduid;
-#endif
 #ifdef QCA_PEER_MULTIQ_SUPPORT
 	struct dp_peer_ast_params peer_ast_flowq_idx[DP_PEER_AST_FLOWQ_MAX];
 #endif
@@ -3050,18 +6101,64 @@ struct dp_peer {
 
 	uint8_t peer_state;
 	qdf_spinlock_t peer_state_lock;
+#ifdef DP_PEER_UNMAP_TRACK
+	uint32_t unmap_track_cookie;
+#endif
 #ifdef WLAN_SUPPORT_MSCS
 	struct dp_peer_mscs_parameter mscs_ipv4_parameter, mscs_ipv6_parameter;
 	bool mscs_active;
 #endif
-#ifdef QCA_SUPPORT_WDS_EXTENDED
-	struct dp_wds_ext_peer wds_ext;
-	ol_txrx_rx_fp osif_rx;
+#ifdef WLAN_SUPPORT_MESH_LATENCY
+	struct dp_peer_mesh_latency_parameter mesh_latency_params[DP_MAX_TIDS];
+#endif
+#ifdef WLAN_FEATURE_11BE_MLO
+	/* peer type */
+	enum cdp_peer_type peer_type;
+	/*---------for link peer---------*/
+	struct dp_peer *mld_peer;
+
+	/*Link ID of link peer*/
+	uint8_t link_id;
+	bool link_id_valid;
+	uint8_t local_link_id;
+
+	/*---------for mld peer----------*/
+	struct dp_peer_link_info link_peers[DP_MAX_MLO_LINKS];
+	uint8_t num_links;
+	DP_MUTEX_TYPE link_peers_info_lock;
+#ifdef WLAN_FEATURE_11BE_MLO_3_LINK_TX
+	qdf_spinlock_t flow_info_lock;
+	uint32_t flow_cnt[CDP_DATA_TID_MAX];
+	uint8_t tid_weight[CDP_DATA_TID_MAX];
+#endif
+#endif
+#ifdef CONFIG_SAWF_DEF_QUEUES
+	struct dp_peer_sawf *sawf;
+#endif
+	/* AST hash index for peer in HW */
+	uint16_t ast_idx;
+
+	/* AST hash value for peer in HW */
+	uint16_t ast_hash;
+
+	/* Peer Frequency */
+	uint32_t freq;
+
+	/* peer setup info */
+	struct dp_peer_setup_info setup_info;
+
+#ifdef CONFIG_BORON
+	/* Tx msdu flow pointer index */
+	bool txpt_classify_idx_valid;
+	uint8_t txpt_classify_idx;
+#endif
+#ifdef DRIVER_PASSTHRU_MODE
+	uint8_t is_peer_assoc_done;
 #endif
 };
 
-/*
- * dp_invalid_peer_msg
+/**
+ * struct dp_invalid_peer_msg - Invalid peer message
  * @nbuf: data buffer
  * @wh: 802.11 header
  * @vdev_id: id of vdev
@@ -3072,11 +6169,11 @@ struct dp_invalid_peer_msg {
 	uint8_t vdev_id;
 };
 
-/*
- * dp_tx_me_buf_t: ME buffer
- * next: pointer to next buffer
- * data: Destination Mac address
- * paddr_macbuf: physical address for dest_mac
+/**
+ * struct dp_tx_me_buf_t - ME buffer
+ * @next: pointer to next buffer
+ * @data: Destination Mac address
+ * @paddr_macbuf: physical address for dest_mac
  */
 struct dp_tx_me_buf_t {
 	/* Note: ME buf pool initialization logic expects next pointer to
@@ -3088,6 +6185,7 @@ struct dp_tx_me_buf_t {
 
 #if defined(WLAN_SUPPORT_RX_FLOW_TAG) || defined(WLAN_SUPPORT_RX_FISA)
 struct hal_rx_fst;
+#endif /* WLAN_SUPPORT_RX_FLOW_TAG || WLAN_SUPPORT_RX_FISA */
 
 #ifdef WLAN_SUPPORT_RX_FLOW_TAG
 struct dp_rx_fse {
@@ -3102,7 +6200,15 @@ struct dp_rx_fse {
 	/* Flag indicating whether flow is IPv4 address tuple */
 	uint8_t is_ipv4_addr_entry;
 	/* Flag indicating whether flow is valid */
-	uint8_t is_valid;
+	/* Flag indicating whether fse tid mismatch has been detected */
+	uint8_t is_valid:1,
+		mismatch:1;
+	/* Service id */
+	uint32_t svc_id;
+	/* tid */
+	uint8_t tid;
+	/* Destination Mac address */
+	union dp_align_mac_addr dest_mac;
 };
 
 struct dp_rx_fst {
@@ -3129,159 +6235,25 @@ struct dp_rx_fst {
 	qdf_atomic_t is_cache_update_pending;
 	/* Flag to indicate completion of FSE setup in HW/FW */
 	bool fse_setup_done;
+	/* Last ring id used to add a flow */
+	uint8_t ring_id;
+	/* number of IPv4 flows inserted */
+	uint16_t ipv4_fse_cnt;
+	/* number of IPv6 flows inserted */
+	uint16_t ipv6_fse_cnt;
+	/* lock to prevent concurrent table access */
+	qdf_spinlock_t fst_lock;
+
 };
 
 #define DP_RX_GET_SW_FT_ENTRY_SIZE sizeof(struct dp_rx_fse)
-#elif WLAN_SUPPORT_RX_FISA
 
-struct dp_fisa_stats {
-	/* flow index invalid from RX HW TLV */
-	uint32_t invalid_flow_index;
-	uint32_t reo_mismatch;
-	 uint32_t incorrect_rdi;
-};
-
-enum fisa_aggr_ret {
-	FISA_AGGR_DONE,
-	FISA_AGGR_NOT_ELIGIBLE,
-	FISA_FLUSH_FLOW
-};
-
-/**
- * struct fisa_pkt_hist_elem - FISA Packet history element
- * @ts: timestamp indicating when the packet was received by FISA framework.
- * @tlvs: record of TLVS for the packet coming to FISA framework
- */
-struct fisa_pkt_hist_elem {
-	qdf_time_t ts;
-	struct rx_pkt_tlvs tlvs;
-};
-
-/**
- * struct fisa_pkt_hist - FISA Packet history structure
- * @hist_elem: array of hist elements
- * @idx: index indicating the next location to be used in the array.
- */
-struct fisa_pkt_hist {
-	struct fisa_pkt_hist_elem hist_elem[FISA_FLOW_MAX_AGGR_COUNT];
-	uint32_t idx;
-};
-
-struct dp_fisa_rx_sw_ft {
-	/* HAL Rx Flow Search Entry which matches HW definition */
-	void *hw_fse;
-	/* hash value */
-	uint32_t flow_hash;
-	/* toeplitz hash value*/
-	uint32_t flow_id_toeplitz;
-	/* Flow index, equivalent to hash value truncated to FST size */
-	uint32_t flow_id;
-	/* Stats tracking for this flow */
-	struct cdp_flow_stats stats;
-	/* Flag indicating whether flow is IPv4 address tuple */
-	uint8_t is_ipv4_addr_entry;
-	/* Flag indicating whether flow is valid */
-	uint8_t is_valid;
-	uint8_t is_populated;
-	uint8_t is_flow_udp;
-	uint8_t is_flow_tcp;
-	qdf_nbuf_t head_skb;
-	uint16_t cumulative_l4_checksum;
-	uint16_t adjusted_cumulative_ip_length;
-	uint16_t cur_aggr;
-	uint16_t napi_flush_cumulative_l4_checksum;
-	uint16_t napi_flush_cumulative_ip_length;
-	qdf_nbuf_t last_skb;
-	uint32_t head_skb_ip_hdr_offset;
-	uint32_t head_skb_l4_hdr_offset;
-	struct cdp_rx_flow_tuple_info rx_flow_tuple_info;
-	uint8_t napi_id;
-	struct dp_vdev *vdev;
-	uint64_t bytes_aggregated;
-	uint32_t flush_count;
-	uint32_t aggr_count;
-	uint8_t do_not_aggregate;
-	uint16_t hal_cumultive_ip_len;
-	struct dp_soc *soc_hdl;
-	/* last aggregate count fetched from RX PKT TLV */
-	uint32_t last_hal_aggr_count;
-	uint32_t cur_aggr_gso_size;
-	struct udphdr *head_skb_udp_hdr;
-	uint16_t frags_cumulative_len;
-	/* CMEM parameters */
-	uint32_t cmem_offset;
-	uint32_t metadata;
-	uint32_t reo_dest_indication;
-	qdf_time_t flow_init_ts;
-	qdf_time_t last_accessed_ts;
-#ifdef WLAN_SUPPORT_RX_FISA_HIST
-	struct fisa_pkt_hist *pkt_hist;
-#endif
-};
-
-#define DP_RX_GET_SW_FT_ENTRY_SIZE sizeof(struct dp_fisa_rx_sw_ft)
-#define MAX_FSE_CACHE_FL_HST 10
-/**
- * struct fse_cache_flush_history - Debug history cache flush
- * @timestamp: Entry update timestamp
- * @flows_added: Number of flows added for this flush
- * @flows_deleted: Number of flows deleted for this flush
- */
-struct fse_cache_flush_history {
-	uint64_t timestamp;
-	uint32_t flows_added;
-	uint32_t flows_deleted;
-};
-
-struct dp_rx_fst {
-	/* Software (DP) FST */
-	uint8_t *base;
-	/* Pointer to HAL FST */
-	struct hal_rx_fst *hal_rx_fst;
-	/* Base physical address of HAL RX HW FST */
-	uint64_t hal_rx_fst_base_paddr;
-	/* Maximum number of flows FSE supports */
-	uint16_t max_entries;
-	/* Num entries in flow table */
-	uint16_t num_entries;
-	/* SKID Length */
-	uint16_t max_skid_length;
-	/* Hash mask to obtain legitimate hash entry */
-	uint32_t hash_mask;
-	/* Lock for adding/deleting entries of FST */
-	qdf_spinlock_t dp_rx_fst_lock;
-	uint32_t add_flow_count;
-	uint32_t del_flow_count;
-	uint32_t hash_collision_cnt;
-	struct dp_soc *soc_hdl;
-	qdf_atomic_t fse_cache_flush_posted;
-	qdf_timer_t fse_cache_flush_timer;
-	/* Allow FSE cache flush cmd to FW */
-	bool fse_cache_flush_allow;
-	struct fse_cache_flush_history cache_fl_rec[MAX_FSE_CACHE_FL_HST];
-	/* FISA DP stats */
-	struct dp_fisa_stats stats;
-
-	/* CMEM params */
-	qdf_work_t fst_update_work;
-	qdf_workqueue_t *fst_update_wq;
-	qdf_list_t fst_update_list;
-	uint32_t meta_counter;
-	uint32_t cmem_ba;
-	qdf_spinlock_t dp_rx_sw_ft_lock[MAX_REO_DEST_RINGS];
-	qdf_event_t cmem_resp_event;
-	bool flow_deletion_supported;
-	bool fst_in_cmem;
-	bool pm_suspended;
-};
-
-#endif /* WLAN_SUPPORT_RX_FISA */
-#endif /* WLAN_SUPPORT_RX_FLOW_TAG || WLAN_SUPPORT_RX_FISA */
+#endif /* WLAN_SUPPORT_RX_FLOW_TAG */
 
 #ifdef WLAN_FEATURE_STATS_EXT
-/*
- * dp_req_rx_hw_stats_t: RX peer HW stats query structure
- * @pending_tid_query_cnt: pending tid stats count which waits for REO status
+/**
+ * struct dp_req_rx_hw_stats_t - RX peer HW stats query structure
+ * @pending_tid_stats_cnt: pending tid stats count which waits for REO status
  * @is_query_timeout: flag to show is stats query timeout
  */
 struct dp_req_rx_hw_stats_t {
@@ -3289,15 +6261,237 @@ struct dp_req_rx_hw_stats_t {
 	bool is_query_timeout;
 };
 #endif
+/* soc level structure to declare arch specific ops for DP */
 
+#ifndef WLAN_SOFTUMAC_SUPPORT
+/**
+ * dp_hw_link_desc_pool_banks_free() - Free h/w link desc pool banks
+ * @soc: DP SOC handle
+ * @mac_id: mac id
+ *
+ * Return: none
+ */
 void dp_hw_link_desc_pool_banks_free(struct dp_soc *soc, uint32_t mac_id);
+
+/**
+ * dp_hw_link_desc_pool_banks_alloc() - Allocate h/w link desc pool banks
+ * @soc: DP SOC handle
+ * @mac_id: mac id
+ *
+ * Allocates memory pages for link descriptors, the page size is 4K for
+ * MCL and 2MB for WIN. if the mac_id is invalid link descriptor pages are
+ * allocated for regular RX/TX and if the there is a proper mac_id link
+ * descriptors are allocated for RX monitor mode.
+ *
+ * Return: QDF_STATUS_SUCCESS: Success
+ *	   QDF_STATUS_E_FAILURE: Failure
+ */
 QDF_STATUS dp_hw_link_desc_pool_banks_alloc(struct dp_soc *soc,
 					    uint32_t mac_id);
-void dp_link_desc_ring_replenish(struct dp_soc *soc, uint32_t mac_id);
+#else
+static inline void dp_hw_link_desc_pool_banks_free(struct dp_soc *soc,
+						   uint32_t mac_id)
+{
+}
+
+static inline QDF_STATUS dp_hw_link_desc_pool_banks_alloc(struct dp_soc *soc,
+							  uint32_t mac_id)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
+/**
+ * dp_link_desc_ring_replenish() - Replenish hw link desc rings
+ * @soc: DP SOC handle
+ * @mac_id: mac id
+ * @pool_clean: Is desc pool memset required
+ *
+ * Return: None
+ */
+void dp_link_desc_ring_replenish(struct dp_soc *soc, uint32_t mac_id,
+				 bool pool_clean);
 
 #ifdef WLAN_FEATURE_RX_PREALLOC_BUFFER_POOL
 void dp_rx_refill_buff_pool_enqueue(struct dp_soc *soc);
 #else
 static inline void dp_rx_refill_buff_pool_enqueue(struct dp_soc *soc) {}
+#endif
+
+/**
+ * dp_srng_alloc() - Allocate memory for SRNG
+ * @soc  : Data path soc handle
+ * @srng : SRNG pointer
+ * @ring_type : Ring Type
+ * @num_entries: Number of entries
+ * @cached: cached flag variable
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS dp_srng_alloc(struct dp_soc *soc, struct dp_srng *srng,
+			 int ring_type, uint32_t num_entries,
+			 bool cached);
+
+/**
+ * dp_srng_free() - Free SRNG memory
+ * @soc: Data path soc handle
+ * @srng: SRNG pointer
+ *
+ * Return: None
+ */
+void dp_srng_free(struct dp_soc *soc, struct dp_srng *srng);
+
+/**
+ * dp_srng_init() - Initialize SRNG
+ * @soc  : Data path soc handle
+ * @srng : SRNG pointer
+ * @ring_type : Ring Type
+ * @ring_num: Ring number
+ * @mac_id: mac_id
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS dp_srng_init(struct dp_soc *soc, struct dp_srng *srng,
+			int ring_type, int ring_num, int mac_id);
+
+/**
+ * dp_srng_init_idx() - Initialize SRNG
+ * @soc  : Data path soc handle
+ * @srng : SRNG pointer
+ * @ring_type : Ring Type
+ * @ring_num: Ring number
+ * @mac_id: mac_id
+ * @idx: ring index
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS dp_srng_init_idx(struct dp_soc *soc, struct dp_srng *srng,
+			    int ring_type, int ring_num, int mac_id,
+			    uint32_t idx);
+
+/**
+ * dp_srng_deinit() - Internal function to deinit SRNG rings used by data path
+ * @soc: DP SOC handle
+ * @srng: source ring structure
+ * @ring_type: type of ring
+ * @ring_num: ring number
+ *
+ * Return: None
+ */
+void dp_srng_deinit(struct dp_soc *soc, struct dp_srng *srng,
+		    int ring_type, int ring_num);
+
+void dp_print_peer_txrx_stats_be(struct cdp_peer_stats *peer_stats,
+				 enum peer_stats_type stats_type);
+void dp_print_peer_txrx_stats_li(struct cdp_peer_stats *peer_stats,
+				 enum peer_stats_type stats_type);
+
+void dp_print_peer_txrx_stats_rh(struct cdp_peer_stats *peer_stats,
+				 enum peer_stats_type stats_type);
+
+/**
+ * dp_should_timer_irq_yield() - Decide if the bottom half should yield
+ * @soc: DP soc handle
+ * @work_done: work done in softirq context
+ * @start_time: start time for the softirq
+ *
+ * Return: enum with yield code
+ */
+enum timer_yield_status
+dp_should_timer_irq_yield(struct dp_soc *soc, uint32_t work_done,
+			  uint64_t start_time);
+
+/**
+ * dp_vdev_get_default_reo_hash() - get reo dest ring and hash values for a vdev
+ * @vdev: Datapath VDEV handle
+ * @reo_dest: pointer to default reo_dest ring for vdev to be populated
+ * @hash_based: pointer to hash value (enabled/disabled) to be populated
+ *
+ * Return: None
+ */
+void dp_vdev_get_default_reo_hash(struct dp_vdev *vdev,
+				  enum cdp_host_reo_dest_ring *reo_dest,
+				  bool *hash_based);
+
+/**
+ * dp_reo_remap_config() - configure reo remap register value based
+ *                         nss configuration.
+ * @soc: DP soc handle
+ * @remap0: output parameter indicates reo remap 0 register value
+ * @remap1: output parameter indicates reo remap 1 register value
+ * @remap2: output parameter indicates reo remap 2 register value
+ *
+ * based on offload_radio value below remap configuration
+ * get applied.
+ *	0 - both Radios handled by host (remap rings 1, 2, 3 & 4)
+ *	1 - 1st Radio handled by NSS (remap rings 2, 3 & 4)
+ *	2 - 2nd Radio handled by NSS (remap rings 1, 2 & 4)
+ *	3 - both Radios handled by NSS (remap not required)
+ *	4 - IPA OFFLOAD enabled (remap rings 1,2 & 3)
+ *
+ * Return: bool type, true if remap is configured else false.
+ */
+
+bool dp_reo_remap_config(struct dp_soc *soc, uint32_t *remap0,
+			 uint32_t *remap1, uint32_t *remap2);
+
+#ifdef QCA_DP_TX_HW_SW_NBUF_DESC_PREFETCH
+/**
+ * dp_tx_comp_get_prefetched_params_from_hal_desc() - Get prefetched TX desc
+ * @soc: DP soc handle
+ * @tx_comp_hal_desc: HAL TX Comp Descriptor
+ * @r_tx_desc: SW Tx Descriptor retrieved from HAL desc.
+ *
+ * Return: None
+ */
+void dp_tx_comp_get_prefetched_params_from_hal_desc(
+					struct dp_soc *soc,
+					void *tx_comp_hal_desc,
+					struct dp_tx_desc_s **r_tx_desc);
+#endif
+/**
+ * dp_tx_update_proto_stats() - Update Tx Protocol Statistics
+ * @vdev: DP vdev handle
+ * @nbuf: Network buffer
+ * @ring_id: Hardware ring ID
+ * @level: Tx update level for stats
+ *
+ * Return: None
+ */
+
+void dp_tx_update_proto_stats(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
+			     uint8_t ring_id, uint8_t level);
+
+/**
+ * dp_rx_update_protocol_stats() - Update Rx Protocol Statistics
+ * @hal_soc: hal soc handle
+ * @txrx_peer: DP txrx Peer handle
+ * @link_id: Link Id on which packet is received
+ * @nbuf: Network buffer
+ * @rx_tlv_hdr: Rx TLV Header
+ * @level: Rx update level for stats
+ *
+ * Return: None
+ */
+void dp_rx_update_protocol_stats(hal_soc_handle_t hal_soc,
+				 struct dp_txrx_peer *txrx_peer,
+				 uint8_t link_id, qdf_nbuf_t nbuf,
+				 uint8_t *rx_tlv_hdr, uint8_t level);
+
+void dp_rx_err_update_protocol_stats(struct dp_soc *soc, struct dp_pdev *pdev,
+				     qdf_nbuf_t nbuf,
+				     union hal_wbm_err_info_u *wbm_err,
+				     uint8_t *rx_tlv_hdr);
+
+#ifdef DRIVER_PASSTHRU_MODE
+static inline bool dp_get_passthru_ampdu_support(struct dp_soc *soc)
+{
+	return soc->features.passthru_ampdu_support;
+}
+#else
+static inline bool dp_get_passthru_ampdu_support(struct dp_soc *soc)
+{
+	return false;
+}
 #endif
 #endif /* _DP_TYPES_H_ */

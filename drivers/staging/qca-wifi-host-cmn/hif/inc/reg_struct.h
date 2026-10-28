@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2015-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -488,6 +489,12 @@ struct host_shadow_regs_s {
  * @d_HOST_IE_COPY_COMPLETE_MASK: Bits indicating Copy complete interrupt
  *				  enable from the IE register
  *
+ * @d_HOST_IE_SRC_TIMER_BATCH_MASK: Bits indicating src timer batch interrupt
+ *					enable from the IE register
+ *
+ * @d_HOST_IE_DST_TIMER_BATCH_MASK: Bits indicating dst timer batch interrupt
+ *					enable from the IE register
+ *
  * @d_SR_BA_ADDRESS: LSB of Source Ring Base Address
  *
  * @d_SR_BA_ADDRESS_HIGH: MSB of Source Ring Base Address
@@ -587,6 +594,26 @@ struct host_shadow_regs_s {
  *
  * @d_CE_DEBUG_SEL_MASK: Bits indicating Copy Engine FSM Debug Status
  *
+ * @d_HOST_CMEM_ADDRESS: Base address of CMEM
+ *
+ * @d_CE_SRC_BATCH_TIMER_THRESH_MASK: SRC ring timer threshold for interrupt
+ *
+ * @d_CE_SRC_BATCH_COUNTER_THRESH_MASK: SRC ring counter threshold for
+ *					interrupt
+ *
+ * @d_CE_SRC_BATCH_TIMER_THRESH_LSB: LSB for src ring timer threshold
+ *
+ * @d_CE_SRC_BATCH_COUNTER_THRESH_LSB: LSB for src ring counter threshold
+ *
+ * @d_CE_DST_BATCH_TIMER_THRESH_MASK: DST ring timer threshold for interrupt
+ *
+ * @d_CE_DST_BATCH_COUNTER_THRESH_MASK: DST ring counter threshold for
+ *					interrupt
+ *
+ * @d_CE_DST_BATCH_TIMER_THRESH_LSB: LSB for dst ring timer threshold
+ *
+ * @d_CE_DST_BATCH_COUNTER_THRESH_LSB: LSB for dst ring counter threshold
+ *
  */
 struct ce_reg_def {
 	/* copy_engine.c */
@@ -612,6 +639,8 @@ struct ce_reg_def {
 	uint32_t d_HOST_IE_ADDRESS;
 	uint32_t d_HOST_IE_ADDRESS_2;
 	uint32_t d_HOST_IE_COPY_COMPLETE_MASK;
+	uint32_t d_HOST_IE_SRC_TIMER_BATCH_MASK;
+	uint32_t d_HOST_IE_DST_TIMER_BATCH_MASK;
 	uint32_t d_SR_BA_ADDRESS;
 	uint32_t d_SR_BA_ADDRESS_HIGH;
 	uint32_t d_SR_SIZE_ADDRESS;
@@ -661,6 +690,18 @@ struct ce_reg_def {
 	uint32_t d_HOST_IE_REG2_CE_LSB;
 	uint32_t d_HOST_IE_REG3_CE_LSB;
 	uint32_t d_HOST_CE_ADDRESS;
+	uint32_t d_HOST_CMEM_ADDRESS;
+	uint32_t d_PMM_SCRATCH_BASE;
+	uint32_t d_CE_SRC_BATCH_TIMER_THRESH_MASK;
+	uint32_t d_CE_SRC_BATCH_COUNTER_THRESH_MASK;
+	uint32_t d_CE_SRC_BATCH_TIMER_THRESH_LSB;
+	uint32_t d_CE_SRC_BATCH_COUNTER_THRESH_LSB;
+	uint32_t d_CE_DST_BATCH_TIMER_THRESH_MASK;
+	uint32_t d_CE_DST_BATCH_COUNTER_THRESH_MASK;
+	uint32_t d_CE_DST_BATCH_TIMER_THRESH_LSB;
+	uint32_t d_CE_DST_BATCH_COUNTER_THRESH_LSB;
+	uint32_t d_CE_SRC_BATCH_TIMER_INT_SETUP;
+	uint32_t d_CE_DST_BATCH_TIMER_INT_SETUP;
 };
 
 #endif

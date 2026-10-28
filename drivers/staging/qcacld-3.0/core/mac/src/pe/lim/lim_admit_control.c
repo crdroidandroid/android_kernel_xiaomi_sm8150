@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2011-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -56,7 +57,7 @@ static void lim_get_available_bw(struct mac_context *, uint32_t *, uint32_t *, u
 
 /** -------------------------------------------------------------
    \fn lim_calculate_svc_int
-   \brief TSPEC validation and servcie interval determination
+   \brief TSPEC validation and service interval determination
    \param     struct mac_context *   mac
    \param         struct mac_tspec_ie *pTspec
    \param         uint32_t            *pSvcInt
@@ -168,7 +169,7 @@ lim_validate_tspec(struct mac_context *mac,
 		retval = lim_validate_tspec_edca(mac, pTspec, pe_session);
 		if (retval != QDF_STATUS_SUCCESS)
 			pe_warn("EDCA tspec invalid");
-			break;
+		break;
 
 	case SIR_MAC_ACCESSPOLICY_HCCA:
 	case SIR_MAC_ACCESSPOLICY_BOTH:
@@ -331,7 +332,7 @@ static QDF_STATUS lim_admit_policy(struct mac_context *mac,
 							   pe_session);
 		if (retval != QDF_STATUS_SUCCESS)
 			pe_err("rejected by BWFactor policy");
-			break;
+		break;
 
 	case WNI_CFG_ADMIT_POLICY_REJECT_ALL:
 		retval = QDF_STATUS_E_FAILURE;
@@ -404,7 +405,7 @@ lim_tspec_find_by_sta_addr(struct mac_context *mac,
 
 /** -------------------------------------------------------------
    \fn lim_tspec_find_by_assoc_id
-   \brief find tspec with matchin staid and Tspec
+   \brief find tspec with matching staid and Tspec
    \param   struct mac_context *mac
    \param       uint32_t               staid
    \param       struct mac_tspec_ie    *pTspecIE

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2013-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -40,8 +41,30 @@
 #include <cdp_txrx_host_stats.h>
 #include <cdp_txrx_ctrl.h>
 #include <cds_api.h>
+#ifdef WLAN_FEATURE_SON
+#include "son_api.h"
+#endif
 
-#ifdef WLAN_SUPPORT_TWT
+/*
+ * MSB of rx_mc_bc_cnt indicates whether FW supports rx_mc_bc_cnt
+ * feature or not, if first bit is 1 it indicates that FW supports this
+ * feature, if it is 0 it indicates FW doesn't support this feature
+ */
+#define STATION_INFO_RX_MC_BC_COUNT (1 << 31)
+
+#if defined(WLAN_SUPPORT_TWT) && defined(WLAN_TWT_CONV_SUPPORTED)
+static QDF_STATUS
+target_if_twt_session_params_unregister_evt_hdlr(struct wlan_objmgr_psoc *psoc)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static QDF_STATUS
+target_if_twt_session_params_register_evt_hdlr(struct wlan_objmgr_psoc *psoc)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#elif defined(WLAN_SUPPORT_TWT) && !defined(WLAN_TWT_CONV_SUPPORTED)
 
 #include <wmi.h>
 #include <wlan_cp_stats_mc_ucfg_api.h>
@@ -270,7 +293,7 @@ target_if_twt_session_params_unregister_evt_hdlr(struct wlan_objmgr_psoc *psoc)
 static QDF_STATUS
 target_if_twt_session_params_register_evt_hdlr(struct wlan_objmgr_psoc *psoc)
 {
-	int ret_val;
+	QDF_STATUS ret_val;
 	struct wmi_unified *wmi_handle;
 
 	if (!psoc) {
@@ -290,10 +313,10 @@ target_if_twt_session_params_register_evt_hdlr(struct wlan_objmgr_psoc *psoc)
 			target_if_twt_session_params_event_handler,
 			WMI_RX_WORK_CTX);
 
-	if (ret_val)
+	if (QDF_IS_STATUS_ERROR(ret_val))
 		target_if_err("Failed to register twt session stats event cb");
 
-	return qdf_status_from_os_return(ret_val);
+	return ret_val;
 }
 #else
 static QDF_STATUS
@@ -320,10 +343,43 @@ static void target_if_cp_stats_free_mib_stats(struct stats_event *ev)
 {
 }
 #endif
+
+/**
+ * target_if_cp_stats_free_peer_stats_info_ext() - API to free peer stats
+ * info ext structure
+ * @ev: structure from where peer stats info ext needs to be freed
+ *
+ * Return: none
+ */
+static void target_if_cp_stats_free_peer_stats_info_ext(struct stats_event *ev)
+{
+	struct peer_stats_info_ext_event *peer_stats_info =
+							ev->peer_stats_info_ext;
+	uint16_t i;
+
+	for (i = 0; i < ev->num_peer_stats_info_ext; i++) {
+		qdf_mem_free(peer_stats_info->tx_pkt_per_mcs);
+		peer_stats_info->tx_pkt_per_mcs = NULL;
+		qdf_mem_free(peer_stats_info->rx_pkt_per_mcs);
+		peer_stats_info->rx_pkt_per_mcs = NULL;
+		peer_stats_info++;
+	}
+
+	qdf_mem_free(ev->peer_stats_info_ext);
+	ev->peer_stats_info_ext = NULL;
+	ev->num_peer_stats_info_ext = 0;
+}
+
 static void target_if_cp_stats_free_stats_event(struct stats_event *ev)
 {
+	if (ev->bcn_stats) {
+		qdf_mem_free(ev->bcn_stats);
+		ev->bcn_stats = NULL;
+	}
 	qdf_mem_free(ev->pdev_stats);
 	ev->pdev_stats = NULL;
+	qdf_mem_free(ev->pdev_extd_stats);
+	ev->pdev_extd_stats = NULL;
 	qdf_mem_free(ev->peer_stats);
 	ev->peer_stats = NULL;
 	qdf_mem_free(ev->peer_adv_stats);
@@ -337,8 +393,9 @@ static void target_if_cp_stats_free_stats_event(struct stats_event *ev)
 	qdf_mem_free(ev->vdev_chain_rssi);
 	ev->vdev_chain_rssi = NULL;
 	target_if_cp_stats_free_mib_stats(ev);
-	qdf_mem_free(ev->peer_stats_info_ext);
-	ev->peer_stats_info_ext = NULL;
+	target_if_cp_stats_free_peer_stats_info_ext(ev);
+	qdf_mem_free(ev->vdev_extd_stats);
+	ev->vdev_extd_stats = NULL;
 }
 
 static QDF_STATUS target_if_cp_stats_extract_pdev_stats(
@@ -349,7 +406,7 @@ static QDF_STATUS target_if_cp_stats_extract_pdev_stats(
 {
 	uint32_t i;
 	QDF_STATUS status;
-	wmi_host_pdev_stats pdev_stats;
+	wmi_host_pdev_stats *pdev_stats;
 	void *soc = cds_get_context(QDF_MODULE_ID_SOC);
 	cdp_config_param_type val;
 
@@ -366,17 +423,36 @@ static QDF_STATUS target_if_cp_stats_extract_pdev_stats(
 	if (!ev->pdev_stats)
 		return QDF_STATUS_E_NOMEM;
 
+	pdev_stats = qdf_mem_malloc(sizeof(*pdev_stats));
+
+	if (!pdev_stats) {
+		cp_stats_err("malloc failed for pdev_stats");
+		return QDF_STATUS_E_NOMEM;
+	}
+
 	for (i = 0; i < ev->num_pdev_stats; i++) {
-		status = wmi_extract_pdev_stats(wmi_hdl, data, i, &pdev_stats);
+		status = wmi_extract_pdev_stats(wmi_hdl, data, i, pdev_stats);
 		if (QDF_IS_STATUS_ERROR(status)) {
 			cp_stats_err("wmi_extract_pdev_stats failed");
+			qdf_mem_free(pdev_stats);
 			return status;
 		}
-		ev->pdev_stats[i].max_pwr = pdev_stats.chan_tx_pwr;
 
-		val.cdp_pdev_param_chn_noise_flr = pdev_stats.chan_nf;
+		/*
+		 * It's 0.5 db unit from halphy. so correct the value here
+		 */
+		ev->pdev_stats[i].max_pwr = pdev_stats->chan_tx_pwr >> 1;
+		if (ev->pdev_stats[i].max_pwr == TARGET_MAX_TX_POWER)
+			ev->pdev_stats[i].max_pwr = 0;
+		ev->pdev_stats[i].pdev_id = pdev_stats->pdev_id;
+		ev->pdev_stats[i].rx_clear_count = pdev_stats->rx_clear_count;
+		ev->pdev_stats[i].tx_frame_count = pdev_stats->tx_frame_count;
+		ev->pdev_stats[i].cycle_count = pdev_stats->cycle_count;
+
+		val.cdp_pdev_param_chn_noise_flr = pdev_stats->chan_nf;
 		cdp_txrx_set_pdev_param(soc, 0, CDP_CHAN_NOISE_FLOOR, val);
 	}
+	qdf_mem_free(pdev_stats);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -410,6 +486,62 @@ static QDF_STATUS target_if_cp_stats_extract_pmf_bcn_protect_stats(
 	ev->bcn_protect_stats.bcn_replay_cnt =
 			pmf_bcn_stats.bcn_replay_cnt;
 
+	return QDF_STATUS_SUCCESS;
+}
+
+static QDF_STATUS
+target_if_cp_stats_extract_pdev_extd_stats(struct wmi_unified *wmi_hdl,
+					   wmi_host_stats_event *stats_param,
+					   struct stats_event *ev,
+					   uint8_t *data)
+{
+	uint32_t i;
+	QDF_STATUS status;
+	wmi_host_pdev_ext_stats *pdev_extd_stats;
+
+	if (!(stats_param->stats_id & WMI_REQUEST_PDEV_EXTD_STAT))
+		return QDF_STATUS_SUCCESS;
+
+	if (stats_param->num_pdev_ext_stats > WLAN_UMAC_MAX_RP_PID) {
+		cp_stats_err("Invalid PDEV stats received from FW: received=%u, max=%u",
+			     stats_param->num_pdev_ext_stats,
+			     WLAN_UMAC_MAX_RP_PID);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	ev->pdev_extd_stats = qdf_mem_malloc(sizeof(*ev->pdev_extd_stats) *
+					     WLAN_UMAC_MAX_RP_PID);
+	if (!ev->pdev_extd_stats)
+		return QDF_STATUS_E_NOMEM;
+
+	pdev_extd_stats = qdf_mem_malloc(sizeof(*pdev_extd_stats));
+	if (!pdev_extd_stats)
+		return QDF_STATUS_E_NOMEM;
+
+	ev->num_pdev_extd_stats = 0;
+	for (i = 0; i < stats_param->num_pdev_ext_stats; i++) {
+		qdf_mem_set(pdev_extd_stats, sizeof(*pdev_extd_stats), 0);
+
+		status = wmi_extract_pdev_ext_stats(wmi_hdl, data, i,
+						    pdev_extd_stats);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			qdf_mem_free(pdev_extd_stats);
+			cp_stats_err("wmi_extract_pdev_ext_stats failed");
+			return status;
+		}
+
+		ev->num_pdev_extd_stats++;
+		ev->pdev_extd_stats[i].pdev_id =
+			pdev_extd_stats->pdev_id;
+		ev->pdev_extd_stats[i].my_rx_count =
+			pdev_extd_stats->my_rx_count;
+		ev->pdev_extd_stats[i].rx_matched_11ax_msdu_cnt =
+			pdev_extd_stats->rx_matched_11ax_msdu_cnt;
+		ev->pdev_extd_stats[i].rx_other_11ax_msdu_cnt =
+			pdev_extd_stats->rx_other_11ax_msdu_cnt;
+	}
+
+	qdf_mem_free(pdev_extd_stats);
 	return QDF_STATUS_SUCCESS;
 }
 
@@ -449,6 +581,13 @@ static void target_if_cp_stats_extract_peer_extd_stats(
 			ev->peer_extended_stats[i].peer_macaddr);
 		ev->peer_extended_stats[i].rx_mc_bc_cnt =
 						peer_extd_stats.rx_mc_bc_cnt;
+
+		if (!(ev->peer_extended_stats[i].rx_mc_bc_cnt &
+		      STATION_INFO_RX_MC_BC_COUNT))
+			ev->peer_extended_stats[i].rx_mc_bc_cnt = 0;
+		else
+			ev->peer_extended_stats[i].rx_mc_bc_cnt &=
+						~STATION_INFO_RX_MC_BC_COUNT;
 
 		peer_stats = qdf_mem_malloc(sizeof(*peer_stats));
 		if (!peer_stats)
@@ -618,60 +757,93 @@ static QDF_STATUS target_if_cp_stats_extract_mib_stats(
 static QDF_STATUS target_if_cp_stats_extract_vdev_summary_stats(
 					struct wmi_unified *wmi_hdl,
 					wmi_host_stats_event *stats_param,
-					struct stats_event *ev, uint8_t *data)
+					struct stats_event *ev, uint8_t *data,
+					uint32_t data_len)
 {
 	uint32_t i, j;
 	QDF_STATUS status;
 	int32_t bcn_snr, dat_snr;
-	wmi_host_vdev_stats vdev_stats;
+	wmi_host_vdev_stats *vdev_stats;
 	bool db2dbm_enabled;
 
-	ev->num_summary_stats = stats_param->num_vdev_stats;
-	if (!ev->num_summary_stats)
+	if (!stats_param->num_vdev_stats)
 		return QDF_STATUS_SUCCESS;
 
-	ev->vdev_summary_stats = qdf_mem_malloc(sizeof(*ev->vdev_summary_stats)
-					* ev->num_summary_stats);
+	if (stats_param->num_vdev_stats > WLAN_MAX_VDEVS) {
+		cp_stats_err("Unusually high num_vdev_stats: %u",
+			     stats_param->num_vdev_stats);
+		return QDF_STATUS_E_INVAL;
+	}
 
-	if (!ev->vdev_summary_stats)
+	/* Validate data buffer size */
+	if (data_len <
+	    stats_param->num_vdev_stats * sizeof(wmi_host_vdev_stats)) {
+		cp_stats_err("Data buffer too small: %u for %u vdev stats",
+			     data_len, stats_param->num_vdev_stats);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	ev->num_summary_stats = stats_param->num_vdev_stats;
+	ev->vdev_summary_stats =
+			qdf_mem_malloc(sizeof(*ev->vdev_summary_stats) *
+				       stats_param->num_vdev_stats);
+	if (!ev->vdev_summary_stats) {
+		cp_stats_err("malloc failed for vdev_summary_stats");
 		return QDF_STATUS_E_NOMEM;
+	}
+
+	vdev_stats = qdf_mem_malloc(sizeof(*vdev_stats));
+	if (!vdev_stats) {
+		cp_stats_err("malloc failed for vdev stats");
+		return QDF_STATUS_E_NOMEM;
+	}
 
 	db2dbm_enabled = wmi_service_enabled(wmi_hdl,
 					     wmi_service_hw_db2dbm_support);
+
 	for (i = 0; i < ev->num_summary_stats; i++) {
-		status = wmi_extract_vdev_stats(wmi_hdl, data, i, &vdev_stats);
+		status = wmi_extract_vdev_stats(wmi_hdl, data, i, vdev_stats);
 		if (QDF_IS_STATUS_ERROR(status))
 			continue;
 
-		bcn_snr = vdev_stats.vdev_snr.bcn_snr;
-		dat_snr = vdev_stats.vdev_snr.dat_snr;
-		ev->vdev_summary_stats[i].vdev_id = vdev_stats.vdev_id;
+		bcn_snr = vdev_stats->vdev_snr.bcn_snr;
+		dat_snr = vdev_stats->vdev_snr.dat_snr;
+		ev->vdev_summary_stats[i].vdev_id = vdev_stats->vdev_id;
+		/*
+		 * bcn_snr parameter can come as RSSi/SNR from the FW depending
+		 * on whether FW supports the RSSI reporting or not
+		 */
+		if (!db2dbm_enabled) {
+			cp_stats_debug("vdev %d SNR bcn: %d data: %d",
+					ev->vdev_summary_stats[i].vdev_id,
+					bcn_snr, dat_snr);
+		} else {
+			cp_stats_debug("vdev %d RSSI bcn: %d data: %d",
+					ev->vdev_summary_stats[i].vdev_id,
+					bcn_snr, dat_snr);
+		}
 
-		cp_stats_debug("vdev %d SNR bcn: %d data: %d",
-			       ev->vdev_summary_stats[i].vdev_id, bcn_snr,
-			       dat_snr);
-
-		for (j = 0; j < 4; j++) {
-			ev->vdev_summary_stats[i].stats.tx_frm_cnt[j]
-					= vdev_stats.tx_frm_cnt[j];
-			ev->vdev_summary_stats[i].stats.fail_cnt[j]
-					= vdev_stats.fail_cnt[j];
-			ev->vdev_summary_stats[i].stats.multiple_retry_cnt[j]
-					= vdev_stats.multiple_retry_cnt[j];
+		for (j = 0; j < WMI_HOST_WLAN_MAX_AC; j++) {
+			ev->vdev_summary_stats[i].stats.tx_frm_cnt[j] =
+					vdev_stats->tx_frm_cnt[j];
+			ev->vdev_summary_stats[i].stats.fail_cnt[j] =
+					vdev_stats->fail_cnt[j];
+			ev->vdev_summary_stats[i].stats.multiple_retry_cnt[j] =
+					vdev_stats->multiple_retry_cnt[j];
 		}
 
 		ev->vdev_summary_stats[i].stats.rx_frm_cnt =
-						vdev_stats.rx_frm_cnt;
+						vdev_stats->rx_frm_cnt;
 		ev->vdev_summary_stats[i].stats.rx_error_cnt =
-						vdev_stats.rx_err_cnt;
+						vdev_stats->rx_err_cnt;
 		ev->vdev_summary_stats[i].stats.rx_discard_cnt =
-						vdev_stats.rx_discard_cnt;
+						vdev_stats->rx_discard_cnt;
 		ev->vdev_summary_stats[i].stats.ack_fail_cnt =
-						vdev_stats.ack_fail_cnt;
+						vdev_stats->ack_fail_cnt;
 		ev->vdev_summary_stats[i].stats.rts_succ_cnt =
-						vdev_stats.rts_succ_cnt;
+						vdev_stats->rts_succ_cnt;
 		ev->vdev_summary_stats[i].stats.rts_fail_cnt =
-						vdev_stats.rts_fail_cnt;
+						vdev_stats->rts_fail_cnt;
 		/* Update SNR and RSSI in SummaryStats */
 		wlan_util_stats_get_rssi(db2dbm_enabled, bcn_snr, dat_snr,
 					 &ev->vdev_summary_stats[i].stats.rssi);
@@ -679,6 +851,8 @@ static QDF_STATUS target_if_cp_stats_extract_vdev_summary_stats(
 				ev->vdev_summary_stats[i].stats.rssi -
 				TGT_NOISE_FLOOR_DBM;
 	}
+
+	qdf_mem_free(vdev_stats);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -716,7 +890,9 @@ static QDF_STATUS target_if_cp_stats_extract_vdev_chain_rssi_stats(
 		for (j = 0; j < MAX_NUM_CHAINS; j++) {
 			dat_snr = rssi_stats.rssi_avg_data[j];
 			bcn_snr = rssi_stats.rssi_avg_beacon[j];
-			cp_stats_nofl_debug("Chain %d SNR bcn: %d data: %d", j,
+			cp_stats_nofl_debug("vdev %d Chain %d %s bcn: %d data: %d",
+					    rssi_stats.vdev_id, j,
+					    db2dbm_enabled ? "RSSI" : "SNR",
 					    bcn_snr, dat_snr);
 			/*
 			 * Get the absolute rssi value from the current rssi
@@ -733,25 +909,145 @@ static QDF_STATUS target_if_cp_stats_extract_vdev_chain_rssi_stats(
 	return QDF_STATUS_SUCCESS;
 }
 
+static QDF_STATUS
+target_if_cp_stats_extract_vdev_extd_stats(struct wmi_unified *wmi_hdl,
+					   wmi_host_stats_event *stats_param,
+					   struct stats_event *ev,
+					   uint8_t *data)
+{
+	uint8_t i;
+	QDF_STATUS status;
+	struct wmi_host_vdev_prb_fils_stats *stats;
+
+	ev->num_vdev_extd_stats = stats_param->num_vdev_extd_stats;
+	if (!ev->num_vdev_extd_stats)
+		return QDF_STATUS_SUCCESS;
+
+	if (ev->num_vdev_extd_stats > WLAN_MAX_VDEVS) {
+		cp_stats_err("num_vdev_extd_stats is invalid: %u",
+			     ev->num_vdev_extd_stats);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	ev->vdev_extd_stats = qdf_mem_malloc(sizeof(*ev->vdev_extd_stats) *
+					     ev->num_vdev_extd_stats);
+	if (!ev->vdev_extd_stats)
+		return QDF_STATUS_E_NOMEM;
+
+	stats = qdf_mem_malloc(sizeof(*stats) * ev->num_vdev_extd_stats);
+
+	if (!stats) {
+		cp_stats_err("malloc failed for vdev extended stats");
+		status = QDF_STATUS_E_NOMEM;
+		goto end;
+	}
+
+	for (i = 0 ; i < ev->num_vdev_extd_stats; i++) {
+		status = wmi_extract_vdev_prb_fils_stats(wmi_hdl, data,
+							 i, stats);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			cp_stats_err("wmi_extract_vdev_extd_stats failed");
+			qdf_mem_free(stats);
+			goto end;
+		}
+		ev->vdev_extd_stats[i].vdev_id = stats[0].vdev_id;
+		ev->vdev_extd_stats[i].is_mlo_vdev_active =
+						stats[0].is_mlo_vdev_active;
+		ev->vdev_extd_stats[i].vdev_tx_power = stats[0].vdev_tx_power;
+	}
+
+	qdf_mem_free(stats);
+	return status;
+
+end:
+	qdf_mem_free(ev->vdev_extd_stats);
+	ev->vdev_extd_stats = NULL;
+	return status;
+}
+
+static QDF_STATUS
+target_if_extract_bcn_rssi_history(struct wmi_unified *wmi_hdl,
+				   wmi_host_stats_event *stats_param,
+				   struct stats_event *ev,
+				   uint8_t *data)
+{
+	uint32_t i;
+	QDF_STATUS status;
+	struct wmi_host_recv_bcn_stats *recv_bcn_stats;
+
+	if (!(stats_param->stats_id & WMI_REQUEST_VDEV_RECV_BCN_STAT) ||
+	    !stats_param->num_recv_bcn_stats)
+		return QDF_STATUS_SUCCESS;
+
+	ev->bcn_stats = qdf_mem_malloc(sizeof(*ev->bcn_stats) *
+				       stats_param->num_recv_bcn_stats);
+	if (!ev->bcn_stats)
+		return QDF_STATUS_E_NOMEM;
+
+	recv_bcn_stats = qdf_mem_malloc(sizeof(*recv_bcn_stats));
+	if (!recv_bcn_stats) {
+		qdf_mem_free(ev->bcn_stats);
+		ev->bcn_stats = NULL;
+		return QDF_STATUS_E_NOMEM;
+	}
+
+	ev->num_recv_bcn_stats = 0;
+	for (i = 0; i < stats_param->num_recv_bcn_stats; i++) {
+		qdf_mem_set(recv_bcn_stats, sizeof(*recv_bcn_stats), 0);
+		status = wmi_extract_recv_bcn_stats(wmi_hdl, data, i,
+						    recv_bcn_stats);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			/*
+			 * The bcn_stats allocated memory will get free in
+			 * target_if_cp_stats_free_stats_event() once
+			 * rx_ops->process_stats_event callback is completed
+			 * in target_if_mc_cp_stats_stats_event_handler()
+			 */
+			cp_stats_err("Error:%d wmi_extract_recv_bcn_stats failed",
+				     status);
+			qdf_mem_free(recv_bcn_stats);
+			return status;
+		}
+
+		ev->num_recv_bcn_stats++;
+		ev->bcn_stats[i].vdev_id = recv_bcn_stats->vdev_id;
+		qdf_mem_copy(&ev->bcn_stats[i].bcn_history,
+			     recv_bcn_stats->bcn_history,
+			     sizeof(struct wmi_bcn_his_info) *
+				    WMI_MAX_BCN_HISTORY);
+	}
+
+	qdf_mem_free(recv_bcn_stats);
+	return status;
+}
+
 static QDF_STATUS target_if_cp_stats_extract_event(struct wmi_unified *wmi_hdl,
 						   struct stats_event *ev,
-						   uint8_t *data)
+						   uint8_t *data,
+						   uint32_t datalen)
 {
 	QDF_STATUS status;
+	static uint8_t mac_seq = 0;
 	wmi_host_stats_event stats_param = {0};
+
+	if (!wmi_hdl || !ev || !data || !datalen) {
+		cp_stats_err("Invalid input parameters");
+		return QDF_STATUS_E_INVAL;
+	}
 
 	status = wmi_extract_stats_param(wmi_hdl, data, &stats_param);
 	if (QDF_IS_STATUS_ERROR(status)) {
-		cp_stats_err("stats param extract failed: %d", status);
+		cp_stats_rl_err("stats param extract failed: %d", status);
 		return status;
 	}
-	cp_stats_nofl_debug("num: pdev: %d, pdev_extd: %d, vdev: %d, peer: %d,"
-			    "peer_extd: %d rssi: %d, mib %d, mib_extd %d, "
-			    "bcnflt: %d, channel: %d, bcn: %d, peer_extd2: %d,"
-			    "last_event: %x, stats id: %d",
+	cp_stats_nofl_debug("num: pdev: %d, pdev_extd: %d, vdev: %d, vdev_extd: %d, "
+			    "peer: %d, peer_extd: %d rssi: %d, mib %d, mib_extd %d, "
+			    "bcnflt: %d, channel: %d, bcn: %d, peer_extd2: %d, "
+			    "recv_bcn: %d last_event: %x, stats id: %u",
 			    stats_param.num_pdev_stats,
 			    stats_param.num_pdev_ext_stats,
 			    stats_param.num_vdev_stats,
+			    stats_param.num_vdev_extd_stats,
 			    stats_param.num_peer_stats,
 			    stats_param.num_peer_extd_stats,
 			    stats_param.num_rssi_stats,
@@ -761,10 +1057,17 @@ static QDF_STATUS target_if_cp_stats_extract_event(struct wmi_unified *wmi_hdl,
 			    stats_param.num_chan_stats,
 			    stats_param.num_bcn_stats,
 			    stats_param.num_peer_adv_stats,
+			    stats_param.num_recv_bcn_stats,
 			    stats_param.last_event,
 			    stats_param.stats_id);
 
 	ev->last_event = stats_param.last_event;
+	ev->mac_seq_num = mac_seq;
+	if (IS_MSB_SET(ev->last_event) && IS_LSB_SET(ev->last_event))
+		mac_seq = 0;
+	else
+		mac_seq++;
+
 	status = target_if_cp_stats_extract_pdev_stats(wmi_hdl, &stats_param,
 						       ev, data);
 	if (QDF_IS_STATUS_ERROR(status))
@@ -782,7 +1085,8 @@ static QDF_STATUS target_if_cp_stats_extract_event(struct wmi_unified *wmi_hdl,
 
 	status = target_if_cp_stats_extract_vdev_summary_stats(wmi_hdl,
 							       &stats_param,
-							       ev, data);
+							       ev, data,
+							       datalen);
 	if (QDF_IS_STATUS_ERROR(status))
 		return status;
 
@@ -801,6 +1105,23 @@ static QDF_STATUS target_if_cp_stats_extract_event(struct wmi_unified *wmi_hdl,
 	status = target_if_cp_stats_extract_pmf_bcn_protect_stats(wmi_hdl,
 								  &stats_param,
 								  ev, data);
+	if (QDF_IS_STATUS_ERROR(status))
+		return status;
+
+	status = target_if_cp_stats_extract_pdev_extd_stats(wmi_hdl,
+							    &stats_param,
+							    ev, data);
+	if (QDF_IS_STATUS_ERROR(status))
+		return status;
+
+	status = target_if_cp_stats_extract_vdev_extd_stats(wmi_hdl,
+							    &stats_param,
+							    ev, data);
+	if (QDF_IS_STATUS_ERROR(status))
+		return status;
+
+	status = target_if_extract_bcn_rssi_history(wmi_hdl, &stats_param,
+						    ev, data);
 
 	return status;
 }
@@ -831,7 +1152,7 @@ static int target_if_mc_cp_stats_stats_event_handler(ol_scn_t scn,
 						     uint32_t datalen)
 {
 	QDF_STATUS status;
-	struct stats_event ev = {0};
+	struct stats_event *ev;
 	struct wlan_objmgr_psoc *psoc;
 	struct wmi_unified *wmi_handle;
 	struct wlan_lmac_if_cp_stats_rx_ops *rx_ops;
@@ -858,16 +1179,24 @@ static int target_if_mc_cp_stats_stats_event_handler(ol_scn_t scn,
 		return -EINVAL;
 	}
 
-	status = target_if_cp_stats_extract_event(wmi_handle, &ev, data);
+	ev = qdf_mem_malloc(sizeof(*ev));
+	if (!ev) {
+		cp_stats_err("");
+		return -EINVAL;
+	}
+
+	status = target_if_cp_stats_extract_event(wmi_handle, ev, data,
+						  datalen);
 	if (QDF_IS_STATUS_ERROR(status)) {
-		cp_stats_err("extract event failed");
+		cp_stats_rl_err("extract event failed");
 		goto end;
 	}
 
-	status = rx_ops->process_stats_event(psoc, &ev);
+	status = rx_ops->process_stats_event(psoc, ev);
 
 end:
-	target_if_cp_stats_free_stats_event(&ev);
+	target_if_cp_stats_free_stats_event(ev);
+	qdf_mem_free(ev);
 
 	return qdf_status_to_os_return(status);
 }
@@ -952,9 +1281,10 @@ target_if_cp_stats_extract_peer_stats_event(struct wmi_unified *wmi_hdl,
 	QDF_STATUS status;
 	wmi_host_stats_event stats_param = {0};
 	struct peer_stats_info_ext_event *peer_stats_info;
-	wmi_host_peer_stats_info stats_info;
+	wmi_host_peer_stats_info stats_info = {0};
 	uint32_t peer_stats_info_size;
 	int i, j;
+	uint32_t tx_rate_count_idx = 0, rx_rate_count_idx = 0;
 
 	status = wmi_extract_peer_stats_param(wmi_hdl, data, &stats_param);
 	if (QDF_IS_STATUS_ERROR(status)) {
@@ -983,9 +1313,7 @@ target_if_cp_stats_extract_peer_stats_event(struct wmi_unified *wmi_hdl,
 		if (QDF_IS_STATUS_ERROR(status)) {
 			cp_stats_err("peer stats info extract failed: %d",
 				     status);
-			qdf_mem_free(ev->peer_stats_info_ext);
-			ev->peer_stats_info_ext = NULL;
-			ev->num_peer_stats_info_ext = 0;
+			target_if_cp_stats_free_peer_stats_info_ext(ev);
 			return status;
 		}
 		qdf_mem_copy(&peer_stats_info->peer_macaddr,
@@ -997,6 +1325,10 @@ target_if_cp_stats_extract_peer_stats_event(struct wmi_unified *wmi_hdl,
 		peer_stats_info->rx_bytes = stats_info.rx_bytes;
 		peer_stats_info->tx_retries = stats_info.tx_retries;
 		peer_stats_info->tx_failed = stats_info.tx_failed;
+		peer_stats_info->tx_retries_ratio =
+			stats_info.tx_retries_ratio;
+		peer_stats_info->tx_failed_retrylimit =
+			stats_info.tx_failed_retrylimit;
 		peer_stats_info->tx_succeed = stats_info.tx_succeed;
 		peer_stats_info->rssi = stats_info.peer_rssi;
 		peer_stats_info->tx_rate = stats_info.last_tx_bitrate_kbps;
@@ -1006,6 +1338,45 @@ target_if_cp_stats_extract_peer_stats_event(struct wmi_unified *wmi_hdl,
 		for (j = 0; j < WMI_MAX_CHAINS; j++)
 			peer_stats_info->peer_rssi_per_chain[j] =
 					      stats_info.peer_rssi_per_chain[j];
+
+		if (stats_info.num_tx_rate_counts) {
+			peer_stats_info->num_tx_rate_counts =
+						stats_info.num_tx_rate_counts;
+			status = wmi_extract_peer_tx_pkt_per_mcs(
+							wmi_hdl, data,
+							tx_rate_count_idx,
+							&stats_info);
+			if (QDF_IS_STATUS_ERROR(status)) {
+				wmi_err("tx rate count extract failed");
+				target_if_cp_stats_free_peer_stats_info_ext(ev);
+				return status;
+			}
+			tx_rate_count_idx +=
+					peer_stats_info->num_tx_rate_counts;
+
+			peer_stats_info->tx_pkt_per_mcs =
+						stats_info.tx_pkt_per_mcs;
+			stats_info.tx_pkt_per_mcs = NULL;
+		}
+		if (stats_info.num_rx_rate_counts) {
+			peer_stats_info->num_rx_rate_counts =
+						stats_info.num_rx_rate_counts;
+			status = wmi_extract_peer_rx_pkt_per_mcs(
+							wmi_hdl, data,
+							rx_rate_count_idx,
+							&stats_info);
+			if (QDF_IS_STATUS_ERROR(status)) {
+				wmi_err("rx rate count extract failed");
+				target_if_cp_stats_free_peer_stats_info_ext(ev);
+				return status;
+			}
+			rx_rate_count_idx +=
+					peer_stats_info->num_rx_rate_counts;
+
+			peer_stats_info->rx_pkt_per_mcs =
+						stats_info.rx_pkt_per_mcs;
+			stats_info.rx_pkt_per_mcs = NULL;
+		}
 		peer_stats_info++;
 	}
 
@@ -1199,21 +1570,100 @@ target_if_unregister_big_data_event_handler(struct wmi_unified *wmi_handle)
 
 static QDF_STATUS
 target_if_big_data_stats_register_tx_ops(struct wlan_lmac_if_cp_stats_tx_ops
-					   *cp_stats_tx_ops)
+					 *cp_stats_tx_ops)
 {
 	return QDF_STATUS_SUCCESS;
 }
 
 static void
 target_if_big_data_stats_unregister_tx_ops(struct wlan_lmac_if_cp_stats_tx_ops
-					 *cp_stats_tx_ops)
+					   *cp_stats_tx_ops)
 {}
+#endif
+
+#ifdef WLAN_FEATURE_SON
+static int
+target_if_mc_cp_stats_inst_rssi_stats_event_handler(ol_scn_t scn,
+						    uint8_t *data,
+						    uint32_t datalen)
+{
+	QDF_STATUS status;
+	struct wlan_objmgr_peer *peer;
+	struct wlan_objmgr_psoc *psoc;
+	struct wmi_unified *wmi_handle;
+	struct wmi_host_inst_rssi_stats_resp ev = {0};
+
+	if (!scn || !data) {
+		cp_stats_err("scn: 0x%pK, data: 0x%pK", scn, data);
+		return -EINVAL;
+	}
+
+	psoc = target_if_get_psoc_from_scn_hdl(scn);
+	if (!psoc) {
+		cp_stats_err("null psoc");
+		return -EINVAL;
+	}
+
+	wmi_handle = get_wmi_unified_hdl_from_psoc(psoc);
+	if (!wmi_handle) {
+		cp_stats_err("wmi_handle is null");
+		return -EINVAL;
+	}
+
+	status = wmi_extract_inst_rssi_stats_resp(wmi_handle, data, &ev);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		cp_stats_err("extract event failed");
+		return qdf_status_to_os_return(status);
+	}
+
+	peer = wlan_objmgr_get_peer_by_mac(psoc, ev.peer_macaddr.bytes,
+					   WLAN_CP_STATS_ID);
+	if (!peer) {
+		cp_stats_err("null peer");
+		return -EINVAL;
+	}
+
+	wlan_son_deliver_inst_rssi(wlan_peer_get_vdev(peer),
+				   peer,
+				   ev.inst_rssi);
+
+	wlan_objmgr_peer_release_ref(peer, WLAN_CP_STATS_ID);
+
+	return 0;
+}
+
+static QDF_STATUS
+target_if_register_inst_rssi_event_handler(struct wmi_unified *wmi_handle)
+{
+	return wmi_unified_register_event_handler(wmi_handle,
+			wmi_inst_rssi_stats_event_id,
+			target_if_mc_cp_stats_inst_rssi_stats_event_handler,
+			WMI_RX_SERIALIZER_CTX);
+}
+
+static void
+target_if_unregister_inst_rssi_event_handler(struct wmi_unified *wmi_handle)
+{
+	wmi_unified_unregister_event_handler(wmi_handle,
+					     wmi_inst_rssi_stats_event_id);
+}
+#else
+static QDF_STATUS
+target_if_register_inst_rssi_event_handler(struct wmi_unified *wmi_handle)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static void
+target_if_unregister_inst_rssi_event_handler(struct wmi_unified *wmi_handle)
+{
+}
 #endif
 
 static QDF_STATUS
 target_if_mc_cp_stats_register_event_handler(struct wlan_objmgr_psoc *psoc)
 {
-	int ret_val;
+	QDF_STATUS ret_val;
 	struct wmi_unified *wmi_handle;
 
 	if (!psoc) {
@@ -1232,21 +1682,25 @@ target_if_mc_cp_stats_register_event_handler(struct wlan_objmgr_psoc *psoc)
 			wmi_update_stats_event_id,
 			target_if_mc_cp_stats_stats_event_handler,
 			WMI_RX_WORK_CTX);
-	if (ret_val)
+	if (QDF_IS_STATUS_ERROR(ret_val))
 		cp_stats_err("Failed to register stats event cb");
 
 	ret_val = wmi_unified_register_event_handler(wmi_handle,
 			    wmi_peer_stats_info_event_id,
 			    target_if_mc_cp_stats_peer_stats_info_event_handler,
 			    WMI_RX_WORK_CTX);
-	if (ret_val)
+	if (QDF_IS_STATUS_ERROR(ret_val))
 		cp_stats_err("Failed to register peer stats info event cb");
 
 	ret_val = target_if_register_big_data_event_handler(wmi_handle);
 	if (QDF_IS_STATUS_ERROR(ret_val))
 		cp_stats_err("Failed to register big data stats info event cb");
 
-	return qdf_status_from_os_return(ret_val);
+	ret_val = target_if_register_inst_rssi_event_handler(wmi_handle);
+	if (QDF_IS_STATUS_ERROR(ret_val))
+		cp_stats_err("Failed to register inst rssi stats event cb");
+
+	return ret_val;
 }
 
 static QDF_STATUS
@@ -1265,6 +1719,7 @@ target_if_mc_cp_stats_unregister_event_handler(struct wlan_objmgr_psoc *psoc)
 		return QDF_STATUS_E_INVAL;
 	}
 
+	target_if_unregister_inst_rssi_event_handler(wmi_handle);
 	target_if_unregister_big_data_event_handler(wmi_handle);
 
 	wmi_unified_unregister_event_handler(wmi_handle,
@@ -1281,13 +1736,16 @@ static uint32_t get_stats_id(enum stats_req_type type)
 	default:
 		break;
 	case TYPE_CONNECTION_TX_POWER:
-		return WMI_REQUEST_PDEV_STAT;
+		return WMI_REQUEST_PDEV_STAT | WMI_REQUEST_VDEV_EXTD_STAT;
+	case TYPE_CONGESTION_STATS:
+		return WMI_REQUEST_PDEV_STAT | WMI_REQUEST_PDEV_EXTD_STAT;
 	case TYPE_PEER_STATS:
 		return WMI_REQUEST_PEER_STAT | WMI_REQUEST_PEER_EXTD_STAT;
 	case TYPE_STATION_STATS:
 		return (WMI_REQUEST_AP_STAT   |
 			WMI_REQUEST_PEER_STAT |
 			WMI_REQUEST_VDEV_STAT |
+			WMI_REQUEST_VDEV_EXTD_STAT |
 			WMI_REQUEST_PDEV_STAT |
 			WMI_REQUEST_PEER_EXTD2_STAT |
 			WMI_REQUEST_RSSI_PER_CHAIN_STAT |
@@ -1302,6 +1760,7 @@ static uint32_t get_stats_id(enum stats_req_type type)
 /**
  * target_if_cp_stats_send_stats_req() - API to send stats request to wmi
  * @psoc: pointer to psoc object
+ * @type: Type of stats requested
  * @req: pointer to object containing stats request parameters
  *
  * Return: status of operation.
@@ -1323,19 +1782,51 @@ static QDF_STATUS target_if_cp_stats_send_stats_req(
 
 	/* refer  (WMI_REQUEST_STATS_CMDID) */
 	param.stats_id = get_stats_id(type);
+	if (wlan_cp_stats_is_bcn_rssi_history_report_cfg_enable(psoc))
+		param.stats_id |= WMI_REQUEST_VDEV_RECV_BCN_STAT;
 	param.vdev_id = req->vdev_id;
 	param.pdev_id = req->pdev_id;
 
 	/* only very frequent periodic stats needs to go over QMI.
 	 * for that, wlan_hdd_qmi_get_sync_resume/wlan_hdd_qmi_put_suspend
 	 * needs to be called to cover the period between qmi send and
-	 * qmi resonse.
+	 * qmi response.
 	 */
 	if (TYPE_STATION_STATS == type)
 		param.is_qmi_send_support = true;
 
 	return wmi_unified_stats_request_send(wmi_handle, req->peer_mac_addr,
 					      &param);
+}
+
+/**
+ * target_if_set_pdev_stats_update_period(): API to set pdev stats update
+ * period to FW
+ * @psoc: pointer to psoc object
+ * @pdev_id: pdev id
+ * @val: pdev stats update period, 0: disabled periodical stats report.
+ *
+ * Return: status of operation
+ */
+static QDF_STATUS
+target_if_set_pdev_stats_update_period(struct wlan_objmgr_psoc *psoc,
+				       uint8_t pdev_id, uint32_t val)
+{
+	struct wmi_unified *wmi_handle;
+	struct pdev_params pdev_param = {0};
+
+	wmi_handle = get_wmi_unified_hdl_from_psoc(psoc);
+
+	if (!wmi_handle) {
+		cp_stats_err("wmi_handle is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	pdev_param.param_id = wmi_pdev_param_pdev_stats_update_period;
+	pdev_param.param_value = val;
+	return wmi_unified_pdev_param_send(wmi_handle,
+					   &pdev_param,
+					   pdev_id);
 }
 
 /**
@@ -1430,6 +1921,8 @@ target_if_mc_cp_stats_register_tx_ops(struct wlan_lmac_if_tx_ops *tx_ops)
 	cp_stats_tx_ops->inc_wake_lock_stats =
 		target_if_cp_stats_inc_wake_lock_stats;
 	cp_stats_tx_ops->send_req_stats = target_if_cp_stats_send_stats_req;
+	cp_stats_tx_ops->set_pdev_stats_update_period =
+			target_if_set_pdev_stats_update_period;
 	cp_stats_tx_ops->send_req_peer_stats =
 		target_if_cp_stats_send_peer_stats_req;
 
@@ -1453,9 +1946,11 @@ target_if_mc_cp_stats_unregister_tx_ops(struct wlan_lmac_if_tx_ops *tx_ops)
 		cp_stats_err("lmac tx ops is NULL!");
 		return QDF_STATUS_E_FAILURE;
 	}
+
 	target_if_big_data_stats_unregister_tx_ops(cp_stats_tx_ops);
 	cp_stats_tx_ops->inc_wake_lock_stats = NULL;
 	cp_stats_tx_ops->send_req_stats = NULL;
+	cp_stats_tx_ops->set_pdev_stats_update_period = NULL;
 	cp_stats_tx_ops->send_req_peer_stats = NULL;
 
 	return QDF_STATUS_SUCCESS;

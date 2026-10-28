@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2016-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -15,9 +16,10 @@
  * TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
  * PERFORMANCE OF THIS SOFTWARE.
  */
- /**
-  * DOC: Public APIs to perform operations on Global objects
-  */
+
+/**
+ * DOC: Public APIs to perform operations on Global objects
+ */
 
 #include "wlan_objmgr_global_obj_i.h"
 #include <wlan_objmgr_global_obj.h>
@@ -29,9 +31,11 @@
 /* Global object, it is declared globally */
 struct wlan_objmgr_global *g_umac_glb_obj;
 
+qdf_export_symbol(g_umac_glb_obj);
+
 /*
-** APIs to Create/Delete Global object APIs
-*/
+ * APIs to Create/Delete Global object APIs
+ */
 QDF_STATUS wlan_objmgr_global_obj_init(void)
 {
 	struct wlan_objmgr_global *umac_global_obj;
@@ -81,8 +85,8 @@ QDF_STATUS wlan_objmgr_global_obj_deinit(void)
 }
 qdf_export_symbol(wlan_objmgr_global_obj_deinit);
 
-/**
- ** APIs to register/unregister handlers
+/*
+ * APIs to register/unregister handlers
  */
 QDF_STATUS wlan_objmgr_register_psoc_create_handler(
 		enum wlan_umac_comp_id id,
@@ -637,6 +641,7 @@ QDF_STATUS wlan_objmgr_register_peer_create_handler(
 	return QDF_STATUS_SUCCESS;
 }
 
+qdf_export_symbol(wlan_objmgr_register_peer_create_handler);
 
 QDF_STATUS wlan_objmgr_unregister_peer_create_handler(
 		enum wlan_umac_comp_id id,
@@ -664,6 +669,8 @@ QDF_STATUS wlan_objmgr_unregister_peer_create_handler(
 	return QDF_STATUS_SUCCESS;
 }
 
+qdf_export_symbol(wlan_objmgr_unregister_peer_create_handler);
+
 QDF_STATUS wlan_objmgr_register_peer_destroy_handler(
 		enum wlan_umac_comp_id id,
 		wlan_objmgr_peer_destroy_handler handler,
@@ -690,6 +697,8 @@ QDF_STATUS wlan_objmgr_register_peer_destroy_handler(
 	return QDF_STATUS_SUCCESS;
 }
 
+qdf_export_symbol(wlan_objmgr_register_peer_destroy_handler);
+
 QDF_STATUS wlan_objmgr_unregister_peer_destroy_handler(
 		enum wlan_umac_comp_id id,
 		wlan_objmgr_peer_destroy_handler handler,
@@ -715,6 +724,8 @@ QDF_STATUS wlan_objmgr_unregister_peer_destroy_handler(
 	qdf_spin_unlock_bh(&g_umac_glb_obj->global_lock);
 	return QDF_STATUS_SUCCESS;
 }
+
+qdf_export_symbol(wlan_objmgr_unregister_peer_destroy_handler);
 
 QDF_STATUS wlan_objmgr_register_peer_status_handler(
 		enum wlan_umac_comp_id id,
@@ -761,6 +772,56 @@ QDF_STATUS wlan_objmgr_unregister_peer_status_handler(
 	/* Reset handlers, and args to NULL */
 	g_umac_glb_obj->peer_status_handler[id] = NULL;
 	g_umac_glb_obj->peer_status_handler_arg[id] = NULL;
+
+	qdf_spin_unlock_bh(&g_umac_glb_obj->global_lock);
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS wlan_objmgr_register_peer_phymode_change_notify_handler(
+		enum wlan_umac_comp_id id,
+		wlan_objmgr_peer_phymode_change_notify_handler handler,
+		void *arg)
+{
+	/* If id is not within valid range, return */
+	if (id >= WLAN_UMAC_MAX_COMPONENTS) {
+		obj_mgr_err("Component %d is out of range", id);
+		return QDF_STATUS_MAXCOMP_FAIL;
+	}
+	qdf_spin_lock_bh(&g_umac_glb_obj->global_lock);
+	/* If there is a valid entry, return failure */
+	if (g_umac_glb_obj->peer_phymode_change_notify_handler[id]) {
+		qdf_spin_unlock_bh(&g_umac_glb_obj->global_lock);
+		obj_mgr_err("Callback for comp %d is already registered", id);
+		return QDF_STATUS_E_FAILURE;
+	}
+	/* Store handler and args in Global object table */
+	g_umac_glb_obj->peer_phymode_change_notify_handler[id] = handler;
+	g_umac_glb_obj->peer_phymode_change_notify_handler_arg[id] = arg;
+
+	qdf_spin_unlock_bh(&g_umac_glb_obj->global_lock);
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS wlan_objmgr_unregister_peer_phymode_change_notify_handler(
+		enum wlan_umac_comp_id id,
+		wlan_objmgr_peer_phymode_change_notify_handler handler,
+		void *arg)
+{
+	/* If id is not within valid range, return */
+	if (id >= WLAN_UMAC_MAX_COMPONENTS) {
+		obj_mgr_err("Component %d is out of range", id);
+		return QDF_STATUS_MAXCOMP_FAIL;
+	}
+	qdf_spin_lock_bh(&g_umac_glb_obj->global_lock);
+	/* If there is an invalid entry, return failure */
+	if (g_umac_glb_obj->peer_phymode_change_notify_handler[id] != handler) {
+		qdf_spin_unlock_bh(&g_umac_glb_obj->global_lock);
+		obj_mgr_err("Callback for comp %d is not registered", id);
+		return QDF_STATUS_E_FAILURE;
+	}
+	/* Reset handlers, and args to NULL */
+	g_umac_glb_obj->peer_phymode_change_notify_handler[id] = NULL;
+	g_umac_glb_obj->peer_phymode_change_notify_handler_arg[id] = NULL;
 
 	qdf_spin_unlock_bh(&g_umac_glb_obj->global_lock);
 	return QDF_STATUS_SUCCESS;
@@ -833,8 +894,8 @@ void wlan_objmgr_print_ref_ids(qdf_atomic_t *id,
 	for (i = 0; i < WLAN_REF_ID_MAX; i++) {
 		pending_ref = qdf_atomic_read(&id[i]);
 		if (pending_ref)
-			obj_mgr_log_level(log_level, "%s -- %d",
-				string_from_dbgid(i), pending_ref);
+			obj_mgr_log_level(log_level, "%s(%d) -- %d",
+					  string_from_dbgid(i), i, pending_ref);
 	}
 
 	return;
@@ -863,3 +924,90 @@ QDF_STATUS wlan_objmgr_iterate_psoc_list(
 
 qdf_export_symbol(wlan_objmgr_iterate_psoc_list);
 
+struct wlan_objmgr_psoc
+*wlan_objmgr_get_psoc_by_id(uint8_t psoc_id, wlan_objmgr_ref_dbgid dbg_id)
+{
+	struct wlan_objmgr_psoc *psoc;
+
+	if (psoc_id >= WLAN_OBJMGR_MAX_DEVICES) {
+		obj_mgr_err(" PSOC id[%d] is invalid", psoc_id);
+		return NULL;
+	}
+
+	qdf_spin_lock_bh(&g_umac_glb_obj->global_lock);
+
+	psoc = g_umac_glb_obj->psoc[psoc_id];
+	if (psoc) {
+		if (QDF_IS_STATUS_ERROR(wlan_objmgr_psoc_try_get_ref(psoc,
+								     dbg_id)))
+			psoc = NULL;
+	}
+
+	qdf_spin_unlock_bh(&g_umac_glb_obj->global_lock);
+
+	return psoc;
+}
+
+qdf_export_symbol(wlan_objmgr_get_psoc_by_id);
+
+#ifdef QCA_SUPPORT_DP_GLOBAL_CTX
+struct dp_global_context *wlan_objmgr_get_global_ctx(void)
+{
+	return g_umac_glb_obj->global_ctx;
+}
+
+qdf_export_symbol(wlan_objmgr_get_global_ctx);
+
+void wlan_objmgr_set_global_ctx(struct dp_global_context *ctx)
+{
+	g_umac_glb_obj->global_ctx = ctx;
+}
+
+qdf_export_symbol(wlan_objmgr_set_global_ctx);
+#endif
+
+#ifdef WLAN_FEATURE_11BE_MLO
+struct mlo_mgr_context *wlan_objmgr_get_mlo_ctx(void)
+{
+	return g_umac_glb_obj->mlo_ctx;
+}
+
+qdf_export_symbol(wlan_objmgr_get_mlo_ctx);
+
+void wlan_objmgr_set_mlo_ctx(struct mlo_mgr_context *ctx)
+{
+	g_umac_glb_obj->mlo_ctx = ctx;
+}
+
+#ifdef WLAN_MLO_MULTI_CHIP
+void wlan_objmgr_set_dp_mlo_ctx(void *dp_handle, uint8_t grp_id)
+{
+	struct mlo_mgr_context *mlo_ctx = wlan_objmgr_get_mlo_ctx();
+
+	if (!mlo_ctx)
+		return;
+
+	if (grp_id >= mlo_ctx->total_grp)
+		return;
+
+	mlo_ctx->setup_info[grp_id].dp_handle = dp_handle;
+}
+
+qdf_export_symbol(wlan_objmgr_set_dp_mlo_ctx);
+
+void *wlan_objmgr_get_dp_mlo_ctx(uint8_t grp_id)
+{
+	struct mlo_mgr_context *mlo_ctx = wlan_objmgr_get_mlo_ctx();
+
+	if (!mlo_ctx)
+		return NULL;
+
+	if (grp_id >= mlo_ctx->total_grp)
+		return NULL;
+
+	return mlo_ctx->setup_info[grp_id].dp_handle;
+}
+
+qdf_export_symbol(wlan_objmgr_get_dp_mlo_ctx);
+#endif /* WLAN_MLO_MULTI_CHIP */
+#endif

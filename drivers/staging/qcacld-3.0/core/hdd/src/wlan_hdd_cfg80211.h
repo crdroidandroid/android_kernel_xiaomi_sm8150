@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -33,6 +33,54 @@
 #include <wlan_cfg80211_spectral.h>
 
 struct hdd_context;
+struct wlan_hdd_link_info;
+
+#define CONFIG_MAX QCA_WLAN_VENDOR_ATTR_ADJUST_TX_POWER_CONFIG_MAX
+#define RATE_TYPE QCA_WLAN_VENDOR_ATTR_ADJUST_TX_POWER_RATE_TYPE
+#define RATE_VALUE QCA_WLAN_VENDOR_ATTR_ADJUST_TX_POWER_RATE_VALUE
+#define RATE_POWER_VALUE QCA_WLAN_VENDOR_ATTR_ADJUST_TX_POWER_RATE_POWER_VALUE
+
+#define CHAIN_MAX QCA_WLAN_VENDOR_ATTR_ADJUST_TX_POWER_CONFIG_MAX
+#define CHAIN_INDEX QCA_WLAN_VENDOR_ATTR_ADJUST_TX_POWER_CHAIN_INDEX
+#define CHAIN_RATE_CONFIG QCA_WLAN_VENDOR_ATTR_ADJUST_TX_POWER_CHAIN_RATE_CONFIG
+
+#define BAND_MAX QCA_WLAN_VENDOR_ATTR_ADJUST_TX_POWER_BAND_MAX
+#define BAND_INDEX QCA_WLAN_VENDOR_ATTR_ADJUST_TX_POWER_BAND_INDEX
+#define BAND_CHAIN_CONFIG QCA_WLAN_VENDOR_ATTR_ADJUST_TX_POWER_BAND_CHAIN_CONFIG
+
+#define ADJUST_TX_POWER_MAX QCA_WLAN_VENDOR_ATTR_ADJUST_TX_POWER_MAX
+#define BAND_CONFIG QCA_WLAN_VENDOR_ATTR_ADJUST_TX_POWER_BAND_CONFIG
+
+#define NUM_LEGACY_RATES_2G 4
+#define NUM_LEGACY_RATES_5G_6G 8
+
+#define RATE_TYPE_LEGACY 0
+#define RATE_TYPE_MCS 1
+#define RATE_MCS13 13
+
+/* 2GHz band legacy rates */
+#define RATE_1 1
+#define RATE_2 2
+#define RATE_5_5 5
+#define RATE_11 11
+
+/* 2GHz/5GHz/6GHz band legacy rates */
+#define RATE_6 6
+#define RATE_9 9
+#define RATE_12 12
+#define RATE_18 18
+#define RATE_24 24
+#define RATE_36 36
+#define RATE_48 48
+#define RATE_54 54
+
+#define INVALID_RATE 255
+
+#ifdef WLAN_FEATURE_11BE_MLO
+#define EHT_OPMODE_SUPPORTED 2
+#else
+#define EHT_OPMODE_SUPPORTED 1
+#endif
 
 /* QCA_NL80211_VENDOR_SUBCMD_ROAM policy */
 extern const struct nla_policy wlan_hdd_set_roam_param_policy[
@@ -81,6 +129,9 @@ extern const struct nla_policy setband_policy[QCA_WLAN_VENDOR_ATTR_MAX + 1];
 extern const struct nla_policy wlan_hdd_set_acs_dfs_config_policy[
 			QCA_WLAN_VENDOR_ATTR_ACS_DFS_MAX + 1];
 
+extern const struct nla_policy wlan_hdd_sap_suspend_policy[
+			QCA_WLAN_VENDOR_ATTR_AP_SUSPEND_MAX + 1];
+
 /* QCA_NL80211_VENDOR_SUBCMD_STA_CONNECT_ROAM_POLICY policy */
 extern const struct nla_policy wlan_hdd_set_sta_roam_config_policy[
 			QCA_WLAN_VENDOR_ATTR_STA_CONNECT_ROAM_POLICY_MAX + 1];
@@ -121,8 +172,8 @@ extern const struct nla_policy wlan_hdd_wisa_cmd_policy[
 #define WNM_NOTIFICATION_FRAME_SIZE 2
 
 #define WPA_OUI_TYPE   "\x00\x50\xf2\x01"
-#define BLACKLIST_OUI_TYPE   "\x00\x50\x00\x00"
-#define WHITELIST_OUI_TYPE   "\x00\x50\x00\x01"
+#define DENYLIST_OUI_TYPE   "\x00\x50\x00\x00"
+#define ALLOWLIST_OUI_TYPE   "\x00\x50\x00\x01"
 #define WPA_OUI_TYPE_SIZE  4
 #define WMM_OUI_TYPE   "\x00\x50\xf2\x02\x01"
 #define WMM_OUI_TYPE_SIZE  5
@@ -182,6 +233,14 @@ extern const struct nla_policy wlan_hdd_wisa_cmd_policy[
 #define WLAN_AKM_SUITE_FT_EAP_SHA_384 0x000FAC0D
 #endif
 
+#ifndef WLAN_AKM_SUITE_SAE_EXT_KEY
+#define WLAN_AKM_SUITE_SAE_EXT_KEY 0x000FAC18
+#endif
+
+#ifndef WLAN_AKM_SUITE_FT_SAE_EXT_KEY
+#define WLAN_AKM_SUITE_FT_SAE_EXT_KEY 0x000FAC19
+#endif
+
 #ifdef FEATURE_WLAN_TDLS
 #define WLAN_IS_TDLS_SETUP_ACTION(action) \
 	((TDLS_SETUP_REQUEST <= action) && \
@@ -208,30 +267,12 @@ extern const struct nla_policy wlan_hdd_wisa_cmd_policy[
 #define USE_CFG80211_DEL_STA_V2
 #endif
 
-/*
- * CFG80211_MULTI_AKM_CONNECT_SUPPORT
- * used to indicate the Linux kernel contains support for multi AKM connect
- * support
- *
- * This feature was introduced in Linux Kernel 6.0 via:
- * ecad3b0b99bf wifi: cfg80211: Increase akm_suites array size in
- * cfg80211_crypto_settings.
- */
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0) || \
-	(defined CFG80211_MAX_NUM_AKM_SUITES))
-#define CFG80211_MULTI_AKM_CONNECT_SUPPORT 1
-#endif
-
-#ifdef CFG80211_MULTI_AKM_CONNECT_SUPPORT
-#define WLAN_CM_MAX_CONNECT_AKMS 5
-#endif
-
 /**
- * enum eDFS_CAC_STATUS: CAC status
+ * typedef eDFS_CAC_STATUS - CAC status
  *
  * @DFS_CAC_NEVER_DONE: CAC never done
  * @DFS_CAC_IN_PROGRESS: CAC is in progress
- * @DFS_CAC_IN_PROGRESS: CAC already done
+ * @DFS_CAC_ALREADY_DONE: CAC already done
  */
 typedef enum {
 	DFS_CAC_NEVER_DONE,
@@ -274,18 +315,38 @@ typedef enum {
 #define WIFI_FEATURE_CONFIG_NDO         0x200000  /* ND offload configure */
 #define WIFI_FEATURE_TX_TRANSMIT_POWER  0x400000  /* Tx transmit power levels */
 #define WIFI_FEATURE_CONTROL_ROAMING    0x800000  /* Enable/Disable roaming */
-#define WIFI_FEATURE_IE_WHITELIST       0x1000000 /* Support Probe IE white listing */
-#define WIFI_FEATURE_SCAN_RAND          0x2000000 /* Support MAC & Probe Sequence Number randomization */
-#define WIFI_FEATURE_SET_LATENCY_MODE   0x40000000 /* Set latency mode */
-
-
+#define WIFI_FEATURE_IE_ALLOWLIST       0x1000000 /* Support Probe IE allow
+						   * listing
+						   */
+/* Support MAC & Probe Sequence Number randomization */
+#define WIFI_FEATURE_SCAN_RAND          0x2000000
 /* Support Tx Power Limit setting */
 #define WIFI_FEATURE_SET_TX_POWER_LIMIT 0x4000000
+/* Support changing MAC address without iface reset(down and up) */
+#define WIFI_FEATURE_DYNAMIC_SET_MAC    0x10000000
+/* Support P2P MAC randomization */
+#define WIFI_FEATURE_P2P_RAND_MAC	0x80000000
+#define WIFI_FEATURE_SET_LATENCY_MODE   0x40000000 /* Set latency mode */
+/* Support for configuring roaming mode */
+#define WIFI_FEATURE_ROAMING_MODE_CONTROL 0x800000000
+
+/* Support for configuring VOIP */
+#define WIFI_FEATURE_SET_VOIP_MODE	 0x1000000000
+
+#define WIFI_FEATURE_CACHED_SCAN_RESULTS 0x2000000000
+/* Support MLO SoftAp */
+#define WIFI_FEATURE_MLO_SAP            0x4000000000
+
+/* Dual SL SAP supported */
+#define WIFI_FEATURE_MULTIPLE_MLD_ON_SAP 0x8000000000
+
+#define WIFI_FEATURE_MAX_BIT_POS 64
 
 /* Add more features here */
 #define WIFI_TDLS_SUPPORT			BIT(0)
 #define WIFI_TDLS_EXTERNAL_CONTROL_SUPPORT	BIT(1)
-#define WIIF_TDLS_OFFCHANNEL_SUPPORT		BIT(2)
+#define WIFI_TDLS_OFFCHANNEL_SUPPORT		BIT(2)
+#define WIFI_TDLS_WIDER_BW_SUPPORT		BIT(3)
 
 #define CFG_NON_AGG_RETRY_MAX                  (64)
 #define CFG_AGG_RETRY_MAX                      (64)
@@ -295,13 +356,14 @@ typedef enum {
 #define CFG_AGG_RETRY_MIN                      (5)
 #define CFG_NON_AGG_RETRY_MIN                  (5)
 
+#define CFG_NO_SUPPORT_UL_MUMIMO		(0)
+#define CFG_FULL_BW_SUPPORT_UL_MUMIMO		(1)
+#define CFG_PARTIAL_BW_SUPPORT_UL_MUMIMO	(2)
+#define CFG_FULL_PARTIAL_BW_SUPPORT_UL_MUMIMO	(3)
+
 #define PCL_CHANNEL_SUPPORT_GO			BIT(0)
 #define PCL_CHANNEL_SUPPORT_CLI			BIT(1)
 #define PCL_CHANNEL_EXCLUDE_IN_GO_NEG		BIT(3)
-
-struct cfg80211_bss *
-wlan_hdd_cfg80211_update_bss_db(struct hdd_adapter *adapter,
-				struct csr_roam_info *roam_info);
 
 #define CONNECTIVITY_CHECK_SET_ARP \
 	QCA_WLAN_VENDOR_CONNECTIVITY_CHECK_SET_ARP
@@ -331,6 +393,10 @@ wlan_hdd_wifi_test_config_policy[
 #define CSA_IGNORE 1
 #define SA_QUERY_TIMEOUT_DEFAULT 0
 #define SA_QUERY_TIMEOUT_IGNORE 1
+#define FILS_DISCV_FRAMES_DISABLE 0
+#define FILS_DISCV_FRAMES_ENABLE 1
+#define H2E_RSNXE_DEFAULT 0
+#define H2E_RSNXE_IGNORE 1
 
 #define FEATURE_VENDOR_SUBCMD_WIFI_TEST_CONFIGURATION                    \
 {                                                                        \
@@ -344,25 +410,6 @@ wlan_hdd_wifi_test_config_policy[
 	vendor_command_policy(wlan_hdd_wifi_test_config_policy,          \
 			      QCA_WLAN_VENDOR_ATTR_WIFI_TEST_CONFIG_MAX) \
 },
-
-int wlan_hdd_cfg80211_pmksa_candidate_notify(struct hdd_adapter *adapter,
-					struct csr_roam_info *roam_info,
-					int index, bool preauth);
-
-#ifdef FEATURE_WLAN_LFR_METRICS
-QDF_STATUS
-wlan_hdd_cfg80211_roam_metrics_preauth(struct hdd_adapter *adapter,
-				       struct csr_roam_info *roam_info);
-
-QDF_STATUS
-wlan_hdd_cfg80211_roam_metrics_preauth_status(struct hdd_adapter *adapter,
-					      struct csr_roam_info *roam_info,
-					      bool preauth_status);
-
-QDF_STATUS
-wlan_hdd_cfg80211_roam_metrics_handover(struct hdd_adapter *adapter,
-					struct csr_roam_info *roam_info);
-#endif
 
 extern const struct nla_policy
 	qca_wlan_vendor_set_nud_stats_policy
@@ -394,6 +441,37 @@ extern const struct nla_policy
 	.doit = wlan_hdd_cfg80211_set_trace_level,			\
 	vendor_command_policy(qca_wlan_vendor_set_trace_level_policy,	\
 			      QCA_WLAN_VENDOR_ATTR_SET_TRACE_LEVEL_MAX)	\
+},
+
+#define CHAN_USAGE_REQ_CHAN_LIST_MAX \
+			QCA_WLAN_VENDOR_ATTR_CHAN_USAGE_REQ_CHAN_LIST_MAX
+
+#define CHAN_USAGE_REQ_CHAN_LIST_CHAN \
+			QCA_WLAN_VENDOR_ATTR_CHAN_USAGE_REQ_CHAN_LIST_CHAN
+
+#define CHAN_USAGE_REQ_CHAN_LIST_OP_CLASS \
+			QCA_WLAN_VENDOR_ATTR_CHAN_USAGE_REQ_CHAN_LIST_OP_CLASS
+
+#define CHAN_USAGE_REQ_MAX       QCA_WLAN_VENDOR_ATTR_CHAN_USAGE_REQ_MAX
+#define CHAN_USAGE_REQ_MODE      QCA_WLAN_VENDOR_ATTR_CHAN_USAGE_REQ_MODE
+#define CHAN_USAGE_REQ_CHAN_LIST QCA_WLAN_VENDOR_ATTR_CHAN_USAGE_REQ_CHAN_LIST
+
+extern const struct nla_policy
+qca_wlan_vendor_p2p_chan_switch_params[CHAN_USAGE_REQ_CHAN_LIST_MAX + 1];
+
+extern const struct nla_policy
+qca_wlan_vendor_p2p_chan_req_mode[CHAN_USAGE_REQ_MAX + 1];
+
+#define FEATURE_AP_ASSIST_P2P_DFS_GROUP					\
+{									\
+	.info.vendor_id = QCA_NL80211_VENDOR_ID,			\
+	.info.subcmd = QCA_NL80211_VENDOR_SUBCMD_CHAN_USAGE_REQ,	\
+	.flags = WIPHY_VENDOR_CMD_NEED_WDEV |				\
+		 WIPHY_VENDOR_CMD_NEED_NETDEV |				\
+		 WIPHY_VENDOR_CMD_NEED_RUNNING,				\
+	.doit = wlan_hdd_cfg80211_p2p_chan_usage_req,			\
+	vendor_command_policy(qca_wlan_vendor_p2p_chan_req_mode,	\
+			      CHAN_USAGE_REQ_MAX)			\
 },
 
 /**
@@ -447,7 +525,16 @@ void wlan_hdd_cfg80211_deregister_frames(struct hdd_adapter *adapter);
 void hdd_reg_notifier(struct wiphy *wiphy,
 				 struct regulatory_request *request);
 
-QDF_STATUS wlan_hdd_validate_operation_channel(struct hdd_adapter *adapter,
+/*
+ * FUNCTION: wlan_hdd_validate_operation_channel
+ * called by wlan_hdd_cfg80211_start_bss() and
+ * wlan_hdd_set_channel()
+ * @hdd_ctx: Global HDD context
+ *
+ * This function validates whether given channel is part of valid
+ * channel list.
+ */
+QDF_STATUS wlan_hdd_validate_operation_channel(struct hdd_context *hdd_ctx,
 					       uint32_t ch_freq);
 
 /**
@@ -475,12 +562,26 @@ void hdd_select_cbmode(struct hdd_adapter *adapter, qdf_freq_t oper_freq,
  * Return: true or false based on findings
  */
 bool wlan_hdd_is_ap_supports_immediate_power_save(uint8_t *ies, int length);
-int wlan_hdd_del_station(struct hdd_adapter *adapter);
+
+/**
+ * wlan_hdd_del_station() - delete station wrapper
+ * @adapter: pointer to the hdd adapter
+ * @mac: pointer to mac addr
+ *
+ * Return: Errno
+ */
+int wlan_hdd_del_station(struct hdd_adapter *adapter, const uint8_t *mac);
 
 #if defined(USE_CFG80211_DEL_STA_V2)
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 21))
+int wlan_hdd_cfg80211_del_station(struct wiphy *wiphy,
+				  struct wireless_dev *wdev,
+				  struct station_del_parameters *param);
+#else
 int wlan_hdd_cfg80211_del_station(struct wiphy *wiphy,
 				  struct net_device *dev,
 				  struct station_del_parameters *param);
+#endif
 #else
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 16, 0))
 int wlan_hdd_cfg80211_del_station(struct wiphy *wiphy,
@@ -510,7 +611,7 @@ int wlan_hdd_send_hang_reason_event(struct hdd_context *hdd_ctx,
 				    size_t data_len);
 
 int wlan_hdd_send_avoid_freq_for_dnbs(struct hdd_context *hdd_ctx,
-				      uint8_t op_chan);
+				      qdf_freq_t op_freq);
 
 /**
  * wlan_hdd_rso_cmd_status_cb() - HDD callback to read RSO command status
@@ -525,43 +626,18 @@ int wlan_hdd_send_avoid_freq_for_dnbs(struct hdd_context *hdd_ctx,
 void wlan_hdd_rso_cmd_status_cb(hdd_handle_t hdd_handle,
 				struct rso_cmd_status *rso_status);
 
-/*
- * wlan_hdd_cfg80211_unlink_bss :to inform nl80211
- * interface that BSS might have been lost.
- * @adapter: adapter
- * @bssid: bssid which might have been lost
- * @ssid: SSID
- * @ssid_len: length of the SSID
+/**
+ * wlan_hdd_cfg80211_acs_ch_select_evt: Callback function for ACS evt
+ * @link_info: Link info pointer in HDD adapter
+ * @store_acs_freq: Store current ACS frequency flag
  *
- * Return: void
- */
-void wlan_hdd_cfg80211_unlink_bss(struct hdd_adapter *adapter,
-				  tSirMacAddr bssid, uint8_t *ssid,
-				  uint8_t ssid_len);
-
-void wlan_hdd_cfg80211_acs_ch_select_evt(struct hdd_adapter *adapter);
-
-#ifdef WLAN_CFR_ENABLE
-/*
- * hdd_cfr_data_send_nl_event() - send cfr data through nl event
- * @vdev_id: vdev id
- * @pid: process pid to which send data event unicast way
- * @data: pointer to the cfr data
- * @data_len: length of data
+ * This is a callback function on ACS procedure is completed.
+ * This function send the ACS selected channel information to hostapd
  *
- * Return: void
+ * Return: None
  */
-void hdd_cfr_data_send_nl_event(uint8_t vdev_id, uint32_t pid,
-				const void *data, uint32_t data_len);
-
-#define FEATURE_CFR_DATA_VENDOR_EVENTS                                  \
-[QCA_NL80211_VENDOR_SUBCMD_PEER_CFR_CAPTURE_CFG_INDEX] = {              \
-	.vendor_id = QCA_NL80211_VENDOR_ID,                             \
-	.subcmd = QCA_NL80211_VENDOR_SUBCMD_PEER_CFR_CAPTURE_CFG,       \
-},
-#else
-#define FEATURE_CFR_DATA_VENDOR_EVENTS
-#endif
+void wlan_hdd_cfg80211_acs_ch_select_evt(struct wlan_hdd_link_info *link_info,
+					 bool store_acs_freq);
 
 #ifdef WLAN_FEATURE_ROAM_OFFLOAD
 /**
@@ -576,20 +652,7 @@ void hdd_cfr_data_send_nl_event(uint8_t vdev_id, uint32_t pid,
 void hdd_send_roam_scan_ch_list_event(struct hdd_context *hdd_ctx,
 				      uint8_t vdev_id, uint16_t buf_len,
 				      uint8_t *buf);
-
-int wlan_hdd_send_roam_auth_event(struct hdd_adapter *adapter, uint8_t *bssid,
-		uint8_t *req_rsn_ie, uint32_t req_rsn_length, uint8_t
-		*rsp_rsn_ie, uint32_t rsp_rsn_length, struct csr_roam_info
-		*roam_info_ptr);
 #else
-static inline int wlan_hdd_send_roam_auth_event(struct hdd_adapter *adapter,
-		uint8_t *bssid, uint8_t *req_rsn_ie, uint32_t req_rsn_length,
-		uint8_t *rsp_rsn_ie, uint32_t rsp_rsn_length,
-		struct csr_roam_info *roam_info_ptr)
-{
-	return 0;
-}
-
 static inline
 void hdd_send_roam_scan_ch_list_event(struct hdd_context *hdd_ctx,
 				      uint8_t vdev_id, uint16_t buf_len,
@@ -598,20 +661,15 @@ void hdd_send_roam_scan_ch_list_event(struct hdd_context *hdd_ctx,
 }
 #endif
 
-int wlan_hdd_cfg80211_update_apies(struct hdd_adapter *adapter);
-
 /**
- * wlan_hdd_request_pre_cac() - Start pre CAC in the driver
- * @hdd_ctx: the HDD context to operate against
- * @chan_freq: channel freq option provided by userspace
+ * wlan_hdd_cfg80211_update_apies() - update ap mode ies
+ * @link_info: Link info pointer in hostapd adapter
  *
- * Sets the driver to the required hardware mode and start an adapter for
- * pre CAC which will mimic an AP.
- *
- * Return: Zero on success, non-zero value on error
+ * Return: 0 for success non-zero for failure
  */
-int wlan_hdd_request_pre_cac(struct hdd_context *hdd_ctx, uint32_t chan_freq);
-int wlan_hdd_sap_cfg_dfs_override(struct hdd_adapter *adapter);
+int wlan_hdd_cfg80211_update_apies(struct wlan_hdd_link_info *link_info);
+
+int wlan_hdd_sap_cfg_dfs_override(struct wlan_hdd_link_info *link_info);
 
 int wlan_hdd_enable_dfs_chan_scan(struct hdd_context *hdd_ctx,
 				  bool enable_dfs_channels);
@@ -633,40 +691,6 @@ int wlan_hdd_cfg80211_update_band(struct hdd_context *hdd_ctx,
 				  enum band_info new_band);
 
 /**
- * wlan_hdd_cfg80211_indicate_disconnect() - Indicate disconnnect to userspace
- * @adapter: Pointer to adapter
- * @locally_generated: True if the disconnection is internally generated.
- *                     False if the disconnection is received from peer.
- * @reason: Disconnect reason as per @enum wlan_reason_code
- * @disconnect_ies: IEs received in Deauth/Disassoc from peer
- * @disconnect_ies_len: Length of @disconnect_ies
- *
- * This function is indicate disconnect to the kernel which thus indicates
- * to the userspace.
- *
- * Return: None
- */
-void
-wlan_hdd_cfg80211_indicate_disconnect(struct hdd_adapter *adapter,
-				      bool locally_generated,
-				      enum wlan_reason_code reason,
-				      uint8_t *disconnect_ies,
-				      uint16_t disconnect_ies_len);
-
-/**
- * wlan_hdd_inform_bss_frame() - inform bss details to NL80211
- * @adapter: Pointer to adapter
- * @bss_desc: Pointer to bss descriptor
- *
- * This function is used to inform the BSS details to nl80211 interface.
- *
- * Return: struct cfg80211_bss pointer
- */
-struct cfg80211_bss *
-wlan_hdd_inform_bss_frame(struct hdd_adapter *adapter,
-				     struct bss_description *bss_desc);
-
-/**
  * wlan_hdd_change_hw_mode_for_given_chnl() - change HW mode for given channel
  * @adapter: pointer to adapter
  * @chan_freq: given channel frequency
@@ -683,13 +707,14 @@ int wlan_hdd_change_hw_mode_for_given_chnl(struct hdd_adapter *adapter,
 					   enum policy_mgr_conn_update_reason reason);
 
 /**
- * hdd_rate_info_bw: an HDD internal rate bandwidth representation
+ * enum hdd_rate_info_bw: an HDD internal rate bandwidth representation
  * @HDD_RATE_BW_5: 5MHz
  * @HDD_RATE_BW_10: 10MHz
  * @HDD_RATE_BW_20: 20MHz
  * @HDD_RATE_BW_40: 40MHz
  * @HDD_RATE_BW_80: 80MHz
  * @HDD_RATE_BW_160: 160 MHz
+ * @HDD_RATE_BW_320: 320 MHz
  */
 enum hdd_rate_info_bw {
 	HDD_RATE_BW_5,
@@ -698,16 +723,37 @@ enum hdd_rate_info_bw {
 	HDD_RATE_BW_40,
 	HDD_RATE_BW_80,
 	HDD_RATE_BW_160,
+	HDD_RATE_BW_320,
 };
 
 /**
- * hdd_chain_mode : Representation of Number of chains available.
+ * enum hdd_chain_mode : Representation of Number of chains available.
  * @HDD_CHAIN_MODE_1X1: Chain mask Not Configurable as only one chain available
  * @HDD_CHAIN_MODE_2X2: Chain mask configurable as both chains available
  */
 enum hdd_chain_mode {
 	HDD_CHAIN_MODE_1X1 = 1,
 	HDD_CHAIN_MODE_2X2 = 3,
+};
+
+/**
+ * enum hdd_ba_mode: Representation of Number to configure BA mode
+ * @HDD_BA_MODE_AUTO: Auto mode
+ * @HDD_BA_MODE_MANUAL: Manual mode
+ * @HDD_BA_MODE_64: For buffer size 64
+ * @HDD_BA_MODE_256: For buffer size 256
+ * @HDD_BA_MODE_128: placeholder, not valid
+ * @HDD_BA_MODE_512: For buffer size 512
+ * @HDD_BA_MODE_1024: For buffer size 1024
+ */
+enum hdd_ba_mode {
+	HDD_BA_MODE_AUTO,
+	HDD_BA_MODE_MANUAL,
+	HDD_BA_MODE_64,
+	HDD_BA_MODE_256,
+	HDD_BA_MODE_128,
+	HDD_BA_MODE_512,
+	HDD_BA_MODE_1024,
 };
 
 /**
@@ -718,6 +764,17 @@ enum hdd_chain_mode {
 void hdd_set_rate_bw(struct rate_info *info, enum hdd_rate_info_bw hdd_bw);
 
 /*
+ * hdd_get_sap_operating_band_by_link_info: Get operating channel of link info
+ * for sap.
+ * @link_info: Pointer to link_info in adapter
+ *
+ * Return : Corresponding band for SAP operating channel
+ */
+
+uint8_t
+hdd_get_sap_operating_band_by_link_info(struct wlan_hdd_link_info *link_info);
+
+/*
  * hdd_get_sap_operating_band:  Get current operating channel
  * for sap.
  * @hdd_ctx: hdd context
@@ -725,44 +782,6 @@ void hdd_set_rate_bw(struct rate_info *info, enum hdd_rate_info_bw hdd_bw);
  * Return : Corresponding band for SAP operating channel
  */
 uint8_t hdd_get_sap_operating_band(struct hdd_context *hdd_ctx);
-
-/**
- * wlan_hdd_try_disconnect() - try disconnnect from previous connection
- * @adapter: Pointer to adapter
- * @reason: Mac Disconnect reason code as per @enum wlan_reason_code
- *
- * This function is used to disconnect from previous connection
- *
- * Return: 0 for success, non-zero for failure
- */
-int wlan_hdd_try_disconnect(struct hdd_adapter *adapter,
-			    enum wlan_reason_code reason);
-
-/**
- * wlan_hdd_disconnect() - hdd disconnect api
- * @adapter: Pointer to adapter
- * @reason: CSR disconnect reason code as per @enum eCsrRoamDisconnectReason
- * @mac_reason: Mac Disconnect reason code as per @enum wlan_reason_code
- *
- * This function is used to issue a disconnect request to SME
- *
- * Return: 0 for success, non-zero for failure
- */
-int wlan_hdd_disconnect(struct hdd_adapter *adapter, u16 reason,
-			enum wlan_reason_code mac_reason);
-
-/**
- * wlan_hdd_get_adjacent_chan(): Gets next/previous channel
- * to the channel passed.
- * @chan: Channel
- * @upper: If "true" then next channel is returned or else
- * previous channel is returned.
- *
- * This function returns the next/previous adjacent-channel to
- * the channel passed. If "upper = true" then next channel is
- * returned else previous is returned.
- */
-int wlan_hdd_get_adjacent_chan(uint8_t chan, bool upper);
 
 /**
  * wlan_hdd_merge_avoid_freqs(): Merge two tHddAvoidFreqList
@@ -814,11 +833,11 @@ void wlan_hdd_save_gtk_offload_params(struct hdd_adapter *adapter,
 
 /**
  * wlan_hdd_flush_pmksa_cache() - flush pmksa cache for adapter
- * @adapter: Adapter context
+ * @link_info: link_info pointer in adapter
  *
  * Return: qdf status
  */
-QDF_STATUS wlan_hdd_flush_pmksa_cache(struct hdd_adapter *adapter);
+QDF_STATUS wlan_hdd_flush_pmksa_cache(struct wlan_hdd_link_info *link_info);
 
 /*
  * wlan_hdd_send_mode_change_event() - API to send hw mode change event to
@@ -842,7 +861,7 @@ int wlan_hdd_restore_channels(struct hdd_context *hdd_ctx);
  * event to user space in case of SAP
  * @adapter: Pointer to the adapter
  * @hdd_ctx: HDD Context
- * @mac_addr: MAC address of the STA for whic the Authorized event needs to
+ * @mac_addr: MAC address of the STA for which the Authorized event needs to
  * be sent
  * This api is used to send station authorized event to user space
  */
@@ -853,7 +872,7 @@ QDF_STATUS wlan_hdd_send_sta_authorized_event(
 
 /**
  * hdd_set_dynamic_antenna_mode() - set dynamic antenna mode
- * @adapter: Pointer to network adapter
+ * @link_info: Link info pointer in HDD adapter
  * @num_rx_chains: number of chains to be used for receiving data
  * @num_tx_chains: number of chains to be used for transmitting data
  *
@@ -861,9 +880,120 @@ QDF_STATUS wlan_hdd_send_sta_authorized_event(
  *
  * Return: 0 for success
  */
-int hdd_set_dynamic_antenna_mode(struct hdd_adapter *adapter,
-				 uint8_t num_rx_chains,
-				 uint8_t num_tx_chains);
+int hdd_set_dynamic_antenna_mode(struct wlan_hdd_link_info *link_info,
+				 uint8_t num_rx_chains, uint8_t num_tx_chains);
+
+#ifdef MULTI_CLIENT_LL_SUPPORT
+/**
+ * hdd_get_multi_client_ll_support() - get multi client ll support flag
+ * @adapter: hdd adapter
+ *
+ * Return: none
+ */
+bool hdd_get_multi_client_ll_support(struct hdd_adapter *adapter);
+
+/**
+ * wlan_hdd_set_wlm_client_latency_level() - Set latency level to FW
+ * @adapter: pointer to network adapter
+ * @port_id: port id for which host sends latency level to FW
+ * @latency_level: level to be set in fw
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlan_hdd_set_wlm_client_latency_level(struct hdd_adapter *adapter,
+						 uint32_t port_id,
+						 uint16_t latency_level);
+
+/**
+ * wlan_hdd_set_wlm_latency_level() - Set latency level to FW
+ * @adapter: pointer to network adapter
+ * @latency_level: level to be set in fw
+ * @client_id_bitmap: client id bitmap
+ * @force_reset: flag to reset latency level in fw
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlan_hdd_set_wlm_latency_level(struct hdd_adapter *adapter,
+					  uint16_t latency_level,
+					  uint32_t client_id_bitmap,
+					  bool force_reset);
+
+/**
+ * wlan_hdd_get_set_client_info_id() - to update client info table
+ * @adapter: pointer to network adapter
+ * @port_id: port id for which host receives set latency level vendor command
+ * @client_id: client id for a given port id
+ * @latency_level: latency level requested by user space
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlan_hdd_get_set_client_info_id(struct hdd_adapter *adapter,
+					   uint32_t port_id,
+					   uint32_t *client_id,
+					   uint16_t latency_level);
+
+/**
+ * wlan_hdd_get_client_id_bitmap() - to calculate client id bitmap
+ * @adapter: pointer to network adapter
+ *
+ * Return: client id bitmap
+ */
+uint8_t wlan_hdd_get_client_id_bitmap(struct hdd_adapter *adapter);
+
+/**
+ * hdd_latency_level_event_handler_cb() - Function to be invoked for low latency
+ * event
+ * @event_data: event data
+ * @vdev_id: vdev id
+ *
+ * Return: none
+ */
+void
+hdd_latency_level_event_handler_cb(const struct latency_level_data *event_data,
+				   uint8_t vdev_id);
+#else
+static inline
+QDF_STATUS wlan_hdd_set_wlm_client_latency_level(struct hdd_adapter *adapter,
+						 uint32_t port_id,
+						 uint16_t latency_level)
+{
+	return QDF_STATUS_E_FAILURE;
+}
+
+static inline
+QDF_STATUS wlan_hdd_set_wlm_latency_level(struct hdd_adapter *adapter,
+					  uint16_t latency_level,
+					  uint32_t client_id_bitmap,
+					  bool force_reset)
+{
+	return QDF_STATUS_E_FAILURE;
+}
+
+static inline uint8_t wlan_hdd_get_client_id_bitmap(struct hdd_adapter *adapter)
+{
+	return 0;
+}
+
+static inline
+QDF_STATUS wlan_hdd_get_set_client_info_id(struct hdd_adapter *adapter,
+					   uint32_t port_id,
+					   uint32_t *client_id,
+					   uint16_t latency_level)
+{
+	return QDF_STATUS_E_FAILURE;
+}
+
+static inline bool hdd_get_multi_client_ll_support(struct hdd_adapter *adapter)
+{
+	return false;
+}
+
+static inline void
+hdd_latency_level_event_handler_cb(const void *event_data,
+				   uint8_t vdev_id)
+{
+}
+#endif
 
 /**
  * hdd_convert_cfgdot11mode_to_80211mode() - Function to convert cfg dot11 mode
@@ -876,8 +1006,18 @@ enum qca_wlan_802_11_mode
 hdd_convert_cfgdot11mode_to_80211mode(enum csr_cfgdot11mode mode);
 
 /**
+ * hdd_convert_phymode_to_80211mode() - Function to convert eCsrPhyMode
+ *					to 80211 mode
+ * @mode: eCsrPhyMode
+ *
+ * Return: 80211 mode
+ */
+enum qca_wlan_802_11_mode
+hdd_convert_phymode_to_80211mode(eCsrPhyMode mode);
+
+/**
  * hdd_send_update_owe_info_event - Send update OWE info event
- * @adapter: Pointer to adapter
+ * @link_info: Pointer to link info
  * @sta_addr: MAC address of peer STA
  * @owe_ie: OWE IE
  * @owe_ie_len: Length of OWE IE
@@ -888,25 +1028,311 @@ hdd_convert_cfgdot11mode_to_80211mode(enum csr_cfgdot11mode mode);
  */
 #if defined(CFG80211_EXTERNAL_DH_UPDATE_SUPPORT) || \
 (LINUX_VERSION_CODE > KERNEL_VERSION(5, 2, 0))
-void hdd_send_update_owe_info_event(struct hdd_adapter *adapter,
-				    uint8_t sta_addr[],
-				    uint8_t *owe_ie,
-				    uint32_t owe_ie_len);
+void
+hdd_send_update_owe_info_event(struct wlan_hdd_link_info *link_info,
+			       uint8_t sta_addr[],
+			       uint8_t *owe_ie,
+			       uint32_t owe_ie_len);
 #else
-static inline void hdd_send_update_owe_info_event(struct hdd_adapter *adapter,
-						  uint8_t sta_addr[],
-						  uint8_t *owe_ie,
-						  uint32_t owe_ie_len)
+static inline void
+hdd_send_update_owe_info_event(struct wlan_hdd_link_info *link_info,
+			       uint8_t sta_addr[],
+			       uint8_t *owe_ie,
+			       uint32_t owe_ie_len)
 {
 }
 #endif
 
 /**
- * hdd_is_legacy_connection() - Is adapter connection is legacy
+ * hdd_set_phy_mode() - set phy mode
  * @adapter: Handle to hdd_adapter
+ * @vendor_phy_mode: phy mode to set
+ *
+ * Return: 0 on success, negative errno on failure
+ */
+int hdd_set_phy_mode(struct hdd_adapter *adapter,
+		     enum qca_wlan_vendor_phy_mode vendor_phy_mode);
+
+/**
+ * hdd_set_mac_chan_width() - set channel width
+ * @link_info: Link info in HDD adapter
+ * @chwidth: given channel width
+ * @link_id: mlo link id
+ * @is_restore: is restore
+ *
+ * Return: 0 on success, negative errno on failure
+ */
+int hdd_set_mac_chan_width(struct wlan_hdd_link_info *link_info,
+			   enum eSirMacHTChannelWidth chwidth,
+			   uint8_t link_id, bool is_restore);
+
+/**
+ * hdd_is_legacy_connection() - Is adapter connection is legacy
+ * @link_info: Pointer to link_info in hdd_adapter
  *
  * Return: true if connection mode is legacy, false otherwise.
  */
-bool hdd_is_legacy_connection(struct hdd_adapter *adapter);
+bool hdd_is_legacy_connection(struct wlan_hdd_link_info *link_info);
 
+struct hdd_hostapd_state;
+
+/**
+ * hdd_softap_deauth_all_sta() - Deauth all sta in the sta list
+ * @adapter: pointer to adapter structure
+ * @param: pointer to del sta params
+ *
+ * Return: QDF_STATUS on success, corresponding QDF failure status on failure
+ */
+QDF_STATUS hdd_softap_deauth_all_sta(struct hdd_adapter *adapter,
+				     struct csr_del_sta_params *param);
+
+/**
+ * wlan_hdd_cfg80211_rx_control_port() - notification about a received control
+ * port frame
+ *
+ * @dev: net device pointer
+ * @ta_addr: transmitter address
+ * @skb: skbuf with the control port frame
+ * @unencrypted: Whether the frame is unencrypted
+ *
+ * Wrapper function for call to kernel function cfg80211_rx_control_port()
+ *
+ * Return: none
+ */
+bool wlan_hdd_cfg80211_rx_control_port(struct net_device *dev,
+				       u8 *ta_addr,
+				       struct sk_buff *skb,
+				       bool unencrypted);
+
+#ifdef WLAN_FEATURE_DBAM_CONFIG
+/**
+ * hdd_send_dbam_config() - send DBAM config
+ * @adapter: hdd adapter
+ * @dbam_mode: dbam mode configuration
+ *
+ * Return: 0 on success, negative errno on failure
+ */
+int hdd_send_dbam_config(struct hdd_adapter *adapter,
+			 enum coex_dbam_config_mode dbam_mode);
+#endif
+
+#ifdef WLAN_FEATURE_11BE_MLO
+/**
+ * wlan_hdd_send_key_vdev() - api to send vdev keys
+ * @vdev: vdev pointer
+ * @key_index: key index value
+ * @pairwise: pairwise keys
+ * @cipher_type: cipher type value
+ *
+ * Api to send vdev keys for mlo link
+ *
+ * Return: none
+ */
+QDF_STATUS wlan_hdd_send_key_vdev(struct wlan_objmgr_vdev *vdev,
+				  u8 key_index, bool pairwise,
+				  enum wlan_crypto_cipher_type cipher_type);
+
+/**
+ * wlan_hdd_mlo_copy_partner_addr_from_mlie  - Copy the Partner link mac
+ * address from the ML IE
+ * @vdev: vdev pointer
+ * @partner_mac: pointer to the mac address to be filled
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_hdd_mlo_copy_partner_addr_from_mlie(struct wlan_objmgr_vdev *vdev,
+					 struct qdf_mac_addr *partner_mac);
+#else
+static inline
+QDF_STATUS wlan_hdd_send_key_vdev(struct wlan_objmgr_vdev *vdev,
+				  u8 key_index, bool pairwise,
+				  enum wlan_crypto_cipher_type cipher_type)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline QDF_STATUS
+wlan_hdd_mlo_copy_partner_addr_from_mlie(struct wlan_objmgr_vdev *vdev,
+					 struct qdf_mac_addr *partner_mac)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+#endif /* WLAN_FEATURE_11BE_MLO */
+
+/**
+ * wlan_key_get_link_vdev() - get vdev per link id
+ * @adapter: hdd adapter object
+ * @id: reference dbg id
+ * @link_id: link id
+ *
+ * Return: pointer of wlan_objmgr_vdev or NULL if fail
+ */
+struct wlan_objmgr_vdev *wlan_key_get_link_vdev(struct hdd_adapter *adapter,
+						wlan_objmgr_ref_dbgid id,
+						int link_id);
+/**
+ * wlan_key_put_link_vdev() - put link vdev reference
+ * @link_vdev: the pointer to link vdev
+ * @id: reference dbg id
+ *
+ * Return: void
+ */
+void wlan_key_put_link_vdev(struct wlan_objmgr_vdev *link_vdev,
+			    wlan_objmgr_ref_dbgid id);
+
+#if defined(WLAN_FEATURE_11BE_MLO)
+/**
+ * hdd_tid_to_link_map() - to get t2lm info
+ * @vdev: Pointer to vdev
+ * @t2lm: T2LM info
+ * @dev: Pointer to net_device structure
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS hdd_tid_to_link_map(struct wlan_objmgr_vdev *vdev,
+			       struct wlan_t2lm_info *t2lm,
+			       struct net_device *dev);
+
+/**
+ * hdd_mlo_dev_t2lm_notify_link_update() - Send update T2LM info event
+ * @vdev: Pointer to vdev
+ * @t2lm: T2LM info
+ *
+ * Send update T2LM info event to userspace
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS hdd_mlo_dev_t2lm_notify_link_update(struct wlan_objmgr_vdev *vdev,
+					       struct wlan_t2lm_info *t2lm);
+#else
+static inline
+QDF_STATUS hdd_mlo_dev_t2lm_notify_link_update(struct wlan_objmgr_vdev *vdev,
+					       struct wlan_t2lm_info *t2lm)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
+/** hdd_set_vdev_phy_mode() - Set vdev phy mode
+ * @adapter: adapter pointer
+ * @vendor_phy_mode: vendor phy mode
+ *
+ * Return: 0 for success
+ */
+int hdd_set_vdev_phy_mode(struct hdd_adapter *adapter,
+			  enum qca_wlan_vendor_phy_mode vendor_phy_mode);
+
+#if defined(WLAN_FEATURE_11BE_MLO) && \
+	defined(CFG80211_SINGLE_NETDEV_MULTI_LINK_SUPPORT)
+/**
+ * wlan_hdd_ml_sap_get_peer  - Get ML SAP peer
+ * @vdev: vdev pointer
+ * @peer_mld: Peer MLD address
+ *
+ * Return: Peer object
+ */
+struct wlan_objmgr_peer *
+wlan_hdd_ml_sap_get_peer(struct wlan_objmgr_vdev *vdev,
+			 const uint8_t *peer_mld);
+#else
+static inline struct wlan_objmgr_peer *
+wlan_hdd_ml_sap_get_peer(struct wlan_objmgr_vdev *vdev,
+			 const uint8_t *peer_mld)
+{
+	return NULL;
+}
+#endif /* WLAN_FEATURE_11BE_MLO && CFG80211_SINGLE_NETDEV_MULTI_LINK_SUPPORT */
+
+/**
+ * hdd_vdev_send_sta_keep_alive_interval - Send sta keep alive interval to fw
+ * @link_info: Link info pointer.
+ * @hdd_ctx: HDD context pointer
+ * @keep_alive_interval: STA keep alive interval
+ *
+ * Return: 0 on success, negative on failure
+ */
+int hdd_vdev_send_sta_keep_alive_interval(struct wlan_hdd_link_info *link_info,
+					  struct hdd_context *hdd_ctx,
+					  uint16_t keep_alive_interval);
+
+/**
+ * wlan_hdd_save_sta_keep_alive_interval() - Save STA keep alive interval
+ * @adapter: HDD adapter pointer
+ * @sta_alive_interval: STA keep alive interval
+ *
+ * Return: None.
+ */
+void wlan_hdd_save_sta_keep_alive_interval(struct hdd_adapter *adapter,
+					   uint16_t sta_alive_interval);
+
+/**
+ * wlan_hdd_get_standby_link_chan_info() - get channel info of standby link in
+ * mlo link connection and copied in chan_info structure
+ * @adapter: HDD adapter pointer
+ * @link_id: Link id of standby link
+ * @chan_info: channel info from wlan channel structure
+ */
+
+#ifdef WLAN_FEATURE_11BE_MLO_ADV_FEATURE
+int
+wlan_hdd_get_standby_link_chan_info(struct hdd_adapter *adapter, int link_id,
+				    struct wlan_channel *chan_info);
+#else
+static inline int
+wlan_hdd_get_standby_link_chan_info(struct hdd_adapter *adapter, int link_id,
+				    struct wlan_channel *chan_info)
+{
+	return -EINVAL;
+}
+#endif
+
+/**
+ * hdd_convert_phy_bw_to_nl_bw - Convert phy bandwidth to nl bandwidth
+ * @bw: phy bandwidth
+ *
+ * Return: nl bandwidth
+ */
+enum nl80211_chan_width
+hdd_convert_phy_bw_to_nl_bw(enum phy_ch_width bw);
+
+#ifdef WLAN_FEATURE_ACTION_OUI
+/**
+ * wlan_hdd_cfg80211_set_action_oui() - set action OUI
+ * @wiphy: wiphy pointer
+ * @wdev: pointer to struct wireless_dev
+ * @data: pointer to incoming NL vendor data
+ * @data_len: length of @data
+ *
+ * Return: 0 on success; error number otherwise.
+ */
+int wlan_hdd_cfg80211_set_action_oui(struct wiphy *wiphy,
+				     struct wireless_dev *wdev,
+				     const void *data,
+				     int data_len);
+#else
+static inline
+int wlan_hdd_cfg80211_set_action_oui(struct wiphy *wiphy,
+				     struct wireless_dev *wdev,
+				     const void *data,
+				     int data_len)
+{
+	return -EOPNOTSUPP;
+}
+#endif
+
+#ifdef WLAN_FEATURE_MLO_SAP_LINK_REMOVAL
+/** wlan_hdd_link_removal_is_in_progress() - check link is removing or not
+ * @adapter: adapter pointer
+ *
+ * Return: true if link removal in progress, otherwise false
+ */
+bool wlan_hdd_link_removal_is_in_progress(struct hdd_adapter *adapter);
+#else
+static inline
+bool wlan_hdd_link_removal_is_in_progress(struct hdd_adapter *adapter)
+{
+	return false;
+}
+#endif
 #endif

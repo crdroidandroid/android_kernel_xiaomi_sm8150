@@ -1,5 +1,7 @@
 /*
  * Copyright (c) 2011-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -39,16 +41,21 @@
 #define LIM_QUIET_BSS_TIMER_TICK                 100
 /* Lim KeepAlive timer default (3000)ms */
 #define LIM_KEEPALIVE_TIMER_MS                   3000
-/* Lim JoinProbeRequest Retry  timer default (200)ms */
-#define LIM_JOIN_PROBE_REQ_TIMER_MS              200
 /* Lim Periodic Auth Retry timer default 60 ms */
 #define LIM_AUTH_RETRY_TIMER_MS   60
 
 /*
- * SAE auth timer of 5secs. This is required for duration of entire SAE
+ * SAE auth timer of 3secs. This is required for duration of entire SAE
  * authentication.
  */
-#define LIM_AUTH_SAE_TIMER_MS 5000
+#define LIM_AUTH_SAE_TIMER_MS 3000
+#define LIM_CHANNEL_VACATE_TIMER_MS 5000
+
+/*
+ * STA stats resp timer of 10secs. This is required for duration of RRM
+ * STA STATS report response from report request.
+ */
+#define LIM_RRM_STA_STATS_RSP_TIMER_MS 10000
 
 static bool lim_create_non_ap_timers(struct mac_context *mac)
 {
@@ -67,13 +74,15 @@ static bool lim_create_non_ap_timers(struct mac_context *mac)
 		pe_err("could not create Join failure timer");
 		return false;
 	}
+	cfgValue = SYS_MS_TO_TICKS(
+			mac->mlme_cfg->timeouts.probe_req_retry_timeout);
 	/* Send unicast probe req frame every 200 ms */
 	if (tx_timer_create(mac,
 			    &mac->lim.lim_timers.gLimPeriodicJoinProbeReqTimer,
 			    "Periodic Join Probe Request Timer",
 			    lim_timer_handler,
 			    SIR_LIM_PERIODIC_JOIN_PROBE_REQ_TIMEOUT,
-			    SYS_MS_TO_TICKS(LIM_JOIN_PROBE_REQ_TIMER_MS), 0,
+			    cfgValue, 0,
 			    TX_NO_ACTIVATE) != TX_SUCCESS) {
 		pe_err("could not create Periodic Join Probe Request tmr");
 		return false;
@@ -125,18 +134,6 @@ static bool lim_create_non_ap_timers(struct mac_context *mac)
 		return false;
 	}
 
-	/* Change timer to reactivate it in future */
-	cfgValue = SYS_MS_TO_TICKS(
-		mac->mlme_cfg->timeouts.probe_after_hb_fail_timeout);
-	if (tx_timer_create(mac, &mac->lim.lim_timers.gLimProbeAfterHBTimer,
-			    "Probe after Heartbeat TIMEOUT",
-			    lim_timer_handler,
-			    SIR_LIM_PROBE_HB_FAILURE_TIMEOUT,
-			    cfgValue, 0, TX_NO_ACTIVATE) != TX_SUCCESS) {
-		pe_err("unable to create ProbeAfterHBTimer");
-		return false;
-	}
-
 	/*
 	 * SAE auth timer of 5secs. This is required for duration of entire SAE
 	 * authentication.
@@ -148,6 +145,17 @@ static bool lim_create_non_ap_timers(struct mac_context *mac)
 		SYS_MS_TO_TICKS(LIM_AUTH_SAE_TIMER_MS), 0,
 		TX_NO_ACTIVATE)) != TX_SUCCESS) {
 		pe_err("could not create SAE AUTH Timer");
+		return false;
+	}
+
+	if ((tx_timer_create(mac,
+			     &mac->lim.lim_timers.channel_vacate_timer,
+			     "Channel vacate timer",
+			     lim_timer_handler,
+			     SIR_LIM_CHANNEL_VACATE_TIMEOUT,
+			     SYS_MS_TO_TICKS(LIM_CHANNEL_VACATE_TIMER_MS),
+			     0, TX_NO_ACTIVATE)) != TX_SUCCESS) {
+		pe_err("could not create channel vacate timer");
 		return false;
 	}
 
@@ -238,24 +246,35 @@ uint32_t lim_create_timers(struct mac_context *mac)
 	cfgValue = 1000;
 	cfgValue = SYS_MS_TO_TICKS(cfgValue);
 	if (tx_timer_create(mac, &mac->lim.lim_timers.gLimDeauthAckTimer,
-			    "DISASSOC ACK TIMEOUT",
-			    lim_timer_handler, SIR_LIM_DEAUTH_ACK_TIMEOUT,
+			    "DEAUTH ACK TIMEOUT",
+			    lim_process_deauth_ack_timeout,
+			    WLAN_INVALID_VDEV_ID,
 			    cfgValue, 0, TX_NO_ACTIVATE) != TX_SUCCESS) {
 		pe_err("could not create DEAUTH ACK TIMEOUT timer");
 		goto err_timer;
 	}
 
+	if ((tx_timer_create(mac,
+			     &mac->lim.lim_timers.rrm_sta_stats_resp_timer,
+			     "STA STATS RSP timer",
+			     lim_timer_handler,
+			     SIR_LIM_RRM_STA_STATS_RSP_TIMEOUT,
+			     SYS_MS_TO_TICKS(LIM_RRM_STA_STATS_RSP_TIMER_MS), 0,
+			     TX_NO_ACTIVATE)) != TX_SUCCESS) {
+		pe_err("could not create STA STATS RSP Timer");
+		goto err_timer;
+	}
 	return TX_SUCCESS;
 
 err_timer:
 	lim_delete_timers_host_roam(mac);
+	tx_timer_delete(&mac->lim.lim_timers.rrm_sta_stats_resp_timer);
 	tx_timer_delete(&mac->lim.lim_timers.gLimDeauthAckTimer);
 	tx_timer_delete(&mac->lim.lim_timers.gLimDisassocAckTimer);
 	tx_timer_delete(&mac->lim.lim_timers.gLimUpdateOlbcCacheTimer);
 	while (((int32_t)-- i) >= 0) {
 		tx_timer_delete(&mac->lim.lim_timers.gpLimCnfWaitTimer[i]);
 	}
-	tx_timer_delete(&mac->lim.lim_timers.gLimProbeAfterHBTimer);
 	tx_timer_delete(&mac->lim.lim_timers.gLimAuthFailureTimer);
 	tx_timer_delete(&mac->lim.lim_timers.gLimAddtsRspTimer);
 	tx_timer_delete(&mac->lim.lim_timers.gLimAssocFailureTimer);
@@ -263,6 +282,7 @@ err_timer:
 	tx_timer_delete(&mac->lim.lim_timers.gLimPeriodicJoinProbeReqTimer);
 	tx_timer_delete(&mac->lim.lim_timers.g_lim_periodic_auth_retry_timer);
 	tx_timer_delete(&mac->lim.lim_timers.sae_auth_timer);
+	tx_timer_delete(&mac->lim.lim_timers.channel_vacate_timer);
 
 	if (mac->lim.gLimPreAuthTimerTable.pTable) {
 		for (i = 0; i < mac->lim.gLimPreAuthTimerTable.numEntry; i++)
@@ -310,6 +330,8 @@ void lim_timer_handler(void *pMacGlobal, uint32_t param)
 	msg.type = (uint16_t) param;
 	msg.bodyptr = NULL;
 	msg.bodyval = 0;
+
+	pe_debug("param %X ", msg.type);
 
 	status = lim_post_msg_high_priority(mac, &msg);
 	if (status != QDF_STATUS_SUCCESS)
@@ -543,8 +565,8 @@ void lim_deactivate_and_change_timer(struct mac_context *mac, uint32_t timerId)
 			/* Could not deactivate periodic join req Times. */
 			pe_err("Unable to deactivate periodic join request timer");
 		}
-
-		val = SYS_MS_TO_TICKS(LIM_JOIN_PROBE_REQ_TIMER_MS);
+		val = SYS_MS_TO_TICKS(
+			mac->mlme_cfg->timeouts.probe_req_retry_timeout);
 		if (tx_timer_change
 			    (&mac->lim.lim_timers.gLimPeriodicJoinProbeReqTimer,
 			     val, 0) != TX_SUCCESS) {
@@ -625,33 +647,6 @@ void lim_deactivate_and_change_timer(struct mac_context *mac, uint32_t timerId)
 
 		break;
 
-	case eLIM_PROBE_AFTER_HB_TIMER:
-		if (tx_timer_deactivate
-			    (&mac->lim.lim_timers.gLimProbeAfterHBTimer) !=
-		    TX_SUCCESS) {
-			/* Could not deactivate Heartbeat timer. */
-			/* Log error */
-			pe_err("unable to deactivate probeAfterHBTimer");
-		} else {
-			pe_debug("Deactivated probe after hb timer");
-		}
-
-		/* Change timer to reactivate it in future */
-		val = SYS_MS_TO_TICKS(
-			mac->mlme_cfg->timeouts.probe_after_hb_fail_timeout);
-
-		if (tx_timer_change(&mac->lim.lim_timers.gLimProbeAfterHBTimer,
-				    val, 0) != TX_SUCCESS) {
-			/* Could not change HeartBeat timer. */
-			/* Log error */
-			pe_err("unable to change ProbeAfterHBTimer");
-		} else {
-			pe_debug("Probe after HB timer value is changed: %u",
-				val);
-		}
-
-		break;
-
 	case eLIM_DISASSOC_ACK_TIMER:
 		if (tx_timer_deactivate(
 			&mac->lim.lim_timers.gLimDisassocAckTimer) !=
@@ -713,7 +708,35 @@ void lim_deactivate_and_change_timer(struct mac_context *mac, uint32_t timerId)
 			pe_err("unable to change SAE auth timer");
 
 		break;
+	case eLIM_RRM_STA_STATS_RSP_TIMER:
+		if (tx_timer_deactivate
+		   (&mac->lim.lim_timers.rrm_sta_stats_resp_timer)
+		    != TX_SUCCESS)
+			pe_err("Unable to deactivate STA STATS RSP timer");
 
+		/* Change timer to reactivate it in future */
+		val = SYS_MS_TO_TICKS(LIM_RRM_STA_STATS_RSP_TIMER_MS);
+
+		if (tx_timer_change(
+			&mac->lim.lim_timers.rrm_sta_stats_resp_timer,
+			val, 0) != TX_SUCCESS)
+			pe_err("unable to change STA STATS RSP timer");
+
+		break;
+	case LIM_CHANNEL_VACATE_TIMER:
+		if (tx_timer_deactivate
+		    (&mac->lim.lim_timers.channel_vacate_timer)
+		    != TX_SUCCESS)
+			pe_err("Unable to deactivate channel vacate timer");
+
+		/* Change timer to reactivate it in future */
+		val = SYS_MS_TO_TICKS(LIM_CHANNEL_VACATE_TIMER_MS);
+
+		if (tx_timer_change(
+			&mac->lim.lim_timers.channel_vacate_timer,
+			val, 0) != TX_SUCCESS)
+			pe_err("unable to change channel vacate timer");
+		break;
 	default:
 		/* Invalid timerId. Log error */
 		break;

@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2019-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2019-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -42,7 +43,7 @@ char *sta_info_string_from_dbgid(wlan_sta_info_dbgid id)
 				"STA_INFO_SOFTAP_REGISTER_STA",
 				"STA_INFO_GET_CACHED_STATION_REMOTE",
 				"STA_INFO_HDD_GET_STATION_REMOTE",
-				"STA_INFO_WLAN_HDD_GET_STATION_REMOTE",
+				"STA_INFO_WLAN_HDD_CFG80211_GET_STATION",
 				"STA_INFO_SOFTAP_DEAUTH_CURRENT_STA",
 				"STA_INFO_SOFTAP_DEAUTH_ALL_STA",
 				"STA_INFO_CFG80211_DEL_STATION",
@@ -61,6 +62,9 @@ char *sta_info_string_from_dbgid(wlan_sta_info_dbgid id)
 				"STA_INFO_CLEAR_CACHED_STA_INFO",
 				"STA_INFO_ATTACH_DETACH",
 				"STA_INFO_SHOW",
+				"STA_INFO_SOFTAP_IPA_RX_PKT_CALLBACK",
+				"STA_INFO_WLAN_HDD_CFG80211_DUMP_STATION",
+				"STA_INFO_SON_GET_DATRATE_INFO",
 				"STA_INFO_ID_MAX"};
 	int32_t num_dbg_strings = QDF_ARRAY_SIZE(strings);
 
@@ -147,14 +151,15 @@ void hdd_sta_info_detach(struct hdd_sta_info_obj *sta_info_container,
 	qdf_spin_unlock_bh(&sta_info_container->sta_obj_lock);
 }
 
-struct hdd_station_info *hdd_get_sta_info_by_mac(
+struct hdd_station_info *hdd_get_sta_info_by_id(
 				struct hdd_sta_info_obj *sta_info_container,
-				const uint8_t *mac_addr,
+				const int idx,
 				wlan_sta_info_dbgid sta_info_dbgid)
 {
 	struct hdd_station_info *sta_info = NULL;
+	int i = 0;
 
-	if (!mac_addr || !sta_info_container) {
+	if (!sta_info_container) {
 		hdd_err("Parameter(s) null");
 		return NULL;
 	}
@@ -162,8 +167,47 @@ struct hdd_station_info *hdd_get_sta_info_by_mac(
 	qdf_spin_lock_bh(&sta_info_container->sta_obj_lock);
 
 	qdf_list_for_each(&sta_info_container->sta_obj, sta_info, sta_node) {
-		if (qdf_is_macaddr_equal(&sta_info->sta_mac,
-					 (struct qdf_mac_addr *)mac_addr)) {
+		if (qdf_is_macaddr_broadcast(&sta_info->sta_mac))
+			continue;
+		if (i == idx) {
+			hdd_take_sta_info_ref(sta_info_container,
+					      sta_info, false, sta_info_dbgid);
+			qdf_spin_unlock_bh(&sta_info_container->sta_obj_lock);
+			return sta_info;
+		}
+		i++;
+	}
+
+	qdf_spin_unlock_bh(&sta_info_container->sta_obj_lock);
+
+	return NULL;
+}
+
+struct hdd_station_info *hdd_get_sta_info_by_mac(
+				struct hdd_sta_info_obj *sta_info_container,
+				const uint8_t *mac_addr,
+				wlan_sta_info_dbgid sta_info_dbgid,
+				uint32_t match_mac_type)
+{
+	struct hdd_station_info *sta_info = NULL;
+
+	if (!mac_addr || !sta_info_container ||
+	    qdf_is_macaddr_zero((struct qdf_mac_addr *)mac_addr)) {
+		hdd_err("Parameter(s) null");
+		return NULL;
+	}
+	hdd_debug("match_mac_type %d sta_info_dbgid %d " QDF_MAC_ADDR_FMT,
+		  match_mac_type, sta_info_dbgid,
+		  QDF_MAC_ADDR_REF(mac_addr));
+	qdf_spin_lock_bh(&sta_info_container->sta_obj_lock);
+
+	qdf_list_for_each(&sta_info_container->sta_obj, sta_info, sta_node) {
+		if ((IS_MATCH_STA_MAC(match_mac_type) &&
+		     qdf_is_macaddr_equal(&sta_info->sta_mac,
+					  (struct qdf_mac_addr *)mac_addr)) ||
+		    (IS_MATCH_MLD_MAC(match_mac_type) &&
+		    qdf_is_macaddr_equal(&sta_info->mld_addr,
+					 (struct qdf_mac_addr *)mac_addr))) {
 			hdd_take_sta_info_ref(sta_info_container,
 					      sta_info, false, sta_info_dbgid);
 			qdf_spin_unlock_bh(&sta_info_container->sta_obj_lock);
@@ -253,8 +297,8 @@ hdd_put_sta_info_ref(struct hdd_sta_info_obj *sta_info_container,
 
 	qdf_copy_macaddr(&addr, &info->sta_mac);
 	if (info->assoc_req_ies.len) {
-		qdf_mem_free(info->assoc_req_ies.data);
-		info->assoc_req_ies.data = NULL;
+		qdf_mem_free(info->assoc_req_ies.ptr);
+		info->assoc_req_ies.ptr = NULL;
 		info->assoc_req_ies.len = 0;
 	}
 
@@ -332,3 +376,34 @@ hdd_get_next_sta_info_no_lock(struct hdd_sta_info_obj *sta_info_container,
 	return QDF_STATUS_SUCCESS;
 }
 
+#ifdef WLAN_FEATURE_MULTI_LINK_SAP
+bool hdd_mlo_is_last_sta_info(struct hdd_sta_info_obj *sta_info_container,
+			      struct hdd_station_info *current_sta_info)
+{
+	struct hdd_station_info *sta_info = NULL;
+	int ret = true;
+
+	if (!sta_info_container || !current_sta_info) {
+		hdd_err("invalid parameter");
+		return true;
+	}
+
+	/* For non-mld client only 1 sta_info */
+	if (qdf_is_macaddr_zero(&current_sta_info->mld_addr))
+		return true;
+
+	qdf_spin_lock_bh(&sta_info_container->sta_obj_lock);
+	qdf_list_for_each(&sta_info_container->sta_obj, sta_info, sta_node) {
+		if (qdf_is_macaddr_equal(&sta_info->mld_addr,
+					 (struct qdf_mac_addr *)
+					 &current_sta_info->mld_addr) &&
+		    current_sta_info != sta_info) {
+			ret = false;
+			break;
+		}
+	}
+	qdf_spin_unlock_bh(&sta_info_container->sta_obj_lock);
+
+	return ret;
+}
+#endif

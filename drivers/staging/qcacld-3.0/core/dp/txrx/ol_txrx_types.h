@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2013-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -17,8 +18,8 @@
  */
 
 /**
- * @file ol_txrx_types.h
- * @brief Define the major data types used internally by the host datapath SW.
+ * DOC: ol_txrx_types.h
+ * Define the major data types used internally by the host datapath SW.
  */
 #ifndef _OL_TXRX_TYPES__H_
 #define _OL_TXRX_TYPES__H_
@@ -32,7 +33,6 @@
 #include <wdi_event_api.h>      /* wdi_event_subscribe */
 #include <qdf_timer.h>		/* qdf_timer_t */
 #include <qdf_lock.h>           /* qdf_spinlock */
-#include <pktlog.h>             /* ol_pktlog_dev_handle */
 #include <ol_txrx_stats.h>
 #include "ol_txrx_htt_api.h"
 #include "ol_htt_tx_api.h"
@@ -374,7 +374,7 @@ struct ol_tx_log_queue_state_var_sz_t {
 	uint32_t active_bitmap;
 	uint16_t credit;
 	uint8_t num_cats_active;
-	uint8_t data[1];
+	QDF_FLEX_ARRAY(uint8_t, data);
 };
 
 struct ol_tx_log_queue_add_t {
@@ -545,12 +545,13 @@ struct ol_tx_flow_pool_t {
  */
 struct ol_txrx_peer_id_map {
 	struct ol_txrx_peer_t *peer;
+	struct ol_txrx_peer_t *del_peer;
 	qdf_atomic_t peer_id_ref_cnt;
 	qdf_atomic_t del_peer_id_ref_cnt;
 	qdf_atomic_t peer_id_unmap_cnt;
 };
 
-/**
+/*
  * ol_txrx_stats_req_internal - specifications of the requested
  * statistics internally
  */
@@ -574,7 +575,7 @@ struct ol_txrx_fw_stats_desc_elem_t {
 /**
  * struct ol_txrx_soc_t - soc reference structure
  * @cdp_soc: common base structure
- * @cdp_ctrl_objmgr_psoc: opaque handle for UMAC psoc object
+ * @psoc: opaque handle for UMAC psoc object
  * @pdev_list: list of all the pdev on a soc
  *
  * This is the reference to the soc and all the data
@@ -726,6 +727,9 @@ struct ol_txrx_pdev_t {
 	/* ol_txrx_vdev list */
 	TAILQ_HEAD(, ol_txrx_vdev_t) vdev_list;
 
+	/* Inactive peer list */
+	TAILQ_HEAD(, ol_txrx_peer_t) inactive_peer_list;
+
 	TAILQ_HEAD(, ol_txrx_stats_req_internal) req_list;
 	int req_list_depth;
 	qdf_spinlock_t req_list_spinlock;
@@ -781,7 +785,7 @@ struct ol_txrx_pdev_t {
 	ol_txrx_pktdump_cb ol_tx_packetdump_cb;
 	ol_txrx_pktdump_cb ol_rx_packetdump_cb;
 
-#ifdef WLAN_FEATURE_TSF_PLUS
+#ifdef WLAN_FEATURE_TSF_PLUS_SOCK_TS
 	tp_ol_timestamp_cb ol_tx_timestamp_cb;
 #endif
 
@@ -881,6 +885,10 @@ struct ol_txrx_pdev_t {
 					/* uint64_t msdu_defrag_mic_err; */
 					uint64_t msdu_mc_dup_drop;
 				} err;
+#define OL_TXRX_CE_COUNT_MAX 12
+				/* packet count per core - per CE id */
+				uint64_t ce_packets[QDF_MAX_AVAILABLE_CPU]
+						   [OL_TXRX_CE_COUNT_MAX];
 			} rx;
 		} priv;
 		struct ol_txrx_stats pub;
@@ -1028,6 +1036,8 @@ struct ol_txrx_pdev_t {
 		int throttle_time_ms[THROTTLE_LEVEL_MAX][THROTTLE_PHASE_MAX];
 		/* mark true if traffic is paused due to thermal throttling */
 		bool is_paused;
+		/* Save outstanding packet number */
+		uint16_t prev_outstanding_num;
 	} tx_throttle;
 
 #if defined(FEATURE_TSO)
@@ -1181,6 +1191,7 @@ struct tcp_del_ack_hash_node {
 };
 
 struct ol_txrx_vdev_t {
+	struct cdp_vdev cdp_vdev;
 	struct ol_txrx_pdev_t *pdev; /* pdev - the physical device that is
 				      * the parent of this virtual device
 				      */
@@ -1212,6 +1223,9 @@ struct ol_txrx_vdev_t {
 	/* completion function used by this vdev*/
 	ol_txrx_completion_fp tx_comp;
 
+	/* delete notifier to DP component */
+	ol_txrx_vdev_del_notify_cb vdev_del_notify;
+
 	struct {
 		/*
 		 * If the vdev object couldn't be deleted immediately because
@@ -1239,6 +1253,7 @@ struct ol_txrx_vdev_t {
 
 	enum wlan_op_mode opmode;
 	enum wlan_op_subtype subtype;
+	enum QDF_OPMODE qdf_opmode;
 
 #ifdef QCA_IBSS_SUPPORT
 	/* ibss mode related */
@@ -1288,7 +1303,7 @@ struct ol_txrx_vdev_t {
 		/** @node: tcp ack frame will be stored in this hash table */
 		struct tcp_del_ack_hash_node node[OL_TX_HL_DEL_ACK_HASH_SIZE];
 		/** @timer: timeout if no more tcp ack feeding */
-		__qdf_hrtimer_data_t timer;
+		qdf_hrtimer_data_t timer;
 		/** @is_timer_running: is timer running? */
 		qdf_atomic_t is_timer_running;
 		/** @tcp_node_in_use_count: number of nodes in use */
@@ -1375,6 +1390,11 @@ struct ol_rx_reorder_t {
 	struct ol_rx_reorder_array_elem_t *array;
 	/* base - single rx reorder element used for non-aggr cases */
 	struct ol_rx_reorder_array_elem_t base;
+	/* serializes defrag array head/tail access against concurrent
+	 * RX-thread fragment insertion and control-path frag flush
+	 * (e.g. peer_flush_frags on key install)
+	 */
+	qdf_spinlock_t defrag_tid_lock;
 #if defined(QCA_SUPPORT_OL_RX_REORDER_TIMEOUT)
 	struct ol_rx_reorder_timeout_list_elem_t timeout;
 #endif
@@ -1419,7 +1439,7 @@ struct ol_txrx_cached_bufq_t {
 	uint32_t high_water_mark;
 	/* # max num of entries in the queue if we did not drop packets */
 	uint32_t qdepth_no_thresh;
-	/* # of packes (beyond threshold) dropped from cached_bufq */
+	/* # of packets (beyond threshold) dropped from cached_bufq */
 	uint32_t dropped;
 };
 
@@ -1430,6 +1450,7 @@ struct ol_txrx_peer_t {
 	struct cdp_ctrl_objmgr_peer *ctrl_peer;
 
 	qdf_atomic_t ref_cnt;
+	qdf_atomic_t del_ref_cnt;
 	qdf_atomic_t access_list[PEER_DEBUG_ID_MAX];
 	qdf_atomic_t delete_in_progress;
 	qdf_atomic_t flush_in_progress;
@@ -1463,6 +1484,8 @@ struct ol_txrx_peer_t {
 	TAILQ_ENTRY(ol_txrx_peer_t) peer_list_elem;
 	/* node in the hash table bin's list of peers */
 	TAILQ_ENTRY(ol_txrx_peer_t) hash_list_elem;
+	/* node in the pdev's inactive list of peers */
+	TAILQ_ENTRY(ol_txrx_peer_t)inactive_peer_list_elem;
 
 	/*
 	 * per TID info -
@@ -1512,12 +1535,10 @@ struct ol_txrx_peer_t {
 	/* Bit to indicate if PN check is done in fw */
 	qdf_atomic_t fw_pn_check;
 
-#ifdef WLAN_FEATURE_11W
 	/* PN counter for Robust Management Frames */
 	uint64_t last_rmf_pn;
 	uint32_t rmf_pn_replays;
 	uint8_t last_rmf_pn_valid;
-#endif
 
 	/* Properties of the last received PPDU */
 	int16_t last_pkt_rssi_cmb;

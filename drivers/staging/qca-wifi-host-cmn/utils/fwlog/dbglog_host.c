@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2013-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2013-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -32,13 +33,19 @@
 #include <linux/netlink.h>
 #include <linux/vmalloc.h>
 
-#ifdef WLAN_OPEN_SOURCE
+#include "wlan_ipa_tgt_api.h"
+
+#ifdef WLAN_DBGLOG_DEBUGFS
 #include <linux/debugfs.h>
-#endif /* WLAN_OPEN_SOURCE */
+#endif /* WLAN_DBGLOG_DEBUGFS */
 #include "wmi_unified_priv.h"
 
 #ifdef CNSS_GENL
+#ifdef CONFIG_CNSS_OUT_OF_TREE
+#include "cnss_nl.h"
+#else
 #include <net/cnss_nl.h>
+#endif
 #include "wlan_cfg80211.h"
 #endif
 
@@ -49,6 +56,7 @@
 #define CLD_DEBUGFS_DIR          "cld"
 #endif
 #define DEBUGFS_BLOCK_NAME       "dbglog_block"
+#define DEBUGFS_BLOCK_PERM       QDF_FILE_USR_READ
 
 #define ATH_MODULE_NAME fwlog
 #include <a_debug.h>
@@ -1554,7 +1562,7 @@ skip_args_processing:
 
 }
 
-#ifdef WLAN_OPEN_SOURCE
+#ifdef WLAN_DBGLOG_DEBUGFS
 static int
 dbglog_debugfs_raw_data(wmi_unified_t wmi_handle, const uint8_t *buf,
 			uint32_t length, uint32_t dropped)
@@ -1592,14 +1600,15 @@ dbglog_debugfs_raw_data(wmi_unified_t wmi_handle, const uint8_t *buf,
 	/* drop oldest entries */
 	while (skb_queue_len(&fwlog->fwlog_queue) > ATH6KL_FWLOG_MAX_ENTRIES) {
 		skb = __skb_dequeue(&fwlog->fwlog_queue);
-		kfree_skb(skb);
+		if (skb)
+			kfree_skb(skb);
 	}
 
 	spin_unlock(&fwlog->fwlog_queue.lock);
 
 	return true;
 }
-#endif /* WLAN_OPEN_SOURCE */
+#endif /* WLAN_DBGLOG_DEBUGFS */
 
 /**
  * nl_srv_bcast_fw_logs() - Wrapper func to send bcast msgs to FW logs mcast grp
@@ -1620,10 +1629,10 @@ static int nl_srv_bcast_fw_logs(struct sk_buff *skb)
 }
 
 /**
- * send_fw_diag_nl_data - pack the data from fw diag event handler
+ * send_fw_diag_nl_data() - pack the data from fw diag event handler
  * @buffer:	buffer of diag event
  * @len:	length of the diag event
- * @event:	the even type
+ * @event_type:	the event type
  *
  * return: 0 if sent successfully, otherwise error code
  */
@@ -1874,7 +1883,11 @@ static int diag_fw_handler(ol_scn_t scn, uint8_t *data, uint32_t datalen)
 		AR_DEBUG_PRINTF(ATH_DEBUG_ERR, ("NULL Pointer assigned\n"));
 		return A_ERROR;
 	}
-	/* when fw asser occurs,host can't use TLV format. */
+
+	if (cds_is_pm_fw_debug_enable())
+		qdf_debug("Received fw data of len: %d\n", datalen);
+
+	/* when fw assert occurs,host can't use TLV format. */
 	if (wma->is_fw_assert) {
 		datap = data;
 		len = datalen;
@@ -1931,7 +1944,7 @@ static int diag_fw_handler(ol_scn_t scn, uint8_t *data, uint32_t datalen)
 		return send_diag_netlink_data((uint8_t *) datap,
 					      len, DIAG_TYPE_FW_MSG);
 	}
-#ifdef WLAN_OPEN_SOURCE
+#ifdef WLAN_DBGLOG_DEBUGFS
 	if (dbglog_process_type == DBGLOG_PROCESS_POOL_RAW) {
 		if (!gprint_limiter) {
 			AR_DEBUG_PRINTF(ATH_DEBUG_ERR,
@@ -1940,7 +1953,7 @@ static int diag_fw_handler(ol_scn_t scn, uint8_t *data, uint32_t datalen)
 		}
 		return 0;
 	}
-#endif /* WLAN_OPEN_SOURCE */
+#endif /* WLAN_DBGLOG_DEBUGFS */
 	if (!gprint_limiter) {
 		AR_DEBUG_PRINTF(ATH_DEBUG_ERR,
 				("NOT Supported only supports net link socket\n"));
@@ -1976,6 +1989,29 @@ fw_diag_data_event_handler(ol_scn_t scn, uint8_t *data, uint32_t datalen)
 	return process_fw_diag_event_data(datap, num_data);
 }
 
+#ifdef IPA_OPT_WIFI_DP_LOGGING
+static int
+fw_opt_dp_diag_handler(ol_scn_t scn, uint8_t *data, uint32_t datalen)
+{
+	WMI_DEBUG_MESG_EVENTID_param_tlvs *param_buf;
+	uint8_t *datap;
+	uint32_t num_data;
+
+	wlan_ipa_fw_log_received_stats();
+	param_buf = (WMI_DEBUG_MESG_EVENTID_param_tlvs *)data;
+	if (!param_buf) {
+		AR_DEBUG_PRINTF(ATH_DEBUG_ERR,
+				("Got NULL point message from FW\n"));
+		return A_ERROR;
+	}
+
+	num_data = param_buf->num_bufp;
+	datap = (uint8_t *)param_buf->bufp;
+
+	return wlan_ipa_fw_nl_broadcast(datap, num_data);
+}
+#endif
+
 int dbglog_parse_debug_logs(ol_scn_t scn, uint8_t *data, uint32_t datalen)
 {
 	tp_wma_handle wma = (tp_wma_handle) scn;
@@ -1996,7 +2032,7 @@ int dbglog_parse_debug_logs(ol_scn_t scn, uint8_t *data, uint32_t datalen)
 		AR_DEBUG_PRINTF(ATH_DEBUG_ERR, ("NULL Pointer assigned\n"));
 		return A_ERROR;
 	}
-	/*when fw asser occurs,host can't use TLV format. */
+	/*when fw assert occurs,host can't use TLV format. */
 	if (wma->is_fw_assert) {
 		datap = data;
 		len = datalen;
@@ -2039,13 +2075,13 @@ int dbglog_parse_debug_logs(ol_scn_t scn, uint8_t *data, uint32_t datalen)
 						   (uint8_t *) buffer,
 						   len, dropped);
 	}
-#ifdef WLAN_OPEN_SOURCE
+#ifdef WLAN_DBGLOG_DEBUGFS
 	if (dbglog_process_type == DBGLOG_PROCESS_POOL_RAW) {
 		return dbglog_debugfs_raw_data((wmi_unified_t) wma->wmi_handle,
 					       (uint8_t *) buffer, len,
 					       dropped);
 	}
-#endif /* WLAN_OPEN_SOURCE */
+#endif /* WLAN_DBGLOG_DEBUGFS */
 
 	while ((count + 2) < length) {
 		timestamp = DBGLOG_GET_TIME_STAMP(buffer[count]);
@@ -4034,7 +4070,7 @@ dbglog_pcielp_print_handler(uint32_t mod_id,
 	return true;
 }
 
-#ifdef WLAN_OPEN_SOURCE
+#ifdef WLAN_DBGLOG_DEBUGFS
 static int dbglog_block_open(struct inode *inode, struct file *file)
 {
 	struct fwdebug *fwlog = inode->i_private;
@@ -4068,7 +4104,7 @@ static ssize_t dbglog_block_read(struct file *file,
 	char *buf;
 	int ret;
 
-	buf = vzalloc(count);
+	buf = qdf_mem_valloc(count);
 	if (!buf)
 		return -ENOMEM;
 
@@ -4083,7 +4119,7 @@ static ssize_t dbglog_block_read(struct file *file,
 		ret =
 		   wait_for_completion_interruptible(&fwlog->fwlog_completion);
 		if (ret == -ERESTARTSYS) {
-			vfree(buf);
+			qdf_mem_vfree(buf);
 			return ret;
 		}
 
@@ -4117,7 +4153,7 @@ static ssize_t dbglog_block_read(struct file *file,
 	ret_cnt = len;
 
 out:
-	vfree(buf);
+	qdf_mem_vfree(buf);
 
 	return ret_cnt;
 }
@@ -4130,27 +4166,33 @@ static const struct file_operations fops_dbglog_block = {
 	.llseek = default_llseek,
 };
 
-#ifdef WLAN_DEBUGFS
-
 static void dbglog_debugfs_init(wmi_unified_t wmi_handle)
 {
 
-	wmi_handle->debugfs_phy = debugfs_create_dir(CLD_DEBUGFS_DIR, NULL);
+	/* Initialize the fw debug log queue */
+	skb_queue_head_init(&wmi_handle->dbglog.fwlog_queue);
+	init_completion(&wmi_handle->dbglog.fwlog_completion);
+
+	wmi_handle->debugfs_phy = qdf_debugfs_create_dir(CLD_DEBUGFS_DIR, NULL);
 	if (!wmi_handle->debugfs_phy) {
 		qdf_print("Failed to create WMI debug fs");
 		return;
 	}
 
-	debugfs_create_file(DEBUGFS_BLOCK_NAME, 0400,
-			    wmi_handle->debugfs_phy, &wmi_handle->dbglog,
-			    &fops_dbglog_block);
+	qdf_debugfs_create_entry(DEBUGFS_BLOCK_NAME, DEBUGFS_BLOCK_PERM,
+				 wmi_handle->debugfs_phy, &wmi_handle->dbglog,
+				 &fops_dbglog_block);
 
 	return;
 }
 
 static void dbglog_debugfs_remove(wmi_unified_t wmi_handle)
 {
-	debugfs_remove_recursive(wmi_handle->debugfs_phy);
+	/* DeInitialize the fw debug log queue */
+	skb_queue_purge(&wmi_handle->dbglog.fwlog_queue);
+	complete(&wmi_handle->dbglog.fwlog_completion);
+
+	qdf_debugfs_remove_dir_recursive(wmi_handle->debugfs_phy);
 }
 
 #else
@@ -4163,9 +4205,7 @@ static void dbglog_debugfs_remove(wmi_unified_t wmi_handle)
 {
 }
 
-#endif /* End of WLAN_DEBUGFS */
-
-#endif /* WLAN_OPEN_SOURCE */
+#endif /* WLAN_DBGLOG_DEBUGFS */
 
 /**
  * cnss_diag_handle_crash_inject() - API to handle crash inject command
@@ -4275,15 +4315,13 @@ int cnss_diag_deactivate_service(void)
 #else
 
 /**
- *  brief cnss_diag_msg_callback() - Call back invoked by netlink service
+ *  cnss_diag_msg_callback() - Call back invoked by netlink service
+ *  @skb: skb with netlink message
  *
- *  This function gets invoked by netlink service when a message is recevied
+ *  This function gets invoked by netlink service when a message is received
  *  from the cnss-diag application in user-space.
  *
- *  param -
- *     - skb - skb with netlink message
- *
- *  return - 0 for success, non zero for failure
+ *  Return: 0 for success, non zero for failure
  */
 static int cnss_diag_msg_callback(struct sk_buff *skb)
 {
@@ -4476,6 +4514,27 @@ int dbglog_parser_type_init(wmi_unified_t wmi_handle, int type)
 	return A_OK;
 }
 
+#ifdef IPA_OPT_WIFI_DP_LOGGING
+static inline
+QDF_STATUS wlan_ipa_fw_diag_init(wmi_unified_t wmi_handle)
+{
+	QDF_STATUS res;
+
+	res = wmi_unified_register_event_handler(wmi_handle,
+						 wmi_opt_dp_diag_event_id,
+						 fw_opt_dp_diag_handler,
+						 WMI_RX_DIAG_WORK_CTX);
+	return res;
+}
+
+#else
+static inline
+QDF_STATUS wlan_ipa_fw_diag_init(wmi_unified_t wmi_handle)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
 int dbglog_init(wmi_unified_t wmi_handle)
 {
 	QDF_STATUS res;
@@ -4527,14 +4586,13 @@ int dbglog_init(wmi_unified_t wmi_handle)
 	if (QDF_IS_STATUS_ERROR(res))
 		return A_ERROR;
 
-#ifdef WLAN_OPEN_SOURCE
-	/* Initialize the fw debug log queue */
-	skb_queue_head_init(&wmi_handle->dbglog.fwlog_queue);
-	init_completion(&wmi_handle->dbglog.fwlog_completion);
+	/* Register handler for FW diag dedicated for opt_dp */
+	res = wlan_ipa_fw_diag_init(wmi_handle);
+	if (QDF_IS_STATUS_ERROR(res))
+		return A_ERROR;
 
 	/* Initialize debugfs */
 	dbglog_debugfs_init(wmi_handle);
-#endif /* WLAN_OPEN_SOURCE */
 
 	return A_OK;
 }
@@ -4543,14 +4601,9 @@ int dbglog_deinit(wmi_unified_t wmi_handle)
 {
 	QDF_STATUS res;
 
-#ifdef WLAN_OPEN_SOURCE
-	/* DeInitialize the fw debug log queue */
-	skb_queue_purge(&wmi_handle->dbglog.fwlog_queue);
-	complete(&wmi_handle->dbglog.fwlog_completion);
-
 	/* Deinitialize the debugfs */
 	dbglog_debugfs_remove(wmi_handle);
-#endif /* WLAN_OPEN_SOURCE */
+
 	tgt_assert_enable = 0;
 	res =
 		wmi_unified_unregister_event_handler(wmi_handle,

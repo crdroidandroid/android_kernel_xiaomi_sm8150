@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2017-2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -53,9 +53,15 @@
 #include "wlan_reg_ucfg_api.h"
 #include <wlan_objmgr_vdev_obj.h>
 #include <wlan_dfs_utils_api.h>
-#include "wlan_crypto_global_def.h"
+#include "wlan_crypto_def_i.h"
 #include "wlan_crypto_global_api.h"
 #include "wlan_cm_bss_score_param.h"
+#include "wlan_mlme_api.h"
+#include <wlan_action_oui_main.h>
+#include <wlan_mlo_mgr_sta.h>
+#include "wlan_serialization_api.h"
+#include <wlan_cm_api.h>
+#include <wlan_mlo_mgr_link_switch.h>
 
 #ifdef FEATURE_6G_SCAN_CHAN_SORT_ALGO
 
@@ -91,14 +97,57 @@ struct meta_rnr_channel *scm_get_chan_meta(struct wlan_objmgr_psoc *psoc,
 	return NULL;
 }
 
-static void scm_add_rnr_channel_db(struct wlan_objmgr_psoc *psoc,
+static bool scm_is_rnr_present(struct meta_rnr_channel *chan,
+			       struct qdf_mac_addr *bssid,
+			       uint32_t short_ssid)
+{
+	qdf_list_node_t *cur_node = NULL, *next_node = NULL;
+	struct scan_rnr_node *rnr_node;
+	QDF_STATUS status;
+
+	if (!chan || qdf_list_empty(&chan->rnr_list))
+		return false;
+
+	qdf_list_peek_front(&chan->rnr_list, &cur_node);
+	while (cur_node) {
+		rnr_node = qdf_container_of(cur_node,
+					    struct scan_rnr_node,
+					    node);
+		if (qdf_is_macaddr_equal(&rnr_node->entry.bssid, bssid) &&
+		    rnr_node->entry.short_ssid == short_ssid)
+			return true;
+
+		status = qdf_list_peek_next(&chan->rnr_list, cur_node,
+					    &next_node);
+		if (QDF_IS_STATUS_ERROR(status))
+			break;
+		cur_node = next_node;
+		next_node = NULL;
+	}
+
+	return false;
+}
+
+static void scm_add_rnr_channel_db(struct wlan_objmgr_pdev *pdev,
 				   struct scan_cache_entry *entry)
 {
 	uint32_t chan_freq;
 	uint8_t is_6g_bss, i;
+	uint8_t *cc;
 	struct meta_rnr_channel *channel;
 	struct rnr_bss_info *rnr_bss;
 	struct scan_rnr_node *rnr_node;
+	struct wlan_country_ie *cc_ie;
+	struct wlan_objmgr_psoc *psoc;
+	struct wlan_scan_obj *scan_obj;
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc)
+		return;
+
+	scan_obj = wlan_psoc_get_scan_obj(psoc);
+	if (!scan_obj)
+		return;
 
 	chan_freq = entry->channel.chan_freq;
 	is_6g_bss = wlan_reg_is_6ghz_chan_freq(chan_freq);
@@ -107,16 +156,17 @@ static void scm_add_rnr_channel_db(struct wlan_objmgr_psoc *psoc,
 	if (!(is_6g_bss || entry->ie_list.rnrie))
 		return;
 
-	scm_debug("BSS freq %d BSSID: "QDF_MAC_ADDR_FMT, chan_freq,
-		  QDF_MAC_ADDR_REF(entry->bssid.bytes));
 	if (is_6g_bss) {
+		qdf_mutex_acquire(&scan_obj->rnr_channel_db.rnr_db_lock);
 		channel = scm_get_chan_meta(psoc, chan_freq);
 		if (!channel) {
-			scm_debug("Failed to get chan Meta freq %d", chan_freq);
+			qdf_mutex_release(
+				&scan_obj->rnr_channel_db.rnr_db_lock);
 			return;
 		}
 		channel->bss_beacon_probe_count++;
 		channel->beacon_probe_last_time_found = entry->scan_entry_time;
+		qdf_mutex_release(&scan_obj->rnr_channel_db.rnr_db_lock);
 	}
 
 	/*
@@ -126,29 +176,64 @@ static void scm_add_rnr_channel_db(struct wlan_objmgr_psoc *psoc,
 	if (!entry->ie_list.rnrie)
 		return;
 
+	cc_ie = util_scan_entry_country(entry);
+	if (cc_ie && cc_ie->len)
+		cc = cc_ie->cc;
+	else
+		cc = NULL;
+
+	qdf_mutex_acquire(&scan_obj->rnr_channel_db.rnr_db_lock);
 	for (i = 0; i < MAX_RNR_BSS; i++) {
 		rnr_bss = &entry->rnr.bss_info[i];
 		/* Skip if entry is not valid */
 		if (!rnr_bss->channel_number)
 			continue;
-		chan_freq = wlan_reg_chan_opclass_to_freq(rnr_bss->channel_number,
-							  rnr_bss->operating_class,
-							  true);
+
+		chan_freq =
+			wlan_reg_chan_opclass_to_freq_prefer_global(pdev, cc,
+								    rnr_bss->channel_number,
+								    rnr_bss->operating_class);
+		if (!chan_freq)
+			scm_debug_rl("Invalid op_class %d",
+				     rnr_bss->operating_class);
+
 		channel = scm_get_chan_meta(psoc, chan_freq);
-		if (!channel) {
-			scm_debug("Failed to get chan Meta freq %d", chan_freq);
+		if (!channel)
+			continue;
+
+		channel->bss_beacon_probe_count++;
+
+		/* Skip non Tx MBSSID profile */
+		if (QDF_GET_BITS(rnr_bss->bss_params, 2, 2) == 0x1) {
+			scm_debug(QDF_MAC_ADDR_FMT "(freq %d): skip nontx freq %d " QDF_MAC_ADDR_FMT " short ssid %x",
+				  QDF_MAC_ADDR_REF(entry->bssid.bytes),
+				  entry->channel.chan_freq, chan_freq,
+				  QDF_MAC_ADDR_REF(rnr_bss->bssid.bytes),
+				  rnr_bss->short_ssid);
 			continue;
 		}
-		channel->bss_beacon_probe_count++;
-		/* Don't add RNR entry if list is full */
-		if (qdf_list_size(&channel->rnr_list) >= WLAN_MAX_RNR_COUNT) {
-			scm_debug("List is full");
-			return;
+
+		if (scm_is_rnr_present(channel, &rnr_bss->bssid,
+				       rnr_bss->short_ssid)) {
+			scm_debug(QDF_MAC_ADDR_FMT "(freq %d): skip dup freq %d " QDF_MAC_ADDR_FMT " short ssid %x",
+				  QDF_MAC_ADDR_REF(entry->bssid.bytes),
+				  entry->channel.chan_freq, chan_freq,
+				  QDF_MAC_ADDR_REF(rnr_bss->bssid.bytes),
+				  rnr_bss->short_ssid);
+			continue;
 		}
 
+		/* Don't add RNR entry if list is full */
+		if (qdf_list_size(&channel->rnr_list) >= WLAN_MAX_RNR_COUNT) {
+			scm_debug(QDF_MAC_ADDR_FMT "(freq %d): List is full, skip",
+				  QDF_MAC_ADDR_REF(entry->bssid.bytes),
+				  entry->channel.chan_freq);
+			goto rel_lock;
+		}
 		rnr_node = qdf_mem_malloc(sizeof(struct scan_rnr_node));
 		if (!rnr_node)
-			return;
+			goto rel_lock;
+
 		rnr_node->entry.timestamp = entry->scan_entry_time;
 		if (!qdf_is_macaddr_zero(&rnr_bss->bssid))
 			qdf_mem_copy(&rnr_node->entry.bssid,
@@ -158,12 +243,17 @@ static void scm_add_rnr_channel_db(struct wlan_objmgr_psoc *psoc,
 			rnr_node->entry.short_ssid = rnr_bss->short_ssid;
 		if (rnr_bss->bss_params)
 			rnr_node->entry.bss_params = rnr_bss->bss_params;
-		scm_debug("Add freq %d: "QDF_MAC_ADDR_FMT" short ssid %x", chan_freq,
-			  QDF_MAC_ADDR_REF(rnr_bss->bssid.bytes),
+		scm_debug(QDF_MAC_ADDR_FMT "(freq %d): Add freq %d " QDF_MAC_ADDR_FMT " short ssid %x",
+			  QDF_MAC_ADDR_REF(entry->bssid.bytes),
+			  entry->channel.chan_freq,
+			  chan_freq, QDF_MAC_ADDR_REF(rnr_bss->bssid.bytes),
 			  rnr_bss->short_ssid);
 		qdf_list_insert_back(&channel->rnr_list,
 				     &rnr_node->node);
 	}
+
+rel_lock:
+	qdf_mutex_release(&scan_obj->rnr_channel_db.rnr_db_lock);
 }
 
 void scm_filter_rnr_flag_pno(struct wlan_objmgr_vdev *vdev,
@@ -190,13 +280,14 @@ void scm_filter_rnr_flag_pno(struct wlan_objmgr_vdev *vdev,
 
 	scan_mode = scan_obj->scan_def.scan_mode_6g;
 	/* No Filteration required for below scan modes since
-	 * no RNR flag marked
+	 * no RNR flag marked.
 	 */
 	if (scan_mode == SCAN_MODE_6G_NO_CHANNEL ||
 	    scan_mode == SCAN_MODE_6G_ALL_CHANNEL ||
 	    scan_mode == SCAN_MODE_6G_ALL_DUTY_CYCLE)
 		return;
 
+	qdf_mutex_acquire(&scan_obj->rnr_channel_db.rnr_db_lock);
 	for (i = 0; i < pno_chan_list->num_chan; i++) {
 		freq = pno_chan_list->chan[i].freq;
 
@@ -205,6 +296,8 @@ void scm_filter_rnr_flag_pno(struct wlan_objmgr_vdev *vdev,
 			continue;
 
 		qdf_list_for_each(&chan->rnr_list, rnr_node, node) {
+			if (!rnr_node)
+				continue;
 			if (rnr_node->entry.short_ssid) {
 				if (rnr_node->entry.short_ssid == short_ssid) {
 			/* If short ssid entry present in RNR db cache, remove
@@ -217,6 +310,12 @@ void scm_filter_rnr_flag_pno(struct wlan_objmgr_vdev *vdev,
 			}
 		}
 	}
+	qdf_mutex_release(&scan_obj->rnr_channel_db.rnr_db_lock);
+}
+#else
+static void scm_add_rnr_channel_db(struct wlan_objmgr_pdev *pdev,
+				   struct scan_cache_entry *entry)
+{
 }
 #endif
 
@@ -244,7 +343,7 @@ static void scm_del_scan_node(qdf_list_t *list,
 /**
  * scm_del_scan_node_from_db() - API to del the scan entry
  * @scan_db: scan database
- * @scan_entry:entry scan_node
+ * @scan_node:entry scan_node
  *
  * API to flush the scan entry. This should be called while
  * holding scan_db_lock.
@@ -471,7 +570,7 @@ scm_get_next_node(struct scan_dbs *scan_db,
 /**
  * scm_check_and_age_out() - check and age out the old entries
  * @scan_db: scan db
- * @scan_node: node to check for age out
+ * @node: node to check for age out
  * @scan_aging_time: scan cache aging time
  *
  * Return: void
@@ -498,37 +597,44 @@ static bool scm_bss_is_connected(struct scan_cache_entry *entry)
 	return false;
 }
 
-static bool scm_bss_is_nontx_of_conn_bss(struct scan_cache_entry *entry,
-					 struct scan_dbs *scan_db)
+/**
+ * scm_get_conn_node() - Get the scan cache entry node of the connected BSS
+ * @scan_db: scan DB pointer
+ *
+ * Return: scan cache entry node of connected BSS if exists, NULL otherwise
+ */
+static
+struct scan_cache_node *scm_get_conn_node(struct scan_dbs *scan_db)
 {
 	int i;
 	struct scan_cache_node *cur_node = NULL;
 	struct scan_cache_node *next_node = NULL;
 
-	if (!entry->mbssid_info.profile_num)
-		return false;
-
 	for (i = 0 ; i < SCAN_HASH_SIZE; i++) {
 		cur_node = scm_get_next_node(scan_db,
-					     &scan_db->scan_hash_tbl[i], NULL);
+			&scan_db->scan_hash_tbl[i], NULL);
 		while (cur_node) {
-			if (!memcmp(entry->mbssid_info.trans_bssid,
-				    cur_node->entry->bssid.bytes,
-				    QDF_MAC_ADDR_SIZE)) {
-				if (scm_bss_is_connected(cur_node->entry)) {
-					scm_scan_entry_put_ref(scan_db,
-							       cur_node,
-							       true);
-					return true;
-				}
-			}
-
+			if (scm_bss_is_connected(cur_node->entry))
+				return cur_node;
 			next_node = scm_get_next_node(scan_db,
-					&scan_db->scan_hash_tbl[i], cur_node);
+				&scan_db->scan_hash_tbl[i], cur_node);
 			cur_node = next_node;
 			next_node = NULL;
 		}
 	}
+
+	return NULL;
+}
+
+static bool
+scm_bss_is_nontx_of_conn_bss(struct scan_cache_node *conn_node,
+			     struct scan_cache_node *cur_node)
+{
+	if (cur_node->entry->mbssid_info.profile_num &&
+	    !memcmp(conn_node->entry->mbssid_info.trans_bssid,
+		    cur_node->entry->mbssid_info.trans_bssid,
+		    QDF_MAC_ADDR_SIZE))
+		return true;
 
 	return false;
 }
@@ -539,6 +645,7 @@ void scm_age_out_entries(struct wlan_objmgr_psoc *psoc,
 	int i;
 	struct scan_cache_node *cur_node = NULL;
 	struct scan_cache_node *next_node = NULL;
+	struct scan_cache_node *conn_node = NULL;
 	struct scan_default_params *def_param;
 
 	def_param = wlan_scan_psoc_get_def_params(psoc);
@@ -547,21 +654,30 @@ void scm_age_out_entries(struct wlan_objmgr_psoc *psoc,
 		return;
 	}
 
+	conn_node = scm_get_conn_node(scan_db);
 	for (i = 0 ; i < SCAN_HASH_SIZE; i++) {
 		cur_node = scm_get_next_node(scan_db,
 			&scan_db->scan_hash_tbl[i], NULL);
 		while (cur_node) {
-			if (!scm_bss_is_connected(cur_node->entry) &&
-			    !scm_bss_is_nontx_of_conn_bss(cur_node->entry,
-							  scan_db))
+			if (!conn_node /* if there is no connected node */ ||
+			    /* OR cur_node is not part of the MBSSID of the
+			     * connected node
+			     */
+			    (!scm_bss_is_connected(cur_node->entry) &&
+			     !scm_bss_is_nontx_of_conn_bss(conn_node,
+							  cur_node))) {
 				scm_check_and_age_out(scan_db, cur_node,
 					def_param->scan_cache_aging_time);
+			}
 			next_node = scm_get_next_node(scan_db,
 				&scan_db->scan_hash_tbl[i], cur_node);
 			cur_node = next_node;
 			next_node = NULL;
 		}
 	}
+
+	if (conn_node)
+		scm_scan_entry_put_ref(scan_db, conn_node, true);
 }
 
 /**
@@ -594,8 +710,10 @@ static QDF_STATUS scm_flush_oldest_entry(struct scan_dbs *scan_db)
 					scm_scan_entry_put_ref(scan_db,
 							       oldest_node,
 							       true);
+				qdf_spin_lock_bh(&scan_db->scan_db_lock);
 				oldest_node = cur_node;
 				scm_scan_entry_get_ref(oldest_node);
+				qdf_spin_unlock_bh(&scan_db->scan_db_lock);
 			}
 
 			cur_node = scm_get_next_node(scan_db,
@@ -697,6 +815,8 @@ scm_copy_info_from_dup_entry(struct wlan_objmgr_pdev *pdev,
 {
 	struct scan_cache_entry *scan_entry;
 	uint64_t time_gap;
+	uint8_t *he_ops;
+	struct he_oper_6g_param *he_6g_params;
 
 	scan_entry = scan_node->entry;
 
@@ -760,13 +880,49 @@ scm_copy_info_from_dup_entry(struct wlan_objmgr_pdev *pdev,
 	 *   -- RSSI is less than -80, this indicate that the signal has leaked
 	 *       in adjacent channel.
 	 */
-	if ((scan_params->frm_subtype == MGMT_SUBTYPE_BEACON) &&
+	time_gap =
+		scan_params->scan_entry_time -
+		scan_entry->rssi_timestamp;
+
+	if ((scan_params->frm_subtype == MGMT_SUBTYPE_BEACON ||
+	     scan_params->frm_subtype == MGMT_SUBTYPE_PROBE_RESP) &&
 	    !util_scan_entry_htinfo(scan_params) &&
 	    !util_scan_entry_ds_param(scan_params) &&
+	    !util_scan_entry_vhtop(scan_params) &&
+	    !util_scan_entry_heop(scan_params) &&
 	    (scan_params->channel.chan_freq != scan_entry->channel.chan_freq) &&
-	    (scan_params->rssi_raw  < ADJACENT_CHANNEL_RSSI_THRESHOLD)) {
+	    (scan_params->rssi_raw  < ADJACENT_CHANNEL_RSSI_THRESHOLD ||
+	     (time_gap < WLAN_RSSI_AVERAGING_TIME &&
+	      (scan_params->rssi_raw + ADJACENT_CHANNEL_RSSI_DIFF_THRESHOLD) <
+	      scan_entry->rssi_raw))) {
 		scan_params->channel.chan_freq = scan_entry->channel.chan_freq;
 		scan_params->channel_mismatch = true;
+	}
+
+	/*
+	 * An AP that is transmitting Beacon frame as non-HT DUP PPDU, will be
+	 * transmitting the Beacon across the BW on the AP.
+	 * Case where duplicate beacon is received on a different channel can
+	 * have fluctuation in RSSI values. Considering best RSSI in this case.
+	 * Check RSSI reported in the scan result and mark mismatch if RSSI
+	 * reported is lower than RSSI stored in scan entry for the same BSS.
+	 * This is done considering this scan result is because of leaked signal
+	 */
+	if ((scan_params->frm_subtype == MGMT_SUBTYPE_BEACON ||
+	     scan_params->frm_subtype == MGMT_SUBTYPE_PROBE_RESP) &&
+	     (scan_params->recv_freq !=
+	      scan_entry->channel.chan_freq) &&
+	     (time_gap < WLAN_RSSI_AVERAGING_TIME)) {
+		he_ops = util_scan_entry_heop(scan_params);
+		if (he_ops) {
+			he_6g_params = util_scan_get_he_6g_params(he_ops);
+			if (he_6g_params && he_6g_params->duplicate_beacon &&
+			    (scan_params->rssi_raw < scan_entry->rssi_raw)) {
+				scan_params->channel.chan_freq =
+					scan_entry->channel.chan_freq;
+				scan_params->channel_mismatch = true;
+			}
+		}
 	}
 
 	/* Use old value for rssi if beacon was heard on adjacent channel. */
@@ -779,14 +935,11 @@ scm_copy_info_from_dup_entry(struct wlan_objmgr_pdev *pdev,
 			scan_entry->rssi_timestamp;
 	} else {
 		/* If elapsed time since last rssi and snr update for this
-		 * entry is smaller than a thresold, calculate a
+		 * entry is smaller than a threshold, calculate a
 		 * running average of the RSSI and SNR values.
-		 * Otherwise new frames RSSI and SNR are more representive
+		 * Otherwise new frames RSSI and SNR are more representative
 		 * of the signal strength.
 		 */
-		time_gap =
-			scan_params->scan_entry_time -
-			scan_entry->rssi_timestamp;
 		if (time_gap > WLAN_RSSI_AVERAGING_TIME) {
 			scan_params->avg_rssi =
 				WLAN_RSSI_IN(scan_params->rssi_raw);
@@ -812,6 +965,15 @@ scm_copy_info_from_dup_entry(struct wlan_objmgr_pdev *pdev,
 
 	/* copy mlme info from scan_entry to scan_params*/
 	scm_update_mlme_info(scan_entry, scan_params);
+
+	/*
+	 * Do not inherit if the new entry is generated.
+	 * Inherit for all other cases, the flag would be
+	 * reset in scm_add_update_entry(), if the new
+	 * entry is not generated.
+	 */
+	if (!scan_params->is_gen_entry)
+		scan_params->is_gen_entry = scan_entry->is_gen_entry;
 }
 
 /**
@@ -863,16 +1025,85 @@ scm_find_duplicate(struct wlan_objmgr_pdev *pdev,
 	return false;
 }
 
+/*
+ * Buffer len size to add the dynamic scan frame debug info
+ * 7 (pdev id) + 27 (security info) + 8 (hidden info) + 15 (chan mismatch) +
+ * 8 (CSA IE info) + 31 (ML info) + 5 extra
+ */
+#define SCAN_DUMP_MAX_LEN 101
+
+static void scm_dump_scan_entry(struct wlan_objmgr_pdev *pdev,
+				struct scan_cache_entry *scan_params)
+{
+	uint8_t security_type;
+	char log_str[SCAN_DUMP_MAX_LEN] = {0};
+	uint32_t str_len = SCAN_DUMP_MAX_LEN;
+	uint8_t pdev_id = wlan_objmgr_pdev_get_pdev_id(pdev);
+	uint32_t len = 0;
+
+	/* Add pdev_id if its non zero */
+	if (pdev_id)
+		len += qdf_scnprintf(log_str + len, str_len - len,
+				     "pdev %d ", pdev_id);
+
+	/* Add WPA/RSN/WAPI/WEP info if its non zero */
+	security_type = scan_params->security_type;
+	if (security_type)
+		len += qdf_scnprintf(log_str + len, str_len - len,
+				     "%s%s%s%s%s",
+				     security_type & SCAN_SECURITY_TYPE_WPA ?
+				     "[WPA]" : "",
+				     security_type & SCAN_SECURITY_TYPE_RSN ?
+				     "[RSN]" : "",
+				     security_type & SCAN_SECURITY_TYPE_WAPI ?
+				     "[WAPI]" : "",
+				     security_type & SCAN_SECURITY_TYPE_WEP ?
+				     "[WEP]" : "",
+				     security_type & SCAN_SECURITY_TYPE_RSNO ?
+				     "[RSNO]" : "");
+
+	/* Add hidden info if present */
+	if (scan_params->is_hidden_ssid)
+		len += qdf_scnprintf(log_str + len, str_len - len, "[hidden]");
+
+	/* Add channel mismatch info if present */
+	if (scan_params->channel_mismatch)
+		len += qdf_scnprintf(log_str + len, str_len - len,
+				     "[Chan mismatch]");
+
+	/* Add CSA IE info if present */
+	if (scan_params->ie_list.csa ||
+	    scan_params->ie_list.xcsa ||
+	    scan_params->ie_list.cswrp)
+		len += qdf_scnprintf(log_str + len, str_len - len, "[CSA IE]");
+
+	/* Add ML info */
+	len += util_scan_get_ml_info(scan_params, log_str, str_len, len);
+
+	scm_nofl_debug("Rcvd %s(%d): " QDF_MAC_ADDR_FMT " \"" QDF_SSID_FMT "\" freq %d rssi %d tsf %u seq %d snr %d phy %d gen %d %s",
+		       (scan_params->frm_subtype == MGMT_SUBTYPE_PROBE_RESP) ?
+		       "prb rsp" : "bcn", scan_params->raw_frame.len,
+		       QDF_MAC_ADDR_REF(scan_params->bssid.bytes),
+		       QDF_SSID_REF(scan_params->ssid.length,
+				    scan_params->ssid.ssid),
+		       scan_params->channel.chan_freq, scan_params->rssi_raw,
+		       scan_params->tsf_delta, scan_params->seq_num,
+		       scan_params->snr, scan_params->phy_mode,
+		       scan_params->is_gen_entry, log_str);
+}
+
 /**
  * scm_add_update_entry() - add or update scan entry
  * @psoc: psoc ptr
  * @pdev: pdev pointer
  * @scan_params: new received entry
+ * @is_gen_entry: Generated scan entry
  *
  * Return: QDF_STATUS
  */
 static QDF_STATUS scm_add_update_entry(struct wlan_objmgr_psoc *psoc,
-	struct wlan_objmgr_pdev *pdev, struct scan_cache_entry *scan_params)
+	struct wlan_objmgr_pdev *pdev, struct scan_cache_entry *scan_params,
+	bool is_gen_entry)
 {
 	struct scan_cache_node *dup_node = NULL;
 	struct scan_cache_node *scan_node = NULL;
@@ -880,7 +1111,6 @@ static QDF_STATUS scm_add_update_entry(struct wlan_objmgr_psoc *psoc,
 	QDF_STATUS status;
 	struct scan_dbs *scan_db;
 	struct wlan_scan_obj *scan_obj;
-	uint8_t security_type;
 
 	scan_db = wlan_pdev_get_scan_db(psoc, pdev);
 	if (!scan_db) {
@@ -899,33 +1129,23 @@ static QDF_STATUS scm_add_update_entry(struct wlan_objmgr_psoc *psoc,
 	   !scan_params->ie_list.ssid)
 		scm_debug("Probe resp doesn't contain SSID");
 
-
-	if (scan_params->ie_list.csa ||
-	   scan_params->ie_list.xcsa ||
-	   scan_params->ie_list.cswrp)
-		scm_debug("CSA IE present for BSSID: "QDF_MAC_ADDR_FMT,
-			  QDF_MAC_ADDR_REF(scan_params->bssid.bytes));
-
 	is_dup_found = scm_find_duplicate(pdev, scan_obj, scan_db, scan_params,
 					  &dup_node);
 
-	security_type = scan_params->security_type;
-	scm_nofl_debug("Received %s: "QDF_MAC_ADDR_FMT" \"%.*s\" freq %d rssi %d tsf_delta %u seq %d snr %d phy %d hidden %d mismatch %d %s%s%s%s pdev %d boot_time %llu ns",
-		       (scan_params->frm_subtype == MGMT_SUBTYPE_PROBE_RESP) ?
-		       "prb rsp" : "bcn",
-		       QDF_MAC_ADDR_REF(scan_params->bssid.bytes),
-		       scan_params->ssid.length, scan_params->ssid.ssid,
-		       scan_params->channel.chan_freq, scan_params->rssi_raw,
-		       scan_params->tsf_delta, scan_params->seq_num,
-		       scan_params->snr, scan_params->phy_mode,
-		       scan_params->is_hidden_ssid,
-		       scan_params->channel_mismatch,
-		       security_type & SCAN_SECURITY_TYPE_WPA ? "[WPA]" : "",
-		       security_type & SCAN_SECURITY_TYPE_RSN ? "[RSN]" : "",
-		       security_type & SCAN_SECURITY_TYPE_WAPI ? "[WAPI]" : "",
-		       security_type & SCAN_SECURITY_TYPE_WEP ? "[WEP]" : "",
-		       wlan_objmgr_pdev_get_pdev_id(pdev),
-		       scan_params->boottime_ns);
+	/*
+	 * Dupe entry is_gen |  New entry is_gen | Final
+	 *	0			0	    0
+	 *	0			1	    0
+	 *	1			0	    0
+	 *	1			1	    1
+	 *
+	 * For second case, mark the final entry as not generated
+	 * since atleast one actual scan entry was present.
+	 */
+	if (!is_gen_entry || !is_dup_found)
+		scan_params->is_gen_entry = is_gen_entry;
+
+	scm_dump_scan_entry(pdev, scan_params);
 
 	if (scan_obj->cb.inform_beacon)
 		scan_obj->cb.inform_beacon(pdev, scan_params);
@@ -962,37 +1182,212 @@ static QDF_STATUS scm_add_update_entry(struct wlan_objmgr_psoc *psoc,
 	return QDF_STATUS_SUCCESS;
 }
 
-#ifdef CONFIG_REG_CLIENT
 /**
- * scm_is_bss_allowed_for_country() - Check if bss is allowed to start for a
- * specific country and power mode (VLP?LPI/SP) for 6GHz.
+ * scm_skip_bcn_ch_mismatch_check_by_oui() - check chan mismatch beacon
+ * frame drop or not based on OUI config
  * @psoc: psoc ptr
- * @scan_entry: ptr to scan entry
+ * @scan_entry: scan entry
+ * @bcn: beacon frame info
  *
- * Return: True if allowed, False if not.
+ * For some IOT APs, they are always switching channel for STA to scan and
+ * find it, but not connecting to it. But such behaviour APs, don't drop
+ * the beacon if channel mismatching.
+ *
+ * Return: QDF_STATUS
  */
-static bool scm_is_bss_allowed_for_country(struct wlan_objmgr_psoc *psoc,
-					   struct scan_cache_entry *scan_entry)
+static bool scm_skip_bcn_ch_mismatch_check_by_oui(
+			struct wlan_objmgr_psoc *psoc,
+			struct scan_cache_entry *scan_entry,
+			struct scan_bcn_probe_event *bcn)
 {
-	struct wlan_country_ie *cc_ie;
-	uint8_t programmed_country[REG_ALPHA2_LEN + 1];
+	struct action_oui_search_attr attr;
 
-	if (wlan_reg_is_6ghz_chan_freq(scan_entry->channel.chan_freq)) {
-		cc_ie = util_scan_entry_country(scan_entry);
-		wlan_reg_read_current_country(psoc, programmed_country);
-		if (cc_ie && qdf_mem_cmp(cc_ie->cc, programmed_country,
-					 REG_ALPHA2_LEN)) {
-			if (wlan_reg_is_us(programmed_country))
-				return false;
-		}
-	}
+	qdf_mem_zero(&attr, sizeof(attr));
+	attr.ie_data = util_scan_entry_ie_data(scan_entry);
+	attr.ie_length = util_scan_entry_ie_len(scan_entry);
+	attr.mac_addr = scan_entry->bssid.bytes;
+
+	if (!wlan_action_oui_search(psoc, &attr,
+				    ACTION_OUI_SKIP_BCN_CH_MISMATCH_CHK))
+		return false;
+
+	scm_nofl_debug(QDF_MAC_ADDR_FMT ": frame(%d) chan mismatch no-drop by oui, seq %d frame freq %d rx data freq %d RSSI %d",
+		       QDF_MAC_ADDR_REF(
+		       scan_entry->bssid.bytes),
+		       bcn->frm_type,
+		       scan_entry->seq_num,
+		       scan_entry->channel.chan_freq,
+		       bcn->rx_data->chan_freq,
+		       scan_entry->rssi_raw);
+
 	return true;
 }
-#else
-static bool scm_is_bss_allowed_for_country(struct wlan_objmgr_psoc *psoc,
-					   struct scan_cache_entry *scan_entry)
+
+/**
+ * scm_is_p2p_wildcard_ssid() - check p2p wildcard ssid or not
+ * @scan_entry: scan entry
+ *
+ * Return: true if SSID is wildcard "DIRECT-" ssid
+ */
+static bool scm_is_p2p_wildcard_ssid(struct scan_cache_entry *scan_entry)
 {
-	return true;
+	static const char wildcard_ssid[] = "DIRECT-";
+	uint8_t len = sizeof(wildcard_ssid) - 1;
+
+	if (!scan_entry->is_p2p)
+		return false;
+	if (!qdf_mem_cmp(scan_entry->ssid.ssid,
+			 wildcard_ssid, len) &&
+	    (scan_entry->ssid.length == len))
+		return true;
+
+	return false;
+}
+
+#ifdef WLAN_FEATURE_11BE_MLO_ADV_FEATURE
+/**
+ * struct scm_assoc_state_update_arg - Argument for targeted assoc_state update
+ * @bssid: BSSID of the new beacon/probe response to match
+ * @freq: channel frequency of the new beacon to match
+ * @found: set to true once a matching link is found and updated
+ */
+struct scm_assoc_state_update_arg {
+	struct qdf_mac_addr bssid;
+	qdf_freq_t freq;
+	bool found;
+};
+
+/**
+ * scm_check_and_update_non_mlo_assoc_state() - Update assoc_state for
+ *                                               non-MLO connected STA
+ * @pdev: pdev pointer
+ * @vdev: vdev pointer
+ * @update_arg: BSSID/freq to match against connected BSSID
+ *
+ * For non-MLO STA vdevs, checks if the connected BSSID/freq matches the
+ * beacon's BSSID/freq in @update_arg. If matched, updates the scan entry
+ * assoc_state to SCAN_ENTRY_CON_STATE_ASSOC.
+ */
+static void
+scm_check_and_update_non_mlo_assoc_state(
+				struct wlan_objmgr_pdev *pdev,
+				struct wlan_objmgr_vdev *vdev,
+				struct scm_assoc_state_update_arg *update_arg)
+{
+	struct qdf_mac_addr connected_bssid;
+	struct wlan_channel *chan;
+	struct wlan_ssid ssid;
+
+	if (!ucfg_cm_is_vdev_active(vdev))
+		return;
+
+	if (QDF_IS_STATUS_ERROR(wlan_vdev_get_bss_peer_mac(vdev,
+							   &connected_bssid)))
+		return;
+
+	if (!qdf_is_macaddr_equal(&connected_bssid, &update_arg->bssid))
+		return;
+
+	chan = wlan_vdev_get_active_channel(vdev);
+	if (!chan || chan->ch_freq != update_arg->freq)
+		return;
+
+	wlan_vdev_mlme_get_ssid(vdev, ssid.ssid, &ssid.length);
+	/* update the scan entry assoc_state */
+	scm_update_assoc_state_con_for_bss(pdev, &update_arg->bssid,
+					   &ssid, update_arg->freq);
+	update_arg->found = true;
+}
+
+/**
+ * scm_check_and_update_assoc_state() - pdev vdev-iterate handler for targeted
+ *                                       assoc_state update
+ * @pdev: pdev pointer
+ * @obj: vdev object
+ * @arg: pointer to scm_assoc_state_update_arg
+ *
+ * For each vdev, checks if the BSSID/freq in @arg matches any MLO link.
+ * If matched, updates only that link's scan entry assoc_state to
+ * SCAN_ENTRY_CON_STATE_ASSOC and sets found = true to stop further iteration.
+ * For non-MLO vdevs, delegates to scm_check_and_update_non_mlo_assoc_state().
+ */
+static void
+scm_check_and_update_assoc_state(struct wlan_objmgr_pdev *pdev,
+				 void *obj, void *arg)
+{
+	struct wlan_objmgr_vdev *vdev = (struct wlan_objmgr_vdev *)obj;
+	struct scm_assoc_state_update_arg *update_arg =
+		(struct scm_assoc_state_update_arg *)arg;
+	struct mlo_link_info *link_info;
+	uint8_t link_info_iter;
+	struct wlan_ssid ssid;
+
+	/* if vdev is not STA/CLI return */
+	if (wlan_vdev_mlme_get_opmode(vdev) != QDF_STA_MODE &&
+	    wlan_vdev_mlme_get_opmode(vdev) != QDF_P2P_CLIENT_MODE)
+		return;
+
+	/* Stop once a match has been found and updated */
+	if (update_arg->found)
+		return;
+
+	/* mlo_mgr_get_ap_link returns NULL for non-MLO vdevs */
+	link_info = mlo_mgr_get_ap_link(vdev);
+	if (!link_info) {
+		scm_check_and_update_non_mlo_assoc_state(pdev, vdev,
+							 update_arg);
+		return;
+	}
+
+	for (link_info_iter = 0; link_info_iter < WLAN_MAX_ML_BSS_LINKS;
+			link_info_iter++, link_info++) {
+		if (qdf_is_macaddr_zero(&link_info->ap_link_addr))
+			continue;
+		if (qdf_is_macaddr_equal(&link_info->ap_link_addr,
+					 &update_arg->bssid) &&
+					 link_info->link_chan_info->ch_freq ==
+					 update_arg->freq) {
+			wlan_vdev_mlme_get_ssid(vdev, ssid.ssid, &ssid.length);
+			/* update the scan entry assoc_state */
+			scm_update_assoc_state_con_for_bss(pdev,
+							   &update_arg->bssid,
+							   &ssid,
+							   update_arg->freq);
+			update_arg->found = true;
+			break;
+		}
+	}
+}
+
+/**
+ * scm_update_assoc_state_for_new_beacon() - Update assoc_state for the
+ *                                            specific new beacon's BSSID
+ * @pdev: pdev pointer
+ * @scan_entry: newly added scan entry
+ *
+ * Loop vdev to check if this bssid is present in connected/link or not.
+ * If yes then update the scan entry assoc_state to
+ * SCAN_ENTRY_CON_STATE_ASSOC.
+ */
+static void
+scm_update_assoc_state_for_new_beacon(struct wlan_objmgr_pdev *pdev,
+				      struct scan_cache_entry *scan_entry)
+{
+	struct scm_assoc_state_update_arg update_arg;
+
+	qdf_copy_macaddr(&update_arg.bssid, &scan_entry->bssid);
+	update_arg.freq = scan_entry->channel.chan_freq;
+	update_arg.found = false;
+
+	wlan_objmgr_pdev_iterate_obj_list(pdev, WLAN_VDEV_OP,
+					  scm_check_and_update_assoc_state,
+					  &update_arg, 0, WLAN_SCAN_ID);
+}
+#else
+static inline void
+scm_update_assoc_state_for_new_beacon(struct wlan_objmgr_pdev *pdev,
+				      struct scan_cache_entry *scan_entry)
+{
 }
 #endif
 
@@ -1009,13 +1404,15 @@ QDF_STATUS __scm_handle_bcn_probe(struct scan_bcn_probe_event *bcn)
 	struct scan_cache_node *scan_node;
 	struct wlan_frame_hdr *hdr = NULL;
 	struct wlan_crypto_params sec_params;
+	enum reg_6g_ap_type power_type_6g;
+	struct scan_mbssid_info *mbssid_info;
 
 	if (!bcn) {
 		scm_err("bcn is NULL");
 		return QDF_STATUS_E_INVAL;
 	}
 	if (!bcn->rx_data) {
-		scm_err("rx_data iS NULL");
+		scm_err("rx_data is NULL");
 		status = QDF_STATUS_E_INVAL;
 		goto free_nbuf;
 	}
@@ -1030,13 +1427,12 @@ QDF_STATUS __scm_handle_bcn_probe(struct scan_bcn_probe_event *bcn)
 	pdev = wlan_objmgr_get_pdev_by_id(psoc,
 			   bcn->rx_data->pdev_id, WLAN_SCAN_ID);
 	if (!pdev) {
-		scm_err("pdev is NULL");
+		scm_err("pdev is NULL for pdev %d", bcn->rx_data->pdev_id);
 		status = QDF_STATUS_E_INVAL;
 		goto free_nbuf;
 	}
 	scan_obj = wlan_psoc_get_scan_obj(psoc);
 	if (!scan_obj) {
-		scm_err("scan_obj is NULL");
 		status = QDF_STATUS_E_INVAL;
 		goto free_nbuf;
 	}
@@ -1059,8 +1455,8 @@ QDF_STATUS __scm_handle_bcn_probe(struct scan_bcn_probe_event *bcn)
 			qdf_nbuf_len(bcn->buf), bcn->frm_type,
 			bcn->rx_data);
 	if (!scan_list || qdf_list_empty(scan_list)) {
-		scm_debug("failed to unpack %d frame BSSID: "QDF_MAC_ADDR_FMT,
-			  bcn->frm_type, QDF_MAC_ADDR_REF(hdr->i_addr3));
+		scm_debug(QDF_MAC_ADDR_FMT ": failed to unpack %d frame",
+			  QDF_MAC_ADDR_REF(hdr->i_addr3), bcn->frm_type);
 		status = QDF_STATUS_E_INVAL;
 		goto free_nbuf;
 	}
@@ -1069,8 +1465,9 @@ QDF_STATUS __scm_handle_bcn_probe(struct scan_bcn_probe_event *bcn)
 	for (i = 0; i < list_count; i++) {
 		status = qdf_list_remove_front(scan_list, &next_node);
 		if (QDF_IS_STATUS_ERROR(status) || !next_node) {
-			scm_debug("list remove failure i:%d, lsize:%d, BSSID: "QDF_MAC_ADDR_FMT,
-				  i, list_count, QDF_MAC_ADDR_REF(hdr->i_addr3));
+			scm_debug(QDF_MAC_ADDR_FMT ": list remove failure i %d, lsize %d",
+				  QDF_MAC_ADDR_REF(hdr->i_addr3), i,
+				  list_count);
 			status = QDF_STATUS_E_INVAL;
 			goto free_nbuf;
 		}
@@ -1080,12 +1477,28 @@ QDF_STATUS __scm_handle_bcn_probe(struct scan_bcn_probe_event *bcn)
 
 		scan_entry = scan_node->entry;
 
+		if (wlan_reg_is_6ghz_chan_freq(scan_entry->channel.chan_freq) &&
+		    (!scan_entry->ie_list.hecap || !scan_entry->ie_list.heop)) {
+			scm_nofl_debug(QDF_MAC_ADDR_FMT ": Drop frame(%d) as HE cap or HE op not present for 6GHz(%d)",
+				  QDF_MAC_ADDR_REF(
+				  scan_entry->bssid.bytes),
+				  bcn->frm_type,
+				  scan_entry->channel.chan_freq);
+			util_scan_free_cache_entry(scan_entry);
+			qdf_mem_free(scan_node);
+			continue;
+		}
 		if (scan_obj->drop_bcn_on_chan_mismatch &&
-		    scan_entry->channel_mismatch) {
-			scm_nofl_debug("Drop frame for chan mismatch "QDF_MAC_ADDR_FMT" Seq Num: %d freq %d RSSI %d",
-				       QDF_MAC_ADDR_REF(scan_entry->bssid.bytes),
+		    scan_entry->channel_mismatch &&
+		    !scm_skip_bcn_ch_mismatch_check_by_oui(psoc, scan_entry,
+							   bcn)) {
+			scm_nofl_debug(QDF_MAC_ADDR_FMT ": Drop frame(%d) for chan mismatch, seq %d frame freq %d rx data freq %d RSSI %d",
+				       QDF_MAC_ADDR_REF(
+				       scan_entry->bssid.bytes),
+				       bcn->frm_type,
 				       scan_entry->seq_num,
 				       scan_entry->channel.chan_freq,
+				       bcn->rx_data->chan_freq,
 				       scan_entry->rssi_raw);
 			util_scan_free_cache_entry(scan_entry);
 			qdf_mem_free(scan_node);
@@ -1093,37 +1506,57 @@ QDF_STATUS __scm_handle_bcn_probe(struct scan_bcn_probe_event *bcn)
 		}
 		/* Do not add invalid channel entry as kernel will reject it */
 		if (scan_obj->drop_bcn_on_invalid_freq &&
-		    wlan_reg_is_disable_for_freq(pdev,
-					scan_entry->channel.chan_freq)) {
-			scm_nofl_debug("Drop frame for invalid freq %d: "QDF_MAC_ADDR_FMT" Seq Num: %d RSSI %d",
+		    !wlan_reg_is_freq_enabled(pdev,
+					      scan_entry->channel.chan_freq,
+					      REG_BEST_PWR_MODE)) {
+			scm_nofl_debug(QDF_MAC_ADDR_FMT ": Drop frame(%d) for invalid freq %d seq %d RSSI %d",
+				       QDF_MAC_ADDR_REF(
+				       scan_entry->bssid.bytes),
+				       bcn->frm_type,
 				       scan_entry->channel.chan_freq,
-				       QDF_MAC_ADDR_REF(scan_entry->bssid.bytes),
 				       scan_entry->seq_num,
 				       scan_entry->rssi_raw);
 			util_scan_free_cache_entry(scan_entry);
 			qdf_mem_free(scan_node);
 			continue;
 		}
-		if (wlan_cm_get_check_6ghz_security(psoc) &&
-		    wlan_reg_is_6ghz_chan_freq(scan_entry->channel.chan_freq)) {
-			if (!util_scan_entry_rsn(scan_entry)) {
-				scm_info("Drop frame from "QDF_MAC_ADDR_FMT
-					 ": No RSN IE for 6GHz AP",
-					 QDF_MAC_ADDR_REF(
-						 scan_entry->bssid.bytes));
+		if (util_scan_entry_rsn(scan_entry)) {
+			status = util_scan_is_valid_rsn_present(scan_entry,
+								&sec_params);
+			if (QDF_IS_STATUS_ERROR(status) &&
+			    !scm_is_p2p_wildcard_ssid(scan_entry)) {
+				scm_nofl_debug(QDF_MAC_ADDR_FMT ": Drop frame(%d) with invalid RSN IE freq %d, parse status %d",
+					       QDF_MAC_ADDR_REF(
+					       scan_entry->bssid.bytes),
+					       bcn->frm_type,
+					       scan_entry->channel.chan_freq,
+					       status);
 				util_scan_free_cache_entry(scan_entry);
 				qdf_mem_free(scan_node);
 				continue;
 			}
-			status = wlan_crypto_rsnie_check(&sec_params,
-					util_scan_entry_rsn(scan_entry));
+		}
+		if (wlan_cm_get_check_6ghz_security(psoc) &&
+		    wlan_reg_is_6ghz_chan_freq(scan_entry->channel.chan_freq)) {
+			if (!util_scan_entry_rsn(scan_entry)) {
+				scm_info_rl(QDF_MAC_ADDR_FMT ": Drop frame(%d) with No RSN IE in 6GHz(%d)",
+					    QDF_MAC_ADDR_REF(
+					    scan_entry->bssid.bytes),
+					    bcn->frm_type,
+					    scan_entry->channel.chan_freq);
+				util_scan_free_cache_entry(scan_entry);
+				qdf_mem_free(scan_node);
+				continue;
+			}
+			status = util_scan_is_valid_rsn_present(scan_entry,
+								&sec_params);
 			if (QDF_IS_STATUS_ERROR(status)) {
-				scm_info("Drop frame from 6GHz AP "
-					 QDF_MAC_ADDR_FMT
-					 ": RSN IE parse failed, status %d",
-					 QDF_MAC_ADDR_REF(
-						 scan_entry->bssid.bytes),
-					 status);
+				scm_info_rl(QDF_MAC_ADDR_FMT ": Drop frame(%d) with invalid RSN IE in 6GHz(%d), parse status %d",
+					    QDF_MAC_ADDR_REF(
+					    scan_entry->bssid.bytes),
+					    bcn->frm_type,
+					    scan_entry->channel.chan_freq,
+					    status);
 				util_scan_free_cache_entry(scan_entry);
 				qdf_mem_free(scan_node);
 				continue;
@@ -1136,11 +1569,14 @@ QDF_STATUS __scm_handle_bcn_probe(struct scan_bcn_probe_event *bcn)
 					   WLAN_CRYPTO_CIPHER_WEP_40)) ||
 			    (QDF_HAS_PARAM(sec_params.ucastcipherset,
 					   WLAN_CRYPTO_CIPHER_WEP_104))) {
-				scm_info("Drop frame from "QDF_MAC_ADDR_FMT
-					 ": Invalid sec type %0X for 6GHz AP",
-					 QDF_MAC_ADDR_REF(
-						 scan_entry->bssid.bytes),
-					 sec_params.ucastcipherset);
+				scm_info_rl(QDF_MAC_ADDR_FMT ": Drop frame(%d) with Invalid sec type %0X for 6GHz(%d)",
+					    QDF_MAC_ADDR_REF(
+					    scan_entry->bssid.bytes),
+					    bcn->frm_type,
+					    sec_params.ucastcipherset,
+					    scan_entry->channel.chan_freq);
+				util_scan_free_cache_entry(scan_entry);
+				qdf_mem_free(scan_node);
 				continue;
 			}
 			if (!wlan_cm_6ghz_allowed_for_akm(psoc,
@@ -1148,45 +1584,77 @@ QDF_STATUS __scm_handle_bcn_probe(struct scan_bcn_probe_event *bcn)
 					sec_params.rsn_caps,
 					util_scan_entry_rsnxe(scan_entry),
 					0, false)) {
-				scm_info("Drop frame from "QDF_MAC_ADDR_FMT
-					 ": Invalid AKM suite %0X for 6GHz AP",
-					 QDF_MAC_ADDR_REF(
-						scan_entry->bssid.bytes),
-					 sec_params.key_mgmt);
+				scm_info_rl(QDF_MAC_ADDR_FMT ": Drop frame(%d) with Invalid AKM suite %0X for 6GHz(%d)",
+					    QDF_MAC_ADDR_REF(
+					    scan_entry->bssid.bytes),
+					    bcn->frm_type,
+					    sec_params.key_mgmt,
+					    scan_entry->channel.chan_freq);
 				util_scan_free_cache_entry(scan_entry);
 				qdf_mem_free(scan_node);
 				continue;
 			}
 		}
+
+		mbssid_info = &scan_entry->mbssid_info;
+		if (!qdf_is_macaddr_zero(
+			(struct qdf_mac_addr *)&mbssid_info->non_trans_bssid)) {
+			scan_entry->is_gen_entry = 1;
+			bcn->is_gen_entry = 1;
+		}
+
+		scan_entry->non_intersected_phymode = scan_entry->phy_mode;
+
 		if (scan_obj->cb.update_beacon)
 			scan_obj->cb.update_beacon(pdev, scan_entry);
 
-		/**
-		 * Do not drop the frame if Wi-Fi safe mode or RF test mode is
-		 * enabled. wlan_cm_get_check_6ghz_security API returns true if
-		 * neither Safe mode nor RF test mode are enabled.
-		 */
-		if (!wlan_cm_get_standard_6ghz_conn_policy(psoc) &&
-		    !scm_is_bss_allowed_for_country(psoc, scan_entry) &&
-		    wlan_cm_get_check_6ghz_security(psoc)) {
-			scm_info_rl(
-				"Drop frame from "QDF_MAC_ADDR_FMT
-				": AP in VLP mode not supported for US",
-				QDF_MAC_ADDR_REF(scan_entry->bssid.bytes));
+		if (wlan_reg_is_6ghz_chan_freq(scan_entry->channel.chan_freq)) {
+			status = wlan_reg_get_best_6g_power_type(
+					psoc, pdev, &power_type_6g,
+					scan_entry->ap_pwr_type_6g,
+					scan_entry->channel.chan_freq);
+			if (QDF_IS_STATUS_ERROR(status)) {
+				scm_info_rl(QDF_MAC_ADDR_FMT ": Drop frame(%d) freq %d, as power type %d is not supported",
+					QDF_MAC_ADDR_REF(scan_entry->bssid.bytes),
+					bcn->frm_type,
+					scan_entry->channel.chan_freq,
+					scan_entry->ap_pwr_type_6g);
+				util_scan_free_cache_entry(scan_entry);
+				qdf_mem_free(scan_node);
+				continue;
+			}
+		}
+
+		status = scm_add_update_entry(psoc, pdev, scan_entry,
+					      bcn->is_gen_entry);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			scm_debug(QDF_MAC_ADDR_FMT ": Failed to add entry for frame(%d) seq %d freq %d",
+				  QDF_MAC_ADDR_REF(scan_entry->bssid.bytes),
+				  bcn->frm_type,
+				  scan_entry->seq_num,
+				  scan_entry->channel.chan_freq);
 			util_scan_free_cache_entry(scan_entry);
 			qdf_mem_free(scan_node);
 			continue;
 		}
 
-		status = scm_add_update_entry(psoc, pdev, scan_entry);
-		if (QDF_IS_STATUS_ERROR(status)) {
-			scm_debug("failed to add entry for BSSID: "QDF_MAC_ADDR_FMT" Seq Num: %d",
-				  QDF_MAC_ADDR_REF(scan_entry->bssid.bytes),
-				  scan_entry->seq_num);
-			util_scan_free_cache_entry(scan_entry);
-			qdf_mem_free(scan_node);
-			continue;
-		}
+		/*
+		 * If scan is not in progress, check if this new beacon's
+		 * BSSID belongs to a connected/standby MLO link and update
+		 * only that specific scan entry's assoc_state. This handles
+		 * the case where a scan entry was flushed due to CSA and a
+		 * new beacon/probe response is received outside scan.
+		 * Only the new beacon's BSSID is updated (not all links),
+		 * making this efficient for the per-beacon path.
+		 * The scan complete handler (wlan_cm_update_all_sta_links_
+		 * assoc_state) handles the bulk update for all links at scan
+		 * completion.
+		 */
+		if (wlan_get_pdev_status(pdev) == SCAN_NOT_IN_PROGRESS)
+			scm_update_assoc_state_for_new_beacon(pdev, scan_entry);
+
+		if (bcn->save_rnr_info)
+			scm_add_rnr_channel_db(pdev, scan_entry);
 
 		qdf_mem_free(scan_node);
 	}
@@ -1484,12 +1952,12 @@ scm_scan_apply_filter_flush_entry(struct wlan_objmgr_psoc *psoc,
  * @psoc: psoc ptr
  * @scan_db: scan db
  * @filter: filter
+ * @pdev_id: pdev id of the scan db
  *
  * Return: void
  */
 static void scm_flush_scan_entries(struct wlan_objmgr_psoc *psoc,
-	struct scan_dbs *scan_db,
-	struct scan_filter *filter)
+	struct scan_dbs *scan_db, struct scan_filter *filter, uint8_t pdev_id)
 {
 	int i;
 	struct scan_cache_node *cur_node;
@@ -1506,6 +1974,9 @@ static void scm_flush_scan_entries(struct wlan_objmgr_psoc *psoc,
 			cur_node = next_node;
 		}
 	}
+	/* if all scan results are flushed reset scan channel info as well */
+	if (!filter)
+		scm_reset_scan_chan_info(psoc, pdev_id);
 }
 
 QDF_STATUS scm_flush_results(struct wlan_objmgr_pdev *pdev,
@@ -1532,13 +2003,15 @@ QDF_STATUS scm_flush_results(struct wlan_objmgr_pdev *pdev,
 		return QDF_STATUS_E_INVAL;
 	}
 
-	scm_flush_scan_entries(psoc, scan_db, filter);
+	scm_flush_scan_entries(psoc, scan_db, filter,
+			       wlan_objmgr_pdev_get_pdev_id(pdev));
 
 	return status;
 }
 
 /**
  * scm_filter_channels() - Remove entries not belonging to channel list
+ * @pdev: pointer to pdev
  * @scan_db: scan db
  * @db_node: node on which filters are applied
  * @chan_freq_list: valid channel frequency (in MHz) list
@@ -1610,6 +2083,22 @@ void scm_filter_valid_channel(struct wlan_objmgr_pdev *pdev,
 	}
 }
 
+QDF_STATUS scm_scan_register_mbssid_cb(struct wlan_objmgr_psoc *psoc,
+				       update_mbssid_bcn_prb_rsp cb)
+{
+	struct wlan_scan_obj *scan_obj;
+
+	scan_obj = wlan_psoc_get_scan_obj(psoc);
+	if (!scan_obj) {
+		scm_err("scan obj is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	scan_obj->cb.inform_mbssid_bcn_prb_rsp = cb;
+
+	return QDF_STATUS_SUCCESS;
+}
+
 QDF_STATUS scm_scan_register_bcn_cb(struct wlan_objmgr_psoc *psoc,
 	update_beacon_cb cb, enum scan_cb_type type)
 {
@@ -1637,6 +2126,19 @@ QDF_STATUS scm_scan_register_bcn_cb(struct wlan_objmgr_psoc *psoc,
 	return QDF_STATUS_SUCCESS;
 }
 
+void scm_reset_scan_chan_info(struct wlan_objmgr_psoc *psoc, uint8_t pdev_id)
+{
+	struct wlan_scan_obj *scan_obj;
+
+	scan_obj = wlan_psoc_get_scan_obj(psoc);
+	if (!scan_obj)
+		return;
+
+	scm_debug("pdev %d, Reset all channel info", pdev_id);
+	qdf_mem_zero(&scan_obj->pdev_info[pdev_id].chan_scan_info,
+		     sizeof(scan_obj->pdev_info[pdev_id].chan_scan_info));
+}
+
 QDF_STATUS scm_db_init(struct wlan_objmgr_psoc *psoc)
 {
 	int i, j;
@@ -1659,6 +2161,7 @@ QDF_STATUS scm_db_init(struct wlan_objmgr_psoc *psoc)
 		for (j = 0; j < SCAN_HASH_SIZE; j++)
 			qdf_list_create(&scan_db->scan_hash_tbl[j],
 				MAX_SCAN_CACHE_SIZE);
+		scm_reset_scan_chan_info(psoc, i);
 	}
 	return QDF_STATUS_SUCCESS;
 }
@@ -1681,7 +2184,7 @@ QDF_STATUS scm_db_deinit(struct wlan_objmgr_psoc *psoc)
 			continue;
 		}
 
-		scm_flush_scan_entries(psoc, scan_db, NULL);
+		scm_flush_scan_entries(psoc, scan_db, NULL, i);
 		for (j = 0; j < SCAN_HASH_SIZE; j++)
 			qdf_list_destroy(&scan_db->scan_hash_tbl[j]);
 		qdf_spinlock_destroy(&scan_db->scan_db_lock);
@@ -1714,6 +2217,9 @@ QDF_STATUS scm_channel_list_db_init(struct wlan_objmgr_psoc *psoc)
 		qdf_list_create(&rnr_channel_db->channel[j].rnr_list,
 				WLAN_MAX_RNR_COUNT);
 	}
+
+	qdf_mutex_create(&rnr_channel_db->rnr_db_lock);
+
 	return QDF_STATUS_SUCCESS;
 }
 
@@ -1728,6 +2234,8 @@ QDF_STATUS scm_channel_list_db_deinit(struct wlan_objmgr_psoc *psoc)
 	rnr_channel_db = scm_get_rnr_channel_db(psoc);
 	if (!rnr_channel_db)
 		return QDF_STATUS_E_INVAL;
+
+	qdf_mutex_destroy(&rnr_channel_db->rnr_db_lock);
 
 	for (i = 0; i < QDF_ARRAY_SIZE(rnr_channel_db->channel); i++) {
 		channel = &rnr_channel_db->channel[i];
@@ -1768,6 +2276,7 @@ QDF_STATUS scm_rnr_db_flush(struct wlan_objmgr_psoc *psoc)
 	if (!rnr_channel_db)
 		return QDF_STATUS_E_INVAL;
 
+	/* The rnr_channel_db->rnr_db_lock is already taken in the caller API */
 	for (i = 0; i < QDF_ARRAY_SIZE(rnr_channel_db->channel); i++) {
 		channel = &rnr_channel_db->channel[i];
 		cur_node = NULL;
@@ -1818,7 +2327,7 @@ void scm_update_rnr_from_scan_cache(struct wlan_objmgr_pdev *pdev)
 					     &scan_db->scan_hash_tbl[i], NULL);
 		while (cur_node) {
 			entry = cur_node->entry;
-			scm_add_rnr_channel_db(psoc, entry);
+			scm_add_rnr_channel_db(pdev, entry);
 			next_node =
 				scm_get_next_node(scan_db,
 						  &scan_db->scan_hash_tbl[i],
@@ -1830,48 +2339,36 @@ void scm_update_rnr_from_scan_cache(struct wlan_objmgr_pdev *pdev)
 }
 #endif
 
-QDF_STATUS scm_update_scan_mlme_info(struct wlan_objmgr_pdev *pdev,
-	struct scan_cache_entry *entry)
+/**
+ * scm_update_assoc_state_con_for_bss() - Update assoc_state to
+ *                                         SCAN_ENTRY_CON_STATE_ASSOC for
+ *                                         the given BSS
+ * @pdev: pdev object
+ * @bssid: BSSID of the BSS
+ * @ssid: SSID of the BSS
+ * @freq: operating frequency of the BSS
+ *
+ * Helper to mark a specific scan entry as connected by setting its
+ * assoc_state to SCAN_ENTRY_CON_STATE_ASSOC.
+ *
+ * Return: void
+ */
+void scm_update_assoc_state_con_for_bss(struct wlan_objmgr_pdev *pdev,
+					struct qdf_mac_addr *bssid,
+					struct wlan_ssid *ssid,
+					uint32_t freq)
 {
-	uint8_t hash_idx;
-	struct scan_dbs *scan_db;
-	struct scan_cache_node *cur_node;
-	struct scan_cache_node *next_node = NULL;
-	struct wlan_objmgr_psoc *psoc;
+	struct bss_info bss_info;
+	struct mlme_info mlme_info;
 
-	psoc = wlan_pdev_get_psoc(pdev);
-	if (!psoc) {
-		scm_err("psoc is NULL");
-		return QDF_STATUS_E_INVAL;
-	}
-	scan_db = wlan_pdev_get_scan_db(psoc, pdev);
-	if (!scan_db) {
-		scm_err("scan_db is NULL");
-		return QDF_STATUS_E_INVAL;
-	}
-
-	hash_idx = SCAN_GET_HASH(entry->bssid.bytes);
-
-	cur_node = scm_get_next_node(scan_db,
-			&scan_db->scan_hash_tbl[hash_idx], NULL);
-
-	while (cur_node) {
-		if (util_is_scan_entry_match(entry,
-					cur_node->entry)) {
-			/* Acquire db lock to prevent simultaneous update */
-			qdf_spin_lock_bh(&scan_db->scan_db_lock);
-			scm_update_mlme_info(entry, cur_node->entry);
-			qdf_spin_unlock_bh(&scan_db->scan_db_lock);
-			scm_scan_entry_put_ref(scan_db,
-					cur_node, true);
-			return QDF_STATUS_SUCCESS;
-		}
-		next_node = scm_get_next_node(scan_db,
-				&scan_db->scan_hash_tbl[hash_idx], cur_node);
-		cur_node = next_node;
-	}
-
-	return QDF_STATUS_E_INVAL;
+	qdf_mem_zero(&bss_info, sizeof(bss_info));
+	qdf_copy_macaddr(&bss_info.bssid, bssid);
+	bss_info.freq = freq;
+	bss_info.ssid.length = ssid->length;
+	qdf_mem_copy(&bss_info.ssid.ssid, ssid->ssid, ssid->length);
+	mlme_info.assoc_state = SCAN_ENTRY_CON_STATE_ASSOC;
+	/* update the scan entry assoc_state */
+	scm_scan_update_mlme_by_bssinfo(pdev, &bss_info, &mlme_info);
 }
 
 QDF_STATUS scm_scan_update_mlme_by_bssinfo(struct wlan_objmgr_pdev *pdev,
@@ -1883,6 +2380,7 @@ QDF_STATUS scm_scan_update_mlme_by_bssinfo(struct wlan_objmgr_pdev *pdev,
 	struct scan_cache_node *next_node = NULL;
 	struct wlan_objmgr_psoc *psoc;
 	struct scan_cache_entry *entry;
+	uint32_t prev_assoc_state;
 
 	psoc = wlan_pdev_get_psoc(pdev);
 	if (!psoc) {
@@ -1905,8 +2403,15 @@ QDF_STATUS scm_scan_update_mlme_by_bssinfo(struct wlan_objmgr_pdev *pdev,
 			(bss_info->freq == entry->channel.chan_freq)) {
 			/* Acquire db lock to prevent simultaneous update */
 			qdf_spin_lock_bh(&scan_db->scan_db_lock);
+			prev_assoc_state = entry->mlme_info.assoc_state;
 			qdf_mem_copy(&entry->mlme_info, mlme,
 					sizeof(struct mlme_info));
+			if (prev_assoc_state != mlme->assoc_state)
+				scm_debug("BSSID: "QDF_MAC_ADDR_FMT" assoc_state %d -> %d age %lu ms",
+					  QDF_MAC_ADDR_REF(entry->bssid.bytes),
+					  prev_assoc_state,
+					  mlme->assoc_state,
+					  util_scan_entry_age(entry));
 			scm_scan_entry_put_ref(scan_db,
 					cur_node, false);
 			qdf_spin_unlock_bh(&scan_db->scan_db_lock);
@@ -1918,4 +2423,389 @@ QDF_STATUS scm_scan_update_mlme_by_bssinfo(struct wlan_objmgr_pdev *pdev,
 	}
 
 	return QDF_STATUS_E_INVAL;
+}
+
+uint32_t scm_get_last_scan_time_per_channel(struct wlan_objmgr_vdev *vdev,
+					    uint32_t freq)
+{
+	struct wlan_scan_obj *scan;
+	struct chan_list_scan_info *chan_info;
+	uint8_t pdev_id;
+	int i;
+
+	scan = wlan_vdev_get_scan_obj(vdev);
+	if (!scan)
+		return 0;
+
+	pdev_id = wlan_scan_vdev_get_pdev_id(vdev);
+	chan_info = &scan->pdev_info[pdev_id].chan_scan_info;
+
+	for (i = 0; i < chan_info->num_chan ; i++) {
+		if (chan_info->ch_scan_info[i].freq == freq)
+			return chan_info->ch_scan_info[i].last_scan_time;
+	}
+
+	return 0;
+}
+
+struct scan_cache_entry *
+scm_scan_get_scan_entry_by_mac_freq(struct wlan_objmgr_pdev *pdev,
+				    struct qdf_mac_addr *bssid,
+				    uint16_t freq)
+{
+	struct scan_filter *scan_filter;
+	qdf_list_t *list = NULL;
+	struct scan_cache_node *first_node = NULL;
+	qdf_list_node_t *cur_node = NULL;
+	struct scan_cache_entry *scan_entry = NULL;
+
+	scan_filter = qdf_mem_malloc(sizeof(*scan_filter));
+	if (!scan_filter)
+		return NULL;
+	scan_filter->num_of_bssid = 1;
+	scan_filter->chan_freq_list[0] = freq;
+	scan_filter->num_of_channels = 1;
+	qdf_copy_macaddr(&scan_filter->bssid_list[0], bssid);
+
+	list = scm_get_scan_result(pdev, scan_filter);
+	qdf_mem_free(scan_filter);
+	if (!list || (list && !qdf_list_size(list))) {
+		scm_debug("Scan entry for bssid:"
+			  QDF_MAC_ADDR_FMT "and freq %d not found",
+			  QDF_MAC_ADDR_REF(bssid->bytes), freq);
+		goto done;
+	}
+	/*
+	 * There might be multiple scan results in the scan db with given mac
+	 * address(e.g. SSID/some capabilities of the AP have just changed and
+	 * old entry is not aged out yet). scm_get_scan_result() inserts the
+	 * latest scan result at the front of the given list. So, it's ok to
+	 * pick scan result from the front node alone.
+	 */
+	qdf_list_peek_front(list, &cur_node);
+	first_node = qdf_container_of(cur_node,
+				      struct scan_cache_node,
+				      node);
+
+	if (first_node && first_node->entry)
+		scan_entry = util_scan_copy_cache_entry(first_node->entry);
+
+done:
+	if (list)
+		scm_purge_scan_results(list);
+
+	return scan_entry;
+}
+
+QDF_STATUS
+scm_scan_get_entry_by_mac_addr(struct wlan_objmgr_pdev *pdev,
+			       struct qdf_mac_addr *bssid,
+			       struct element_info *frame)
+{
+	struct scan_filter *scan_filter;
+	qdf_list_t *list = NULL;
+	struct scan_cache_node *first_node = NULL;
+	qdf_list_node_t *cur_node = NULL;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+
+	scan_filter = qdf_mem_malloc(sizeof(*scan_filter));
+	if (!scan_filter)
+		return QDF_STATUS_E_NOMEM;
+	scan_filter->num_of_bssid = 1;
+	qdf_copy_macaddr(&scan_filter->bssid_list[0], bssid);
+	list = scm_get_scan_result(pdev, scan_filter);
+	qdf_mem_free(scan_filter);
+	if (!list || (list && !qdf_list_size(list))) {
+		status = QDF_STATUS_E_INVAL;
+		goto done;
+	}
+	/*
+	 * There might be multiple scan results in the scan db with given mac
+	 * address(e.g. SSID/some capabilities of the AP have just changed and
+	 * old entry is not aged out yet). scm_get_scan_result() inserts the
+	 * latest scan result at the front of the given list. So, it's ok to
+	 * pick scan result from the front node alone.
+	 */
+	qdf_list_peek_front(list, &cur_node);
+	first_node = qdf_container_of(cur_node,
+				      struct scan_cache_node,
+				      node);
+	if (first_node && first_node->entry) {
+		frame->len = first_node->entry->raw_frame.len;
+		frame->ptr = qdf_mem_malloc(frame->len);
+		if (!frame->ptr) {
+			status = QDF_STATUS_E_NOMEM;
+			goto done;
+		}
+		qdf_mem_copy(frame->ptr,
+			     first_node->entry->raw_frame.ptr,
+			     frame->len);
+	}
+
+done:
+	if (list)
+		scm_purge_scan_results(list);
+
+	return status;
+}
+
+#ifdef WLAN_FEATURE_11BE_MLO
+static void scm_set_mld_addr_filter(struct wlan_objmgr_vdev *vdev,
+				    struct scan_filter *filter,
+				    struct qdf_mac_addr *ap_mld_addr)
+{
+	if (mlo_is_mld_sta(vdev) &&
+	    QDF_IS_STATUS_SUCCESS(wlan_vdev_get_bss_peer_mld_mac(
+						vdev, ap_mld_addr))) {
+		filter->match_mld_addr = 1;
+		filter->mld_addr = *ap_mld_addr;
+	}
+}
+#else
+static void scm_set_mld_addr_filter(struct wlan_objmgr_vdev *vdev,
+				    struct scan_filter *filter,
+				    struct qdf_mac_addr *ap_mld_addr)
+{
+}
+#endif
+
+struct scan_cache_entry *
+scm_scan_get_entry_by_bssid_and_security(struct wlan_objmgr_pdev *pdev,
+					 struct qdf_mac_addr *bssid,
+					 uint8_t vdev_id,
+					 qdf_freq_t ch_freq)
+{
+	struct scan_filter *filter;
+	qdf_list_t *list = NULL;
+	struct scan_cache_node *first_node = NULL;
+	qdf_list_node_t *cur_node = NULL;
+	struct scan_cache_entry *scan_entry = NULL;
+	struct wlan_objmgr_vdev *vdev;
+	struct qdf_mac_addr ap_mld_addr = QDF_MAC_ADDR_ZERO_INIT;
+
+	filter = qdf_mem_malloc(sizeof(*filter));
+	if (!filter)
+		return NULL;
+
+	filter->num_of_bssid = 1;
+	qdf_copy_macaddr(&filter->bssid_list[0], bssid);
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_pdev(pdev, vdev_id,
+						    WLAN_SCAN_ID);
+	if (!vdev) {
+		qdf_mem_free(filter);
+		return NULL;
+	}
+
+	if (wlan_vdev_mlme_get_opmode(vdev) == QDF_STA_MODE ||
+	    wlan_vdev_mlme_get_opmode(vdev) == QDF_P2P_CLIENT_MODE) {
+		wlan_vdev_mlme_get_ssid(vdev, filter->ssid_list[0].ssid,
+					&filter->ssid_list[0].length);
+		if (filter->ssid_list[0].length)
+			filter->num_of_ssid = 1;
+		else
+			scm_debug("no ssid configured on vdev %d",
+				  vdev_id);
+	}
+
+	scm_set_mld_addr_filter(vdev, filter, &ap_mld_addr);
+
+	if (ch_freq) {
+		filter->chan_freq_list[0] = ch_freq;
+		filter->num_of_channels = 1;
+	}
+
+	filter->authmodeset =
+		wlan_crypto_get_param(vdev, WLAN_CRYPTO_PARAM_AUTH_MODE);
+	filter->ucastcipherset =
+		wlan_crypto_get_param(vdev, WLAN_CRYPTO_PARAM_UCAST_CIPHER);
+	filter->key_mgmt =
+		wlan_crypto_get_param(vdev, WLAN_CRYPTO_PARAM_KEY_MGMT);
+	filter->mcastcipherset =
+		wlan_crypto_get_param(vdev, WLAN_CRYPTO_PARAM_MCAST_CIPHER);
+	filter->mgmtcipherset =
+		wlan_crypto_get_param(vdev, WLAN_CRYPTO_PARAM_MGMT_CIPHER);
+	filter->ignore_pmf_cap = true;
+	filter->mrsno_gen = wlan_vdev_get_rsno_gen_supported(vdev);
+
+	list = scm_get_scan_result(pdev, filter);
+
+	if (!list || (list && !qdf_list_size(list))) {
+		scm_debug("Scan entry for ssid:" QDF_SSID_FMT " bssid:" QDF_MAC_ADDR_FMT " ch_freq %d mld " QDF_MAC_ADDR_FMT " not found",
+			  QDF_SSID_REF(filter->ssid_list[0].length,
+				       filter->ssid_list[0].ssid),
+			  QDF_MAC_ADDR_REF(bssid->bytes),
+			  ch_freq,
+			  QDF_MAC_ADDR_REF(ap_mld_addr.bytes));
+		goto done;
+	}
+
+	qdf_list_peek_front(list, &cur_node);
+	first_node = qdf_container_of(cur_node,	struct scan_cache_node, node);
+	if (first_node && first_node->entry)
+		scan_entry = util_scan_copy_cache_entry(first_node->entry);
+
+done:
+	if (list)
+		scm_purge_scan_results(list);
+	qdf_mem_free(filter);
+
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_SCAN_ID);
+
+	return scan_entry;
+}
+
+#ifdef WLAN_FEATURE_11BE_MLO
+QDF_STATUS scm_get_mld_addr_by_link_addr(struct wlan_objmgr_pdev *pdev,
+					 struct qdf_mac_addr *link_addr,
+					 struct qdf_mac_addr *mld_mac_addr)
+{
+	struct scan_cache_entry *entry = NULL;
+
+	/* For ML connection, BSSID is link address */
+	entry = scm_scan_get_entry_by_bssid(pdev, link_addr);
+	if (!entry) {
+		scm_err("scan entry not found for link addr: " QDF_MAC_ADDR_FMT,
+			QDF_MAC_ADDR_REF(link_addr->bytes));
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (qdf_is_macaddr_zero(&entry->ml_info.mld_mac_addr)) {
+		util_scan_free_cache_entry(entry);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	qdf_mem_copy(mld_mac_addr, &entry->ml_info.mld_mac_addr,
+		     QDF_MAC_ADDR_SIZE);
+	util_scan_free_cache_entry(entry);
+
+	return QDF_STATUS_SUCCESS;
+}
+#endif
+
+struct scan_cache_entry *
+scm_scan_get_entry_by_bssid(struct wlan_objmgr_pdev *pdev,
+			    struct qdf_mac_addr *bssid)
+{
+	struct scan_filter *scan_filter;
+	qdf_list_t *list = NULL;
+	struct scan_cache_node *first_node = NULL;
+	qdf_list_node_t *cur_node = NULL;
+	struct scan_cache_entry *entry = NULL, *scan_entry = NULL;
+
+	if (!pdev)
+		return NULL;
+
+	scan_filter = qdf_mem_malloc(sizeof(*scan_filter));
+	if (!scan_filter)
+		return NULL;
+
+	scan_filter->num_of_bssid = 1;
+	qdf_mem_copy(scan_filter->bssid_list[0].bytes,
+		     bssid, sizeof(struct qdf_mac_addr));
+	list = scm_get_scan_result(pdev, scan_filter);
+	qdf_mem_free(scan_filter);
+
+	if (!list || (!qdf_list_size(list))) {
+		scm_debug("Scan entry for bssid: "QDF_MAC_ADDR_FMT" not found",
+			  QDF_MAC_ADDR_REF(bssid->bytes));
+		goto exit;
+	}
+
+	qdf_list_peek_front(list, &cur_node);
+	first_node = qdf_container_of(cur_node, struct scan_cache_node,
+				      node);
+	if (first_node && first_node->entry) {
+		entry = first_node->entry;
+		scan_entry = util_scan_copy_cache_entry(entry);
+	}
+exit:
+	if (list)
+		scm_purge_scan_results(list);
+
+	return scan_entry;
+}
+
+bool scm_scan_entries_contain_cmn_akm(struct scan_cache_entry *entry1,
+				      struct scan_cache_entry *entry2)
+{
+	wlan_crypto_key_mgmt akm_type;
+	uint32_t key_mgmt;
+	struct security_info *entry1_sec_info, *entry2_sec_info;
+
+	/* For Open security, allow connection */
+	if (!entry1->ie_list.rsn && !entry2->ie_list.rsn)
+		return true;
+
+	/* If only one is open connection, remove the partner link */
+	if (!entry1->ie_list.rsn || !entry2->ie_list.rsn)
+		return false;
+
+	entry1_sec_info = &entry1->neg_sec_info;
+	entry2_sec_info = &entry2->neg_sec_info;
+
+	/*
+	 * All the partners should use the same generation of
+	 * RSN(O) element.The secure AKM chosen should be same
+	 * across partners.
+	 */
+	if (entry1_sec_info->rsn_gen_selected !=
+	    entry2_sec_info->rsn_gen_selected) {
+		scm_debug("RSN generation mismatch %x %x",
+			  entry1_sec_info->rsn_gen_selected,
+			  entry2_sec_info->rsn_gen_selected);
+		return false;
+	}
+
+	/* Check if MFPC is equal */
+	if ((entry1_sec_info->rsn_caps & WLAN_CRYPTO_RSN_CAP_MFP_ENABLED) ^
+	    (entry2_sec_info->rsn_caps & WLAN_CRYPTO_RSN_CAP_MFP_ENABLED)) {
+		scm_debug("MFPC capability is not equal 0x%x, 0x%x",
+			  entry1_sec_info->rsn_caps, entry2_sec_info->rsn_caps);
+		return false;
+	}
+
+	/* Check UC cipher suite */
+	if (!UCAST_CIPHER_MATCH(entry1_sec_info, entry2_sec_info)) {
+		scm_debug("Intersected UC cipher bitmap NULL 0x%x, 0x%x",
+			  entry1_sec_info->ucastcipherset,
+			  entry2_sec_info->ucastcipherset);
+		return false;
+	}
+
+	/* Check MC cipher suite */
+	if (!MCAST_CIPHER_MATCH(entry1_sec_info, entry2_sec_info)) {
+		scm_debug("Intersected MC cipher bitmap NULL 0x%x, 0x%x",
+			  entry1_sec_info->mcastcipherset,
+			  entry2_sec_info->mcastcipherset);
+		return false;
+	}
+
+	/* Check AKM suite */
+	key_mgmt = entry1_sec_info->key_mgmt;
+	akm_type = wlan_crypto_get_secure_akm_available(key_mgmt);
+	if (akm_type == WLAN_CRYPTO_KEY_MGMT_MAX) {
+		scm_debug("No matching AKM 0x%x", key_mgmt);
+		return false;
+	} else if (!HAS_KEY_MGMT(entry2_sec_info, akm_type)) {
+		scm_debug("Intersected AKM bitmap NULL 0x%x, 0x%x",
+			  entry1_sec_info->key_mgmt, entry2_sec_info->key_mgmt);
+		return false;
+	} else {
+		key_mgmt = 0x0;
+		QDF_SET_PARAM(key_mgmt, akm_type);
+	}
+
+	/* If not SAE AKM no need to check H2E capability match */
+	if (!WLAN_CRYPTO_IS_AKM_SAE(key_mgmt))
+		return true;
+
+	/* If SAE_H2E capability is not equal then treat as mismatch */
+	if (util_scan_entry_sae_h2e_capable(entry1) ^
+	    util_scan_entry_sae_h2e_capable(entry2)) {
+		scm_debug("SAE-H2E capability mismatch");
+		return false;
+	}
+
+	return true;
 }

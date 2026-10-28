@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2012 - 2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -50,8 +51,11 @@
 
 /**
  * enum wlan_fwol_southbound_event - fw offload south bound event type
+ * @WLAN_FWOL_EVT_INVALID: invalid/unknown value
  * @WLAN_FWOL_EVT_GET_ELNA_BYPASS_RESPONSE: get eLNA bypass response
  * @WLAN_FWOL_EVT_GET_THERMAL_STATS_RESPONSE: get Thermal Stats response
+ * @WLAN_FWOL_EVT_LAST: internal use
+ * @WLAN_FWOL_EVT_MAX: value of last valid enumerator
  */
 enum wlan_fwol_southbound_event {
 	WLAN_FWOL_EVT_INVALID = 0,
@@ -65,7 +69,10 @@ enum wlan_fwol_southbound_event {
  * struct wlan_fwol_coex_config - BTC config items
  * @btc_mode: Config BTC mode
  * @antenna_isolation: Antenna isolation
- * @max_tx_power_for_btc: Max wlan tx power in co-ex scenario
+ * @max_tx_power_for_btc: Max wlan tx power for both WLAN and BT in
+ *                        co-ex scenario.
+ *                        byte0 - WLAN Max Tx power. Min: 0, Max: 0x64
+ *                        byte1 -  BT  Max Tx power. Min: 0, Max: 0x64
  * @wlan_low_rssi_threshold: Wlan low rssi threshold for BTC mode switching
  * @bt_low_rssi_threshold: BT low rssi threshold for BTC mode switching
  * @bt_interference_low_ll: Lower limit of low level BT interference
@@ -75,17 +82,19 @@ enum wlan_fwol_southbound_event {
  * @bt_interference_high_ll: Lower limit of high level BT interference
  * @bt_interference_high_ul: Upper limit of high level BT interference
  * @btc_mpta_helper_enable: Enable/Disable tri-radio MPTA helper
- * @bt_sco_allow_wlan_2g_scan: Enable/Disble wlan 2g scan when
+ * @bt_sco_allow_wlan_2g_scan: Enable/Disable wlan 2g scan when
  *                             BT SCO connection is on
  * @btc_three_way_coex_config_legacy_enable: Enable/Disable tri-radio coex
  *                             config legacy feature
  * @ble_scan_coex_policy: BLE Scan policy, true - better BLE scan result, false
  *                        better wlan throughput
+ * @coex_tput_shaping_enable: wifi traffic shaping enable, true - enable,
+ *					false - disable
  */
 struct wlan_fwol_coex_config {
 	uint8_t btc_mode;
 	uint8_t antenna_isolation;
-	uint8_t max_tx_power_for_btc;
+	uint16_t max_tx_power_for_btc;
 	int16_t wlan_low_rssi_threshold;
 	int16_t bt_low_rssi_threshold;
 	int16_t bt_interference_low_ll;
@@ -102,11 +111,14 @@ struct wlan_fwol_coex_config {
 	bool    btc_three_way_coex_config_legacy_enable;
 #endif
 	bool ble_scan_coex_policy;
+#ifdef FEATURE_COEX_TPUT_SHAPING_CONFIG
+	bool coex_tput_shaping_enable;
+#endif
 };
 
-#define FWOL_THERMAL_LEVEL_MAX 4
+#define FWOL_THERMAL_LEVEL_MAX 6
 #define FWOL_THERMAL_THROTTLE_LEVEL_MAX 6
-/*
+/**
  * struct wlan_fwol_thermal_temp - Thermal temperature config items
  * @thermal_temp_min_level: Array of temperature minimum levels
  * @thermal_temp_max_level: Array of temperature maximum levels
@@ -136,9 +148,25 @@ struct wlan_fwol_thermal_temp {
 #endif
 };
 
+#ifdef WLAN_DDR_BW_MITIGATION
 /**
- * struct wlan_fwol_ie_whitelist - Probe request IE whitelist config items
- * @ie_whitelist: IE whitelist flag
+ * struct wlan_fwol_bwm_params - BW mitigation related config items
+ * @bw_mitigation_enable: To control bw mitigation feature
+ * @throttle_dutycycle_level: Array of throttle duty cycle levels
+ * @bw_sampling_time: sampling time for bw mitigation in ms
+ * @priority_bwm: priority of the bw mitigation to consider by fw
+ */
+struct wlan_fwol_bwm_params {
+	bool bw_mitigation_enable;
+	uint32_t throttle_dutycycle_level[FWOL_THERMAL_THROTTLE_LEVEL_MAX];
+	uint16_t bw_sampling_time;
+	uint8_t priority_bwm;
+};
+#endif
+
+/**
+ * struct wlan_fwol_ie_allowlist - Probe request IE allowlist config items
+ * @ie_allowlist: IE allowlist flag
  * @ie_bitmap_0: IE bitmap 0
  * @ie_bitmap_1: IE bitmap 1
  * @ie_bitmap_2: IE bitmap 2
@@ -150,8 +178,8 @@ struct wlan_fwol_thermal_temp {
  * @no_of_probe_req_ouis: Total number of ouis present in probe req
  * @probe_req_voui: Stores oui values after parsing probe req ouis
  */
-struct wlan_fwol_ie_whitelist {
-	bool ie_whitelist;
+struct wlan_fwol_ie_allowlist {
+	bool ie_allowlist;
 	uint32_t ie_bitmap_0;
 	uint32_t ie_bitmap_1;
 	uint32_t ie_bitmap_2;
@@ -186,13 +214,34 @@ struct wlan_fwol_neighbor_report_cfg {
 	uint32_t max_req_cap;
 };
 
+#ifdef WLAN_FEATURE_TSF_ACCURACY
+/**
+ * struct wlan_fwol_tsf_accuracy_configs - TSF Accuracy feature config params
+ * @enable: Flag to Enable/Disable TSF Accuracy Feature
+ * @sync_gpio: GPIO to indicate TSF sync is done. The GPIO pin is toggled at
+ *             every TSF sync done.
+ * @periodic_pulse_gpio: GPIO to indicate TSF time completes a cycle of given
+ *                       interval. The GPIO pin gets pulse of 1msec for every
+ *                       TSF cycle complete.
+ * @pulse_interval_ms: Periodicy of TSF pulse in milli seconds.
+ */
+struct wlan_fwol_tsf_accuracy_configs {
+	bool enable;
+	uint32_t sync_gpio;
+	uint32_t periodic_pulse_gpio;
+	uint32_t pulse_interval_ms;
+};
+#endif
+
 /**
  * struct wlan_fwol_cfg - fwol config items
  * @coex_config: coex config items
  * @thermal_temp_cfg: Thermal temperature related config items
- * @ie_whitelist_cfg: IE Whitelist related config items
+ * @bwm_params_cfg: BW mitigation related config items
+ * @ie_allowlist_cfg: IE Allowlist related config items
  * @neighbor_report_cfg: 11K neighbor report config
  * @ani_enabled: ANI enable/disable
+ * @pcie_config: to control pcie gen and lane params
  * @enable_rts_sifsbursting: Enable RTS SIFS Bursting
  * @enable_sifs_burst: Enable SIFS burst
  * @max_mpdus_inampdu: Max number of MPDUS
@@ -200,6 +249,7 @@ struct wlan_fwol_neighbor_report_cfg {
  * @upper_brssi_thresh: Upper BRSSI threshold
  * @lower_brssi_thresh: Lower BRSSI threshold
  * @enable_dtim_1chrx: Enable/disable DTIM 1 CHRX
+ * @dynamic_bw_switch: Enable/Disable dynamic bandwidth switch
  * @alternative_chainmask_enabled: Alternate chainmask
  * @smart_chainmask_enabled: Enable/disable chainmask
  * @get_rts_profile: Set the RTS profile
@@ -212,10 +262,11 @@ struct wlan_fwol_neighbor_report_cfg {
  * @sap_xlna_bypass: bypass SAP xLNA
  * @is_rate_limit_enabled: Enable/disable RA rate limited
  * @tsf_gpio_pin: TSF GPIO Pin config
+ * @tsf_ptp_options: TSF Plus feature options config
+ * @tsf_sync_enable: TSF sync feature enable/disable
+ * @tsf_accuracy_configs: TSF Accuracy feature config parameters
  * @tsf_irq_host_gpio_pin: TSF GPIO Pin config
  * @tsf_sync_host_gpio_pin: TSF Sync GPIO Pin config
- * @tsf_ptp_options: TSF Plus feature options config
- * @lprx_enable: LPRx feature enable config
  * @sae_enable: SAE feature enable config
  * @gcmp_enable: GCMP feature enable config
  * @enable_tx_sch_delay: Enable TX SCH delay value config
@@ -224,15 +275,21 @@ struct wlan_fwol_neighbor_report_cfg {
  * @dhcp_max_num_clients: Max number of DHCP client supported
  * @dwelltime_params: adaptive dwell time parameters
  * @enable_ilp: ILP HW block configuration
+ * @sap_sho: SAP SHO HW offload configuration
  * @disable_hw_assist: Flag to configure HW assist feature in FW
+ * @enable_ofdm_scrambler_seed: Decide to enable/disable OFDM scrambler seed
  */
 struct wlan_fwol_cfg {
 	/* Add CFG and INI items here */
 	struct wlan_fwol_coex_config coex_config;
 	struct wlan_fwol_thermal_temp thermal_temp_cfg;
-	struct wlan_fwol_ie_whitelist ie_whitelist_cfg;
+#ifdef WLAN_DDR_BW_MITIGATION
+	struct wlan_fwol_bwm_params bwm_params_cfg;
+#endif
+	struct wlan_fwol_ie_allowlist ie_allowlist_cfg;
 	struct wlan_fwol_neighbor_report_cfg neighbor_report_cfg;
 	bool ani_enabled;
+	uint8_t pcie_config;
 	bool enable_rts_sifsbursting;
 	uint8_t enable_sifs_burst;
 	uint8_t max_mpdus_inampdu;
@@ -240,6 +297,7 @@ struct wlan_fwol_cfg {
 	uint16_t upper_brssi_thresh;
 	uint16_t lower_brssi_thresh;
 	bool enable_dtim_1chrx;
+	bool dynamic_bw_switch;
 	bool alternative_chainmask_enabled;
 	bool smart_chainmask_enabled;
 	uint16_t get_rts_profile;
@@ -253,10 +311,13 @@ struct wlan_fwol_cfg {
 #ifdef FEATURE_WLAN_RA_FILTERING
 	bool is_rate_limit_enabled;
 #endif
-#ifdef WLAN_FEATURE_TSF
-	uint32_t tsf_gpio_pin;
 #ifdef WLAN_FEATURE_TSF_PLUS
+	uint32_t tsf_gpio_pin;
 	uint32_t tsf_ptp_options;
+	bool tsf_sync_enable;
+#ifdef WLAN_FEATURE_TSF_ACCURACY
+	struct wlan_fwol_tsf_accuracy_configs tsf_accuracy_configs;
+#endif
 #ifdef WLAN_FEATURE_TSF_PLUS_EXT_GPIO_IRQ
 	uint32_t tsf_irq_host_gpio_pin;
 #endif
@@ -264,8 +325,6 @@ struct wlan_fwol_cfg {
 	uint32_t tsf_sync_host_gpio_pin;
 #endif
 #endif
-#endif
-	bool lprx_enable;
 #ifdef WLAN_FEATURE_SAE
 	bool sae_enable;
 #endif
@@ -278,13 +337,27 @@ struct wlan_fwol_cfg {
 #endif
 	struct adaptive_dwelltime_params dwelltime_params;
 	uint32_t enable_ilp;
+	uint32_t sap_sho;
 	bool disable_hw_assist;
+#ifdef WLAN_FEATURE_OFDM_SCRAMBLER_SEED
+	bool enable_ofdm_scrambler_seed;
+#endif
+};
+
+/**
+ * struct wlan_fwol_thermal_throttle_info - FW offload thermal throttle info
+ * @level: thermal throttle level
+ * @pdev_id: pdev id
+ */
+struct wlan_fwol_thermal_throttle_info {
+	enum thermal_throttle_level level;
+	uint32_t pdev_id;
 };
 
 /**
  * struct wlan_fwol_capability_info - FW offload capability component
  * @fw_thermal_stats_cap: Thermal Stats Fw capability
- **/
+ */
 struct wlan_fwol_capability_info {
 #ifdef THERMAL_STATS_SUPPORT
 	bool fw_thermal_stats_cap;
@@ -297,6 +370,8 @@ struct wlan_fwol_capability_info {
  * @cbs:     callback functions
  * @tx_ops: tx operations for target interface
  * @rx_ops: rx operations for target interface
+ * @thermal_throttle: cached target thermal stats information
+ * @thermal_cbs: thermal notification callbacks to hdd layer
  * @capability_info: fwol capability info
  */
 struct wlan_fwol_psoc_obj {
@@ -304,6 +379,10 @@ struct wlan_fwol_psoc_obj {
 	struct wlan_fwol_callbacks cbs;
 	struct wlan_fwol_tx_ops tx_ops;
 	struct wlan_fwol_rx_ops rx_ops;
+#ifdef FW_THERMAL_THROTTLE_SUPPORT
+	struct wlan_fwol_thermal_throttle_info thermal_throttle;
+	struct fwol_thermal_callbacks thermal_cbs;
+#endif
 	struct wlan_fwol_capability_info capability_info;
 };
 
@@ -328,14 +407,14 @@ struct wlan_fwol_rx_event {
 };
 
 /**
- * wlan_psoc_get_fwol_obj() - private API to get fwol object from psoc
+ * fwol_get_psoc_obj() - private API to get fwol object from psoc
  * @psoc: psoc object
  *
  * Return: fwol object
  */
 struct wlan_fwol_psoc_obj *fwol_get_psoc_obj(struct wlan_objmgr_psoc *psoc);
 
-/*
+/**
  * fwol_cfg_on_psoc_enable() - Populate FWOL structure from CFG and INI
  * @psoc: pointer to the psoc object
  *
@@ -345,7 +424,7 @@ struct wlan_fwol_psoc_obj *fwol_get_psoc_obj(struct wlan_objmgr_psoc *psoc);
  */
 QDF_STATUS fwol_cfg_on_psoc_enable(struct wlan_objmgr_psoc *psoc);
 
-/*
+/**
  * fwol_cfg_on_psoc_disable() - Clear the CFG structure on psoc disable
  * @psoc: pointer to the psoc object
  *
@@ -363,7 +442,7 @@ QDF_STATUS fwol_cfg_on_psoc_disable(struct wlan_objmgr_psoc *psoc);
  */
 QDF_STATUS fwol_process_event(struct scheduler_msg *msg);
 
-/*
+/**
  * fwol_release_rx_event() - Release fw offload RX event
  * @event: fw offload RX event
  *
@@ -371,7 +450,7 @@ QDF_STATUS fwol_process_event(struct scheduler_msg *msg);
  */
 void fwol_release_rx_event(struct wlan_fwol_rx_event *event);
 
-/*
+/**
  * fwol_init_neighbor_report_cfg() - Populate default neighbor report CFG values
  * @psoc: pointer to the psoc object
  * @fwol_neighbor_report_cfg: Pointer to Neighbor report config data structure
@@ -383,7 +462,7 @@ QDF_STATUS fwol_init_neighbor_report_cfg(struct wlan_objmgr_psoc *psoc,
 					 *fwol_neighbor_report_cfg);
 
 /**
- * wlan_fwol_init_adapt_dwelltime_in_cfg - initialize adaptive dwell time params
+ * fwol_init_adapt_dwelltime_in_cfg() - initialize adaptive dwell time params
  * @psoc: Pointer to struct wlan_objmgr_psoc context
  * @dwelltime_params: Pointer to dwell time params
  *
@@ -397,9 +476,9 @@ fwol_init_adapt_dwelltime_in_cfg(
 			struct adaptive_dwelltime_params *dwelltime_params);
 
 /**
- * fwol_set_adaptive_dwelltime_config - API to set adaptive dwell params config
- *
- * @adaptive_dwelltime_params: adaptive_dwelltime_params structure
+ * fwol_set_adaptive_dwelltime_config() - API to set adaptive dwell params
+ *                                        config
+ * @dwelltime_params: adaptive_dwelltime_params structure
  *
  * Return: QDF Status
  */
@@ -418,12 +497,43 @@ QDF_STATUS fwol_set_ilp_config(struct wlan_objmgr_pdev *pdev,
 			       uint32_t enable_ilp);
 
 /**
+ * fwol_set_sap_sho() - API to set SAP SHO config
+ * @psoc: pointer to the psoc object
+ * @vdev_id: vdev id
+ * @sap_sho: enable/disable config for SAP SHO
+ * SHO- SoftAP hardware offload – When enabled the beacon/probe resp
+ * will be offloaded to HW.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS fwol_set_sap_sho(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id,
+			    uint32_t sap_sho);
+
+/**
  * fwol_configure_hw_assist() - API to configure HW assist feature in FW
  * @pdev: pointer to the pdev object
- * @disable_he_assist: Flag to enable/disable HW assist feature
+ * @disable_hw_assist: Flag to enable/disable HW assist feature
  *
  * Return: QDF_STATUS
  */
 QDF_STATUS fwol_configure_hw_assist(struct wlan_objmgr_pdev *pdev,
 				    bool disable_hw_assist);
+
+/**
+ * fwol_set_sap_wds_config() - API to configure WDS mode on SAP vdev
+ * @psoc: pointer to the psoc object
+ * @vdev_id: vdev id
+ *
+ * Return: QDF_STATUS
+ */
+#ifdef FEATURE_WDS
+QDF_STATUS
+fwol_set_sap_wds_config(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id);
+#else
+static inline QDF_STATUS
+fwol_set_sap_wds_config(struct wlan_objmgr_psoc *psoc, uint8_t vdev_id)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif
 #endif

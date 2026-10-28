@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2019-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -38,7 +39,7 @@
 #include "wlan_crypto_global_def.h"
 
 /**
- * struct osif_akm_crypto_mapping - mapping akm type received from
+ * struct osif_akm_type_crypto_mapping - mapping akm type received from
  *                                 NL to internal crypto type
  * @akm_suite: NL akm type
  * @akm_type_crypto: akm crypto type
@@ -65,8 +66,8 @@ struct osif_cipher_crypto_mapping {
 	u32 cipher_len;
 };
 
-/**
- * mapping table for auth type received from NL and cryto auth type
+/*
+ * mapping table for auth type received from NL and crypto auth type
  */
 static const wlan_crypto_auth_mode
 	osif_auth_type_crypto_mapping[] = {
@@ -83,7 +84,7 @@ static const wlan_crypto_auth_mode
 	[NL80211_AUTHTYPE_SAE] = WLAN_CRYPTO_AUTH_SAE,
 };
 
-/* mapping table for akm type received from NL and cryto akm type */
+/* mapping table for akm type received from NL and crypto akm type */
 static const struct osif_akm_type_crypto_mapping
 	osif_akm_type_crypto_mapping[] = {
 	{
@@ -196,9 +197,30 @@ static const struct osif_akm_type_crypto_mapping
 		.akm_suite = WLAN_AKM_SUITE_DPP,
 		.akm_type_crypto = WLAN_CRYPTO_KEY_MGMT_DPP,
 	},
+	{
+#ifndef WLAN_AKM_SUITE_SAE_EXT_KEY
+#define WLAN_AKM_SUITE_SAE_EXT_KEY 0x000FAC18
+#endif
+		.akm_suite = WLAN_AKM_SUITE_SAE_EXT_KEY,
+		.akm_type_crypto = WLAN_CRYPTO_KEY_MGMT_SAE_EXT_KEY,
+	},
+	{
+#ifndef WLAN_AKM_SUITE_FT_SAE_EXT_KEY
+#define WLAN_AKM_SUITE_FT_SAE_EXT_KEY 0x000FAC19
+#endif
+		.akm_suite = WLAN_AKM_SUITE_FT_SAE_EXT_KEY,
+		.akm_type_crypto = WLAN_CRYPTO_KEY_MGMT_FT_SAE_EXT_KEY,
+	},
+	{
+#ifndef WLAN_AKM_SUITE_PASN
+#define WLAN_AKM_SUITE_PASN 0x000FAC15
+#endif
+		.akm_suite = WLAN_AKM_SUITE_PASN,
+		.akm_type_crypto = WLAN_CRYPTO_KEY_MGMT_PASN,
+	},
 };
 
-/* mapping table for cipher type received from NL and cryto cipher type */
+/* mapping table for cipher type received from NL and crypto cipher type */
 static const struct osif_cipher_crypto_mapping
 	osif_cipher_crypto_mapping[] = {
 	{
@@ -318,6 +340,29 @@ wlan_crypto_key_mgmt osif_nl_to_crypto_akm_type(u32 key_mgmt)
 				key_mgmt, crypto_akm_type);
 
 	return crypto_akm_type;
+}
+
+uint32_t
+osif_crypto_to_nl_suites(enum wlan_crypto_key_mgmt crypto_akm_type)
+{
+	uint8_t index;
+	uint32_t akm_suite = 0;
+
+	for (index = 0; index < QDF_ARRAY_SIZE(osif_akm_type_crypto_mapping);
+	     index++) {
+		if (osif_akm_type_crypto_mapping[index].akm_type_crypto !=
+		    crypto_akm_type)
+			continue;
+		akm_suite = osif_akm_type_crypto_mapping[index].akm_suite;
+		QDF_TRACE_DEBUG(QDF_MODULE_ID_OS_IF, "Akm suite, crypto: %d -> NL: 0x%x",
+				crypto_akm_type, akm_suite);
+		return akm_suite;
+	}
+
+	QDF_TRACE_DEBUG(QDF_MODULE_ID_OS_IF, "Unknown crypto type: %d",
+			crypto_akm_type);
+
+	return akm_suite;
 }
 
 enum wlan_crypto_cipher_type osif_nl_to_crypto_cipher_type(u32 cipher)

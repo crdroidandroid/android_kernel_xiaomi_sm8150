@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2017-2019 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2017-2019, 2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -34,6 +34,11 @@
 #include "wlan_pmo_gtk_public_struct.h"
 #include "wlan_pmo_wow_public_struct.h"
 #include "wlan_pmo_mc_addr_filtering_public_struct.h"
+#include "wlan_pmo_obj_mgmt_public_struct.h"
+
+#define PMO_PS_DATA_INACTIVITY_TIMEOUT (200)
+#define PMO_PS_DATA_OPM_LEVEL (1)
+#define PMO_PS_DATA_SPEC_WAKE (0)
 
 /**
  * struct pmo_psoc_priv_obj - psoc related data require for pmo
@@ -46,10 +51,14 @@
  * @hif_hdl: hif layer handle
  * @txrx_pdev_id: txrx pdev identifier
  * @pause_bitmap_notifier: registered callback to update pause bitmap value
- * @pmo_get_pause_bitmap: registered callback to get pause bitmap value
+ * @get_pause_bitmap: registered callback to get pause bitmap value
+ * @get_vdev_dp_handle: registered callback to get vdev's DP handle
+ * @is_device_in_low_pwr_mode: registered callback to determine if the
+ *                             device is in low power mode
  * @get_dtim_period: register callback to get dtim period from mlme
  * @get_beacon_interval: register callback to get beacon interval from mlme
  * @lock: spin lock for pmo psoc
+ * @wow_deferred_wakeup_cb: callback to log deferred WOW wakeup reason
  */
 struct pmo_psoc_priv_obj {
 	struct pmo_psoc_cfg psoc_cfg;
@@ -66,16 +75,17 @@ struct pmo_psoc_priv_obj {
 	pmo_is_device_in_low_pwr_mode is_device_in_low_pwr_mode;
 	pmo_get_dtim_period get_dtim_period;
 	pmo_get_beacon_interval get_beacon_interval;
+	pmo_wow_deferred_wakeup_cb wow_deferred_wakeup_cb;
 	qdf_spinlock_t lock;
 };
 
 /**
  * struct wlan_pmo_ctx -offload mgr context
  * @psoc_context:     psoc context
- * @pmo_suspend_handler: suspend handler table for all componenets
- * @pmo_suspend_handler_arg: suspend handler argument sfor all componenets
- * @pmo_resume_handler: resume handler table for all componenets
- * @pmo_resume_handler_arg: resume handler argument for all componenets
+ * @pmo_suspend_handler: suspend handler table for all components
+ * @pmo_suspend_handler_arg: suspend handler argument sfor all components
+ * @pmo_resume_handler: resume handler table for all components
+ * @pmo_resume_handler_arg: resume handler argument for all components
  * @lock: lock for global pmo ctx
  */
 struct wlan_pmo_ctx {
@@ -95,10 +105,13 @@ struct wlan_pmo_ctx {
  * @vdev_ns_req: place holder for ns request for vdev
  * @vdev_mc_list_req: place holder for mc addr list for vdev
  * @addr_filter_pattern: addr filter pattern for vdev
- * @vdev_gtk_params: place holder for gtk request for vdev
+ * @vdev_gtk_req: place holder for gtk request for vdev
+ * @vdev_gtk_rsp_req: place holder for gtk response request for vdev
+ * @ps_params: OPM params
  * @gtk_err_enable: gtk error is enabled or not
  * @vdev_bpf_req: place holder for apf/bpf for vdev
  * @vdev_pkt_filter: place holder for vdev packet filter
+ * @magic_ptrn_enable: true when magic pattern is enabled else false
  * @ptrn_match_enable: true when pattern match is enabled else false
  * @num_wow_default_patterns: number of wow default patterns for vdev
  * @num_wow_user_patterns: number of user wow patterns for vdev
@@ -108,12 +121,14 @@ struct wlan_pmo_ctx {
  * @beacon_interval: vdev beacon interval
  * @dyn_modulated_dtim: dynamically configured modulated dtim value
  * @dyn_modulated_dtim_enabled: if dynamically modulated dtim is set or not
+ * @is_dyn_modulated_dtim_activated: if dynamically modulated dtim is sent to fw
  * @dyn_listen_interval: dynamically user configured listen interval
  * @restore_dtim_setting: DTIM settings restore flag
  * @pmo_vdev_lock: spin lock for pmo vdev priv ctx
  * @dyn_arp_ns_offload_disable: true when arp/ns offload is disable
  * @dyn_arp_ns_offload_rt_lock: wake lock which prevent runtime pm happen if
  *                              arp/ns offload is disable
+ * @bridgeaddr: Bridge MAC address
  */
 struct pmo_vdev_priv_obj {
 	struct pmo_psoc_priv_obj *pmo_psoc_ctx;
@@ -123,7 +138,9 @@ struct pmo_vdev_priv_obj {
 	uint8_t addr_filter_pattern;
 	struct pmo_gtk_req vdev_gtk_req;
 	struct pmo_gtk_rsp_req vdev_gtk_rsp_req;
+	struct pmo_ps_params ps_params;
 	qdf_atomic_t gtk_err_enable;
+	bool magic_ptrn_enable;
 	bool ptrn_match_enable;
 	uint8_t num_wow_default_patterns;
 	uint8_t num_wow_user_patterns;
@@ -133,6 +150,7 @@ struct pmo_vdev_priv_obj {
 	uint8_t beacon_interval;
 	uint32_t dyn_modulated_dtim;
 	bool dyn_modulated_dtim_enabled;
+	bool is_dyn_modulated_dtim_activated;
 	uint32_t dyn_listen_interval;
 	bool restore_dtim_setting;
 	qdf_spinlock_t pmo_vdev_lock;
@@ -140,6 +158,7 @@ struct pmo_vdev_priv_obj {
 	bool dyn_arp_ns_offload_disable;
 	qdf_runtime_lock_t dyn_arp_ns_offload_rt_lock;
 #endif
+	uint8_t bridgeaddr[QDF_MAC_ADDR_SIZE];
 };
 
 #endif /* WLAN_POWER_MANAGEMENT_OFFLOAD */

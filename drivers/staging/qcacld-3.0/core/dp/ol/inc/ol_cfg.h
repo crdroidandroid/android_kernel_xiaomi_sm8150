@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2011-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -80,7 +81,7 @@ struct txrx_pdev_cfg_t {
 	u32 max_vdev;
 	u32 max_nbuf_frags;
 	u32 throttle_period_ms;
-	u8 dutycycle_level[4];
+	u8 dutycycle_level[THROTTLE_LEVEL_MAX];
 	enum wlan_frm_fmt frame_type;
 	u8 rx_fwd_disabled;
 	u8 is_packet_log_enabled;
@@ -109,9 +110,14 @@ struct txrx_pdev_cfg_t {
 	u8 credit_update_enabled;
 	struct ol_tx_sched_wrr_ac_specs_t ac_specs[QCA_WLAN_AC_ALL];
 	bool gro_enable;
+#ifdef WLAN_FEATURE_DYNAMIC_RX_AGGREGATION
+	bool tc_based_dyn_gro_enable;
+	uint32_t tc_ingress_prio;
+#endif
 	bool tso_enable;
 	bool lro_enable;
-	bool enable_data_stall_detection;
+	bool sg_enable;
+	uint32_t enable_data_stall_detection;
 	bool enable_flow_steering;
 	bool disable_intra_bss_fwd;
 	/* IPA Micro controller data path offload TX buffer size */

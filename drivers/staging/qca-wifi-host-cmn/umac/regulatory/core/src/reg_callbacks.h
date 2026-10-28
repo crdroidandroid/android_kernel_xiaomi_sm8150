@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2019 The Linux Foundation. All rights reserved.
- *
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -44,6 +44,22 @@ void reg_unregister_chan_change_callback(struct wlan_objmgr_psoc *psoc,
 					 reg_chan_change_callback cbk);
 
 /**
+ * reg_register_ctry_change_callback() - Register country change callbacks
+ * @psoc: Pointer to psoc
+ * @cbk: Pointer to callback function
+ */
+void reg_register_ctry_change_callback(struct wlan_objmgr_psoc *psoc,
+				       reg_ctry_change_callback cbk);
+
+/**
+ * reg_unregister_ctry_change_callback() - Unregister country change callbacks
+ * @psoc: Pointer to psoc
+ * @cbk: Pointer to callback function
+ */
+void reg_unregister_ctry_change_callback(struct wlan_objmgr_psoc *psoc,
+					 reg_ctry_change_callback cbk);
+
+/**
  * reg_notify_sap_event() - Notify regulatory domain for sap event
  * @pdev: The physical dev to set the band for
  * @sap_state: true for sap start else false
@@ -71,6 +87,29 @@ QDF_STATUS reg_send_scheduler_msg_sb(struct wlan_objmgr_psoc *psoc,
  */
 QDF_STATUS reg_send_scheduler_msg_nb(struct wlan_objmgr_psoc *psoc,
 				     struct wlan_objmgr_pdev *pdev);
+/**
+ * reg_register_is_chan_connected_callback() - Register callback to check if
+ *                                             channel is connected
+ * @psoc: Pointer to global psoc structure.
+ * @cbk: Pointer to callback function
+ *
+ * Return: None
+ */
+void
+reg_register_is_chan_connected_callback(struct wlan_objmgr_psoc *psoc,
+			reg_get_connected_chan_for_mode_callback cbk);
+
+/**
+ * reg_unregister_is_chan_connected_callback() - Unregister callback to check
+ *                                               if channel is connected
+ * @psoc: Pointer to global psoc structure.
+ * @cbk: Pointer to callback function
+ *
+ * Return: None
+ */
+void
+reg_unregister_is_chan_connected_callback(struct wlan_objmgr_psoc *psoc,
+			reg_get_connected_chan_for_mode_callback cbk);
 #else
 static inline void reg_register_chan_change_callback(
 		struct wlan_objmgr_psoc *psoc, reg_chan_change_callback cbk,
@@ -80,6 +119,16 @@ static inline void reg_register_chan_change_callback(
 
 static inline void reg_unregister_chan_change_callback(
 		struct wlan_objmgr_psoc *psoc, reg_chan_change_callback cbk)
+{
+}
+
+static inline void reg_register_ctry_change_callback(
+		struct wlan_objmgr_psoc *psoc, reg_ctry_change_callback cbk)
+{
+}
+
+static inline void reg_unregister_ctry_change_callback(
+		struct wlan_objmgr_psoc *psoc, reg_ctry_change_callback cbk)
 {
 }
 
@@ -93,6 +142,69 @@ static inline QDF_STATUS reg_send_scheduler_msg_nb(
 		struct wlan_objmgr_psoc *psoc, struct wlan_objmgr_pdev *pdev)
 {
 	return QDF_STATUS_SUCCESS;
+}
+
+static inline void
+reg_register_is_chan_connected_callback(struct wlan_objmgr_psoc *psoc,
+				reg_get_connected_chan_for_mode_callback cbk)
+{
+}
+
+static inline void
+reg_unregister_is_chan_connected_callback(struct wlan_objmgr_psoc *psoc,
+				reg_get_connected_chan_for_mode_callback cbk)
+{
+}
+#endif
+
+#ifdef FEATURE_WLAN_TX_POWERBOOST
+void reg_txpb_register_callback(struct wlan_objmgr_psoc *psoc,
+				txpb_callback cbk, void *arg);
+void reg_txpb_unregister_callback(struct wlan_objmgr_psoc *psoc);
+#else
+static inline
+void reg_txpb_register_callback(struct wlan_objmgr_psoc *psoc,
+				txpb_callback cbk, void *arg)
+{
+}
+
+static inline
+void reg_txpb_unregister_callback(struct wlan_objmgr_psoc *psoc)
+{
+}
+#endif
+
+#if defined(CONFIG_REG_CLIENT) && defined(CONFIG_BAND_6GHZ)
+/**
+ * reg_register_c2c_detect_callback() - Register C2C detect callback
+ * @psoc: PSOC object.
+ * @cbk: Pointer to callback function.
+ *
+ * Return: None.
+ */
+void reg_register_c2c_detect_callback(struct wlan_objmgr_psoc *psoc,
+				      reg_c2c_detect_callback cbk);
+
+/**
+ * reg_unregister_c2c_detect_callback() - Unregister C2C detect callback
+ * @psoc: PSOC object.
+ * @cbk: Pointer to callback function.
+ *
+ * Return: None.
+ */
+void reg_unregister_c2c_detect_callback(struct wlan_objmgr_psoc *psoc,
+					reg_c2c_detect_callback cbk);
+#else
+static inline void
+reg_register_c2c_detect_callback(struct wlan_objmgr_psoc *psoc,
+				 reg_c2c_detect_callback cbk)
+{
+}
+
+static inline void
+reg_unregister_c2c_detect_callback(struct wlan_objmgr_psoc *psoc,
+				   reg_c2c_detect_callback cbk)
+{
 }
 #endif
 #endif

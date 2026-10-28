@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2016-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -19,20 +20,14 @@
 #include "dp_types.h"
 #include "dp_rx.h"
 #include "dp_ipa.h"
+#include <qdf_module.h>
 
 #ifdef RX_DESC_MULTI_PAGE_ALLOC
 A_COMPILE_TIME_ASSERT(cookie_size_check,
-		      PAGE_SIZE / sizeof(union dp_rx_desc_list_elem_t) <=
-		      1 << DP_RX_DESC_PAGE_ID_SHIFT);
+		      (DP_BLOCKMEM_SIZE /
+		       sizeof(union dp_rx_desc_list_elem_t))
+		      <= (1 << DP_RX_DESC_PAGE_ID_SHIFT));
 
-/*
- * dp_rx_desc_pool_is_allocated() - check if memory is allocated for the
- *					rx descriptor pool
- *
- * @rx_desc_pool: rx descriptor pool pointer
- * Return: QDF_STATUS  QDF_STATUS_SUCCESS
- *		       QDF_STATUS_E_NOMEM
- */
 QDF_STATUS dp_rx_desc_pool_is_allocated(struct rx_desc_pool *rx_desc_pool)
 {
 	if (!rx_desc_pool->desc_pages.num_pages) {
@@ -43,18 +38,8 @@ QDF_STATUS dp_rx_desc_pool_is_allocated(struct rx_desc_pool *rx_desc_pool)
 	return QDF_STATUS_SUCCESS;
 }
 
-/*
- * dp_rx_desc_pool_alloc() - Allocate a memory pool for software rx
- *			     descriptors
- *
- * @soc: core txrx main context
- * @num_elem: number of rx descriptors (size of the pool)
- * @rx_desc_pool: rx descriptor pool pointer
- *
- * Return: QDF_STATUS  QDF_STATUS_SUCCESS
- *		       QDF_STATUS_E_NOMEM
- *		       QDF_STATUS_E_FAULT
- */
+qdf_export_symbol(dp_rx_desc_pool_is_allocated);
+
 QDF_STATUS dp_rx_desc_pool_alloc(struct dp_soc *soc,
 				 uint32_t num_elem,
 				 struct rx_desc_pool *rx_desc_pool)
@@ -64,7 +49,7 @@ QDF_STATUS dp_rx_desc_pool_alloc(struct dp_soc *soc,
 
 	desc_size = sizeof(*rx_desc_elem);
 	rx_desc_pool->elem_size = desc_size;
-
+	rx_desc_pool->desc_pages.page_size = DP_BLOCKMEM_SIZE;
 	dp_desc_multi_pages_mem_alloc(soc, rx_desc_pool->desc_type,
 				      &rx_desc_pool->desc_pages,
 				      desc_size, num_elem, 0, true);
@@ -89,33 +74,17 @@ free_rx_desc_pool:
 	return QDF_STATUS_E_FAULT;
 }
 
-/*
- * dp_rx_desc_pool_init() - Initialize the software RX descriptor pool
- *			convert the pool of memory into a list of
- *			rx descriptors and create locks to access this
- *			list of rx descriptors.
- *
- * @soc: core txrx main context
- * @pool_id: pool_id which is one of 3 mac_ids
- * @pool_size: size of the rx descriptor pool
- * @rx_desc_pool: rx descriptor pool pointer
- */
-void dp_rx_desc_pool_init(struct dp_soc *soc, uint32_t pool_id,
-			  uint32_t pool_size, struct rx_desc_pool *rx_desc_pool)
+qdf_export_symbol(dp_rx_desc_pool_alloc);
+
+QDF_STATUS dp_rx_desc_pool_init_generic(struct dp_soc *soc,
+				  struct rx_desc_pool *rx_desc_pool,
+				  uint32_t pool_id)
 {
 	uint32_t id, page_id, offset, num_desc_per_page;
 	uint32_t count = 0;
 	union dp_rx_desc_list_elem_t *rx_desc_elem;
 
-	/* Initialize the lock */
-	qdf_spinlock_create(&rx_desc_pool->lock);
-
-	qdf_spin_lock_bh(&rx_desc_pool->lock);
-	rx_desc_pool->pool_size = pool_size;
-
 	num_desc_per_page = rx_desc_pool->desc_pages.num_element_per_page;
-	rx_desc_pool->freelist = (union dp_rx_desc_list_elem_t *)
-				  *rx_desc_pool->desc_pages.cacheable_pages;
 
 	rx_desc_elem = rx_desc_pool->freelist;
 	while (rx_desc_elem) {
@@ -138,8 +107,32 @@ void dp_rx_desc_pool_init(struct dp_soc *soc, uint32_t pool_id,
 		rx_desc_elem = rx_desc_elem->next;
 		count++;
 	}
+	return QDF_STATUS_SUCCESS;
+}
+
+void dp_rx_desc_pool_init(struct dp_soc *soc, uint32_t pool_id,
+			  uint32_t pool_size, struct rx_desc_pool *rx_desc_pool)
+{
+	QDF_STATUS status;
+
+	/* Initialize the lock */
+	qdf_spinlock_create(&rx_desc_pool->lock);
+
+	qdf_spin_lock_bh(&rx_desc_pool->lock);
+	rx_desc_pool->pool_size = pool_size;
+
+	rx_desc_pool->freelist = (union dp_rx_desc_list_elem_t *)
+				  *rx_desc_pool->desc_pages.cacheable_pages;
+
+	status = soc->arch_ops.dp_rx_desc_pool_init(soc, rx_desc_pool,
+						    pool_id);
+	if (!QDF_IS_STATUS_SUCCESS(status))
+		dp_err("RX desc pool initialization failed");
+
 	qdf_spin_unlock_bh(&rx_desc_pool->lock);
 }
+
+qdf_export_symbol(dp_rx_desc_pool_init);
 
 union dp_rx_desc_list_elem_t *dp_rx_desc_find(uint16_t page_id, uint16_t offset,
 					      struct rx_desc_pool *rx_desc_pool)
@@ -186,26 +179,33 @@ static QDF_STATUS dp_rx_desc_nbuf_collect(struct dp_soc *soc,
 static void dp_rx_desc_nbuf_cleanup(struct dp_soc *soc,
 				    qdf_nbuf_t nbuf_unmap_list,
 				    qdf_nbuf_t nbuf_free_list,
-				    uint16_t buf_size)
+				    uint16_t buf_size,
+				    bool is_mon_pool)
 {
 	qdf_nbuf_t nbuf = nbuf_unmap_list;
 	qdf_nbuf_t next;
 
 	while (nbuf) {
 		next = nbuf->next;
-		if (dp_ipa_handle_rx_buf_smmu_mapping(soc, nbuf, buf_size,
-						      false))
+
+		if (!is_mon_pool)
+			dp_audio_smmu_unmap(soc, nbuf, buf_size);
+		if (dp_ipa_handle_rx_buf_smmu_mapping(
+						soc, nbuf, buf_size,
+						false, __func__,
+						__LINE__, 0))
 			dp_info_rl("Unable to unmap nbuf: %pK", nbuf);
+
 		qdf_nbuf_unmap_nbytes_single(soc->osdev, nbuf,
 					     QDF_DMA_BIDIRECTIONAL, buf_size);
-		qdf_nbuf_free(nbuf);
+		dp_rx_nbuf_free(nbuf);
 		nbuf = next;
 	}
 
 	nbuf = nbuf_free_list;
 	while (nbuf) {
 		next = nbuf->next;
-		qdf_nbuf_free(nbuf);
+		dp_rx_nbuf_free(nbuf);
 		nbuf = next;
 	}
 }
@@ -221,12 +221,13 @@ void dp_rx_desc_nbuf_and_pool_free(struct dp_soc *soc, uint32_t pool_id,
 				&nbuf_unmap_list, &nbuf_free_list);
 	qdf_spin_unlock_bh(&rx_desc_pool->lock);
 	dp_rx_desc_nbuf_cleanup(soc, nbuf_unmap_list, nbuf_free_list,
-				rx_desc_pool->buf_size);
+				rx_desc_pool->buf_size, false);
 	qdf_spinlock_destroy(&rx_desc_pool->lock);
 }
 
 void dp_rx_desc_nbuf_free(struct dp_soc *soc,
-			  struct rx_desc_pool *rx_desc_pool)
+			  struct rx_desc_pool *rx_desc_pool,
+			  bool is_mon_pool)
 {
 	qdf_nbuf_t nbuf_unmap_list = NULL;
 	qdf_nbuf_t nbuf_free_list = NULL;
@@ -235,8 +236,10 @@ void dp_rx_desc_nbuf_free(struct dp_soc *soc,
 				&nbuf_unmap_list, &nbuf_free_list);
 	qdf_spin_unlock_bh(&rx_desc_pool->lock);
 	dp_rx_desc_nbuf_cleanup(soc, nbuf_unmap_list, nbuf_free_list,
-				rx_desc_pool->buf_size);
+				rx_desc_pool->buf_size, is_mon_pool);
 }
+
+qdf_export_symbol(dp_rx_desc_nbuf_free);
 
 void dp_rx_desc_pool_free(struct dp_soc *soc,
 			  struct rx_desc_pool *rx_desc_pool)
@@ -248,8 +251,11 @@ void dp_rx_desc_pool_free(struct dp_soc *soc,
 				     &rx_desc_pool->desc_pages, 0, true);
 }
 
+qdf_export_symbol(dp_rx_desc_pool_free);
+
 void dp_rx_desc_pool_deinit(struct dp_soc *soc,
-			    struct rx_desc_pool *rx_desc_pool)
+			    struct rx_desc_pool *rx_desc_pool,
+			    uint32_t pool_id)
 {
 	qdf_spin_lock_bh(&rx_desc_pool->lock);
 
@@ -258,20 +264,16 @@ void dp_rx_desc_pool_deinit(struct dp_soc *soc,
 
 	/* Deinitialize rx mon desr frag flag */
 	rx_desc_pool->rx_mon_dest_frag_enable = false;
+	qdf_frag_cache_drain(&rx_desc_pool->pf_cache);
+
+	soc->arch_ops.dp_rx_desc_pool_deinit(soc, rx_desc_pool, pool_id);
 
 	qdf_spin_unlock_bh(&rx_desc_pool->lock);
 	qdf_spinlock_destroy(&rx_desc_pool->lock);
 }
+
+qdf_export_symbol(dp_rx_desc_pool_deinit);
 #else
-/*
- * dp_rx_desc_pool_is_allocated() - check if memory is allocated for the
- *					rx descriptor pool
- *
- * @rx_desc_pool: rx descriptor pool pointer
- *
- * Return: QDF_STATUS  QDF_STATUS_SUCCESS
- *		       QDF_STATUS_E_NOMEM
- */
 QDF_STATUS dp_rx_desc_pool_is_allocated(struct rx_desc_pool *rx_desc_pool)
 {
 	if (!rx_desc_pool->array) {
@@ -281,23 +283,13 @@ QDF_STATUS dp_rx_desc_pool_is_allocated(struct rx_desc_pool *rx_desc_pool)
 	return QDF_STATUS_SUCCESS;
 }
 
-/*
- * dp_rx_desc_pool_alloc() - Allocate a memory pool for software rx
- *			     descriptors
- *
- * @soc: core txrx main context
- * @num_elem: number of rx descriptors (size of the pool)
- * @rx_desc_pool: rx descriptor pool pointer
- *
- * Return: QDF_STATUS  QDF_STATUS_SUCCESS
- *		       QDF_STATUS_E_NOMEM
- *		       QDF_STATUS_E_FAULT
- */
+qdf_export_symbol(dp_rx_desc_pool_is_allocated);
+
 QDF_STATUS dp_rx_desc_pool_alloc(struct dp_soc *soc,
 				 uint32_t pool_size,
 				 struct rx_desc_pool *rx_desc_pool)
 {
-	rx_desc_pool->array = qdf_mem_malloc(pool_size *
+	rx_desc_pool->array = qdf_mem_common_alloc(pool_size *
 				     sizeof(union dp_rx_desc_list_elem_t));
 
 	if (!(rx_desc_pool->array)) {
@@ -308,30 +300,14 @@ QDF_STATUS dp_rx_desc_pool_alloc(struct dp_soc *soc,
 	return QDF_STATUS_SUCCESS;
 }
 
-/*
- * dp_rx_desc_pool_init() - Initialize the software RX descriptor pool
- *			convert the pool of memory into a list of
- *			rx descriptors and create locks to access this
- *			list of rx descriptors.
- *
- * @soc: core txrx main context
- * @pool_id: pool_id which is one of 3 mac_ids
- * @pool_size: size of the rx descriptor pool
- * @rx_desc_pool: rx descriptor pool pointer
- */
-void dp_rx_desc_pool_init(struct dp_soc *soc, uint32_t pool_id,
-			  uint32_t pool_size, struct rx_desc_pool *rx_desc_pool)
+qdf_export_symbol(dp_rx_desc_pool_alloc);
+
+QDF_STATUS dp_rx_desc_pool_init_generic(struct dp_soc *soc,
+				  struct rx_desc_pool *rx_desc_pool,
+				  uint32_t pool_id)
 {
 	int i;
-	/* Initialize the lock */
-	qdf_spinlock_create(&rx_desc_pool->lock);
 
-	qdf_spin_lock_bh(&rx_desc_pool->lock);
-	rx_desc_pool->pool_size = pool_size;
-
-	/* link SW rx descs into a freelist */
-	rx_desc_pool->freelist = &rx_desc_pool->array[0];
-	qdf_mem_zero(rx_desc_pool->freelist, rx_desc_pool->pool_size);
 	for (i = 0; i <= rx_desc_pool->pool_size - 1; i++) {
 		if (i == rx_desc_pool->pool_size - 1)
 			rx_desc_pool->array[i].next = NULL;
@@ -342,9 +318,50 @@ void dp_rx_desc_pool_init(struct dp_soc *soc, uint32_t pool_id,
 		rx_desc_pool->array[i].rx_desc.pool_id = pool_id;
 		rx_desc_pool->array[i].rx_desc.in_use = 0;
 	}
+	return QDF_STATUS_SUCCESS;
+}
+
+void dp_rx_desc_pool_init(struct dp_soc *soc, uint32_t pool_id,
+			  uint32_t pool_size, struct rx_desc_pool *rx_desc_pool)
+{
+	QDF_STATUS status;
+
+	/* Initialize the lock */
+	qdf_spinlock_create(&rx_desc_pool->lock);
+
+	qdf_spin_lock_bh(&rx_desc_pool->lock);
+	rx_desc_pool->pool_size = pool_size;
+
+	/* link SW rx descs into a freelist */
+	rx_desc_pool->freelist = &rx_desc_pool->array[0];
+	qdf_mem_zero(rx_desc_pool->freelist, rx_desc_pool->pool_size);
+
+	status = soc->arch_ops.dp_rx_desc_pool_init(soc, rx_desc_pool,
+						    pool_id);
+	if (!QDF_IS_STATUS_SUCCESS(status))
+		dp_err("RX desc pool initialization failed");
 
 	qdf_spin_unlock_bh(&rx_desc_pool->lock);
 }
+
+qdf_export_symbol(dp_rx_desc_pool_init);
+
+#ifdef WLAN_SUPPORT_PPEDS
+static inline
+qdf_nbuf_t dp_rx_desc_get_nbuf(struct rx_desc_pool *rx_desc_pool, int i)
+{
+	if (rx_desc_pool->array[i].rx_desc.has_reuse_nbuf)
+		return rx_desc_pool->array[i].rx_desc.reuse_nbuf;
+	else
+		return rx_desc_pool->array[i].rx_desc.nbuf;
+}
+#else
+static inline
+qdf_nbuf_t dp_rx_desc_get_nbuf(struct rx_desc_pool *rx_desc_pool, int i)
+{
+	return rx_desc_pool->array[i].rx_desc.nbuf;
+}
+#endif
 
 void dp_rx_desc_nbuf_and_pool_free(struct dp_soc *soc, uint32_t pool_id,
 				   struct rx_desc_pool *rx_desc_pool)
@@ -355,63 +372,45 @@ void dp_rx_desc_nbuf_and_pool_free(struct dp_soc *soc, uint32_t pool_id,
 	qdf_spin_lock_bh(&rx_desc_pool->lock);
 	for (i = 0; i < rx_desc_pool->pool_size; i++) {
 		if (rx_desc_pool->array[i].rx_desc.in_use) {
-			nbuf = rx_desc_pool->array[i].rx_desc.nbuf;
+			nbuf = dp_rx_desc_get_nbuf(rx_desc_pool, i);
 
 			if (!(rx_desc_pool->array[i].rx_desc.unmapped)) {
-				dp_ipa_handle_rx_buf_smmu_mapping(
-							soc, nbuf,
-							rx_desc_pool->buf_size,
-							false);
-				qdf_nbuf_unmap_nbytes_single(
-							soc->osdev, nbuf,
-							QDF_DMA_FROM_DEVICE,
-							rx_desc_pool->buf_size);
+				dp_rx_nbuf_unmap_pool(soc, rx_desc_pool, nbuf);
 				rx_desc_pool->array[i].rx_desc.unmapped = 1;
 			}
-			qdf_nbuf_free(nbuf);
+			dp_rx_nbuf_free(nbuf);
 		}
 	}
-	qdf_mem_free(rx_desc_pool->array);
+	qdf_mem_common_free(rx_desc_pool->array);
 	qdf_spin_unlock_bh(&rx_desc_pool->lock);
 	qdf_spinlock_destroy(&rx_desc_pool->lock);
 }
 
 void dp_rx_desc_nbuf_free(struct dp_soc *soc,
-			  struct rx_desc_pool *rx_desc_pool)
+			  struct rx_desc_pool *rx_desc_pool,
+			  bool is_mon_pool)
 {
 	qdf_nbuf_t nbuf;
 	int i;
 
 	qdf_spin_lock_bh(&rx_desc_pool->lock);
 	for (i = 0; i < rx_desc_pool->pool_size; i++) {
+		dp_rx_desc_free_dbg_info(&rx_desc_pool->array[i].rx_desc);
 		if (rx_desc_pool->array[i].rx_desc.in_use) {
-			nbuf = rx_desc_pool->array[i].rx_desc.nbuf;
+			nbuf = dp_rx_desc_get_nbuf(rx_desc_pool, i);
 
 			if (!(rx_desc_pool->array[i].rx_desc.unmapped)) {
-				dp_ipa_handle_rx_buf_smmu_mapping(
-						soc, nbuf,
-						rx_desc_pool->buf_size,
-						false);
-				qdf_nbuf_unmap_nbytes_single(
-							soc->osdev, nbuf,
-							QDF_DMA_FROM_DEVICE,
-							rx_desc_pool->buf_size);
+				dp_rx_nbuf_unmap_pool(soc, rx_desc_pool, nbuf);
 				rx_desc_pool->array[i].rx_desc.unmapped = 1;
 			}
-			qdf_nbuf_free(nbuf);
+			dp_rx_nbuf_free(nbuf);
 		}
 	}
 	qdf_spin_unlock_bh(&rx_desc_pool->lock);
 }
 
-/**
- * dp_rx_desc_frag_free() - Free desc frag buffer
- *
- * @soc: core txrx main context
- * @rx_desc_pool: rx descriptor pool pointer
- *
- * Return: None
- */
+qdf_export_symbol(dp_rx_desc_nbuf_free);
+
 #ifdef DP_RX_MON_MEM_FRAG
 void dp_rx_desc_frag_free(struct dp_soc *soc,
 			  struct rx_desc_pool *rx_desc_pool)
@@ -426,6 +425,7 @@ void dp_rx_desc_frag_free(struct dp_soc *soc,
 			paddr = rx_desc_pool->array[i].rx_desc.paddr_buf_start;
 			vaddr = rx_desc_pool->array[i].rx_desc.rx_buf_start;
 
+			dp_rx_desc_free_dbg_info(&rx_desc_pool->array[i].rx_desc);
 			if (!(rx_desc_pool->array[i].rx_desc.unmapped)) {
 				qdf_mem_unmap_page(soc->osdev, paddr,
 						   rx_desc_pool->buf_size,
@@ -437,44 +437,50 @@ void dp_rx_desc_frag_free(struct dp_soc *soc,
 	}
 	qdf_spin_unlock_bh(&rx_desc_pool->lock);
 }
+
+qdf_export_symbol(dp_rx_desc_frag_free);
 #endif
 
 void dp_rx_desc_pool_free(struct dp_soc *soc,
 			  struct rx_desc_pool *rx_desc_pool)
 {
-	qdf_mem_free(rx_desc_pool->array);
+	qdf_mem_common_free(rx_desc_pool->array);
 }
+
+qdf_export_symbol(dp_rx_desc_pool_free);
 
 void dp_rx_desc_pool_deinit(struct dp_soc *soc,
-			    struct rx_desc_pool *rx_desc_pool)
+			    struct rx_desc_pool *rx_desc_pool,
+			    uint32_t pool_id)
 {
-	qdf_spin_lock_bh(&rx_desc_pool->lock);
+	if (rx_desc_pool->pool_size) {
+		qdf_spin_lock_bh(&rx_desc_pool->lock);
 
-	rx_desc_pool->freelist = NULL;
-	rx_desc_pool->pool_size = 0;
+		rx_desc_pool->freelist = NULL;
+		rx_desc_pool->pool_size = 0;
 
-	/* Deinitialize rx mon desr frag flag */
-	rx_desc_pool->rx_mon_dest_frag_enable = false;
+		/* Deinitialize rx mon dest frag flag */
+		rx_desc_pool->rx_mon_dest_frag_enable = false;
+		qdf_frag_cache_drain(&rx_desc_pool->pf_cache);
 
-	qdf_spin_unlock_bh(&rx_desc_pool->lock);
-	qdf_spinlock_destroy(&rx_desc_pool->lock);
+		soc->arch_ops.dp_rx_desc_pool_deinit(soc, rx_desc_pool,
+						     pool_id);
+
+		qdf_spin_unlock_bh(&rx_desc_pool->lock);
+		qdf_spinlock_destroy(&rx_desc_pool->lock);
+	}
 }
+
+qdf_export_symbol(dp_rx_desc_pool_deinit);
 
 #endif /* RX_DESC_MULTI_PAGE_ALLOC */
 
-/*
- * dp_rx_get_free_desc_list() - provide a list of descriptors from
- *				the free rx desc pool.
- *
- * @soc: core txrx main context
- * @pool_id: pool_id which is one of 3 mac_ids
- * @rx_desc_pool: rx descriptor pool pointer
- * @num_descs: number of descs requested from freelist
- * @desc_list: attach the descs to this list (output parameter)
- * @tail: attach the point to last desc of free list (output parameter)
- *
- * Return: number of descs allocated from free list.
- */
+void dp_rx_desc_pool_deinit_generic(struct dp_soc *soc,
+			       struct rx_desc_pool *rx_desc_pool,
+			       uint32_t pool_id)
+{
+}
+
 uint16_t dp_rx_get_free_desc_list(struct dp_soc *soc, uint32_t pool_id,
 				struct rx_desc_pool *rx_desc_pool,
 				uint16_t num_descs,
@@ -498,19 +504,14 @@ uint16_t dp_rx_get_free_desc_list(struct dp_soc *soc, uint32_t pool_id,
 	}
 	(*tail)->next = NULL;
 	qdf_spin_unlock_bh(&rx_desc_pool->lock);
+
+	dp_rx_desc_inc_in_use_count(rx_desc_pool, count);
+
 	return count;
 }
 
-/*
- * dp_rx_add_desc_list_to_free_list() - append unused desc_list back to
- *					freelist.
- *
- * @soc: core txrx main context
- * @local_desc_list: local desc list provided by the caller
- * @tail: attach the point to last desc of local desc list
- * @pool_id: pool_id which is one of 3 mac_ids
- * @rx_desc_pool: rx descriptor pool pointer
- */
+qdf_export_symbol(dp_rx_get_free_desc_list);
+
 void dp_rx_add_desc_list_to_free_list(struct dp_soc *soc,
 				union dp_rx_desc_list_elem_t **local_desc_list,
 				union dp_rx_desc_list_elem_t **tail,
@@ -533,3 +534,59 @@ void dp_rx_add_desc_list_to_free_list(struct dp_soc *soc,
 
 	qdf_spin_unlock_bh(&rx_desc_pool->lock);
 }
+
+qdf_export_symbol(dp_rx_add_desc_list_to_free_list);
+
+#ifdef WLAN_DP_DYNAMIC_RESOURCE_MGMT
+bool
+dp_rx_buffers_is_skip_replenish(struct dp_soc *soc,
+				struct rx_desc_pool *rx_desc_pool,
+				union dp_rx_desc_list_elem_t **desc_list,
+				union dp_rx_desc_list_elem_t **tail,
+				uint32_t *num_req_buffers,
+				uint32_t mac_id)
+{
+	uint64_t required_count, in_use_count, reclaim_count;
+	uint32_t num_alloc_buffers = *num_req_buffers;
+
+	required_count = qdf_atomic_read(&rx_desc_pool->required_count);
+	if (!required_count)
+		return false;
+
+	in_use_count = qdf_atomic_read(&rx_desc_pool->in_use_count);
+
+	if (in_use_count > required_count) {
+		/*Release all the desc list at once*/
+		if ((!*desc_list))
+			return true;
+		dp_rx_add_desc_list_to_free_list(soc, desc_list, tail,
+						 mac_id, rx_desc_pool);
+		qdf_atomic_sub(num_alloc_buffers, &rx_desc_pool->in_use_count);
+
+		reclaim_count = in_use_count - required_count;
+		if (qdf_unlikely(reclaim_count < num_alloc_buffers)) {
+			/*
+			 * example case where additional buffers to be
+			 * reclaimed are 10, but num_req_buffers 64 so
+			 * 64 buffers will be reclaimed, instead of 10.
+			 */
+			num_alloc_buffers -= reclaim_count;
+			*desc_list = *tail = NULL;
+			num_alloc_buffers = dp_rx_get_free_desc_list(soc,
+							mac_id,
+							rx_desc_pool,
+							num_alloc_buffers,
+							desc_list,
+							tail);
+			*num_req_buffers = num_alloc_buffers;
+			if (!num_alloc_buffers) {
+				dp_err("Rx descriptors not available");
+				return true;
+			}
+			return false;
+		}
+		return true;
+	}
+	return false;
+}
+#endif

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2013-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -37,7 +38,12 @@
  * @en_tdls_offchan: enable tdls offchan
  * @en_tdls_uapsd_buf_sta: enable sta tdls uapsd buf
  * @en_tdls_uapsd_sleep_sta: enable sta tdls uapsd sleep
+ * @en_tdls_wideband_support: Get TDLS wideband support
  * @en_tdls_11ax_support: Get TDLS ax support
+ * @en_tdls_6g_support: Get TDLS 6g fw capability
+ * @en_tdls_mlo_support: Get TDLS mlo fw support
+ * @en_tdls_nss_confirm_support: Get TDLS TDLS NSS operation fw support
+ * @en_n_link_mlo_support: Get N-Link mlo fw support
  * @en_roam_offload: enable roam offload
  * @en_11ax: enable 11ax
  * @is_fw_mawc_capable: Motion Aided Wireless Connectivity feature
@@ -47,8 +53,16 @@
  * @is_roam_scan_ch_to_host: Get roam scan channels from fw supported
  * @ll_stats_per_chan_rx_tx_time: Per channel tx and rx time support in ll stats
  * @is_get_station_clubbed_in_ll_stats_req: Get station req support within ll
+ *                                          stats req
  * @is_fw_therm_throt_supp: Get thermal throttling threshold
  * @igmp_offload_enable: Get igmp offload enable or disable
+ * @en_11be: enable 11be
+ * @dynamic_vdev_macaddr_support: Dynamic update of vdev MAC addr is
+ *                                supported or not
+ * @is_mlo_per_link_stats_supported: Per link mlo stats is supported or not
+ * @en_mlo_tid_to_link_support: Get tid to link fw support
+ * @is_passthru_chan_hop_supported: passthru channel hop capability
+ * @is_passthru_ampdu_ra_supported: passthru ampdu and ra capability
  */
 struct wma_tgt_services {
 	uint32_t sta_power_save;
@@ -68,8 +82,17 @@ struct wma_tgt_services {
 	bool en_tdls_offchan;
 	bool en_tdls_uapsd_buf_sta;
 	bool en_tdls_uapsd_sleep_sta;
+	bool en_tdls_wideband_support;
 #ifdef WLAN_FEATURE_11AX
 	bool en_tdls_11ax_support;
+	bool en_tdls_6g_support;
+#endif
+#ifdef WLAN_FEATURE_11BE
+	bool en_tdls_mlo_support;
+	bool en_n_link_mlo_support;
+#endif
+#ifdef WLAN_FEATURE_TDLS_NSS_4_4
+	bool en_tdls_nss_confirm_support;
 #endif
 #endif /* FEATURE_WLAN_TDLS */
 #ifdef WLAN_FEATURE_ROAM_OFFLOAD
@@ -93,6 +116,20 @@ struct wma_tgt_services {
 #ifdef WLAN_FEATURE_IGMP_OFFLOAD
 	bool igmp_offload_enable;
 #endif
+	bool en_11be;
+#ifdef WLAN_FEATURE_DYNAMIC_MAC_ADDR_UPDATE
+	bool dynamic_vdev_macaddr_support;
+#endif
+#ifdef WLAN_FEATURE_11BE_MLO
+	bool is_mlo_per_link_stats_supported;
+#endif
+#ifdef WLAN_FEATURE_11BE
+	bool en_mlo_tid_to_link_support;
+#endif
+#ifdef DRIVER_PASSTHRU_MODE
+	bool is_passthru_chan_hop_supported;
+	bool is_passthru_ampdu_ra_supported;
+#endif
 };
 
 /**
@@ -104,6 +141,7 @@ struct wma_tgt_services {
  * @ht_sgi_20: ht sgi 20
  * @ht_sgi_40: ht sgi 40
  * @num_rf_chains: num of rf chains
+ * @dynamic_smps: Dynamic MIMO powersave
  */
 struct wma_tgt_ht_cap {
 	uint32_t mpdu_density;
@@ -113,6 +151,7 @@ struct wma_tgt_ht_cap {
 	bool ht_sgi_20;
 	bool ht_sgi_40;
 	uint32_t num_rf_chains;
+	bool dynamic_smps;
 };
 
 /**
@@ -147,6 +186,18 @@ struct wma_tgt_vht_cap {
 	uint32_t vht_max_ampdu_len_exp;
 	uint32_t vht_txop_ps;
 	uint32_t vht_mcs_10_11_supp;
+};
+
+/**
+ * struct wma_tgt_aux_dev_caps - aux capability in wma layer
+ * @supported_modes_bitmap: each bit define in WMI_AUX_DEV_CAPS_SUPPORTED_MODE
+ * @listen_pdev_id_map: define which AUX MAC can listen/scan for the HW mode
+ * @emlsr_pdev_id_map: define which AUX MAC can perform eMLSR for the HW mode
+ */
+struct wma_tgt_aux_dev_caps {
+	uint32_t supported_modes_bitmap;
+	uint32_t listen_pdev_id_map;
+	uint32_t emlsr_pdev_id_map;
 };
 
 /**
@@ -192,10 +243,15 @@ struct board_info {
  * @obss_detection_offloaded: obss detection offloaded to firmware
  * @obss_color_collision_offloaded: obss color collision offloaded to firmware
  * @sar_version: Version of SAR supported by firmware
+ * @sar_flag: SAR flags supported by firmware
  * @legacy_bcast_twt_support: broadcast twt support
  * @restricted_80p80_bw_supp: Restricted 80+80MHz(165MHz BW) support
  * @twt_bcast_req_support: twt bcast requestor support
  * @twt_bcast_res_support: twt bcast responder support
+ * @twt_nudge_enabled: twt nudge enable
+ * @all_twt_enabled: all twt enabled
+ * @twt_stats_enabled: twt stats enabled
+ * @tx_powerboost: tx powerboost enabled
  */
 struct wma_tgt_cfg {
 	uint32_t target_fw_version;
@@ -236,6 +292,7 @@ struct wma_tgt_cfg {
 	uint32_t hw_bd_id;
 	struct board_info hw_bd_info;
 	enum sar_version sar_version;
+	enum sar_flag sar_flag;
 	struct nan_tgt_caps nan_caps;
 	bool legacy_bcast_twt_support;
 	bool restricted_80p80_bw_supp;
@@ -245,6 +302,15 @@ struct wma_tgt_cfg {
 	bool twt_nudge_enabled;
 	bool all_twt_enabled;
 	bool twt_stats_enabled;
+#endif
+#ifdef WLAN_FEATURE_11BE
+	tDot11fIEeht_cap eht_cap;
+	tDot11fIEeht_cap eht_cap_2g;
+	tDot11fIEeht_cap eht_cap_5g;
+#endif
+	struct wma_tgt_aux_dev_caps wma_aux0_dev_caps[WMI_HOST_HW_MODE_MAX];
+#ifdef FEATURE_WLAN_TX_POWERBOOST
+	bool tx_powerboost;
 #endif
 };
 #endif /* WMA_TGT_CFG_H */

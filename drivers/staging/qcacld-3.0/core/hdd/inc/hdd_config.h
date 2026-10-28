@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2012-2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -37,12 +37,12 @@
 
 /**
  * enum hdd_wext_control - knob for wireless extensions
- * @hdd_wext_disabled - interface is completely disabled. An access
+ * @hdd_wext_disabled: interface is completely disabled. An access
  *      control error log will be generated for each attempted use.
- * @hdd_wext_deprecated - interface is available but should not be
+ * @hdd_wext_deprecated: interface is available but should not be
  *      used. An access control warning log will be generated for each
  *      use.
- * @hdd_wext_enabled - interface is available without restriction. No
+ * @hdd_wext_enabled: interface is available without restriction. No
  *      access control logs will be generated.
  *
  * enum hdd_wext_control is used to enable coarse grained control on
@@ -66,7 +66,7 @@ enum hdd_wext_control {
  * Values are per enum hdd_wext_control.
  * This ini is used to control access to private wireless extensions
  * ioctls SIOCIWFIRSTPRIV (0x8BE0) thru SIOCIWLASTPRIV (0x8BFF). The
- * functionality provided by some of these ioctls has been superceeded
+ * functionality provided by some of these ioctls has been superseded
  * by cfg80211 (either standard commands or vendor commands), but many
  * of the private ioctls do not have a cfg80211-based equivalent, so
  * by default support for these ioctls is deprecated.
@@ -101,6 +101,10 @@ enum hdd_dot11_mode {
 	eHDD_DOT11_MODE_11a,
 	eHDD_DOT11_MODE_11ax_ONLY,
 	eHDD_DOT11_MODE_11ax,
+#ifdef WLAN_FEATURE_11BE
+	eHDD_DOT11_MODE_11be,
+	eHDD_DOT11_MODE_11be_ONLY,
+#endif
 };
 
 /*
@@ -129,12 +133,136 @@ enum hdd_dot11_mode {
 			CFG_VALUE_OR_DEFAULT, \
 			"dot11 mode")
 
+#ifdef FEATURE_SET
+  /*
+   * <ini>
+   * get_wifi_features  - Get wifi features info from fw
+   * @Min: 0
+   * @Max: 1
+   * @Default: 0
+   *
+   * This ini is used to enable feature to get wifi supported features from fw
+   *
+   * Related: None
+   *
+   * Supported Feature: All
+   *
+   * Usage: External
+   *
+   * </ini>
+   */
+#define CFG_GET_WIFI_FEATURES CFG_INI_BOOL( \
+		"get_wifi_features", \
+		0, \
+		"Get wifi features")
+#define CFG_GET_WIFI_FEATURES_ALL CFG(CFG_GET_WIFI_FEATURES)
+#else
+#define CFG_GET_WIFI_FEATURES_ALL
+#endif
+
+#ifdef FEATURE_RUNTIME_PM
+/*
+ * <ini>
+ * cpu_cxpc_threshold - PM QOS threshold
+ * @Min: 0
+ * @Max: 2000000000
+ * @Default: 16000
+ *
+ * This ini is used to set PM QOS threshold value
+ *
+ * Related: None.
+ *
+ * Supported Feature: ALL
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+ #define CFG_CPU_CXPC_THRESHOLD CFG_INI_UINT( \
+			"cpu_cxpc_threshold", \
+			0, \
+			2000000000, \
+			16000, \
+			CFG_VALUE_OR_DEFAULT, \
+			"PM QOS threshold")
+#define CFG_CPU_CXPC_THRESHOLD_ALL CFG(CFG_CPU_CXPC_THRESHOLD)
+#else
+#define CFG_CPU_CXPC_THRESHOLD_ALL
+#endif
+
+#ifdef QCA_WIFI_EMULATION
+#define CFG_INTERFACE_CHANGE_WAIT_DEFAULT	300000
+#else
+#ifdef SHUTDOWN_WLAN_IN_SYSTEM_SUSPEND
+#define CFG_INTERFACE_CHANGE_WAIT_DEFAULT	10000
+#else
+#define CFG_INTERFACE_CHANGE_WAIT_DEFAULT	250
+#endif
+#endif
+
+#ifdef FEATURE_EPM
+/*
+ * <ini>
+ * epm_enable - enable epm functionality
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This ini is used to enable epm functionality
+ *
+ * Related: None.
+ *
+ * Supported Feature: ALL
+ *
+ * Usage: Internal
+ *
+ * </ini>
+ */
+ #define CFG_EPM_ENABLE CFG_INI_BOOL( \
+			"epm_enable", \
+			0, \
+			"enable epm functionality")
+#define CFG_EPM_ENABLE_ALL CFG(CFG_EPM_ENABLE)
+#else
+#define CFG_EPM_ENABLE_ALL
+#endif
+
+#ifdef FEATURE_EPM
+/*
+ * <ini>
+ * epm_value - set epm value
+ * @Min: 0
+ * @Max: 2000000000
+ * @Default: 100000
+ *
+ * This ini is used to set epm value
+ *
+ * Related: None.
+ *
+ * Supported Feature: ALL
+ *
+ * Usage: Internal
+ *
+ * </ini>
+ */
+ #define CFG_EPM_VALUE CFG_INI_UINT( \
+			"epm_value", \
+			0, \
+			2000000000, \
+			100000, \
+			CFG_VALUE_OR_DEFAULT, \
+			"epm value")
+#define CFG_EPM_VALUE_ALL CFG(CFG_EPM_VALUE)
+#else
+#define CFG_EPM_VALUE_ALL
+#endif
+
 /*
  * <ini>
  * gInterfaceChangeWait - Interface change wait
  * @Min: 0,
  * @Max: 500000
- * @Default: 10000
+ * @Default: 10000 (300000 for emulation)
  *
  * Timer waiting for interface up from the upper layer. If
  * this timer expires all the cds modules shall be closed.
@@ -152,11 +280,38 @@ enum hdd_dot11_mode {
 			"gInterfaceChangeWait", \
 			0, \
 			500000, \
-			10000, \
+			CFG_INTERFACE_CHANGE_WAIT_DEFAULT, \
 			CFG_VALUE_OR_DEFAULT, \
 			"Interface change wait")
 
-#ifdef QCA_WIFI_NAPIER_EMULATION
+#define CFG_IDLESHUTDOWN_BOOTSKIP_DEFAULT 0
+/*
+ * <ini>
+ * gInterfaceChangeWait_BootSkip  - Whether to skip idle shutdown
+ * during load phase.
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This ini is used to decide whether skip idle shutdown or not during
+ * driver load phase.
+ *
+ * Value 1 can be used to skip idle shutdown during driver loading phase.
+ *
+ * Related: gInterfaceChangeWait
+ *
+ * Supported Feature: All
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_INTERFACE_CHANGE_WAIT_BOOT_SKIP CFG_INI_BOOL( \
+		"gInterfaceChangeWait_BootSkip", \
+		CFG_IDLESHUTDOWN_BOOTSKIP_DEFAULT, \
+		"Idle shutdown skip during boot")
+
+#ifdef QCA_WIFI_EMULATION
 #define CFG_TIMER_MULTIPLIER_DEFAULT	100
 #else
 #define CFG_TIMER_MULTIPLIER_DEFAULT	1
@@ -489,7 +644,8 @@ enum hdd_runtime_pm_cfg {
  * @Max: 2
  * @Default: 0
  *
- * This ini is used to enable runtime PM
+ * This ini is used to enable runtime PM, but it doesn't take effect
+ * in single MSI mode, RTPM is always off in single MSI mode.
  *
  * 0: RTPM disabled, so CxPC aware RTPM will be disabled as well
  * 1: RTPM enabled, but CxPC aware RTPM disabled
@@ -683,7 +839,7 @@ struct dhcp_server {
  * gNumVdevs - max number of VDEVs supported
  *
  * @Min: 0x1
- * @Max: 0x4
+ * @Max: 0x5
  * @Default: CFG_TGT_NUM_VDEV
  *
  * Usage: External
@@ -693,7 +849,7 @@ struct dhcp_server {
 #define CFG_NUM_VDEV_ENABLE CFG_INI_UINT( \
 		"gNumVdevs", \
 		1, \
-		4, \
+		WLAN_MAX_VDEVS, \
 		CFG_TGT_NUM_VDEV, \
 		CFG_VALUE_OR_DEFAULT, \
 		"Number of VDEVs")
@@ -864,519 +1020,6 @@ struct dhcp_server {
 				CFG_VALUE_OR_DEFAULT, \
 				"It is bit mask value of Interfaces")
 
-/*
- * Start of action oui inis
- *
- * To enable action oui feature, set gEnableActionOUI
- *
- * Each action oui is expected in the following format:
- * <Extension 1> <Extension 2> ..... <Extension 10> (maximum 10)
- *
- * whereas, each Extension is separated by space and have the following format:
- * <Token1> <Token2> <Token3> <Token4> <Token5> <Token6> <Token7> <Token8>
- * where each Token is a string of hexa-decimal digits and
- * following are the details about each token
- *
- * Token1 = OUI
- * Token2 = Data_Length
- * Token3 = Data
- * Token4 = Data_Mask
- * Token5 = Info_Presence_Bit
- * Token6 = MAC_Address
- * Token7 = Mac_Address Mask
- * Token8 = Capability
- *
- * <OUI> is mandatory and it can be either 3 or 5 bytes means 6 or 10
- * hexa-decimal characters
- * If the OUI and Data checks needs to be ignored, the oui FFFFFF
- * needs to be provided as OUI and bit 0 of Info_Presence_Bit should
- * be set to 0.
- *
- * <Data_Length> is mandatory field and should give length of
- * the <Data> if present else zero
- *
- * Presence of <Data> is controlled by <Data_Length>, if <Data_Length> is 0,
- * then <Data> is not expected else Data of the size Data Length bytes are
- * expected which means the length of Data string is 2 * Data Length,
- * since every byte constitutes two hexa-decimal characters.
- *
- * <Data_Mask> is mandatory if <Data> is present and length of the
- * Data mask string depends on the <Data Length>
- * If <Data Length> is 06, then length of Data Mask string is
- * 2 characters (represents 1 byte)
- * data_mask_length = ((Data_Length - (Data_Length % 8)) / 8) +
- *		      ((Data_Length % 8) ? 1 : 0)
- * and <Data_Mask> has to be constructed from left to right.
- *
- * Presence of <Mac_Address> and <Capability> is
- * controlled by <Info_Presence_Bit> which is mandatory
- * <Info_Presence_Bit> will give the information for
- *   OUI – bit 0 Should be set to 1
- *		 Setting to 0 will ignore OUI and data check
- *   Mac Address present – bit 1
- *   NSS – bit 2
- *   HT check – bit 3
- *   VHT check – bit 4
- *   Band info – bit 5
- *   reserved – bit 6 (should always be zero)
- *   reserved – bit 7 (should always be zero)
- * and should be constructed from right to left (b7b6b5b4b3b2b1b0)
- *
- * <Mac_Address_Mask> for <Mac_Address> should be constructed from left to right
- *
- * <Capability> is 1 byte long and it contains the below info
- *   NSS – 4 bits starting from LSB (b0 – b3)
- *   HT enabled – bit 4
- *   VHT enabled – bit 5
- *   2G band – bit 6
- *   5G band – bit 7
- * and should be constructed from right to left (b7b6b5b4b3b2b1b0)
- * <Capability> is present if atleast one of the bit is set
- * from b2 - b6 in <Info_Presence_Bit>
- *
- * Example 1:
- *
- * OUI is 00-10-18, data length is 05 (hex form), data is 02-11-04-5C-DE and
- * need to consider first 3 bytes and last byte of data for comparision
- * mac-addr EE-1A-59-FE-FD-AF is present and first 3 bytes and last byte of
- * mac address should be considered for comparision
- * capability is not present
- * then action OUI for gActionOUIITOExtension is as follows:
- *
- * gActionOUIITOExtension=001018 05 0211045CDE E8 03 EE1A59FEFDAF E4
- *
- * data mask calculation in above example:
- * Data[0] = 02 ---- d0 = 1
- * Data[1] = 11 ---- d1 = 1
- * Data[2] = 04 ---- d2 = 1
- * Data[3] = 5C ---- d3 = 0
- * Data[4] = DE ---- d4 = 1
- * data_mask = d0d1d2d3d4 + append with zeros to complete 8-bit = 11101000 = E8
- *
- * mac mask calculation in above example:
- * mac_addr[0] = EE ---- m0 = 1
- * mac_addr[1] = 1A ---- m1 = 1
- * mac_addr[2] = 59 ---- m2 = 1
- * mac_addr[3] = FE ---- m3 = 0
- * mac_addr[4] = FD ---- m4 = 0
- * mac_addr[5] = AF ---- m5 = 1
- * mac_mask = m0m1m2m3m4m5 + append with zeros to complete 8-bit = 11100100 = E4
- *
- * Example 2:
- *
- * OUI is 00-10-18, data length is 00 and no Mac Address and capability
- *
- * gActionOUIITOExtension=001018 00 01
- *
- */
-
-/*
- * <ini>
- * gEnableActionOUI - Enable/Disable action oui feature
- * @Min: 0 (disable)
- * @Max: 1 (enable)
- * @Default: 1 (enable)
- *
- * This ini is used to enable the action oui feature to control
- * mode of connection, connected AP's in-activity time, Tx rate etc.,
- *
- * Related: If gEnableActionOUI is set, then at least one of the following inis
- * must be set with the proper action oui extensions:
- * gActionOUIConnect1x1, gActionOUIITOExtension, gActionOUICCKM1X1
- *
- * Supported Feature: action ouis
- *
- * Usage: External
- *
- * </ini>
- */
-#define CFG_ENABLE_ACTION_OUI CFG_INI_BOOL( \
-	"gEnableActionOUI", \
-	1, \
-	"Enable/Disable action oui feature")
-
-/*
- * <ini>
- * gActionOUIConnect1x1 - Used to specify action OUIs for 1x1 connection
- * @Default: 000C43 00 25 C2 001018 06 02FFF02C0000 BC 25 42 001018 06 02FF040C0000 BC 25 42 00037F 00 35 6C 001018 06 02FF009C0000 BC 25 48
- * Note: User should strictly add new action OUIs at the end of this
- * default value.
- *
- * Default OUIs: (All values in Hex)
- * OUI 1 : 000C43
- *   OUI data Len : 00
- *   Info Mask : 25 - Check for NSS and Band
- *   Capabilities: C2 - NSS == 2 && Band == 2G || Band == 5G
- * OUI 2 : 001018
- *   OUI data Len : 06
- *   OUI Data : 02FFF02C0000
- *   OUI data Mask: BC - 10111100
- *   Info Mask : 25 - Check for NSS and Band
- *   Capabilities: 42 - NSS == 2 && Band == 2G
- * OUI 3 : 001018
- *   OUI data Len : 06
- *   OUI Data : 02FF040C0000
- *   OUI data Mask: BC - 10111100
- *   Info Mask : 25 - Check for NSS and Band
- *   Capabilities: 42 - NSS == 2 && Band == 2G
- * OUI 4 : 00037F
- *   OUI data Len : 00
- *   Info Mask : 35 - Check for NSS, VHT Caps and Band
- *   Capabilities: 6C - (NSS == 3 or 4) && VHT Caps Preset && Band == 2G
- * OUI 5 : 001018
- *   OUI data Len : 06
- *   OUI Data : 02FF009C0000
- *   OUI data Mask: BC - 10111100
- *   Info Mask : 25 - Check for NSS and Band
- *   Capabilities: 48 - NSS == 4 && Band == 2G
- *
- * This ini is used to specify the AP OUIs with which only 1x1 connection
- * is allowed.
- *
- * Related: None
- *
- * Supported Feature: Action OUIs
- *
- * Usage: External
- *
- * </ini>
- */
-#define CFG_ACTION_OUI_CONNECT_1X1 CFG_INI_STRING( \
-	"gActionOUIConnect1x1", \
-	0, \
-	ACTION_OUI_MAX_STR_LEN, \
-	"000C43 00 25 C2 001018 06 02FFF02C0000 BC 25 42 001018 06 02FF040C0000 BC 25 42 00037F 00 35 6C 001018 06 02FF009C0000 BC 25 48", \
-	"Used to specify action OUIs for 1x1 connection")
-
-/*
- * <ini>
- * gActionOUIITOExtension - Used to extend in-activity time for specified APs
- * @Default: 00037F 06 01010000FF7F FC 01 000AEB 02 0100 C0 01 000B86 03 010408 E0 01
- * Note: User should strictly add new action OUIs at the end of this
- * default value.
- *
- * Default OUIs: (All values in Hex)
- * OUI 1: 00037F
- *   OUI data Len: 06
- *   OUI Data: 01010000FF7F
- *   OUI data Mask: FC - 11111100
- *   Info Mask : 01 - only OUI present in Info mask
- *
- * OUI 2: 000AEB
- *   OUI data Len: 02
- *   OUI Data: 0100
- *   OUI data Mask: C0 - 11000000
- *   Info Mask : 01 - only OUI present in Info mask
- *
- * OUI 3: 000B86
- *   OUI data Len: 03
- *   OUI Data: 010408
- *   OUI data Mask: E0 - 11100000
- *   Info Mask : 01 - only OUI present in Info mask
- *
- * This ini is used to specify AP OUIs using which station's in-activity time
- * can be extended with the respective APs
- *
- * Related: None
- *
- * Supported Feature: Action OUIs
- *
- * Usage: External
- *
- * </ini>
- */
-#define CFG_ACTION_OUI_ITO_EXTENSION CFG_INI_STRING( \
-	"gActionOUIITOExtension", \
-	0, \
-	ACTION_OUI_MAX_STR_LEN, \
-	"00037F 06 01010000FF7F FC 01 000AEB 02 0100 C0 01 000B86 03 010408 E0 01", \
-	"Used to extend in-activity time for specified APs")
-
-/*
- * <ini>
- * gActionOUICCKM1X1 - Used to specify action OUIs to control station's TX rates
- *
- * This ini is used to specify AP OUIs for which station's CCKM TX rates
- * should be 1x1 only.
- *
- * Related: None
- *
- * Supported Feature: Action OUIs
- *
- * Usage: External
- *
- * </ini>
- */
-#define CFG_ACTION_OUI_CCKM_1X1 CFG_INI_STRING( \
-	"gActionOUICCKM1X1", \
-	0, \
-	ACTION_OUI_MAX_STR_LEN, \
-	"", \
-	"Used to specify action OUIs to control station's TX rates")
-
-/*
- * <ini>
- * gActionOUIITOAlternate - Used to specify action OUIs to have alternate ITO in
- * weak RSSI state
- *
- * This ini is used to specify AP OUIs for which the stations will have
- * alternate ITOs for the case when the RSSI is weak.
- *
- * Related: None
- *
- * Supported Feature: Action OUIs
- *
- * Usage: External
- *
- * </ini>
- */
-#define CFG_ACTION_OUI_ITO_ALTERNATE CFG_INI_STRING( \
-	"gActionOUIITOAlternate", \
-	0, \
-	ACTION_OUI_MAX_STR_LEN, \
-	"001018 06 0202001c0000 FC 01", \
-	"Used to specify action OUIs to have alternate ITO")
-
-/*
- * <ini>
- * gActionOUISwitchTo11nMode - Used to specify action OUIs for switching to 11n
- *
- * This ini is used to specify which AP for which the connection has to be
- * made in 2x2 mode with HT capabilities only and not VHT.
- *
- * Default OUIs: (All values in Hex)
- * OUI 1 : 00904C
- *   OUI data Len : 03
- *   OUI Data : 0418BF
- *   OUI data Mask: E0 - 11100000
- *   Info Mask : 21 - Check for Band
- *   Capabilities: 40 - Band == 2G
- *
- * Related: None
- *
- * Supported Feature: Action OUIs
- *
- * Usage: External
- *
- * </ini>
- */
-#define CFG_ACTION_OUI_SWITCH_TO_11N_MODE CFG_INI_STRING( \
-	"gActionOUISwitchTo11nMode", \
-	0, \
-	ACTION_OUI_MAX_STR_LEN, \
-	"00904C 05 0418BF0CB2 F8 21 40", \
-	"Used to specify action OUIs for switching to 11n")
-
-/*
- * <ini>
- * gActionOUIConnect1x1with1TxRxChain - Used to specify action OUIs for
- *					 1x1 connection with one Tx/Rx Chain
- * @Default:
- * Note: User should strictly add new action OUIs at the end of this
- * default value.
- *
- * Default OUIs: (All values in Hex)
- * OUI 1 : 001018
- *   OUI data Len : 06
- *   OUI Data : 02FFF0040000
- *   OUI data Mask: BC - 10111100
- *   Info Mask : 21 - Check for Band
- *   Capabilities: 40 - Band == 2G
- *
- * OUI 2 : 001018
- *   OUI data Len : 06
- *   OUI Data : 02FFF0050000
- *   OUI data Mask: BC - 10111100
- *   Info Mask : 21 - Check for Band
- *   Capabilities: 40 - Band == 2G
- *
- * OUI 3 : 001018
- *   OUI data Len : 06
- *   OUI Data : 02FFF4050000
- *   OUI data Mask: BC - 10111100
- *   Info Mask : 21 - Check for Band
- *   Capabilities: 40 - Band == 2G
- *
- * This ini is used to specify the AP OUIs with which only 1x1 connection
- * with one Tx/Rx Chain is allowed.
- *
- * Related: gEnableActionOUI
- *
- * Supported Feature: Action OUIs
- *
- * Usage: External
- *
- * </ini>
- */
-#define CFG_ACTION_OUI_CONNECT_1X1_WITH_1_CHAIN CFG_INI_STRING( \
-	 "gActionOUIConnect1x1with1TxRxChain", \
-	 0, \
-	 ACTION_OUI_MAX_STR_LEN, \
-	 "001018 06 02FFF0040000 BC 21 40 001018 06 02FFF0050000 BC 21 40 001018 06 02FFF4050000 BC 21 40", \
-	 "Used to specify action OUIs for 1x1 connection with one Tx/Rx Chain")
-
-/*
- * <ini>
- * gActionOUIDisableAggressiveTX - Used to specify action OUIs to disable
- * Aggressive TX feature when operating in softap.
- *
- * @Default:
- * Note: User should strictly add new action OUIs at the end of this
- * default value.
- *
- * Default OUIs:
- *
- * OUI 1 : FFFFFF
- *   OUI data Len : 00
- *   OUI Data: No data
- *   OUI data Mask: No data mask
- *   Info Mask:  2A - Check for mac-addr, HT capability and Band
- *   Mac-addr: F8:59:71:00:00:00 - first 3 bytes
- *   Mac-mask: E0 - Match only first 3 bytes of peer mac-addr
- *   Capabilities: 50 – HT should be enabled, and band should be 2.4GHz
- *
- * OUI 2 : FFFFFF
- *   OUI data Len : 00
- *   OUI Data: No data
- *   OUI data Mask: No data mask
- *   Info Mask:  2A - Check for mac-addr, HT capability and Band
- *   Mac-addr: 14:AB:C5:00:00:00 - first 3 bytes
- *   Mac-mask: E0 - Match only first 3 bytes of peer mac-addr
- *   Capabilities: 50 – HT should be enabled, and band should be 2.4GHz
- *
- * When operating in Softap mode, this ini is used to specify
- * STA (peer) OUIs/mac-addr for which aggressive tx is disabled after
- * association is successful.
- *
- * Related: gEnableActionOUI
- *
- * Supported Feature: Action OUIs
- *
- * Usage: External
- *
- * </ini>
- */
-#define CFG_ACTION_OUI_DISABLE_AGGRESSIVE_TX CFG_INI_STRING( \
-	"gActionOUIDisableAggressiveTX", \
-	0, \
-	ACTION_OUI_MAX_STR_LEN, \
-	"FFFFFF 00 2A F85971000000 E0 50 FFFFFF 00 2A 14ABC5000000 E0 50", \
-	"Used to specify action OUIs to disable aggressive TX")
-
-/*
- * <ini>
- * gActionOUIDisableAggressiveEDCA - Used to specify action OUIs to control
- * EDCA configuration when join the candidate AP
- *
- * @Default: NULL
- * Note: User should strictly add new action OUIs at the end of this
- * default value.
- *
- * This ini is used to specify AP OUIs. The station's EDCA should follow the
- * APs' when connecting to those AP, even if the gEnableEdcaParams is set.
- * For example, it follows the AP's EDCA whose OUI is 0050F2 with the
- * following setting:
- *     gActionOUIDisableAggressiveEDCA=0050F2 00 01
- *          Explain: 0050F2: OUI
- *                   00: data length is 0
- *                   01: info mask, only OUI present in Info mask
- * Refer to gEnableActionOUI for more detail about the format.
- *
- * Related: gEnableEdcaParams, gEnableActionOUI
- *
- * Supported Feature: Action OUIs
- *
- * Usage: External
- *
- * </ini>
- */
-#define CFG_ACTION_OUI_DISABLE_AGGRESSIVE_EDCA CFG_INI_STRING( \
-	"gActionOUIDisableAggressiveEDCA", \
-	0, \
-	ACTION_OUI_MAX_STR_LEN, \
-	"", \
-	"Used to specify action OUIs to control edca configuration")
-
-/*
- * <ini>
- * gActionOUIReconnAssocTimeout - Used to specify action OUIs to
- * reconnect to same BSSID when wait for association response timeout
- *
- * This ini is used to specify AP OUIs. Some of AP doesn't response our
- * first association request, but it would response our second association
- * request. Add such OUI configuration INI to apply reconnect logic when
- * association timeout happends with such AP.
- * For default:
- *     gActionOUIReconnAssocTimeout=00E04C 00 01
- *          Explain: 00E04C: OUI
- *                   00: data length is 0
- *                   01: info mask, only OUI present in Info mask
- * Note: User should strictly add new action OUIs at the end of this
- * default value.
- * Refer to gEnableActionOUI for more detail about the format.
- *
- * Related: gEnableActionOUI
- *
- * Supported Feature: Action OUIs
- *
- * Usage: External
- *
- * </ini>
- */
-#define CFG_ACTION_OUI_RECONN_ASSOCTIMEOUT CFG_INI_STRING( \
-	"gActionOUIReconnAssocTimeout", \
-	0, \
-	ACTION_OUI_MAX_STR_LEN, \
-	"00E04C 00 01", \
-	"Used to specify action OUIs to reconnect when assoc timeout")
-
-/*
- * <ini>
- * gActionOUIDisableTWT - Used to specify action OUIs to control TWT param
- * while joining the candidate AP
- *
- * This ini is used to specify AP OUIs. Some APs advertise TWT but do not
- * follow through when the STA reaches out to them. Thus, TWT will be
- * disabled when we receive OUIs of those APs.
- * Note: User should strictly add new action OUIs at the end of this
- * default value.
- *
- * Default OUIs: (All values in Hex)
- * OUI 1: 001018
- *   OUI data Len: 00
- *   Info Mask : 01 - only OUI present in Info mask
- *
- * OUI 2: 000986
- *   OUI data Len: 00
- *   Info Mask : 01 - only OUI present in Info mask
- *
- * OUI 3: 000ce7
- *   OUI data Len: 00
- *   Info Mask : 01 - only OUI present in Info mask
- *
- * OUI 4: 00e0fc
- *   OUI data Len: 00
- *   Info Mask : 01 - only OUI present in Info mask
- *
- * Refer to gEnableActionOUI for more detail about the format.
- *
- * Related: gEnableActionOUI
- *
- * Supported Feature: Action OUIs
- *
- * Usage: External
- *
- * </ini>
- */
-#define CFG_ACTION_OUI_DISABLE_TWT CFG_INI_STRING( \
-	"gActionOUIDisableTWT", \
-	0, \
-	ACTION_OUI_MAX_STR_LEN, \
-	"001018 00 01 000986 00 01 000ce7 00 01 00e0fc 00 01", \
-	"Used to specify action OUIs to control TWT configuration")
-
-/* End of action oui inis */
-
 #ifdef ENABLE_MTRACE_LOG
 /*
  * <ini>
@@ -1471,7 +1114,7 @@ struct dhcp_server {
  *
  * @Min: 0
  * @Max: 1
- * Default: 0
+ * Default: 1
  *
  * If user space is using SARV1 and FW is using SARV2 in BDF in that case
  * this ini is used to enable conversion from user specified SARV1 command
@@ -1486,32 +1129,8 @@ struct dhcp_server {
  */
 #define CFG_SAR_CONVERSION  CFG_INI_BOOL( \
 			"gEnableSARV1toSARV2", \
-			0, \
-			"Enable/Disable conversion from SARV1 to SARV2")
-
-/*
- * <ini>
- * gDisableWow - Used to disable wow feature
- *
- * @Min: 0
- * @Max: 1
- * Default: 0
- *
- * This ini is used to disable wow feature for all modes
- * that means hlos platform suspend(cfg80211 suspend) will
- * be rejected by wifi kernel driver.
- *
- * Usage: External
- *
- * </ini>
- */
-#define CFG_WOW_DISABLE  CFG_INI_UINT( \
-			"gDisableWow", \
-			0, \
 			1, \
-			0, \
-			CFG_VALUE_OR_DEFAULT, \
-			"Disable wow feature")
+			"Enable/Disable conversion from SARV1 to SARV2")
 
 /*
  * <ini>
@@ -1632,7 +1251,7 @@ struct dhcp_server {
  *
  * @Min: 0
  * @Max: 5000
- * Default: 200
+ * Default: 400
  *
  * This ini is used as duration in milliseconds for which cached station stats
  * are valid. Driver sends the cached information as response, if it gets the
@@ -1649,7 +1268,7 @@ struct dhcp_server {
 			"sta_stats_cache_expiry_time", \
 			0, \
 			5000, \
-			200, \
+			400, \
 			CFG_VALUE_OR_DEFAULT, \
 			"Station stats cache expiry")
 
@@ -1659,6 +1278,40 @@ struct dhcp_server {
 #else
 #define CFG_WLAN_CLUB_GET_STA_IN_LL_STA_REQ
 #endif /* FEATURE_CLUB_LL_STATS_AND_GET_STATION */
+
+#ifdef WLAN_FEATURE_11BE_MLO
+/*
+ * <ini>
+ * link_state_cache_expiry_time - Expiry time for cached ml link state
+ *
+ * @Min: 0
+ * @Max: 5000
+ * Default: 400
+ *
+ * This ini is used as duration in milliseconds for which cached ml link state
+ * are valid. Driver sends the cached information as response, if it gets the
+ * ml link state request with in this duration. Otherwise driver sends new
+ * request to the firmware to get the updated ml link state.
+ *
+ * Supported Feature: MLO STA
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_LINK_STATE_CACHE_EXPIRY  CFG_INI_UINT( \
+			"link_state_cache_expiry_time", \
+			0, \
+			5000, \
+			400, \
+			CFG_VALUE_OR_DEFAULT, \
+			"link state cache expiry")
+
+#define CFG_LINK_STATE_CACHE_EXPIRY_ALL \
+	CFG(CFG_LINK_STATE_CACHE_EXPIRY)
+#else
+#define CFG_LINK_STATE_CACHE_EXPIRY_ALL
+#endif /* WLAN_FEATURE_11BE_MLO */
 
 /**
  * enum host_log_level - Debug verbose level imposed by user
@@ -1728,49 +1381,395 @@ enum host_log_level {
 	"", \
 	"Set modulized host debug log level")
 
+#ifdef WLAN_FEATURE_DYNAMIC_MAC_ADDR_UPDATE
 /*
  * <ini>
- * gActionOUIForceMaxNss - Used to specify action OUIs for Max NSS connection
- * @Default:
- * Note: User should strictly add new action OUIs at the end of this
- * default value.
+ * dynamic_mac_addr_update_supported - Flag to configure dynamic MAC address
+ *                                     support in the driver
  *
- * Default OUIs: (All values in Hex)
- * OUI 1 :001018
- *   OUI data Len : 06
- *   OUI Data : 0201009c0000
- *   OUI data Mask: FC
- *   Info Mask : 01 - only OUI present in Info mask
- * OUI 2 :001018
- *   OUI data Len : 06
- *   OUI Data : 0201001c0000
- *   OUI data Mask: FC
- *   Info Mask : 01 - only OUI present in Info mask
- * OUI 3 :001018
- *   OUI data Len : 06
- *   OUI Data : 0200009c0000
- *   OUI data Mask: FC
- *   Info Mask : 01 - only OUI present in Info mask
+ * @Min: 0
+ * @Max: 1
+ * Default: 1
  *
- * This ini is used to specify the AP OUIs with which max capability is
- * sent in association request even though AP advertises 1x1 capability.
+ * This ini param is used to enable/disable the dynamic MAC address support
+ * in the driver.
  *
- * Related: None
- *
- * Supported Feature: Action OUIs
+ * Supported Feature: STA/SAP/P2P_Device
  *
  * Usage: External
  *
  * </ini>
  */
-#define CFG_ACTION_OUI_FORCE_MAX_NSS CFG_INI_STRING( \
-			"gActionOUIForceMaxNss", \
+#define CFG_DYNAMIC_MAC_ADDR_UPDATE_SUPPORTED CFG_INI_BOOL( \
+			"dynamic_mac_addr_update_supported", \
+			1, \
+			"Dynamic MAC address update support")
+#define CFG_DYNAMIC_MAC_ADDR_UPDATE_SUPPORTED_ALL \
+	CFG(CFG_DYNAMIC_MAC_ADDR_UPDATE_SUPPORTED)
+#else
+#define CFG_DYNAMIC_MAC_ADDR_UPDATE_SUPPORTED_ALL
+#endif
+
+/*
+ * <ini>
+ * gEnableSmemMailbox - enable shared memory mailbox
+ * @Min: 0
+ * @Max: 1
+ * @Default: 1
+ *
+ * This ini is used to enable shared memory mailbox
+ *
+ * 0: shared memory mailbox is disabled
+ * 1: shared memory mailbox is enabled
+ * Related: None
+ *
+ * Supported Feature: Power Save
+ *
+ * Usage: Internal
+ *
+ * </ini>
+ */
+#define CFG_ENABLE_SMEM_MAILBOX CFG_INI_BOOL( \
+		"gEnableSmemMailbox", \
+		1, \
+		"This ini is used to enable shared memory mailbox")
+
+/*
+ * <ini>
+ * g_no_p2p_concurrency - disable P2P concurrency
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This ini will not allow P2P iface to be included in the iface combinations.
+ *
+ * 0: enable P2P concurrency
+ * 1: disable P2P concurrency
+ * Related: None
+ *
+ * Supported Feature: IFACE combinations
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_NO_P2P_CONCURRENCY CFG_INI_BOOL( \
+		"g_no_p2p_concurrency", \
+		0, \
+		"This ini is used to disable P2P concurrency")
+
+/*
+ * <ini>
+ * g_sap_sta_ndp_concurrency - Enable/disable SAP-STA-NDP concurrency
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This ini will not allow SAP-STA-NDP Concurrency to be included in the
+ * iface combinations.
+ *
+ * 0: disable SAP-STA-NDP concurrency
+ * 1: enable SAP-STA-NDP concurrency
+ * Related: None
+ *
+ * Supported Feature: IFACE combinations
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_SAP_STA_NDP_CONCURRENCY CFG_INI_BOOL( \
+		"g_sap_sta_ndp_concurrency", \
+		1, \
+		"This ini is used to enable/disable SAP-STA-NDP concurrency")
+
+/*
+ * <ini>
+ * g_sap_sap_sta_concurrency  - enable SAP-SAP-STA concurrency
+ * @Min: 0
+ * @Max: 1
+ * @Default: 1
+ *
+ * This ini will not allow SAP-SAP-STA concurrency to be included in the
+ * iface combinations.
+ *
+ * 0: disable SAP-SAP-STA concurrency
+ * 1: enable SAP-SAP-STA concurrency
+ * Related: None
+ *
+ * Supported Feature: IFACE combinations
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_SAP_SAP_STA_CONCURRENCY CFG_INI_BOOL( \
+		"g_sap_sap_sta_concurrency", \
+		1, \
+		"This ini is used to enable SAP-SAP-STA concurrency")
+
+/*
+ * <ini>
+ * g_sta_sap_p2p_concurrency - enable STA-SAP-P2P concurrency
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This ini will not allow STA-SAP-P2P concurrency to be included in the
+ * iface combinations.
+ *
+ * 0: disable STA-SAP-P2P concurrency
+ * 1: enable STA-SAP-P2P concurrency
+ * Related: None
+ *
+ * Supported Feature: IFACE combinations
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_STA_SAP_P2P_CONCURRENCY CFG_INI_BOOL( \
+		"g_sta_sap_p2p_concurrency", \
+		0, \
+		"This ini is used to enable STA-SAP-P2P concurrency")
+
+/*
+ * <ini>
+ * g_sta_p2p_ndp_concurrency - STA + P2P + NAN + NDP concurrency support
+ * @Min: 0
+ * @Max: 1
+ * @Default: 1
+ *
+ * This ini allows P2P + STA + NAN + NDP Concurrency. Concurrency
+ * to be included in the iface combinations when this ini is set and
+ * firmware also advertises corresponding capability
+ *
+ * 1: Enable P2P-NAN concurrency
+ * 0: Disable P2P-NAN concurrency
+ * Related: None
+ *
+ * Supported Feature: IFACE combinations
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_STA_P2P_NDP_CONCURRENCY CFG_INI_BOOL( \
+		"g_sta_p2p_ndp_concurrency", \
+		1, \
+		"This ini is used to enable STA+P2P+NDP concurrency")
+
+/*
+ * <ini>
+ * g_iface_combination_bitmap - Bitmask to control standalone iface combinations
+ * @Min: 0x0
+ * @Max: 0xFFFFFFFF
+ * @Default: 0x3
+ *
+ * Each bit enables/disables a specific standalone two-interface combination
+ * from being included in the advertised nl80211 iface combinations list.
+ *
+ * Bit 0: STA+STA combination
+ *   0 - disable STA+STA combination
+ *   1 - enable  STA+STA combination
+ *
+ * Bit 1: SAP+SAP combination
+ *   0 - disable SAP+SAP combination
+ *   1 - enable  SAP+SAP combination
+ *
+ * Bits 2-31: Reserved for future use.  Must be set to 0.
+ *
+ * Default 0x3 enables both STA+STA and SAP+SAP.
+ *
+ * Related: None
+ *
+ * Supported Feature: IFACE combinations
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define WLAN_HDD_IFACE_COMBINATION_STA_STA  BIT(0)
+#define WLAN_HDD_IFACE_COMBINATION_SAP_SAP  BIT(1)
+
+#define CFG_IFACE_COMBINATION_BITMAP CFG_INI_UINT( \
+		"g_iface_combination_bitmap", \
+		0x0, \
+		0xFFFFFFFF, \
+		0x3, \
+		CFG_VALUE_OR_DEFAULT, \
+		"Bitmask to control standalone iface combinations")
+
+/*
+ * <ini>
+ * g_prefer_nan_chan_for_p2p - Prefer NAN channels for P2P group formation
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This ini allows to prefer NAN social channels (149 and 6) for the
+ * P2P group formation. Rest of the channels to get next weightage. This helps
+ * to avoid MCC in case of NAN + P2P concurrency.
+ *
+ * Supported Feature: NAN + P2P
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_PREFER_NAN_CHAN_FOR_P2P CFG_INI_BOOL( \
+		"g_prefer_nan_chan_for_p2p", \
+		0, \
+		"This ini is used to prefer NAN social channels for P2P")
+
+#ifdef WLAN_FEATURE_UL_JITTER
+/*
+ * <ini>
+ * ul_jitter_log - Control UL jitter test logging
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This ini is used to Control UL jitter test logging
+ *
+ * Supported Feature: WLAN_FEATURE_UL_JITTER
+ *
+ * Usage: Internal
+ *
+ * </ini>
+ */
+#define CFG_UL_JITTER_LOG \
+	CFG_INI_BOOL("ul_jitter_log", 0, \
+		     "Enable/Disable UL Jitter Logging")
+#define CFG_UL_JITTER_LOG_ALL CFG(CFG_UL_JITTER_LOG)
+#else
+#define CFG_UL_JITTER_LOG_ALL
+#endif
+
+#ifdef WLAN_CHIPSET_LOG_MAX_SIZE
+/*
+ * <ini>
+ * max_chipset_log_size_enable - Flag to enable max_chipset_log_size sysfs node
+ *
+ * @Min: 0
+ * @Max: 1
+ * Default: 0
+ *
+ * This INI is used to enable / disable max_chipset_log_size sysfs node.
+ * config are as follows:
+ * 0 - Disable max_chipset_log_size sysfs node
+ * 1 - Enable max_chipset_log_size sysfs node
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_MAX_CHIPSET_LOG_SIZE_ENABLE CFG_INI_BOOL( \
+	"max_chipset_log_size_enable", \
+	false, \
+	"This ini is used to enable/disable max_chipset_log_size sysfs node")
+#define CFG_MAX_CHIPSET_LOG_SIZE_ENABLE_ALL CFG(CFG_MAX_CHIPSET_LOG_SIZE_ENABLE)
+#else
+#define CFG_MAX_CHIPSET_LOG_SIZE_ENABLE_ALL
+#endif
+
+/*
+ * <ini>
+ * chipset_stats_push_rbs_delay_val_ms - INI to configure delay value when
+ *					 pushing chipset stats RB's to userspace
+ *
+ * @Min: 0
+ * @Max: 600000
+ * Default: 0
+ *
+ * This INI is used to provide delay value(in ms) from the user
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_CHIPSET_STATS_PUSH_RBS_DELAY_VAL_MS CFG_INI_UINT( \
+			"chipset_stats_push_rbs_delay_val_ms", \
 			0, \
-			ACTION_OUI_MAX_STR_LEN, \
-			"001018 06 0201009c0000 FC 01 001018 06 0201001c0000 FC 01 001018 06 0200009c0000 FC 01", \
-			"Used to specify action OUIs for forcing max NSS connection")
+			600000, \
+			0, \
+			CFG_VALUE_OR_DEFAULT, \
+			"User delay value in ms")
+
+/*
+ * <ini>
+ * chipset_stats_push_rbs_delay_interval - INI to used to provide delay interval
+ *
+ * @Min: 0
+ * @Max: 600000
+ * Default: 0
+ *
+ * This INI represent after how many RB node the
+ * CFG_CHIPSET_STATS_PUSH_RBS_DELAY_VAL_MS is to be applied
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_CHIPSET_STATS_PUSH_RBS_DELAY_INTERVAL CFG_INI_UINT( \
+			"chipset_stats_push_rbs_delay_interval", \
+			0, \
+			600000, \
+			0, \
+			CFG_VALUE_OR_DEFAULT, \
+			"User delay interval")
+
+#ifdef FEATURE_WLAN_TX_POWERBOOST
+/*
+ * <ini>
+ * tx_powerboost - Control Tx Powerboost feature
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This ini is used to Control Tx Powerboost feature
+ *
+ * Supported Feature: FEATURE_WLAN_TX_POWERBOOST
+ *
+ * Usage: Internal/External
+ *
+ * </ini>
+ */
+#define CFG_TX_POWERBOOST \
+	CFG_INI_BOOL("tx_powerboost", 0, \
+		     "Enable/Disable Tx Powerboost")
+
+#define CFG_TX_POWERBOOST_ALL \
+	CFG(CFG_TX_POWERBOOST)
+#else
+#define CFG_TX_POWERBOOST_ALL
+#endif
+
+/*
+ * <ini>
+ * gForceSAP20Mhz_cc_id - Force SAP to 20MHz bandwidth for country Indonesia
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This ini is used to force the SAP to operate in 20MHz bandwidth for
+ * country Indonesia regardless of other configurations.
+ *
+ * Related: None
+ *
+ * Supported Feature: SAP
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_FORCE_SAP_20MHZ_CC_ID_ENABLE CFG_INI_BOOL( \
+			"gForceSAP20Mhz_cc_id", \
+			0, \
+			"Force SAP to 20MHz bandwidth")
 
 #define CFG_HDD_ALL \
+	CFG_DYNAMIC_MAC_ADDR_UPDATE_SUPPORTED_ALL \
 	CFG_ENABLE_PACKET_LOG_ALL \
 	CFG_ENABLE_RUNTIME_PM_ALL \
 	CFG_ENABLE_QMI_STATS_ALL \
@@ -1779,23 +1778,11 @@ enum host_log_level {
 	CFG_WLAN_CLUB_GET_STA_IN_LL_STA_REQ \
 	CFG_WLAN_LOGGING_SUPPORT_ALL \
 	CFG_WLAN_STA_PERIODIC_STATS \
-	CFG(CFG_ACTION_OUI_CCKM_1X1) \
-	CFG(CFG_ACTION_OUI_CONNECT_1X1) \
-	CFG(CFG_ACTION_OUI_CONNECT_1X1_WITH_1_CHAIN) \
-	CFG(CFG_ACTION_OUI_ITO_ALTERNATE) \
-	CFG(CFG_ACTION_OUI_ITO_EXTENSION) \
-	CFG(CFG_ACTION_OUI_DISABLE_AGGRESSIVE_TX) \
-	CFG(CFG_ACTION_OUI_FORCE_MAX_NSS) \
-	CFG(CFG_ACTION_OUI_DISABLE_AGGRESSIVE_EDCA) \
-	CFG(CFG_ACTION_OUI_SWITCH_TO_11N_MODE) \
-	CFG(CFG_ACTION_OUI_RECONN_ASSOCTIMEOUT) \
-	CFG(CFG_ACTION_OUI_DISABLE_TWT) \
 	CFG(CFG_ADVERTISE_CONCURRENT_OPERATION) \
 	CFG(CFG_BUG_ON_REINIT_FAILURE) \
 	CFG(CFG_DBS_SCAN_SELECTION) \
 	CFG(CFG_DERIVED_INTERFACE_POOL) \
 	CFG(CFG_ENABLE_CONCURRENT_STA) \
-	CFG(CFG_ENABLE_ACTION_OUI) \
 	CFG(CFG_ENABLE_FW_LOG) \
 	CFG(CFG_ENABLE_FW_UART_PRINT) \
 	CFG(CFG_ENABLE_MAC_PROVISION) \
@@ -1803,6 +1790,7 @@ enum host_log_level {
 	CFG(CFG_ENABLE_RAMDUMP_COLLECTION) \
 	CFG(CFG_ENABLE_UNIT_TEST_FRAMEWORK) \
 	CFG(CFG_INTERFACE_CHANGE_WAIT) \
+	CFG(CFG_INTERFACE_CHANGE_WAIT_BOOT_SKIP) \
 	CFG(CFG_INFORM_BSS_RSSI_RAW) \
 	CFG(CFG_MULTICAST_HOST_FW_MSGS) \
 	CFG(CFG_NUM_VDEV_ENABLE) \
@@ -1815,7 +1803,25 @@ enum host_log_level {
 	CFG(CFG_ENABLE_DISABLE_CHANNEL) \
 	CFG(CFG_READ_MAC_ADDR_FROM_MAC_FILE) \
 	CFG(CFG_SAR_CONVERSION) \
-	CFG(CFG_WOW_DISABLE) \
 	CFG(CFG_ENABLE_HOST_MODULE_LOG_LEVEL) \
-	SAR_SAFETY_FEATURE_ALL
+	SAR_SAFETY_FEATURE_ALL \
+	CFG_GET_WIFI_FEATURES_ALL \
+	CFG_CPU_CXPC_THRESHOLD_ALL \
+	CFG_LINK_STATE_CACHE_EXPIRY_ALL \
+	CFG(CFG_ENABLE_SMEM_MAILBOX) \
+	CFG(CFG_SAP_STA_NDP_CONCURRENCY) \
+	CFG(CFG_NO_P2P_CONCURRENCY) \
+	CFG(CFG_STA_P2P_NDP_CONCURRENCY) \
+	CFG(CFG_PREFER_NAN_CHAN_FOR_P2P) \
+	CFG(CFG_STA_SAP_P2P_CONCURRENCY) \
+	CFG(CFG_SAP_SAP_STA_CONCURRENCY) \
+	CFG(CFG_IFACE_COMBINATION_BITMAP) \
+	CFG_UL_JITTER_LOG_ALL \
+	CFG_EPM_ENABLE_ALL \
+	CFG_EPM_VALUE_ALL \
+	CFG_MAX_CHIPSET_LOG_SIZE_ENABLE_ALL \
+	CFG(CFG_CHIPSET_STATS_PUSH_RBS_DELAY_VAL_MS) \
+	CFG(CFG_CHIPSET_STATS_PUSH_RBS_DELAY_INTERVAL) \
+	CFG_TX_POWERBOOST_ALL \
+	CFG(CFG_FORCE_SAP_20MHZ_CC_ID_ENABLE)
 #endif

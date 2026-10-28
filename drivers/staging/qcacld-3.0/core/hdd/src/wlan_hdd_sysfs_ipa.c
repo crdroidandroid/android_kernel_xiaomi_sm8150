@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2011-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -19,8 +20,19 @@
 #include <wlan_ipa_ucfg_api.h>
 #include <wlan_hdd_sysfs.h>
 #include "osif_sync.h"
+#include "wlan_dp_ucfg_api.h"
+#include <qdf_net_types.h>
 
+#ifdef IPA_OFFLOAD
 #define MAX_USER_COMMAND_SIZE_IPAUCSTAT 4
+#define MAX_OPT_DP_CTRL_FLT_ADD_CMD_SIZE 250
+#define MAX_OPT_DP_CTRL_FLT_DEL_CMD_SIZE 50
+#define IPV6ARRAY 4
+#define IPV4ARRAY_U8 4
+#define IPV6ARRAY_U8 16
+#define IPV6ARRAY_U16 8
+#define IPA_OPT_DP_RESV 1
+#define IPA_OPT_DP_RELEASE 4
 
 static ssize_t __hdd_sysfs_ipaucstate_store(struct net_device *net_dev,
 					    const char __user *buf,
@@ -47,9 +59,6 @@ static ssize_t __hdd_sysfs_ipaucstate_store(struct net_device *net_dev,
 		return -EINVAL;
 
 	if (!ucfg_ipa_is_enabled())
-		return -EINVAL;
-
-	if (adapter->device_mode != QDF_SAP_MODE)
 		return -EINVAL;
 
 	ret = hdd_sysfs_validate_and_copy_buf(cmd, sizeof(cmd),
@@ -122,3 +131,368 @@ void hdd_sysfs_ipa_destroy(struct hdd_adapter *adapter)
 {
 	device_remove_file(&adapter->dev->dev, &dev_attr_ipaucstat);
 }
+
+#ifdef WLAN_UNIT_TEST
+static int convert_ip(char *sptr)
+{
+	uint8_t var[IPV4ARRAY_U8] = {0};
+	uint8_t i = 0;
+	char *token;
+	uint32_t ip;
+
+	token = strsep(&sptr, ".");
+	while (token && i < IPV4ARRAY_U8) {
+		if (kstrtou8(token, 0, &var[i]))
+			return -EINVAL;
+		i++;
+		token = strsep(&sptr, ".");
+	}
+
+	ip = (var[0] << 24) | (var[1] << 16) | (var[2] << 8) | (var[3]);
+	ipa_debug("opt_dp_ctrl, ipv4 = 0x%x", ip);
+
+	return ip;
+}
+
+static int parse_ipv6(char *str_ptr, uint32_t *ipv6_addr)
+{
+	int ret, i;
+	u8 addr[IPV6ARRAY_U8] = {0};
+
+	if (!str_ptr || !*str_ptr)
+		return -EINVAL;
+
+	ret = qdf_in6_pton(str_ptr, addr);
+	if (ret != 1) {
+		ipa_err("Failed to parse IPv6 address: %s", str_ptr);
+		return -EINVAL;
+	}
+
+	for (i = 0; i < IPV6ARRAY; i++) {
+		ipv6_addr[i] = (addr[4 * i] << 24) |
+			       (addr[4 * i + 1] << 16) |
+			       (addr[4 * i + 2] << 8) |
+			       (addr[4 * i + 3]);
+		ipa_debug("opt_dp_ctrl, ipv6_addr[%d] = 0x%x", i, ipv6_addr[i]);
+	}
+
+	return 0;
+}
+
+static ssize_t __hdd_sysfs_ipaoptdpctrl_store(struct hdd_context *hdd_ctx,
+					      struct kobj_attribute *attr,
+					      const char __user *buf,
+					      size_t count)
+{
+	char cmd[MAX_OPT_DP_CTRL_FLT_ADD_CMD_SIZE];
+	int ret;
+	char *sptr, *token;
+	struct ipa_wdi_opt_dpath_flt_add_cb_params ipa_flt_add_params;
+	uint16_t sport, dport;
+	uint32_t sipv4, dipv4;
+	char *sipv6, *dipv6;
+	int i = 0;
+	uint8_t module = 0;
+
+	hdd_enter();
+
+	if (!ucfg_dp_ipa_ctrl_debug_supported(hdd_ctx->psoc)) {
+		hdd_err_rl("opt_dp_ctrl, ipa debug is not supported");
+		return -EINVAL;
+	}
+
+	ret = hdd_sysfs_validate_and_copy_buf(cmd, sizeof(cmd),
+					      buf, count);
+	if (ret) {
+		hdd_err_rl("invalid input");
+		return ret;
+	}
+
+	qdf_mem_zero(&ipa_flt_add_params, sizeof(ipa_flt_add_params));
+	sptr = cmd;
+	/* Get num_tuples */
+	token = strsep(&sptr, " ");
+	if (!token)
+		return -EINVAL;
+
+	if (kstrtou8(token, 0, &module))
+		return -EINVAL;
+
+	if (module == IPA_OPT_DP_RESV)
+		goto out;
+
+	token = strsep(&sptr, " ");
+	if (!token)
+		return -EINVAL;
+
+	if (kstrtou8(token, 0, &ipa_flt_add_params.num_tuples))
+		return -EINVAL;
+
+	for (i = 0; i < ipa_flt_add_params.num_tuples; i++) {
+		/* Get version */
+		token = strsep(&sptr, " ");
+		if (!token)
+			return -EINVAL;
+
+		if (kstrtou8(token, 0, &ipa_flt_add_params.flt_info[i].version))
+			return -EINVAL;
+
+		/* Get IPV4 */
+		if (ipa_flt_add_params.flt_info[i].version == 0) {
+			token = strsep(&sptr, " ");
+			if (!token)
+				return -EINVAL;
+
+			sipv4 = convert_ip(token);
+			ipa_flt_add_params.flt_info[i].ipv4_addr.ipv4_saddr =
+								sipv4;
+			token = strsep(&sptr, " ");
+			if (!token)
+				return -EINVAL;
+
+			dipv4 = convert_ip(token);
+			ipa_flt_add_params.flt_info[i].ipv4_addr.ipv4_daddr =
+								dipv4;
+		} else {
+			token = strsep(&sptr, " ");
+			if (!token)
+				return -EINVAL;
+
+			sipv6 = token;
+			parse_ipv6(sipv6,
+				   ipa_flt_add_params.flt_info[i].ipv6_addr.
+				   ipv6_saddr);
+
+			token = strsep(&sptr, " ");
+			if (!token)
+				return -EINVAL;
+
+			dipv6 = token;
+			parse_ipv6(dipv6,
+				   ipa_flt_add_params.flt_info[i].ipv6_addr.
+				   ipv6_daddr);
+		}
+
+		/* Get sport */
+		token = strsep(&sptr, " ");
+		if (!token)
+			return -EINVAL;
+
+		if (kstrtou16(token, 0, &sport))
+			return -EINVAL;
+
+		ipa_flt_add_params.flt_info[i].sport = sport;
+
+		/* Get dport */
+		token = strsep(&sptr, " ");
+		if (!token)
+			return -EINVAL;
+
+		if (kstrtou16(token, 0, &dport))
+			return -EINVAL;
+
+		ipa_flt_add_params.flt_info[i].dport = dport;
+		ipa_flt_add_params.flt_info[i].protocol = 17;
+	}
+
+out:
+	ucfg_ipa_set_opt_dp_ctrl_flt(hdd_ctx->pdev, &ipa_flt_add_params,
+				     module);
+	hdd_exit();
+
+	return count;
+}
+
+static ssize_t hdd_sysfs_ipaoptdpctrl_store(struct kobject *kobj,
+					    struct kobj_attribute *attr,
+					    char const *buf, size_t count)
+{
+	struct osif_psoc_sync *psoc_sync;
+	struct hdd_context *hdd_ctx = cds_get_context(QDF_MODULE_ID_HDD);
+	ssize_t errno_size = 0;
+	int ret;
+
+	ret = wlan_hdd_validate_context(hdd_ctx);
+	if (ret != 0)
+		return ret;
+
+	if (!wlan_hdd_validate_modules_state(hdd_ctx))
+		return -EINVAL;
+
+	if (!ucfg_ipa_is_enabled())
+		return -EINVAL;
+
+	if (!hdd_get_adapter(hdd_ctx, QDF_STA_MODE) &&
+	    !hdd_get_adapter(hdd_ctx, QDF_SAP_MODE)) {
+		hdd_err("device mode not supporting opt_dp_ctrl");
+		return errno_size;
+	}
+
+	errno_size = osif_psoc_sync_op_start(wiphy_dev(hdd_ctx->wiphy),
+					     &psoc_sync);
+	if (errno_size)
+		return errno_size;
+
+	errno_size = __hdd_sysfs_ipaoptdpctrl_store(hdd_ctx, attr, buf, count);
+	osif_psoc_sync_op_stop(psoc_sync);
+
+	return errno_size;
+}
+
+static ssize_t __hdd_sysfs_ipaoptdpctrlrm_store(struct hdd_context *hdd_ctx,
+						struct kobj_attribute *attr,
+						const char __user *buf,
+						size_t count)
+{
+	char cmd[MAX_OPT_DP_CTRL_FLT_DEL_CMD_SIZE];
+	int ret;
+	char *sptr, *token;
+	struct ipa_wdi_opt_dpath_flt_rem_cb_params ipa_flt_rm_params;
+	int i = 0;
+	uint8_t module = 0;
+
+	hdd_enter();
+
+	if (!ucfg_dp_ipa_ctrl_debug_supported(hdd_ctx->psoc)) {
+		hdd_err_rl("opt_dp_ctrl, ipa debug is not supported");
+		return -EINVAL;
+	}
+
+	ret = hdd_sysfs_validate_and_copy_buf(cmd, sizeof(cmd),
+					      buf, count);
+	if (ret) {
+		hdd_err_rl("invalid input");
+		return ret;
+	}
+
+	qdf_mem_zero(&ipa_flt_rm_params, sizeof(ipa_flt_rm_params));
+	sptr = cmd;
+	/* Get num_tuples */
+	token = strsep(&sptr, " ");
+	if (!token)
+		return -EINVAL;
+
+	if (kstrtou8(token, 0, &module))
+		return -EINVAL;
+
+	if (module == IPA_OPT_DP_RELEASE)
+		goto out;
+
+	token = strsep(&sptr, " ");
+	if (!token)
+		return -EINVAL;
+
+	if (kstrtou8(token, 0, &ipa_flt_rm_params.num_tuples))
+		return -EINVAL;
+
+	for (i = 0; i < ipa_flt_rm_params.num_tuples; i++) {
+		token = strsep(&sptr, " ");
+		if (!token)
+			return -EINVAL;
+
+		if (kstrtou32(token, 0, &ipa_flt_rm_params.hdl_info[i]))
+			return -EINVAL;
+	}
+
+out:
+	ucfg_ipa_set_opt_dp_ctrl_flt_rm(hdd_ctx->pdev, &ipa_flt_rm_params,
+					module);
+	hdd_exit();
+
+	return count;
+}
+
+static ssize_t hdd_sysfs_ipaoptdpctrlrm_store(struct kobject *kobj,
+					      struct kobj_attribute *attr,
+					      char const *buf, size_t count)
+{
+	struct osif_psoc_sync *psoc_sync;
+	struct hdd_context *hdd_ctx = cds_get_context(QDF_MODULE_ID_HDD);
+	ssize_t errno_size = 0;
+	int ret;
+
+	ret = wlan_hdd_validate_context(hdd_ctx);
+	if (ret != 0)
+		return ret;
+
+	if (!wlan_hdd_validate_modules_state(hdd_ctx))
+		return -EINVAL;
+
+	if (!ucfg_ipa_is_enabled())
+		return -EINVAL;
+
+	if (!hdd_get_adapter(hdd_ctx, QDF_STA_MODE) &&
+	    !hdd_get_adapter(hdd_ctx, QDF_SAP_MODE)) {
+		hdd_err("device mode not supporting opt_dp_ctrl");
+		return errno_size;
+	}
+
+	errno_size = osif_psoc_sync_op_start(wiphy_dev(hdd_ctx->wiphy),
+					     &psoc_sync);
+	if (errno_size)
+		return errno_size;
+
+	errno_size = __hdd_sysfs_ipaoptdpctrlrm_store(hdd_ctx, attr,
+						      buf, count);
+	osif_psoc_sync_op_stop(psoc_sync);
+
+	return errno_size;
+}
+
+static struct kobj_attribute ipaoptdpctrl_attribute =
+	__ATTR(ipaoptdpctrl, 0220, NULL, hdd_sysfs_ipaoptdpctrl_store);
+
+static struct kobj_attribute ipaoptdpctrlrm_attribute =
+	__ATTR(ipaoptdpctrlrm, 0220, NULL, hdd_sysfs_ipaoptdpctrlrm_store);
+
+void hdd_sysfs_ipa_opt_dp_ctrl_create(struct kobject *driver_kobject)
+{
+	int error;
+
+	if (!driver_kobject) {
+		hdd_err("could not get wifi kobject!");
+		return;
+	}
+
+	error = sysfs_create_file(driver_kobject,
+				  &ipaoptdpctrl_attribute.attr);
+	if (error)
+		hdd_err("could not create ipaoptdpctrl sysfs file");
+}
+
+void hdd_sysfs_ipa_opt_dp_ctrl_destroy(struct kobject *driver_kobject)
+{
+	if (!driver_kobject) {
+		hdd_err("could not get wifi kobject!");
+		return;
+	}
+
+	sysfs_remove_file(driver_kobject, &ipaoptdpctrl_attribute.attr);
+}
+
+void hdd_sysfs_ipa_opt_dp_ctrl_rm_create(struct kobject *driver_kobject)
+{
+	int error;
+
+	if (!driver_kobject) {
+		hdd_err("could not get wifi kobject!");
+		return;
+	}
+
+	error = sysfs_create_file(driver_kobject,
+				  &ipaoptdpctrlrm_attribute.attr);
+	if (error)
+		hdd_err("could not create ipaoptdpctrlrm sysfs file");
+}
+
+void hdd_sysfs_ipa_opt_dp_ctrl_rm_destroy(struct kobject *driver_kobject)
+{
+	if (!driver_kobject) {
+		hdd_err("could not get wifi kobject!");
+		return;
+	}
+
+	sysfs_remove_file(driver_kobject, &ipaoptdpctrlrm_attribute.attr);
+}
+#endif
+#endif

@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -30,6 +30,9 @@
 #include "wlan_pmo_tgt_api.h"
 #include "wlan_pmo_common_public_struct.h"
 #include "wlan_pmo_obj_mgmt_public_struct.h"
+#include "wlan_objmgr_psoc_obj.h"
+#include "wlan_pmo_ucfg_api.h"
+#include "wlan_hdd_main.h"
 
 /**
  * DOC: wlan_pmo_wowl
@@ -72,7 +75,7 @@
  *  2) Unicast Pattern
  *
  * However note that WoWL will not be enabled by default by PMO. WoWL
- * needs to enabled explcitly by exercising the iwpriv command.
+ * needs to enabled explicitly by exercising the iwpriv command.
  *
  * PMO will expose an API that accepts patterns as Hex string in the
  * following format:
@@ -96,7 +99,7 @@
  * Management frames are not subjected to WoWL filtering and are
  * discarded when WoWL is enabled.
  *
- * Whenever a patern match succeeds, RX path is restored and packets
+ * Whenever a pattern match succeeds, RX path is restored and packets
  * (both management and data) will be pushed to the host from that
  * point onwards.  Therefore, exit from WoWL is implicit and happens
  * automatically when the first packet match succeeds.
@@ -109,7 +112,7 @@
 #define PMO_WOW_MAX_EVENT_BM_LEN 4
 
 #define PMO_WOW_FILTERS_ARP_NS		2
-#define PMO_WOW_FILTERS_PKT_OR_APF	5
+#define PMO_WOW_FILTERS_PKT_OR_APF	12
 
 /**
  * pmo_get_and_increment_wow_default_ptrn() -Get and increment wow default ptrn
@@ -123,6 +126,13 @@ static inline uint8_t pmo_get_and_increment_wow_default_ptrn(
 		struct pmo_vdev_priv_obj *vdev_ctx)
 {
 	uint8_t count;
+	struct hdd_context *hdd_ctx;
+
+	hdd_ctx = cds_get_context(QDF_MODULE_ID_HDD);
+	if (!hdd_ctx)
+		QDF_DEBUG_PANIC("HDD context invalid");
+	if (!hdd_ctx->psoc)
+		QDF_DEBUG_PANIC("PSOC context is null");
 
 	if (vdev_ctx->pmo_psoc_ctx->caps.unified_wow) {
 		qdf_spin_lock_bh(&vdev_ctx->pmo_vdev_lock);
@@ -133,6 +143,9 @@ static inline uint8_t pmo_get_and_increment_wow_default_ptrn(
 		count = vdev_ctx->pmo_psoc_ctx->wow.ptrn_id_def++;
 		qdf_spin_unlock_bh(&vdev_ctx->pmo_psoc_ctx->lock);
 	}
+
+	if (count > ucfg_pmo_get_num_wow_filters(hdd_ctx->psoc))
+		QDF_DEBUG_PANIC("WoW patterns count exceeds supported amount");
 
 	return count;
 }
@@ -208,8 +221,9 @@ static inline uint8_t pmo_get_wow_default_ptrn(
 }
 
 /**
- * pmo_get_wow_default_ptrn() -Set wow default ptrn
+ * pmo_set_wow_default_ptrn() - Set wow default ptrn
  * @vdev_ctx: pmo vdev priv ctx
+ * @value: WoW default pattern
  *
  * API to set wow default ptrn
  *
@@ -324,7 +338,7 @@ QDF_STATUS pmo_core_add_wow_user_pattern(struct wlan_objmgr_vdev *vdev,
 /**
  * pmo_core_del_wow_user_pattern() - Function which will delete the WoWL pattern
  * @vdev: pointer to the vdev
- * @ptrn: pointer to the pattern string to be delete
+ * @pattern_id: pointer to the pattern string to be delete
  *
  * Return: error if any errors encountered, QDF_STATUS_SUCCESS otherwise
  */
@@ -356,7 +370,7 @@ void pmo_core_disable_wakeup_event(struct wlan_objmgr_psoc *psoc,
 				   WOW_WAKE_EVENT_TYPE wow_event);
 
 /**
- * pmo_is_wow_applicable(): should enable wow
+ * pmo_core_is_wow_applicable(): should enable wow
  * @psoc: objmgr psoc object
  *
  *  Enable WOW if any one of the condition meets,
@@ -393,7 +407,7 @@ void pmo_core_update_wow_enable(struct pmo_psoc_priv_obj *psoc_ctx,
 }
 
 /**
- * pmo_core_is_wow_mode_enabled() - check if wow needs to be enabled in fw
+ * pmo_core_is_wow_enabled() - check if wow needs to be enabled in fw
  * @psoc_ctx: Pointer to objmgr psoc handle
  *
  * API to check if wow mode is enabled in fwr as part of apps suspend or not
@@ -526,7 +540,7 @@ void pmo_core_update_wow_initial_wake_up(struct pmo_psoc_priv_obj *psoc_ctx,
  * @psoc_ctx: Pointer to objmgr psoc handle
  *
  * Return:  1 if wow initial wake up is received;
- *          0 if wow iniital wake up is not received;
+ *          0 if wow initial wake up is not received;
  */
 static inline
 int pmo_core_get_wow_initial_wake_up(struct pmo_psoc_priv_obj *psoc_ctx)
@@ -629,7 +643,7 @@ void pmo_core_update_p2plo_in_progress(struct wlan_objmgr_vdev *vdev,
 #ifdef WLAN_FEATURE_LPSS
 /**
  * pmo_core_is_lpass_enabled() - check if lpass is enabled
- * @posc: objmgr psoc object
+ * @psoc: objmgr psoc object
  *
  * WoW is needed if LPASS or NaN feature is enabled in INI because
  * target can't wake up itself if its put in PDEV suspend when LPASS
@@ -699,6 +713,39 @@ enum pmo_wow_state pmo_core_get_wow_state(struct pmo_psoc_priv_obj *pmo_ctx)
 {
 	return pmo_ctx->wow.wow_state;
 }
+
+/**
+ * pmo_set_wow_suspend_type() - Set wow suspend type
+ * @psoc: psoc context
+ * @type: what wow suspend type to set
+ *
+ * Return: none
+ */
+void pmo_set_wow_suspend_type(struct wlan_objmgr_psoc *psoc,
+			      enum qdf_suspend_type type);
+
+/**
+ * pmo_get_wow_suspend_type() - Get wow suspend type
+ * @psoc: psoc context
+ *
+ * Return: what is the current suspend type
+ */
+enum qdf_suspend_type pmo_get_wow_suspend_type(struct wlan_objmgr_psoc *psoc);
+
+#else /* WLAN_POWER_MANAGEMENT_OFFLOAD */
+
+static inline
+void pmo_set_wow_suspend_type(struct wlan_objmgr_psoc *psoc,
+			      enum qdf_suspend_type type)
+{
+}
+
+static inline
+enum qdf_suspend_type pmo_get_wow_suspend_type(struct wlan_objmgr_psoc *psoc)
+{
+	return QDF_WOW_UNSUPPORTED_TYPE;
+}
+
 #endif /* WLAN_POWER_MANAGEMENT_OFFLOAD */
 
 #endif /* end  of _WLAN_PMO_WOW_H_ */

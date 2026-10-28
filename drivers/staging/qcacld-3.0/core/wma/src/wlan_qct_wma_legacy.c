@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2013-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -57,7 +58,7 @@ QDF_STATUS wma_post_ctrl_msg(struct mac_context *mac, struct scheduler_msg *pMsg
 
 /**
  * u_mac_post_ctrl_msg() - post ctrl msg
- * @pMb: A pointer to the maibox message
+ * @pMb: A pointer to the mailbox message
  *
  * Forwards the completely received message to the respective
  * modules for further processing.
@@ -113,7 +114,6 @@ QDF_STATUS umac_send_mb_message_to_mac(void *msg)
 	void *mac_handle = cds_get_context(QDF_MODULE_ID_SME);
 
 	if (!mac_handle) {
-		QDF_TRACE_ERROR(QDF_MODULE_ID_SYS, "Invalid MAC handle");
 		qdf_mem_free(msg);
 		return QDF_STATUS_E_FAILURE;
 	}

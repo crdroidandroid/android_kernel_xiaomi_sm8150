@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2013-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2013-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -31,10 +32,11 @@
 #include "ce_main.h"
 
 #ifdef FORCE_WAKE
-/* Register to wake the UMAC from power collapse */
-#define PCIE_SOC_PCIE_REG_PCIE_SCRATCH_0_SOC_PCIE_REG (0x01E04000 + 0x40)
+/* Register offset to wake the UMAC from power collapse */
+#define PCIE_REG_WAKE_UMAC_OFFSET 0x3004
 /* Register used for handshake mechanism to validate UMAC is awake */
-#define PCIE_PCIE_LOCAL_REG_PCIE_SOC_WAKE_PCIE_LOCAL_REG (0x01E00000 + 0x3004)
+#define PCIE_SOC_PCIE_REG_PCIE_SCRATCH_0_SOC_PCIE_REG (0x01E04000 + 0x40)
+
 /* Timeout duration to validate UMAC wake status */
 #ifdef HAL_CONFIG_SLUB_DEBUG_ON
 #define FORCE_WAKE_DELAY_TIMEOUT_MS 500
@@ -44,6 +46,13 @@
 /* Validate UMAC status every 5ms */
 #define FORCE_WAKE_DELAY_MS 5
 #endif /* FORCE_WAKE */
+
+#ifdef CONFIG_PCI_LOW_POWER_INT_REG
+/* PCIe low power interrupt mask register */
+#define PCIE_LOW_POWER_INT_MASK_OFFSET	0x38044
+#define INTR_L1SS			BIT(3)
+#define INTR_CLKPM			BIT(4)
+#endif
 
 #ifdef QCA_HIF_HIA_EXTND
 extern int32_t frac, intval, ar900b_20_targ_clk, qca9888_20_targ_clk;
@@ -62,13 +71,16 @@ struct hang_event_bus_info {
 	uint16_t dev_id;
 } qdf_packed;
 
-/**
+/*
  * struct hif_msi_info - Structure to hold msi info
  * @magic: cookie
  * @magic_da: dma address
- * @dmaContext: dma address
+ * @dmacontext: dma address
  *
  * Structure to hold MSI information for PCIe interrupts
+ *
+ * NB: Intentionally not using kernel-doc comment since the kernel-doc
+ *     script doesn't handle the OS_DMA_MEM_CONTEXT() macro
  */
 struct hif_msi_info {
 	void *magic;
@@ -84,6 +96,7 @@ struct hif_msi_info {
  * @soc_force_wake_register_write_success: write to soc wake
  * @soc_force_wake_failure: soc force wake failure
  * @soc_force_wake_success: soc force wake success
+ * @mhi_force_wake_release_failure: mhi force wake release failure
  * @mhi_force_wake_release_success: mhi force wake release success
  * @soc_force_wake_release_success: soc force wake release
  */
@@ -99,10 +112,19 @@ struct hif_pci_stats {
 	uint32_t soc_force_wake_release_success;
 };
 
+struct hif_soc_info {
+	u32 family_number;
+	u32 device_number;
+	u32 major_version;
+	u32 minor_version;
+};
+
 struct hif_pci_softc {
 	struct HIF_CE_state ce_sc;
 	void __iomem *mem;      /* PCI address. */
 	void __iomem *mem_ce;   /* PCI address for CE. */
+	void __iomem *mem_cmem;   /* PCI address for CMEM. */
+	void __iomem *mem_pmm_base;   /* address for PMM. */
 	size_t mem_len;
 
 	struct device *dev;	/* For efficiency, should be first in struct */
@@ -111,7 +133,7 @@ struct hif_pci_softc {
 	/* 0 --> using legacy PCI line interrupts */
 	struct tasklet_struct intr_tq;  /* tasklet */
 	struct hif_msi_info msi_info;
-	int ce_msi_irq_num[CE_COUNT_MAX];
+	int ce_irq_num[CE_COUNT_MAX];
 	int irq;
 	int irq_event;
 	int cacheline_sz;
@@ -124,9 +146,6 @@ struct hif_pci_softc {
 	qdf_spinlock_t irq_lock;
 	qdf_work_t reschedule_tasklet_work;
 	uint32_t lcr_val;
-#ifdef FEATURE_RUNTIME_PM
-	struct hif_runtime_pm_ctx rpm_ctx;
-#endif
 	int (*hif_enable_pci)(struct hif_pci_softc *sc, struct pci_dev *pdev,
 			      const struct pci_device_id *id);
 	void (*hif_pci_deinit)(struct hif_pci_softc *sc);
@@ -137,6 +156,8 @@ struct hif_pci_softc {
 	/* Stores the affinity hint mask for each CE IRQ */
 	qdf_cpu_mask ce_irq_cpu_mask[CE_COUNT_MAX];
 #endif
+	struct hif_soc_info device_version;
+	qdf_spinlock_t force_wake_lock;
 };
 
 bool hif_pci_targ_is_present(struct hif_softc *scn, void *__iomem *mem);
@@ -184,7 +205,7 @@ int hif_pci_addr_in_boundary(struct hif_softc *scn, uint32_t offset);
 #ifdef FORCE_WAKE
 /**
  * hif_print_pci_stats() - Display HIF PCI stats
- * @hif_ctx - HIF pci handle
+ * @pci_scn: HIF pci handle
  *
  * Return: None
  */
@@ -196,13 +217,14 @@ void hif_print_pci_stats(struct hif_pci_softc *pci_scn)
 }
 #endif /* FORCE_WAKE */
 #ifdef HIF_BUS_LOG_INFO
-void hif_log_pcie_info(struct hif_softc *scn, uint8_t *data,
+bool hif_log_pcie_info(struct hif_softc *scn, uint8_t *data,
 		       unsigned int *offset);
 #else
 static inline
-void hif_log_pcie_info(struct hif_softc *scn, uint8_t *data,
+bool hif_log_pcie_info(struct hif_softc *scn, uint8_t *data,
 		       unsigned int *offset)
 {
+	return false;
 }
 #endif
 #endif /* __ATH_PCI_H__ */

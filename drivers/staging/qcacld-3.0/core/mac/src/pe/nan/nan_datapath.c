@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2016-2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -33,6 +33,7 @@
 #include "os_if_nan.h"
 #include "nan_public_structs.h"
 #include "nan_ucfg_api.h"
+#include "wlan_nan_api_i.h"
 
 /**
  * lim_add_ndi_peer() - Function to add ndi peer
@@ -80,8 +81,6 @@ static QDF_STATUS lim_add_ndi_peer(struct mac_context *mac_ctx,
 	pe_info("Need to create NDI Peer :" QDF_MAC_ADDR_FMT,
 		QDF_MAC_ADDR_REF(peer_mac_addr.bytes));
 
-	ucfg_nan_set_peer_mc_list(session->vdev, peer_mac_addr);
-
 	peer_idx = lim_assign_peer_idx(mac_ctx, session);
 	if (!peer_idx) {
 		pe_err("Invalid peer_idx: %d", peer_idx);
@@ -96,7 +95,7 @@ static QDF_STATUS lim_add_ndi_peer(struct mac_context *mac_ctx,
 		return QDF_STATUS_E_FAILURE;
 	}
 
-	/* wma decides NDI mode from wma->inferface struct */
+	/* wma decides NDI mode from wma->interface struct */
 	sta_ds->staType = STA_ENTRY_NDI_PEER;
 	status = lim_add_sta(mac_ctx, sta_ds, false, session);
 	if (QDF_STATUS_SUCCESS != status) {
@@ -330,9 +329,17 @@ void lim_process_ndi_del_sta_rsp(struct mac_context *mac_ctx,
 		pe_err("Failed to get vdev from id");
 		goto skip_event;
 	}
+
 	ucfg_nan_datapath_event_handler(psoc, vdev, NDP_PEER_DEPARTED,
 					&peer_ind);
+
 	wlan_objmgr_vdev_release_ref(vdev, WLAN_NAN_ID);
+
+	/*
+	 * Check if this peer was migrated from NAN to NDI.
+	 * If yes, then move the peer back to NAN.
+	 */
+	wlan_ndi_add_pasn_peer_to_nan(psoc, &peer_ind.peer_mac_addr);
 
 skip_event:
 	qdf_mem_free(del_sta_params);
@@ -403,8 +410,9 @@ void lim_ndi_del_bss_rsp(struct mac_context * mac_ctx,
 end:
 	/* Delete PE session once BSS is deleted */
 	if (session_entry) {
-		lim_send_sme_rsp(mac_ctx, eWNI_SME_STOP_BSS_RSP,
-			rc, session_entry->smeSessionId);
+		lim_send_stop_bss_response(mac_ctx,
+					   session_entry->vdev_id,
+					   rc);
 		pe_delete_session(mac_ctx, session_entry);
 		session_entry = NULL;
 	}

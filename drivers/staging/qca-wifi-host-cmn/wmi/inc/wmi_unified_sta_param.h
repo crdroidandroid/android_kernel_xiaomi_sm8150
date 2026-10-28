@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2013-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -42,13 +43,13 @@ struct sta_keep_alive_params {
 };
 
 /**
- * struct gtx_config_t - GTX config
+ * struct wmi_gtx_config - GTX config
  * @gtx_rt_mask: for HT and VHT rate masks
  * @gtx_usrcfg: host request for GTX mask
  * @gtx_threshold: PER Threshold (default: 10%)
  * @gtx_margin: PER margin (default: 2%)
- * @gtx_tcpstep: TCP step (default: 1)
- * @gtx_tpcMin: TCP min (default: 5)
+ * @gtx_tpcstep: TPC step (default: 1)
+ * @gtx_tpcmin: TPC min (default: 5)
  * @gtx_bwmask: BW mask (20/40/80/160 Mhz)
  */
 struct wmi_gtx_config {
@@ -90,23 +91,32 @@ struct wmi_gtx_config {
  *  bit 8-9: Reserve for roaming
  *  bit 10: Disable css power collapse if setting
  *  bit 11: Disable sys sleep if setting
- *  bit 12-31: Reserve for future useage
+ *  bit 12-31: Reserve for future usage
  * @vdev_id: vdev id
+ * @force_reset: bit 0 used as force reset to override the latency level as
+ * default for all the wlm clients
+ * @client_id_bitmask: clients of WLM Arbiter
  */
 struct wlm_latency_level_param {
 	uint16_t wlm_latency_level;
 	uint32_t wlm_latency_flags;
 	uint16_t vdev_id;
+#ifdef MULTI_CLIENT_LL_SUPPORT
+	uint32_t force_reset;
+	uint32_t client_id_bitmask;
+#endif
 };
 
 #define WMI_2_4_GHZ_MAX_FREQ  3000
 
 /**
  * struct vdev_ie_info_param - IE info
- * @vdev_id - vdev for which the IE is being sent
- * @ie_id - ID of the IE
- * @length - length of the IE data
- * @data - IE data
+ * @vdev_id: vdev for which the IE is being sent
+ * @ie_id: ID of the IE
+ * @length: length of the IE data
+ * @ie_source:
+ * @band:
+ * @data: IE data
  *
  * This structure is used to store the IE information.
  */
@@ -186,6 +196,46 @@ struct sar_limit_event {
 			sar_limit_row[MAX_SAR_LIMIT_ROWS_SUPPORTED];
 };
 
+#define WMI_PDEV_SET_CUSTOM_TX_PWR_MAX_BAND_NUM 3
+
+#define WMI_PDEV_SET_CUSTOM_TX_PWR_MAX_2G_CHAIN_NUM 2
+#define WMI_PDEV_SET_CUSTOM_TX_PWR_MAX_2G_RATE_NUM 18
+#define WMI_PDEV_SET_CUSTOM_TX_PWR_MAX_2G_RATE_NUM_EXT 8
+#define WMI_PDEV_SET_CUSTOM_TX_PWR_MAX_2G_TXPOWER_BITS \
+				WMI_PDEV_SET_CUSTOM_TX_PWR_MAX_2G_CHAIN_NUM * \
+				(WMI_PDEV_SET_CUSTOM_TX_PWR_MAX_2G_RATE_NUM + \
+				 WMI_PDEV_SET_CUSTOM_TX_PWR_MAX_2G_RATE_NUM_EXT)
+
+#define WMI_PDEV_SET_CUSTOM_TX_PWR_MAX_5G_6G_CHAIN_NUM 4
+#define WMI_PDEV_SET_CUSTOM_TX_PWR_MAX_5G_6G_RATE_NUM 24
+#define WMI_PDEV_SET_CUSTOM_TX_PWR_MAX_5G_6G_TXPOWER_BITS \
+			WMI_PDEV_SET_CUSTOM_TX_PWR_MAX_5G_6G_CHAIN_NUM * \
+			WMI_PDEV_SET_CUSTOM_TX_PWR_MAX_5G_6G_RATE_NUM
+
+#define TXPOWER_ARRAY_LEN \
+	WMI_PDEV_SET_CUSTOM_TX_PWR_MAX_2G_TXPOWER_BITS + \
+	2 * WMI_PDEV_SET_CUSTOM_TX_PWR_MAX_5G_6G_TXPOWER_BITS
+
+/**
+ * struct tx_power_per_mcs_rate - set tx power per mcs rate params
+ * @pdev_id: pdev id
+ * @bitmap_of_2G_band: per chain per mcs bitmap for 2G Band
+ * @bitmap_of_5G_band: per chain per mcs bitmap for 5G Band
+ * @bitmap_of_6G_band: per chain per mcs bitmap for 6G Band
+ * @txpower_array_len: length of the array containing tpc backoff value per mcs
+ * @txpower_array: array containing tpc backoff value to adjust txpower per mcs
+ */
+struct tx_power_per_mcs_rate {
+	uint32_t pdev_id;
+	uint32_t bitmap_of_2G_band[WMI_PDEV_SET_CUSTOM_TX_PWR_MAX_2G_CHAIN_NUM];
+	uint32_t bitmap_of_5G_band[
+				WMI_PDEV_SET_CUSTOM_TX_PWR_MAX_5G_6G_CHAIN_NUM];
+	uint32_t bitmap_of_6G_band[
+				WMI_PDEV_SET_CUSTOM_TX_PWR_MAX_5G_6G_CHAIN_NUM];
+	uint32_t txpower_array_len;
+	uint8_t txpower_array[TXPOWER_ARRAY_LEN];
+};
+
 #define WMI_UNIFIED_MAX_PMKID_LEN   16
 #define WMI_UNIFIED_MAX_PMK_LEN     64
 
@@ -227,7 +277,7 @@ struct wmi_unified_pmk_cache {
  * struct aggr_add_ts_param - ADDTS parameters
  * @tspecIdx: TSPEC handler uniquely identifying a TSPEC for a STA in a BSS
  * @tspec: tspec value
- * @status: CDF status
+ * @status: QDF status
  * @sessionId: session id
  * @vdev_id: vdev id
  */
@@ -258,7 +308,7 @@ struct periodic_tx_pattern {
 
 /**
  * struct flashing_req_params - led flashing parameter
- * @reqId: request id
+ * @req_id: request id
  * @pattern_id: pattern identifier. 0: disconnected 1: connected
  * @led_x0: led flashing parameter0
  * @led_x1: led flashing parameter1

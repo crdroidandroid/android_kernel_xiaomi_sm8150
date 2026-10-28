@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2017-2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -28,6 +28,60 @@
 #include <wlan_objmgr_pdev_obj.h>
 #include <wlan_objmgr_vdev_obj.h>
 #include "../../core/src/wlan_scan_main.h"
+
+#ifdef FEATURE_SET
+/**
+ * wlan_scan_get_feature_info() - Get scan feature set info
+ * @psoc: pointer to psoc object
+ * @scan_feature_set: feature set info which needs to be filled
+ *
+ * Return: none
+ */
+void wlan_scan_get_feature_info(struct wlan_objmgr_psoc *psoc,
+				struct wlan_scan_features *scan_feature_set);
+#endif
+
+/**
+ * wlan_scan_get_scan_cache_report_max_time_in_sec() - Get scan cache report
+ * max time in second info
+ * @psoc: pointer to psoc object
+ *
+ * Return: scan cache report max time in min value
+ */
+uint64_t
+wlan_scan_get_scan_cache_report_max_time_in_sec(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * wlan_scan_get_scan_entry_by_mac_freq() - API to get scan entry
+ * info from scan db by mac addr
+ * @pdev: pointer to pdev object
+ * @bssid: pointer to mac addr
+ * @freq: frequency for scan filter
+ *
+ * Return: scan entry if found, else NULL
+ */
+struct scan_cache_entry *
+wlan_scan_get_scan_entry_by_mac_freq(struct wlan_objmgr_pdev *pdev,
+				     struct qdf_mac_addr *bssid,
+				     uint16_t freq);
+
+/*
+ * wlan_scan_entry_by_bssid_and_security() - API to get scan entry
+ * from the bssid and crypto params of the vdev
+ * @pdev: pointer to pdev object
+ * @bssid: pointer to mac addr
+ * @vdev_id: vdev id
+ * @ch_freq: channel frequency
+ *
+ * Return: scan entry if found, else NULL
+ *
+ * Caller needs to free the scan entry after use
+ */
+struct scan_cache_entry *
+wlan_scan_entry_by_bssid_and_security(struct wlan_objmgr_pdev *pdev,
+				      struct qdf_mac_addr *bssid,
+				      uint8_t vdev_id,
+				      qdf_freq_t ch_freq);
 
 /**
  * wlan_scan_cfg_set_active_2g_dwelltime() - API to set scan active 2g dwelltime
@@ -100,11 +154,28 @@ QDF_STATUS wlan_scan_cfg_get_passive_6g_dwelltime(struct wlan_objmgr_psoc *psoc,
  */
 void wlan_scan_cfg_get_min_dwelltime_6g(struct wlan_objmgr_psoc *psoc,
 					uint32_t *min_dwell_time_6ghz);
+
+/**
+ * wlan_scan_cfg_set_scan_mode_6g() - API to set scan mode for 6 GHz
+ * @psoc: pointer to psoc object
+ * @scan_mode_6g: scan mode value for 6 GHz
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlan_scan_cfg_set_scan_mode_6g(struct wlan_objmgr_psoc *psoc,
+					  enum scan_mode_6ghz scan_mode_6g);
 #else
 static inline
 void wlan_scan_cfg_get_min_dwelltime_6g(struct wlan_objmgr_psoc *psoc,
 					uint32_t *min_dwell_time_6ghz)
 {
+}
+
+static inline
+QDF_STATUS wlan_scan_cfg_set_scan_mode_6g(struct wlan_objmgr_psoc *psoc,
+					  enum scan_mode_6ghz scan_mode_6g)
+{
+	return QDF_STATUS_E_NOSUPPORT;
 }
 #endif
 
@@ -145,6 +216,30 @@ void wlan_scan_cfg_set_passive_dwelltime(struct wlan_objmgr_psoc *psoc,
  */
 void wlan_scan_cfg_get_passive_dwelltime(struct wlan_objmgr_psoc *psoc,
 					 uint32_t *dwell_time);
+
+/*
+ * wlan_scan_update_pno_dwell_time() - update active and passive dwell time
+ * depending on active concurrency modes
+ * @vdev: vdev object pointer
+ * @req: scan request
+ *
+ * Return: void
+ */
+void wlan_scan_update_pno_dwell_time(struct wlan_objmgr_vdev *vdev,
+				     struct pno_scan_req_params *req,
+				     struct scan_default_params *scan_def);
+
+/*
+ * wlan_scan_update_low_latency_profile_chnlist() - Low latency SAP + scan
+ * concurrencies
+ * @vdev: vdev object pointer
+ * @req: scan request
+ *
+ * Return: void
+ */
+void wlan_scan_update_low_latency_profile_chnlist(
+				struct wlan_objmgr_vdev *vdev,
+				struct scan_start_request *req);
 
 /**
  * wlan_scan_cfg_get_conc_active_dwelltime() - Get concurrent active dwelltime
@@ -248,8 +343,9 @@ bool wlan_scan_is_snr_monitor_enabled(struct wlan_objmgr_psoc *psoc);
  * scheduler thread
  * @psoc: psoc context
  * @buf: frame buf
- * @params: rx event params
+ * @rx_param: rx event params
  * @frm_type: frame type
+ * @is_gen_entry: is generated entry
  *
  * handle bcn without posting to scheduler thread, this should be called
  * while caller is already in scheduler thread context
@@ -260,7 +356,8 @@ QDF_STATUS
 wlan_scan_process_bcn_probe_rx_sync(struct wlan_objmgr_psoc *psoc,
 				    qdf_nbuf_t buf,
 				    struct mgmt_rx_event_params *rx_param,
-				    enum mgmt_frame_type frm_type);
+				    enum mgmt_frame_type frm_type,
+				    bool is_gen_entry);
 
 /**
  * wlan_scan_get_aging_time  - Get the scan aging time config
@@ -269,6 +366,16 @@ wlan_scan_process_bcn_probe_rx_sync(struct wlan_objmgr_psoc *psoc,
  * Return: Scan aging time config
  */
 qdf_time_t wlan_scan_get_aging_time(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * wlan_scan_set_aging_time  - Set the scan aging time config
+ * @psoc: psoc context
+ * @time: scan aging time
+ *
+ * Return: success or error code.
+ */
+QDF_STATUS wlan_scan_set_aging_time(struct wlan_objmgr_psoc *psoc,
+				    qdf_time_t time);
 
 /**
  * wlan_scan_purge_results() - purge the scan list
@@ -336,6 +443,66 @@ QDF_STATUS wlan_scan_start(struct scan_start_request *req);
 QDF_STATUS wlan_scan_cancel(struct scan_cancel_request *req);
 
 /**
+ * wlan_scan_get_scan_id() - Public API to allocate scan ID
+ * @psoc: psoc object
+ *
+ * Public API, allocates a new scan id for caller
+ *
+ * Return: newly allocated scan ID
+ */
+wlan_scan_id
+wlan_scan_get_scan_id(struct wlan_objmgr_psoc *psoc);
+
+/**
+ * wlan_scan_init_default_params() - Public API to initialize scan params
+ * @vdev: vdev object
+ * @req: scan request object
+ *
+ * Public API to initialize scan start request with defaults scan params
+ *
+ * Return: QDF_STATUS_SUCCESS or error code
+ */
+QDF_STATUS
+wlan_scan_init_default_params(struct wlan_objmgr_vdev *vdev,
+			      struct scan_start_request *req);
+
+/**
+ * wlan_scan_register_requester() - Public API, assigns requester ID
+ * to caller and registers scan event call back handler
+ * @psoc:       psoc object
+ * @module_name:name of requester module
+ * @event_cb:   event callback function pointer
+ * @arg:        argument to @event_cb
+ *
+ * API, allows other components to allocate requester id.
+ * Normally used by modules at init time to register their callback
+ * and get one requester id. @event_cb will be invoked for
+ * all scan events whose requester id matches with @requester.
+ *
+ * Return: assigned non zero requester id for success
+ *         zero (0) for failure
+ */
+wlan_scan_requester
+wlan_scan_register_requester(struct wlan_objmgr_psoc *psoc,
+			     uint8_t *module_name,
+			     scan_event_handler event_cb,
+			     void *arg);
+
+/**
+ * wlan_scan_unregister_requester() -Public API, reclaims previously
+ * allocated requester ID
+ * @psoc:       psoc object
+ * @requester:  requester ID to reclaim.
+ *
+ * API, reclaims previously allocated requester id.
+ *
+ * Return: void
+ */
+void
+wlan_scan_unregister_requester(struct wlan_objmgr_psoc *psoc,
+			       wlan_scan_requester requester);
+
+/**
  * wlan_scan_cfg_skip_6g_and_indoor_freq() - API to get 6g and indoor freq
  * scan ini val
  * @psoc: psoc object
@@ -344,4 +511,198 @@ QDF_STATUS wlan_scan_cancel(struct scan_cancel_request *req);
  */
 bool wlan_scan_cfg_skip_6g_and_indoor_freq(
 			struct wlan_objmgr_psoc *psoc);
+
+/**
+ * wlan_scan_register_mbssid_cb() - register api to inform bcn/probe rsp
+ * @psoc: psoc object
+ * @cb: callback to be registered
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlan_scan_register_mbssid_cb(struct wlan_objmgr_psoc *psoc,
+					update_mbssid_bcn_prb_rsp cb);
+
+/**
+ * wlan_scan_get_entry_by_mac_addr() - Get bcn/probe rsp from scan db
+ * @pdev: pdev info
+ * @bssid: BSSID of the bcn/probe response to be fetched from scan db
+ * @frame: Frame from scan db with given bssid.
+ *
+ * This is a wrapper to fetch the bcn/probe rsp frame with given mac address
+ * through scm_scan_get_entry_by_mac_addr(). scm_scan_get_entry_by_mac_add()
+ * allocates memory for the frame and it's caller responsibility to free
+ * the memory once it's done with the usage i.e. frame->ptr.
+ *
+ * Return: QDF_STATUS_SUCCESS if scan entry is present in db
+ */
+QDF_STATUS
+wlan_scan_get_entry_by_mac_addr(struct wlan_objmgr_pdev *pdev,
+				struct qdf_mac_addr *bssid,
+				struct element_info *frame);
+
+/**
+ * wlan_scan_get_last_scan_ageout_time() - API to get last scan
+ * ageout time
+ * @psoc: psoc object
+ * @last_scan_ageout_time: last scan ageout time
+ *
+ * Return: void
+ */
+void
+wlan_scan_get_last_scan_ageout_time(struct wlan_objmgr_psoc *psoc,
+				    uint32_t *last_scan_ageout_time);
+/**
+ * wlan_scan_get_entry_by_bssid() - function to get scan entry by bssid
+ * @pdev: pdev object
+ * @bssid: bssid to be fetched from scan db
+ *
+ * Return : scan entry if found, else NULL
+ */
+struct scan_cache_entry *
+wlan_scan_get_entry_by_bssid(struct wlan_objmgr_pdev *pdev,
+			     struct qdf_mac_addr *bssid);
+
+/**
+ * wlan_scan_get_mld_addr_by_link_addr() - Function to get MLD address
+ * in the scan entry from the link BSSID.
+ * @pdev: pdev object
+ * @link_addr: Link BSSID to match the scan filter
+ * @mld_mac_addr: Pointer to fill the MLD address.
+ *
+ * A wrapper API which fills @mld_mac_addr with MLD address of scan entry
+ * whose bssid field matches @link_addr.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_scan_get_mld_addr_by_link_addr(struct wlan_objmgr_pdev *pdev,
+				    struct qdf_mac_addr *link_addr,
+				    struct qdf_mac_addr *mld_mac_addr);
+
+#ifdef WLAN_AUX_SUPPORT
+/**
+ * wlan_scan_get_aux_support() - get aux scan policy
+ * @psoc: psoc object
+ *
+ * Set aux scan bits in scan_ctrl_ext_flag value depending on scan type.
+ *
+ * Return: true/false
+ */
+bool wlan_scan_get_aux_support(struct wlan_objmgr_psoc *psoc);
+#else
+static inline bool wlan_scan_get_aux_support(struct wlan_objmgr_psoc *psoc)
+{
+	return false;
+}
+#endif /*WLAN_AUX_SUPPORT*/
+
+static inline bool
+wlan_scan_entries_contain_cmn_akm(struct scan_cache_entry *entry1,
+				  struct scan_cache_entry *entry2)
+{
+	return scm_scan_entries_contain_cmn_akm(entry1, entry2);
+}
+
+#ifdef FEATURE_WLAN_ZERO_POWER_SCAN
+/**
+ * wlan_cfg80211_scan_request_cached_scan_report() - Function to send command
+ * to FW to get the cached scan report.
+ * @wiphy: Global WIPHY pointer.
+ * @wdev: WDEV pointer on the interface.
+ * @pdev: PDEV object manager.
+ *
+ * The API checks the FW capability on whether a request can be sent to FW
+ * to get cached scan report while the device is in WOW and waits for FW
+ * response. To avoid entering WOW while waiting, the API takes wakelock and
+ * RTPM lock. The wait will resume on FW event completing the event or when
+ * timeouts.
+ *
+ * On success, in the same context a vendor response is sent with the fetched
+ * scan report.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_cfg80211_scan_request_cached_scan_report(struct wiphy *wiphy,
+					      struct wireless_dev *wdev,
+					      struct wlan_objmgr_pdev *pdev);
+
+/**
+ * wlan_scan_cached_scan_report_ev_handler() - Handler API for received
+ * cached scan report from FW.
+ * @pdev: PDEV object manager
+ * @data: Pointer to data extracted from FW event.
+ *
+ * The API completes the data processing for any waiting threads to consume and
+ * if no threads are waiting the buffer pointed by @data is consumed by this
+ * API. The API makes sure to typecast or conversions if any for the consumers
+ * to use.
+ *
+ * Return: QDF_STATUS.
+ */
+QDF_STATUS
+wlan_scan_cached_scan_report_ev_handler(struct wlan_objmgr_pdev *pdev,
+					void *data);
+
+static inline bool
+wlan_scan_get_cached_scan_report_fw_cap(struct wlan_objmgr_pdev *pdev)
+{
+	return scm_scan_get_cached_scan_report_fw_cap(pdev);
+}
+
+/**
+ * wlan_scan_register_cached_scan_ev_handler() - Wrapper API to register
+ * callback function to handle cached scan report
+ * @pdev: PDEV object manager
+ *
+ * Return: void
+ */
+void wlan_scan_register_cached_scan_ev_handler(struct wlan_objmgr_pdev *pdev);
+
+/**
+ * wlan_scan_deregister_cached_scan_ev_handler() - Wrapper API to deregister
+ * callback function to handle cached scan report.
+ * @pdev: PDEV object manager.
+ * Returun: void
+ */
+void wlan_scan_deregister_cached_scan_ev_handler(struct wlan_objmgr_pdev *pdev);
+
+static inline QDF_STATUS
+wlan_scan_request_cached_scan_report(struct wlan_objmgr_pdev *pdev)
+{
+	return scm_scan_request_cached_scan_report(pdev);
+}
+#else
+static inline void
+wlan_scan_register_cached_scan_ev_handler(struct wlan_objmgr_pdev *pdev)
+{
+}
+
+static inline void
+wlan_scan_deregister_cached_scan_ev_handler(struct wlan_objmgr_pdev *pdev)
+{
+}
+#endif
+
+/**
+ * wlan_scan_set_obss_scan_enable() - Wrapper API to set OBSS scan enable flag
+ * @vdev: vdev pointer
+ *
+ * Returun: void
+ */
+void wlan_scan_set_obss_scan_enable(struct wlan_objmgr_vdev *vdev);
+
+/**
+ * wlan_scan_flush_results() - Flush scan results from the scan cache
+ * @pdev: pointer to pdev object
+ * @filter: filter to apply for flushing results
+ *
+ * This function flushes scan results from the scan cache based on the
+ * provided filter. If filter is NULL, all scan results for the pdev
+ * will be flushed.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, error code otherwise.
+ */
+QDF_STATUS wlan_scan_flush_results(struct wlan_objmgr_pdev *pdev,
+				   struct scan_filter *filter);
 #endif

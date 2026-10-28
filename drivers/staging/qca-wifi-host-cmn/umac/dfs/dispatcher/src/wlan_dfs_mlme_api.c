@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2016-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  *
  * Permission to use, copy, modify, and/or distribute this software for
@@ -27,7 +28,7 @@
 #include "../../core/src/dfs.h"
 #include "scheduler_api.h"
 #include <wlan_reg_ucfg_api.h>
-#ifdef QCA_MCL_DFS_SUPPORT
+#ifdef MOBILE_DFS_SUPPORT
 #include "wni_api.h"
 #endif
 
@@ -40,19 +41,29 @@ void dfs_mlme_start_rcsa(struct wlan_objmgr_pdev *pdev,
 }
 #endif
 
-#ifndef QCA_MCL_DFS_SUPPORT
+#if defined(WLAN_DFS_PARTIAL_OFFLOAD) && defined(HOST_DFS_SPOOF_TEST)
+void dfs_mlme_proc_spoof_success(struct wlan_objmgr_pdev *pdev)
+{
+	if (global_dfs_to_mlme.mlme_proc_spoof_success)
+		global_dfs_to_mlme.mlme_proc_spoof_success(pdev);
+}
+#endif
+
+#ifndef MOBILE_DFS_SUPPORT
 void dfs_mlme_mark_dfs(struct wlan_objmgr_pdev *pdev,
 		uint8_t ieee,
 		uint16_t freq,
 		uint16_t vhtop_ch_freq_seg2,
-		uint64_t flags)
+		uint64_t flags,
+		uint16_t dfs_radar_bitmap)
 {
 	if (global_dfs_to_mlme.mlme_mark_dfs)
 		global_dfs_to_mlme.mlme_mark_dfs(pdev,
 				ieee,
 				freq,
 				vhtop_ch_freq_seg2,
-				flags);
+				flags,
+				dfs_radar_bitmap);
 }
 #else /* Else of ndef MCL_DFS_SUPPORT */
 static void dfs_send_radar_ind(struct wlan_objmgr_pdev *pdev,
@@ -76,7 +87,8 @@ void dfs_mlme_mark_dfs(struct wlan_objmgr_pdev *pdev,
 		uint8_t ieee,
 		uint16_t freq,
 		uint16_t vhtop_ch_freq_seg2,
-		uint64_t flags)
+		uint64_t flags,
+		uint16_t dfs_radar_bitmap)
 {
 	struct wlan_objmgr_vdev *vdev;
 
@@ -94,17 +106,7 @@ void dfs_mlme_mark_dfs(struct wlan_objmgr_pdev *pdev,
 }
 #endif
 
-#ifndef QCA_MCL_DFS_SUPPORT
-#ifdef CONFIG_CHAN_NUM_API
-void dfs_mlme_start_csa(struct wlan_objmgr_pdev *pdev,
-		uint8_t ieee_chan, uint16_t freq,
-		uint8_t cfreq2, uint64_t flags)
-{
-	if (global_dfs_to_mlme.mlme_start_csa)
-		global_dfs_to_mlme.mlme_start_csa(pdev, ieee_chan, freq, cfreq2,
-				flags);
-}
-#endif
+#ifndef MOBILE_DFS_SUPPORT
 #ifdef CONFIG_CHAN_FREQ_API
 void dfs_mlme_start_csa_for_freq(struct wlan_objmgr_pdev *pdev,
 				 uint8_t ieee_chan, uint16_t freq,
@@ -116,26 +118,6 @@ void dfs_mlme_start_csa_for_freq(struct wlan_objmgr_pdev *pdev,
 }
 #endif
 #else
-#ifdef CONFIG_CHAN_NUM_API
-void dfs_mlme_start_csa(struct wlan_objmgr_pdev *pdev,
-			uint8_t ieee_chan, uint16_t freq,
-			uint8_t cfreq2, uint64_t flags)
-{
-	struct wlan_objmgr_vdev *vdev;
-
-	if (!pdev) {
-		dfs_err(NULL, WLAN_DEBUG_DFS_ALWAYS,  "null pdev");
-		return;
-	}
-
-	vdev = wlan_pdev_peek_active_first_vdev(pdev, WLAN_DFS_ID);
-
-	if (vdev) {
-		dfs_send_radar_ind(pdev, vdev, NULL);
-		wlan_objmgr_vdev_release_ref(vdev, WLAN_DFS_ID);
-	}
-}
-#endif
 #ifdef CONFIG_CHAN_FREQ_API
 void dfs_mlme_start_csa_for_freq(struct wlan_objmgr_pdev *pdev,
 				 uint8_t ieee_chan, uint16_t freq,
@@ -158,7 +140,7 @@ void dfs_mlme_start_csa_for_freq(struct wlan_objmgr_pdev *pdev,
 #endif
 #endif
 
-#ifndef QCA_MCL_DFS_SUPPORT
+#ifndef MOBILE_DFS_SUPPORT
 void dfs_mlme_proc_cac(struct wlan_objmgr_pdev *pdev, uint32_t vdev_id)
 {
 	if (global_dfs_to_mlme.mlme_proc_cac)
@@ -186,36 +168,6 @@ void dfs_mlme_deliver_event_up_after_cac(struct wlan_objmgr_pdev *pdev)
 		global_dfs_to_mlme.mlme_deliver_event_up_after_cac(
 				pdev);
 }
-
-void dfs_mlme_get_dfs_ch_nchans(struct wlan_objmgr_pdev *pdev,
-		int *nchans)
-{
-	if (global_dfs_to_mlme.mlme_get_dfs_ch_nchans)
-		global_dfs_to_mlme.mlme_get_dfs_ch_nchans(pdev,
-				nchans);
-}
-
-#ifdef CONFIG_CHAN_NUM_API
-QDF_STATUS dfs_mlme_get_extchan(struct wlan_objmgr_pdev *pdev,
-		uint16_t *dfs_ch_freq,
-		uint64_t *dfs_ch_flags,
-		uint16_t *dfs_ch_flagext,
-		uint8_t *dfs_ch_ieee,
-		uint8_t *dfs_ch_vhtop_ch_freq_seg1,
-		uint8_t *dfs_ch_vhtop_ch_freq_seg2)
-{
-	if (global_dfs_to_mlme.mlme_get_extchan)
-		return global_dfs_to_mlme.mlme_get_extchan(pdev,
-				dfs_ch_freq,
-				dfs_ch_flags,
-				dfs_ch_flagext,
-				dfs_ch_ieee,
-				dfs_ch_vhtop_ch_freq_seg1,
-				dfs_ch_vhtop_ch_freq_seg2);
-
-	return QDF_STATUS_E_FAILURE;
-}
-#endif
 
 #ifdef CONFIG_CHAN_FREQ_API
 QDF_STATUS dfs_mlme_get_extchan_for_freq(struct wlan_objmgr_pdev *pdev,
@@ -265,34 +217,6 @@ int dfs_mlme_ieee2mhz(struct wlan_objmgr_pdev *pdev, int ieee, uint64_t flag)
 	return freq;
 }
 
-#ifdef CONFIG_CHAN_NUM_API
-QDF_STATUS
-dfs_mlme_find_dot11_channel(struct wlan_objmgr_pdev *pdev,
-			    uint8_t ieee,
-			    uint8_t des_cfreq2,
-			    int mode,
-			    uint16_t *dfs_ch_freq,
-			    uint64_t *dfs_ch_flags,
-			    uint16_t *dfs_ch_flagext,
-			    uint8_t *dfs_ch_ieee,
-			    uint8_t *dfs_ch_vhtop_ch_freq_seg1,
-			    uint8_t *dfs_ch_vhtop_ch_freq_seg2)
-{
-	if (global_dfs_to_mlme.mlme_find_dot11_channel)
-		return global_dfs_to_mlme.mlme_find_dot11_channel(pdev,
-								  ieee,
-								  des_cfreq2,
-								  mode,
-								  dfs_ch_freq,
-								  dfs_ch_flags,
-								  dfs_ch_flagext,
-								  dfs_ch_ieee,
-								  dfs_ch_vhtop_ch_freq_seg1,
-								  dfs_ch_vhtop_ch_freq_seg2);
-	return QDF_STATUS_E_FAILURE;
-}
-#endif
-
 #ifdef CONFIG_CHAN_FREQ_API
 QDF_STATUS
 dfs_mlme_find_dot11_chan_for_freq(struct wlan_objmgr_pdev *pdev,
@@ -325,53 +249,6 @@ dfs_mlme_find_dot11_chan_for_freq(struct wlan_objmgr_pdev *pdev,
 }
 #endif
 
-#ifdef CONFIG_CHAN_NUM_API
-void dfs_mlme_get_dfs_ch_channels(struct wlan_objmgr_pdev *pdev,
-		uint16_t *dfs_ch_freq,
-		uint64_t *dfs_ch_flags,
-		uint16_t *dfs_ch_flagext,
-		uint8_t *dfs_ch_ieee,
-		uint8_t *dfs_ch_vhtop_ch_freq_seg1,
-		uint8_t *dfs_ch_vhtop_ch_freq_seg2,
-		int index)
-{
-	if (global_dfs_to_mlme.mlme_get_dfs_ch_channels)
-		global_dfs_to_mlme.mlme_get_dfs_ch_channels(pdev,
-				dfs_ch_freq,
-				dfs_ch_flags,
-				dfs_ch_flagext,
-				dfs_ch_ieee,
-				dfs_ch_vhtop_ch_freq_seg1,
-				dfs_ch_vhtop_ch_freq_seg2,
-				index);
-}
-#endif
-
-#ifdef CONFIG_CHAN_FREQ_API
-void dfs_mlme_get_dfs_channels_for_freq(struct wlan_objmgr_pdev *pdev,
-					uint16_t *dfs_chan_freq,
-					uint64_t *dfs_chan_flags,
-					uint16_t *dfs_chan_flagext,
-					uint8_t *dfs_chan_ieee,
-					uint8_t *dfs_chan_vhtop_freq_seg1,
-					uint8_t *dfs_chan_vhtop_freq_seg2,
-					uint16_t *dfs_ch_mhz_freq_seg1,
-					uint16_t *dfs_ch_mhz_freq_seg2,
-					int index)
-{
-	if (global_dfs_to_mlme.mlme_get_dfs_channels_for_freq)
-		global_dfs_to_mlme.mlme_get_dfs_channels_for_freq(pdev,
-				dfs_chan_freq,
-				dfs_chan_flags,
-				dfs_chan_flagext,
-				dfs_chan_ieee,
-				dfs_chan_vhtop_freq_seg1,
-				dfs_chan_vhtop_freq_seg2,
-				dfs_ch_mhz_freq_seg1,
-				dfs_ch_mhz_freq_seg2,
-				index);
-}
-#endif
 
 uint32_t dfs_mlme_dfs_ch_flags_ext(struct wlan_objmgr_pdev *pdev)
 {
@@ -382,6 +259,17 @@ uint32_t dfs_mlme_dfs_ch_flags_ext(struct wlan_objmgr_pdev *pdev)
 				&flag_ext);
 
 	return flag_ext;
+}
+
+struct dfsreq_nolinfo *
+dfs_mlme_nol_alloc_nol(struct wlan_objmgr_pdev *pdev)
+{
+	struct dfsreq_nolinfo *dfs_mm_nolinfo = NULL;
+
+	if (global_dfs_to_mlme.mlme_dfs_alloc_nol)
+		global_dfs_to_mlme.mlme_dfs_alloc_nol(pdev, &dfs_mm_nolinfo);
+
+	return dfs_mm_nolinfo;
 }
 
 void dfs_mlme_channel_change_by_precac(struct wlan_objmgr_pdev *pdev)
@@ -398,6 +286,20 @@ void dfs_mlme_nol_timeout_notification(struct wlan_objmgr_pdev *pdev)
 				pdev);
 }
 
+void dfs_mlme_set_tx_flag(struct wlan_objmgr_pdev *pdev, bool is_tx_allowed)
+{
+	if (global_dfs_to_mlme.mlme_set_tx_flag)
+		global_dfs_to_mlme.mlme_set_tx_flag(pdev, is_tx_allowed);
+}
+
+bool dfs_mlme_is_pdev_valid(struct wlan_objmgr_pdev *pdev)
+{
+	if (global_dfs_to_mlme.mlme_is_pdev_valid_for_curhwmode)
+	    return global_dfs_to_mlme.mlme_is_pdev_valid_for_curhwmode(pdev);
+
+	return false;
+}
+
 void dfs_mlme_clist_update(struct wlan_objmgr_pdev *pdev,
 		void *nollist,
 		int nentries)
@@ -407,25 +309,6 @@ void dfs_mlme_clist_update(struct wlan_objmgr_pdev *pdev,
 				nollist,
 				nentries);
 }
-
-#ifdef CONFIG_CHAN_NUM_API
-int dfs_mlme_get_cac_timeout(struct wlan_objmgr_pdev *pdev,
-		uint16_t dfs_ch_freq,
-		uint8_t dfs_ch_vhtop_ch_freq_seg2,
-		uint64_t dfs_ch_flags)
-{
-	int cac_timeout = 0;
-
-	if (global_dfs_to_mlme.mlme_get_cac_timeout)
-		global_dfs_to_mlme.mlme_get_cac_timeout(pdev,
-				dfs_ch_freq,
-				dfs_ch_vhtop_ch_freq_seg2,
-				dfs_ch_flags,
-				&cac_timeout);
-
-	return cac_timeout;
-}
-#endif
 
 #ifdef CONFIG_CHAN_FREQ_API
 int dfs_mlme_get_cac_timeout_for_freq(struct wlan_objmgr_pdev *pdev,
@@ -508,20 +391,4 @@ bool dfs_mlme_is_opmode_sta(struct wlan_objmgr_pdev *pdev)
 		return false;
 
 	return global_dfs_to_mlme.mlme_is_opmode_sta(pdev);
-}
-
-void dfs_mlme_acquire_radar_mode_switch_lock(struct wlan_objmgr_pdev *pdev)
-{
-	if (!global_dfs_to_mlme.mlme_acquire_radar_mode_switch_lock)
-		return;
-
-	global_dfs_to_mlme.mlme_acquire_radar_mode_switch_lock(pdev);
-}
-
-void dfs_mlme_release_radar_mode_switch_lock(struct wlan_objmgr_pdev *pdev)
-{
-	if (!global_dfs_to_mlme.mlme_release_radar_mode_switch_lock)
-		return;
-
-	global_dfs_to_mlme.mlme_release_radar_mode_switch_lock(pdev);
 }

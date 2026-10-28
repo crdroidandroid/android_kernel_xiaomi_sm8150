@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2016-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  *
  * Permission to use, copy, modify, and/or distribute this software for
@@ -80,24 +81,9 @@
 /* WLAN 5GHz channel number 170 freq */
 #define DFS_CHAN_170_FREQ        (5852)
 
-
+#define IS_CHAN_DFS(_flags) ((_flags) & REGULATORY_CHAN_RADAR)
 
 extern struct dfs_to_mlme global_dfs_to_mlme;
-
-/**
- * utils_dfs_cac_valid_reset() - Cancels the dfs_cac_valid_timer timer.
- * @pdev: Pointer to DFS pdev object.
- * @prevchan_ieee: Prevchan number.
- * @prevchan_flags: Prevchan flags.
- *
- * Wrapper function for dfs_cac_valid_reset(). This function called from
- * outside of DFS component.
- */
-#ifdef CONFIG_CHAN_NUM_API
-QDF_STATUS utils_dfs_cac_valid_reset(struct wlan_objmgr_pdev *pdev,
-		uint8_t prevchan_ieee,
-		uint32_t prevchan_flags);
-#endif
 
 /**
  * utils_dfs_cac_valid_reset_for_freq() - Cancels the dfs_cac_valid_timer timer.
@@ -141,17 +127,6 @@ bool utils_dfs_is_freq_in_nol(struct wlan_objmgr_pdev *pdev, uint32_t freq);
 QDF_STATUS utils_dfs_reset_precaclists(struct wlan_objmgr_pdev *pdev);
 
 /**
- * utils_dfs_unmark_precac_nol() - Clears precac channel marked as NOL.
- * @pdev: Pointer to DFS pdev object.
- * @chan: channel to be unmarked as NOL.
- *
- * Return void.
- */
-#ifdef CONFIG_CHAN_NUM_API
-void utils_dfs_unmark_precac_nol(struct wlan_objmgr_pdev *pdev, uint8_t chan);
-#endif
-
-/**
  * utils_dfs_unmark_precac_nol_for_freq() - Clears precac channel marked as NOL.
  * @pdev: Pointer to DFS pdev object.
  * @chan_freq: channel freq to be unmarked as NOL.
@@ -187,30 +162,12 @@ QDF_STATUS utils_dfs_start_precac_timer(struct wlan_objmgr_pdev *pdev);
 
 #ifdef WLAN_DFS_PRECAC_AUTO_CHAN_SUPPORT
 /**
- * utils_dfs_precac_decide_pref_chan() - Choose preferred channel
- * @pdev: Pointer to DFS pdev object.
- * @ch_ieee: Pointer to channel number.
- * @mode: Configured PHY mode.
- *
- * Wrapper function for dfs_decide_precac_preferred_chan(). This
- * function called from outside of dfs component.
- *
- * Return: True if intermediate channel needs to configure. False otherwise.
- */
-#ifdef CONFIG_CHAN_NUM_API
-bool
-utils_dfs_precac_decide_pref_chan(struct wlan_objmgr_pdev *pdev,
-				  uint8_t *ch_ieee,
-				  enum wlan_phymode mode);
-#endif
-
-/**
- * utils_dfs_precac_decide_pref_chan() - Choose preferred channel
+ * utils_dfs_precac_decide_pref_chan_for_freq() - Choose preferred channel
  * @pdev: Pointer to DFS pdev object.
  * @ch_freq: Pointer to channel frequency.
  * @mode: Configured PHY mode.
  *
- * Wrapper function for dfs_decide_precac_preferred_chan(). This
+ * Wrapper function for dfs_decide_precac_preferred_chan_for_freq(). This
  * function called from outside of dfs component.
  *
  * Return: True if intermediate channel needs to configure. False otherwise.
@@ -242,6 +199,26 @@ QDF_STATUS utils_dfs_cancel_cac_timer(struct wlan_objmgr_pdev *pdev);
 QDF_STATUS utils_dfs_start_cac_timer(struct wlan_objmgr_pdev *pdev);
 
 /**
+ * utils_dfs_deliver_cac_state_events() - Deliver CAC related user space
+ * events.
+ * @pdev: Pointer to DFS pdev object.
+ *
+ * wrapper function for dfs_deliver_cac_state_events(). this
+ * function called from outside of dfs component.
+ */
+QDF_STATUS utils_dfs_deliver_cac_state_events(struct wlan_objmgr_pdev *pdev);
+
+/**
+ * utils_dfs_deliver_cac_state_events_for_prevchan() - Deliver CAC
+ * related user space events.
+ * @pdev: Pointer to DFS pdev object.
+ *
+ * wrapper function for dfs_deliver_cac_state_events_for_prevchan(). this
+ * function called from outside of dfs component.
+ */
+QDF_STATUS
+utils_dfs_deliver_cac_state_events_for_prevchan(struct wlan_objmgr_pdev *pdev);
+/**
  * utils_dfs_cac_stop() - Clear the AP CAC timer.
  * @pdev: Pointer to DFS pdev object.
  *
@@ -269,6 +246,35 @@ QDF_STATUS utils_dfs_stacac_stop(struct wlan_objmgr_pdev *pdev);
  */
 QDF_STATUS utils_dfs_get_usenol(struct wlan_objmgr_pdev *pdev,
 		uint16_t *usenol);
+
+/**
+ * utils_dfs_is_spruce_spur_war_applicable() - Is Spruce spur WAR applicable
+ * @pdev: Pointer to DFS pdev object.
+ *
+ * Spur or leakage transmissions is observed in Spruce HW in
+ * frequencies from 5260MHz to 5320MHz when one of the following
+ * conditions is true,
+ * i) The AP is transmitting in 52/56/60/64 in 80MHz mode and then the  AP
+ * moves to the adjacent channel 36/44/48 in 80MHz mode and starts
+ * transmitting.
+ * ii) The AP is transmitting in 36/44/48/52/56/60/64 in 160MHz mode and then
+ * the  AP moves to the adjacent channel 36/44/48 in 80MHz mode and starts
+ * transmitting.
+ *
+ * Hence, the spruce spur WAR becomes applicable when,
+ * a) the target is Spruce,
+ * b) the primary channel is 52/56/60/64, and the home channel width is 80MHz.
+ * c) or, the primary channel is 36/44/48/52/56/60/64 and the home channel width
+ *    is 160MHz.
+ *
+ * When the conditions (a) and (b) or (c) is true, random channel selection
+ * should make sure to prevent moving to the adjacent channels 36/44/48 in
+ * 80MHz mode. Failing to do so will cause spur transmissions in channel 52
+ * through 64.
+ *
+ * Return: true if Spruce spur WAR is applicable else false.
+ */
+bool utils_dfs_is_spruce_spur_war_applicable(struct wlan_objmgr_pdev *pdev);
 
 /**
  * utils_dfs_radar_disable() - Disables the radar.
@@ -326,7 +332,7 @@ QDF_STATUS utils_dfs_get_nol_timeout(struct wlan_objmgr_pdev *pdev,
 /**
  * utils_dfs_nol_addchan() - Add channel to NOL.
  * @pdev: Pointer to DFS pdev object.
- * @chan: channel t o add NOL.
+ * @freq: channel frequency to add to NOL.
  * @dfs_nol_timeout: NOL timeout.
  *
  * wrapper function for dfs_nol_addchan(). this
@@ -358,11 +364,11 @@ QDF_STATUS utils_dfs_second_segment_radar_disable(
 /**
  * utils_dfs_fetch_nol_ie_info() - Fills the arguments with NOL information
  * needed for sending RCSA.
- * pdev: Pointer to DFS pdev object.
- * nol_ie_bandwidth: Minimum DFS subchannel Bandwidth.
- * nol_ie_startfreq: Radar affected channel list start subchannel's centre
+ * @pdev: Pointer to DFS pdev object.
+ * @nol_ie_bandwidth: Minimum DFS subchannel Bandwidth.
+ * @nol_ie_startfreq: Radar affected channel list start subchannel's centre
  * frequency.
- * nol_ie_bitmap: Bitmap of radar affected subchannels.
+ * @nol_ie_bitmap: Bitmap of radar affected subchannels.
  */
 QDF_STATUS utils_dfs_fetch_nol_ie_info(struct wlan_objmgr_pdev *pdev,
 				       uint8_t *nol_ie_bandwidth,
@@ -372,9 +378,9 @@ QDF_STATUS utils_dfs_fetch_nol_ie_info(struct wlan_objmgr_pdev *pdev,
 /**
  * utils_dfs_set_rcsa_flags() - Set flags that are required for sending
  * RCSA and NOL IE.
- * pdev: Pointer to DFS pdev object.
- * is_rcsa_ie_sent: Boolean to check if RCSA IE should be sent or not.
- * is_nol_ie_sent: Boolean to check if NOL IE should be sent or not.
+ * @pdev: Pointer to DFS pdev object.
+ * @is_rcsa_ie_sent: Boolean to check if RCSA IE should be sent or not.
+ * @is_nol_ie_sent: Boolean to check if NOL IE should be sent or not.
  */
 
 QDF_STATUS utils_dfs_set_rcsa_flags(struct wlan_objmgr_pdev *pdev,
@@ -384,9 +390,9 @@ QDF_STATUS utils_dfs_set_rcsa_flags(struct wlan_objmgr_pdev *pdev,
 /**
  * utils_dfs_get_rcsa_flags() - Get flags that are required for sending
  * RCSA and NOL IE.
- * pdev: Pointer to DFS pdev object.
- * is_rcsa_ie_sent: Boolean to check if RCSA IE should be sent or not.
- * is_nol_ie_sent: Boolean to check if NOL IE should be sent or not.
+ * @pdev: Pointer to DFS pdev object.
+ * @is_rcsa_ie_sent: Boolean to check if RCSA IE should be sent or not.
+ * @is_nol_ie_sent: Boolean to check if NOL IE should be sent or not.
  */
 
 QDF_STATUS utils_dfs_get_rcsa_flags(struct wlan_objmgr_pdev *pdev,
@@ -396,11 +402,11 @@ QDF_STATUS utils_dfs_get_rcsa_flags(struct wlan_objmgr_pdev *pdev,
 /**
  * utils_dfs_process_nol_ie_bitmap() - Update NOL with external radar
  * information.
- * pdev: Pointer to DFS pdev object.
- * nol_ie_bandwidth: Minimum DFS subchannel Bandwidth.
- * nol_ie_startfreq: Radar affected channel list start channel's
+ * @pdev: Pointer to DFS pdev object.
+ * @nol_ie_bandwidth: Minimum DFS subchannel Bandwidth.
+ * @nol_ie_startfreq: Radar affected channel list start channel's
  * centre frequency.
- * nol_ie_bitmap: Bitmap of radar affected subchannels.
+ * @nol_ie_bitmap: Bitmap of radar affected subchannels.
  *
  * Return: True if NOL IE should be propagated, else false.
  */
@@ -451,27 +457,6 @@ QDF_STATUS utils_dfs_get_nol_chfreq_and_chwidth(struct wlan_objmgr_pdev *pdev,
 		int index);
 
 /**
- * utils_dfs_get_random_channel() - Get random channel.
- * @pdev: Pointer to DFS pdev object.
- * @flags: random channel selection flags.
- * @ch_params: current channel params.
- * @hw_mode: current operating mode.
- * @target_chan: Pointer to target_chan.
- * @acs_info: acs range info.
- *
- * wrapper function for get_random_chan(). this
- * function called from outside of dfs component.
- *
- * Return: QDF_STATUS
- */
-#ifdef CONFIG_CHAN_NUM_API
-QDF_STATUS utils_dfs_get_random_channel(struct wlan_objmgr_pdev *pdev,
-		uint16_t flags, struct ch_params *ch_params,
-		uint32_t *hw_mode, uint8_t *target_chan,
-		struct dfs_acs_info *acs_info);
-#endif
-
-/**
  * utils_dfs_get_random_channel_for_freq() - Get random channel.
  * @pdev: Pointer to DFS pdev object.
  * @flags: random channel selection flags.
@@ -495,13 +480,13 @@ utils_dfs_get_random_channel_for_freq(struct wlan_objmgr_pdev *pdev,
 #endif
 
 /**
- * utils_dfs_get_vdev_random_channel() - Get random channel for vdev
+ * utils_dfs_get_vdev_random_channel_for_freq() - Get random channel for vdev
  * @pdev: Pointer to DFS pdev object.
  * @vdev: vdev of the request
  * @flags: random channel selection flags.
  * @ch_params: current channel params.
  * @hw_mode: current operating mode.
- * @target_chan: Pointer to target_chan.
+ * @target_chan_freq: Pointer to target_chan_freq.
  * @acs_info: acs range info.
  *
  * Get random channel based on vdev interface type. If the vdev is null,
@@ -509,29 +494,6 @@ utils_dfs_get_random_channel_for_freq(struct wlan_objmgr_pdev *pdev,
  *
  * Return: QDF_STATUS
  */
-#ifdef CONFIG_CHAN_NUM_API
-QDF_STATUS utils_dfs_get_vdev_random_channel(
-	struct wlan_objmgr_pdev *pdev, struct wlan_objmgr_vdev *vdev,
-	uint16_t flags, struct ch_params *ch_params, uint32_t *hw_mode,
-	uint8_t *target_chan, struct dfs_acs_info *acs_info);
-#endif
-
-/**
- * utils_dfs_get_vdev_random_channel() - Get random channel for vdev
- * @pdev: Pointer to DFS pdev object.
- * @vdev: vdev of the request
- * @flags: random channel selection flags.
- * @ch_params: current channel params.
- * @hw_mode: current operating mode.
- * @target_chan: Pointer to target_chan_freq.
- * @acs_info: acs range info.
- *
- * Get random channel based on vdev interface type. If the vdev is null,
- * the function will get random channel by SAP interface type.
- *
- * Return: QDF_STATUS
- */
-
 #ifdef CONFIG_CHAN_FREQ_API
 QDF_STATUS utils_dfs_get_vdev_random_channel_for_freq(
 	struct wlan_objmgr_pdev *pdev, struct wlan_objmgr_vdev *vdev,
@@ -540,30 +502,11 @@ QDF_STATUS utils_dfs_get_vdev_random_channel_for_freq(
 #endif
 
 /**
- * utils_dfs_bw_reduced_channel() - Get BW reduced channel.
- * @pdev: Pointer to DFS pdev object.
- * @ch_params: current channel params.
- * @hw_mode: current operating mode.
- * @target_chan: Pointer to target_chan.
- *
- * wrapper function for get bw_reduced_channel. this
- * function called from outside of dfs component.
- *
- * Return: QDF_STATUS
- */
-#ifdef CONFIG_CHAN_NUM_API
-QDF_STATUS utils_dfs_bw_reduced_channel(struct wlan_objmgr_pdev *pdev,
-					struct ch_params *ch_params,
-					uint32_t *hw_mode,
-					uint8_t *target_chan);
-#endif
-
-/**
  * utils_dfs_bw_reduced_channel_for_freq() - Get BW reduced channel.
  * @pdev: Pointer to DFS pdev object.
  * @ch_params: current channel params.
  * @hw_mode: current operating mode.
- * @target_chan: Pointer to target_chan freq.
+ * @target_chan_freq: Pointer to target_chan freq.
  *
  * wrapper function for get bw_reduced_channel. this
  * function called from outside of dfs component.
@@ -585,13 +528,19 @@ QDF_STATUS utils_dfs_bw_reduced_channel_for_freq(struct wlan_objmgr_pdev *pdev,
  *
  * Return: None
  */
-#ifdef QCA_DFS_NOL_PLATFORM_DRV_SUPPORT
 void utils_dfs_init_nol(struct wlan_objmgr_pdev *pdev);
-#else
-static inline void utils_dfs_init_nol(struct wlan_objmgr_pdev *pdev)
-{
-}
-#endif
+
+/**
+ * utils_dfs_retrieve_nol() - Retrieve the NOL list from persistent memory.
+ * @pdev: pdev handler.
+ *
+ * Retrieve the NOL list from persistent memory and re-initialise DFS NOL
+ * timers.
+ *
+ * Return: None
+ */
+void utils_dfs_retrieve_nol(struct wlan_objmgr_pdev *pdev);
+
 /**
  * utils_dfs_save_nol() - save nol list to platform driver.
  * @pdev: pdev handler.
@@ -656,23 +605,6 @@ static inline bool utils_is_dfs_chan_for_freq(struct wlan_objmgr_pdev *pdev,
 bool utils_is_dfs_cfreq2_ch(struct wlan_objmgr_pdev *pdev);
 
 /**
- * utils_dfs_reg_update_nol_ch() - set nol channel
- *
- * @pdev: pdev ptr
- * @ch_list: channel list to be returned
- * @num_ch: number of channels
- * @nol_ch: nol flag
- *
- * Return: void
- */
-#ifdef CONFIG_CHAN_NUM_API
-void utils_dfs_reg_update_nol_ch(struct wlan_objmgr_pdev *pdev,
-		uint8_t *ch_list,
-		uint8_t num_ch,
-		bool nol_ch);
-#endif
-
-/**
  * utils_dfs_reg_update_nol_chan_for_freq() - set nol channel
  *
  * @pdev: pdev ptr
@@ -689,7 +621,7 @@ void utils_dfs_reg_update_nol_chan_for_freq(struct wlan_objmgr_pdev *pdev,
 					    bool nol_ch);
 #endif
 /**
- * utils_dfs_freq_to_chan () - convert channel freq to channel number
+ * utils_dfs_freq_to_chan() - convert channel freq to channel number
  * @freq: frequency
  *
  * Return: channel number
@@ -697,7 +629,7 @@ void utils_dfs_reg_update_nol_chan_for_freq(struct wlan_objmgr_pdev *pdev,
 uint8_t utils_dfs_freq_to_chan(uint32_t freq);
 
 /**
- * utils_dfs_chan_to_freq () - convert channel number to frequency
+ * utils_dfs_chan_to_freq() - convert channel number to frequency
  * @chan: channel number
  *
  * Return: frequency
@@ -722,26 +654,7 @@ QDF_STATUS utils_dfs_update_cur_chan_flags(struct wlan_objmgr_pdev *pdev,
 		uint64_t flags,
 		uint16_t flagext);
 
-#ifdef QCA_MCL_DFS_SUPPORT
-/**
- * utils_dfs_mark_leaking_ch() - to mark channel leaking in to nol
- * @pdev: Pointer to pdev structure.
- * @ch_width: channel width
- * @temp_ch_lst_sz: the target channel list
- * @temp_ch_lst: the target channel list
- *
- * This function removes the channels from temp channel list that
- * (if selected as target channel) will cause leakage in one of
- * the NOL channels
- *
- * Return: QDF_STATUS
- */
-#ifdef CONFIG_CHAN_NUM_API
-QDF_STATUS utils_dfs_mark_leaking_ch(struct wlan_objmgr_pdev *pdev,
-	enum phy_ch_width ch_width,
-	uint8_t temp_ch_lst_sz,
-	uint8_t *temp_ch_lst);
-#endif
+#ifdef MOBILE_DFS_SUPPORT
 /**
  * utils_dfs_mark_leaking_chan_for_freq() - to mark channel leaking in to nol
  * @pdev: Pointer to pdev structure.
@@ -774,16 +687,6 @@ QDF_STATUS utils_dfs_mark_leaking_chan_for_freq(struct wlan_objmgr_pdev *pdev,
  */
 bool utils_dfs_can_ignore_radar_event(struct wlan_objmgr_pdev *pdev);
 #else
-#ifdef CONFIG_CHAN_NUM_API
-static inline QDF_STATUS utils_dfs_mark_leaking_ch
-	(struct wlan_objmgr_pdev *pdev,
-	enum phy_ch_width ch_width,
-	uint8_t temp_ch_lst_sz,
-	uint8_t *temp_ch_lst)
-{
-	return QDF_STATUS_SUCCESS;
-}
-#endif
 #ifdef CONFIG_CHAN_FREQ_API
 static inline QDF_STATUS utils_dfs_mark_leaking_chan_for_freq
 	(struct wlan_objmgr_pdev *pdev,
@@ -808,30 +711,23 @@ utils_dfs_can_ignore_radar_event(struct wlan_objmgr_pdev *pdev)
  */
 int utils_get_dfsdomain(struct wlan_objmgr_pdev *pdev);
 
-/**
- * utils_dfs_get_cur_rd() - Get current regdomain.
- * @pdev: pdev ptr
- *
- * Return: Regdomain pair id.
- */
-uint16_t utils_dfs_get_cur_rd(struct wlan_objmgr_pdev *pdev);
-
+#if defined(WLAN_DFS_PARTIAL_OFFLOAD) && defined(HOST_DFS_SPOOF_TEST)
 /**
  * utils_dfs_is_spoof_check_failed() - get spoof check status.
  * @pdev: pdev ptr
  * @is_spoof_check_failed: pointer containing the status.
  *
  * Return: QDF_STATUS.
+ */
+QDF_STATUS utils_dfs_is_spoof_check_failed(struct wlan_objmgr_pdev *pdev,
+					   bool *is_spoof_check_failed);
 
+/**
  * utils_dfs_is_spoof_done() - get spoof check status.
  * @pdev: pdev ptr
  *
  * Return: True if dfs_spoof_test_done is set.
  */
-#if defined(WLAN_DFS_PARTIAL_OFFLOAD) && defined(HOST_DFS_SPOOF_TEST)
-QDF_STATUS utils_dfs_is_spoof_check_failed(struct wlan_objmgr_pdev *pdev,
-					   bool *is_spoof_check_failed);
-
 bool utils_dfs_is_spoof_done(struct wlan_objmgr_pdev *pdev);
 #else
 static inline
@@ -876,37 +772,21 @@ void utils_dfs_get_nol_history_chan_list(struct wlan_objmgr_pdev *pdev,
 					 void *clist, uint32_t *num_chan);
 
 /**
- * utils_dfs_reg_update_nol_history_ch() - set nol history channel
- *
- * @pdev: pdev ptr
- * @ch_list: channel list to be returned
- * @num_ch: number of channels
- * @nol_history_ch: nol history flag
- *
- * Return: void
- */
-#ifdef CONFIG_CHAN_NUM_API
-void utils_dfs_reg_update_nol_history_ch(struct wlan_objmgr_pdev *pdev,
-					 uint8_t *ch_list,
-					 uint8_t num_ch,
-					 bool nol_history_ch);
-#endif
-
-/**
  * utils_dfs_reg_update_nol_history_chan_for_freq() - set nol history channel
  *
  * @pdev: pdev ptr
- * @ch_list: freq channel list to be returned
- * @num_ch: number of channels
- * @nol_history_ch: nol history flag
+ * @freq_list: freq channel list to be returned
+ * @num_chan: number of channels
+ * @nol_history_chan: nol history flag
  *
  * Return: void
  */
 #ifdef CONFIG_CHAN_FREQ_API
-void utils_dfs_reg_update_nol_history_chan_for_freq(struct wlan_objmgr_pdev *,
-						    uint16_t *freq_list,
-						    uint8_t num_ch,
-						    bool nol_history_ch);
+void
+utils_dfs_reg_update_nol_history_chan_for_freq(struct wlan_objmgr_pdev *pdev,
+					       uint16_t *freq_list,
+					       uint8_t num_chan,
+					       bool nol_history_chan);
 #endif
 
 /**
@@ -932,6 +812,8 @@ bool utils_dfs_is_cac_required(struct wlan_objmgr_pdev *pdev,
  * @continue_current_cac: If AP can start CAC then this variable indicates
  * whether to continue with the current CAC or restart the CAC. This variable
  * is valid only if this function returns true.
+ * @is_vap_restart: Flag to indicate if vap is restarted/started.
+ * True: VAP restart. False: VAP start
  *
  * This API checks if the dfs_curchan is a subset of the dfs_prevchan.
  * dfs_curchan and dfs_prevchan are updated after start response by
@@ -941,9 +823,11 @@ bool utils_dfs_is_cac_required(struct wlan_objmgr_pdev *pdev,
  */
 bool
 utils_dfs_is_cac_required_on_dfs_curchan(struct wlan_objmgr_pdev *pdev,
-					 bool *continue_current_cac);
+					 bool *continue_current_cac,
+					 bool is_vap_restart);
 
-/** utils_dfs_is_precac_done() - Check if precac has been done in chosen channel
+/**
+ * utils_dfs_is_precac_done() - Check if precac has been done in chosen channel
  * @pdev: Pointer to DFS pdev object.
  * @wlan_chan: Pointer to wlan channel object that can be accessed by other
  * components.
@@ -960,7 +844,8 @@ bool utils_dfs_is_precac_done(struct wlan_objmgr_pdev *pdev,
  * utils_dfs_get_disable_radar_marking() - Retrieve the value of disable radar.
  * marking.
  * @pdev: Pointer to DFS pdev object.
- * @dis_radar_marking: pointer to retrieve the value of disable_radar_marking.
+ * @disable_radar_marking: pointer to retrieve the value of
+ *                         disable_radar_marking.
  */
 #if defined(WLAN_DFS_FULL_OFFLOAD) && defined(QCA_DFS_NOL_OFFLOAD)
 QDF_STATUS utils_dfs_get_disable_radar_marking(struct wlan_objmgr_pdev *pdev,
@@ -977,7 +862,7 @@ QDF_STATUS utils_dfs_get_disable_radar_marking(struct wlan_objmgr_pdev *pdev,
 /**
  * utils_dfs_deliver_event() - Deliver DFS event to userspace.
  * @pdev: Pointer to DFS pdev object
- * @chan: channel radar hit on
+ * @freq: frequency radar hit on
  * @event: event being sent
  */
 void utils_dfs_deliver_event(struct wlan_objmgr_pdev *pdev, uint16_t freq,
@@ -1014,8 +899,8 @@ void utils_dfs_agile_sm_deliver_evt(struct wlan_objmgr_pdev *pdev,
  * utils_dfs_get_rcac_channel() - Get the completed Rolling CAC channel if
  *                                available.
  * @pdev: Pointer to DFS pdev object.
- * @ch_params: current channel params.
- * @target_chan: Pointer to target_chan freq.
+ * @chan_params: current channel params.
+ * @target_chan_freq: Pointer to target_chan freq.
  *
  * Return: QDF_STATUS.
  */
@@ -1048,6 +933,139 @@ utils_dfs_precac_status_for_channel(struct wlan_objmgr_pdev *pdev,
 				    struct wlan_channel *deschan)
 {
 	return DFS_INVALID_PRECAC_STATUS;
+}
+#endif
+
+#if defined(WLAN_DISP_CHAN_INFO)
+/**
+ * utils_dfs_get_chan_dfs_state() - Get the channel state array of the channels
+ * in a radio.
+ * @pdev: Pointer to the pdev.
+ * @dfs_ch_s: Output channel state array of the dfs channels in the radio.
+ *
+ * Return: QDF_STATUS.
+ */
+QDF_STATUS utils_dfs_get_chan_dfs_state(struct wlan_objmgr_pdev *pdev,
+					enum channel_dfs_state *dfs_ch_s);
+
+/**
+ * utils_dfs_update_chan_state_array() - Update the channel state of the dfs
+ * channel indicated by the frequency. The dfs event is converted to
+ * appropriate dfs state.
+ * @pdev: Pointer to the pdev.
+ * @freq: Input frequency.
+ * @event: Input dfs event.
+ *
+ * Return: QDF_STATUS.
+ */
+QDF_STATUS utils_dfs_update_chan_state_array(struct wlan_objmgr_pdev *pdev,
+					     qdf_freq_t freq,
+					     enum WLAN_DFS_EVENTS event);
+
+/**
+ * dfs_init_chan_state_array() - Initialize the dfs channel state array.
+ *
+ * @pdev: Pointer to the pdev.
+ *
+ * Return: QDF_STATUS.
+ */
+QDF_STATUS dfs_init_chan_state_array(struct wlan_objmgr_pdev *pdev);
+#else
+static inline
+QDF_STATUS utils_dfs_get_chan_dfs_state(struct wlan_objmgr_pdev *pdev,
+					enum channel_dfs_state *dfs_ch_s)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline
+QDF_STATUS utils_dfs_update_chan_state_array(struct wlan_objmgr_pdev *pdev,
+					     uint16_t freq,
+					     enum WLAN_DFS_EVENTS event)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+
+static inline
+QDF_STATUS dfs_init_chan_state_array(struct wlan_objmgr_pdev *pdev)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+#endif /* WLAN_DISP_CHAN_INFO */
+
+/**
+ * utils_dfs_radar_enable() - Enables the radar.
+ * @pdev: Pointer to DFS pdev object.
+ *
+ * This is called each time for eCSA occurs but don't change channel due
+ * to channel switch disabled in dfs test mode.
+ *
+ * Return: QDF_STATUS.
+ */
+QDF_STATUS utils_dfs_radar_enable(struct wlan_objmgr_pdev *pdev);
+
+/**
+ * utils_dfs_convert_freq_to_index() - Converts a channel frequency
+ * to the DFS channel state array index. The input frequency should be a 5 GHz
+ * channel frequency and this check should be done in the caller.
+ *
+ * @freq: Input DFS channel frequency.
+ * @index: Output DFS channel state array index.
+ *
+ * Return: None.
+ */
+void utils_dfs_convert_freq_to_index(qdf_freq_t freq, int8_t *index);
+
+/**
+ * utils_dfs_convert_wlan_phymode_to_chwidth() - Map phymode to
+ * channel width.
+ * @phymode: phymode of type wlan_phymode.
+ *
+ * Return channel width of type phy_ch_width
+ */
+enum phy_ch_width
+utils_dfs_convert_wlan_phymode_to_chwidth(enum wlan_phymode phymode);
+
+/**
+ * utils_dfs_get_radar_bitmap_from_nolie() - Read the NOL IE bitmap of the RCSA
+ * frame, puncture the nol infected channels and formulate the radar puncture
+ * bitmap.
+ * @pdev: Pointer to struct wlan_objmgr_pdev
+ * @nol_ie_start_freq: Start frequency of the NOL infected channels
+ * @nol_ie_bitmap : NOL IE bitmap
+ * @is_ignore_radar_puncture: Boolean Flag to check if radar should be ignored
+ *
+ * Return: Punctured radar bitmap
+ */
+#if defined(WLAN_FEATURE_11BE) && defined(QCA_DFS_BW_PUNCTURE) && \
+	defined(QCA_DFS_RCSA_SUPPORT)
+uint16_t
+utils_dfs_get_radar_bitmap_from_nolie(struct wlan_objmgr_pdev *pdev,
+				      qdf_freq_t nol_ie_start_freq,
+				      uint8_t nol_ie_bitmap,
+				      bool *is_ignore_radar_puncture);
+#else
+static inline uint16_t
+utils_dfs_get_radar_bitmap_from_nolie(struct wlan_objmgr_pdev *pdev,
+				      qdf_freq_t nol_ie_start_freq,
+				      uint8_t nol_ie_bitmap,
+				      bool *is_ignore_radar_puncture)
+{
+	return NO_SCHANS_PUNC;
+}
+#endif
+
+#if defined(WLAN_FEATURE_11BE) && defined(QCA_DFS_BW_PUNCTURE)
+/**
+ * utils_dfs_stop_punc_sm() - Stop the DFS Puncturing SM.
+ * @pdev: Pointer to struct wlan_objmgr_pdev
+ *
+ * Return: None.
+ */
+void utils_dfs_stop_punc_sm(struct wlan_objmgr_pdev *pdev);
+#else
+static inline void utils_dfs_stop_punc_sm(struct wlan_objmgr_pdev *pdev)
+{
 }
 #endif
 

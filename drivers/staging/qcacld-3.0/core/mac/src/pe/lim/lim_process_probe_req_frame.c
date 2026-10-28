@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2012-2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -112,7 +112,7 @@ static void lim_update_pbc_session_entry(struct mac_context *mac,
 		(uint32_t) (qdf_mc_timer_get_system_ticks() /
 			    QDF_TICKS_PER_SECOND);
 
-	pe_debug("Receive WPS probe reques curTime: %d", curTime);
+	pe_debug("Receive WPS probe request curTime: %d", curTime);
 	QDF_TRACE_HEX_DUMP(QDF_MODULE_ID_PE, QDF_TRACE_LEVEL_DEBUG,
 			   addr, QDF_MAC_ADDR_SIZE);
 	QDF_TRACE_HEX_DUMP(QDF_MODULE_ID_PE, QDF_TRACE_LEVEL_DEBUG,
@@ -226,7 +226,7 @@ static bool lim_check11b_rates(uint8_t rate)
 #ifdef CONFIG_BAND_6GHZ
 /**
  * lim_need_broadcast_probe_rsp: check whether need broadcast probe rsp
- * @session: a ponter to session entry
+ * @session: a pointer to session entry
  * @probe_req_da: probe request dst addr
  *
  * Return: bool
@@ -252,7 +252,7 @@ static bool lim_need_broadcast_probe_rsp(struct pe_session *session,
  * lim_process_probe_req_frame: to process probe req frame
  * @mac_ctx: Pointer to Global MAC structure
  * @rx_pkt_info: A pointer to Buffer descriptor + associated PDUs
- * @session: a ponter to session entry
+ * @session: a pointer to session entry
  *
  * This function is called by limProcessMessageQueue() upon
  * Probe Request frame reception. This function processes received
@@ -277,17 +277,18 @@ lim_process_probe_req_frame(struct mac_context *mac_ctx, uint8_t *rx_pkt_info,
 	uint8_t *body_ptr;
 	tpSirMacMgmtHdr mac_hdr;
 	uint32_t frame_len;
-	tSirProbeReq probe_req;
+	tpSirProbeReq probe_req = NULL;
 	tAniSSID ssid;
+	uint8_t *uuid;
 	tSirMacAddr dst_mac;
 
 	mac_hdr = WMA_GET_RX_MAC_HEADER(rx_pkt_info);
-	if (LIM_IS_AP_ROLE(session)) {
+	if (LIM_IS_AP_ROLE(session) &&
+	    session->curr_op_freq == WMA_GET_RX_FREQ(rx_pkt_info)) {
 		frame_len = WMA_GET_RX_PAYLOAD_LEN(rx_pkt_info);
 
-		pe_debug("Received Probe Request: %d bytes from",
-			frame_len);
-			lim_print_mac_addr(mac_ctx, mac_hdr->sa, LOGD);
+		pe_debug("Received Probe Request: %d bytes from "QDF_MAC_ADDR_FMT,
+			 frame_len, QDF_MAC_ADDR_REF(mac_hdr->sa));
 		/* Get pointer to Probe Request frame body */
 		body_ptr = WMA_GET_RX_MPDU_DATA(rx_pkt_info);
 
@@ -304,21 +305,25 @@ lim_process_probe_req_frame(struct mac_context *mac_ctx, uint8_t *rx_pkt_info,
 			}
 		}
 
+		probe_req = qdf_mem_malloc(sizeof(tSirProbeReq));
+		if (!probe_req)
+			return;
+
 		/* Parse Probe Request frame */
 		if (sir_convert_probe_req_frame2_struct(mac_ctx, body_ptr,
-				frame_len, &probe_req) == QDF_STATUS_E_FAILURE) {
+				frame_len, probe_req) == QDF_STATUS_E_FAILURE) {
 			pe_err("Parse error ProbeReq, length: %d, SA is: "
 					QDF_MAC_ADDR_FMT, frame_len,
 					QDF_MAC_ADDR_REF(mac_hdr->sa));
-			return;
+			goto free_and_exit;
 		}
 		if (session->opmode == QDF_P2P_GO_MODE) {
 			uint8_t i = 0, rate_11b = 0, other_rates = 0;
 			/* Check 11b rates in supported rates */
-			for (i = 0; i < probe_req.supportedRates.numRates;
+			for (i = 0; i < probe_req->supportedRates.numRates;
 				i++) {
 				if (lim_check11b_rates(
-					probe_req.supportedRates.rate[i] &
+					probe_req->supportedRates.rate[i] &
 								0x7f))
 					rate_11b++;
 				else
@@ -326,28 +331,29 @@ lim_process_probe_req_frame(struct mac_context *mac_ctx, uint8_t *rx_pkt_info,
 			}
 
 			/* Check 11b rates in extended rates */
-			for (i = 0; i < probe_req.extendedRates.numRates; i++) {
+			for (i = 0; i < probe_req->extendedRates.numRates;
+			     i++) {
 				if (lim_check11b_rates(
-					probe_req.extendedRates.rate[i] & 0x7f))
+					probe_req->extendedRates.rate[i] &
+					0x7f))
 					rate_11b++;
 				else
 					other_rates++;
 			}
 
 			if ((rate_11b > 0) && (other_rates == 0)) {
-				pe_debug("Received a probe req frame with only 11b rates, SA is: ");
-					lim_print_mac_addr(mac_ctx,
-						mac_hdr->sa, LOGD);
-					return;
+				pe_debug("Received a probe req frame with only 11b rates, SA: "QDF_MAC_ADDR_FMT,
+					 QDF_MAC_ADDR_REF(mac_hdr->sa));
+					goto free_and_exit;
 			}
 		}
 		if (LIM_IS_AP_ROLE(session) &&
 			((session->APWPSIEs.SirWPSProbeRspIE.FieldPresent
-				& SIR_WPS_PROBRSP_VER_PRESENT)
-			&& (probe_req.wscIePresent == 1)
-			&& (probe_req.probeReqWscIeInfo.DevicePasswordID.id ==
-				WSC_PASSWD_ID_PUSH_BUTTON)
-			&& (probe_req.probeReqWscIeInfo.UUID_E.present == 1))) {
+				& SIR_WPS_PROBRSP_VER_PRESENT) &&
+			(probe_req->wscIePresent == 1) &&
+			(probe_req->probeReqWscIeInfo.DevicePasswordID.id ==
+				WSC_PASSWD_ID_PUSH_BUTTON) &&
+			(probe_req->probeReqWscIeInfo.UUID_E.present == 1))) {
 			if (session->fwdWPSPBCProbeReq) {
 				QDF_TRACE_HEX_DUMP(QDF_MODULE_ID_PE,
 						   QDF_TRACE_LEVEL_DEBUG,
@@ -359,14 +365,15 @@ lim_process_probe_req_frame(struct mac_context *mac_ctx, uint8_t *rx_pkt_info,
 				lim_send_sme_probe_req_ind(mac_ctx, mac_hdr->sa,
 					body_ptr, frame_len, session);
 			} else {
+				uuid = probe_req->probeReqWscIeInfo.UUID_E.uuid;
 				lim_update_pbc_session_entry(mac_ctx,
-					mac_hdr->sa,
-					probe_req.probeReqWscIeInfo.UUID_E.uuid,
-					session);
+							     mac_hdr->sa,
+							     uuid,
+							     session);
 			}
 		}
 		ssid.length = session->ssId.length;
-		/* Copy the SSID from sessio entry to local variable */
+		/* Copy the SSID from session entry to local variable */
 		qdf_mem_copy(ssid.ssId, session->ssId.ssId,
 				session->ssId.length);
 
@@ -379,37 +386,35 @@ lim_process_probe_req_frame(struct mac_context *mac_ctx, uint8_t *rx_pkt_info,
 		 * Compare received SSID with current SSID. If they match,
 		 * reply with Probe Response
 		 */
-		if (probe_req.ssId.length) {
+		if (probe_req->ssId.length) {
 			if (!ssid.length)
 				goto multipleSSIDcheck;
 
 			if (!qdf_mem_cmp((uint8_t *) &ssid,
-						(uint8_t *) &(probe_req.ssId),
-						(uint8_t) (ssid.length + 1))) {
+						(uint8_t *)&probe_req->ssId,
+						(uint8_t)(ssid.length + 1))) {
 				lim_send_probe_rsp_mgmt_frame(mac_ctx,
 						dst_mac, &ssid,
 						session,
-						probe_req.p2pIePresent);
-				return;
+						probe_req->p2pIePresent);
+				goto free_and_exit;
 			} else if (session->opmode ==
 					QDF_P2P_GO_MODE) {
 				uint8_t direct_ssid[7] = "DIRECT-";
 				uint8_t direct_ssid_len = 7;
 
 				if (!qdf_mem_cmp((uint8_t *) &direct_ssid,
-					(uint8_t *) &(probe_req.ssId.ssId),
-					(uint8_t) (direct_ssid_len))) {
-					lim_send_probe_rsp_mgmt_frame(mac_ctx,
-							dst_mac,
-							&ssid,
-							session,
-							probe_req.p2pIePresent);
-					return;
+					(uint8_t *)&probe_req->ssId.ssId,
+					(uint8_t)(direct_ssid_len))) {
+					lim_send_probe_rsp_mgmt_frame(
+						mac_ctx, dst_mac, &ssid,
+						session,
+						probe_req->p2pIePresent);
+					goto free_and_exit;
 				}
 			} else {
-				pe_debug("Ignore ProbeReq frm with unmatch SSID received from");
-					lim_print_mac_addr(mac_ctx, mac_hdr->sa,
-							   LOGD);
+				pe_debug("Ignore ProbeReq frm with unmatch SSID received from SA: "QDF_MAC_ADDR_FMT,
+					 QDF_MAC_ADDR_REF(mac_hdr->sa));
 			}
 		} else {
 			/*
@@ -424,21 +429,24 @@ lim_process_probe_req_frame(struct mac_context *mac_ctx, uint8_t *rx_pkt_info,
 				 * contains the broadcast SSID. So no need to
 				 * send the probe resp
 				 */
-				return;
+				goto free_and_exit;
 			lim_send_probe_rsp_mgmt_frame(mac_ctx, dst_mac,
-					&ssid,
-					session,
-					probe_req.p2pIePresent);
-			return;
+						      &ssid,
+						      session,
+						      probe_req->p2pIePresent);
+			goto free_and_exit;
 		}
 multipleSSIDcheck:
-		pe_debug("Ignore ProbeReq frm with unmatch SSID rcved from");
-			lim_print_mac_addr(mac_ctx, mac_hdr->sa, LOGD);
+		pe_debug("Ignore ProbeReq frm with unmatch SSID rcved from SA: "QDF_MAC_ADDR_FMT,
+			 QDF_MAC_ADDR_REF(mac_hdr->sa));
 	} else {
 		/* Ignore received Probe Request frame */
-		pe_debug("Ignoring Probe Request frame received from");
-		lim_print_mac_addr(mac_ctx, mac_hdr->sa, LOGD);
+		pe_debug("Ignoring Probe Request frame received from SA: "QDF_MAC_ADDR_FMT,
+			 QDF_MAC_ADDR_REF(mac_hdr->sa));
 	}
+
+free_and_exit:
+	qdf_mem_free(probe_req);
 	return;
 }
 
@@ -476,9 +484,8 @@ lim_indicate_probe_req_to_hdd(struct mac_context *mac, uint8_t *pBd,
 	lim_send_sme_mgmt_frame_ind(mac, pHdr->fc.subType,
 				    (uint8_t *) pHdr,
 				    (frameLen + sizeof(tSirMacMgmtHdr)),
-				    pe_session->smeSessionId,
+				    pe_session->vdev_id,
 				    WMA_GET_RX_FREQ(pBd),
-				    pe_session,
 				    WMA_GET_RX_RSSI_NORMALIZED(pBd),
 				    RXMGMT_FLAG_NONE);
 } /*** end lim_indicate_probe_req_to_hdd() ***/
@@ -503,6 +510,8 @@ lim_process_probe_req_frame_multiple_bss(struct mac_context *mac_ctx,
 			uint8_t *buf_descr, struct pe_session *session)
 {
 	uint8_t i;
+	struct wlan_channel *chan;
+	uint16_t probe_req_freq = WMA_GET_RX_FREQ(buf_descr);
 
 	if (session) {
 		if (LIM_IS_AP_ROLE(session)) {
@@ -517,12 +526,29 @@ lim_process_probe_req_frame_multiple_bss(struct mac_context *mac_ctx,
 		session = pe_find_session_by_session_id(mac_ctx, i);
 		if (!session)
 			continue;
-		if (LIM_IS_AP_ROLE(session))
-			lim_indicate_probe_req_to_hdd(mac_ctx,
-					buf_descr, session);
-		if (LIM_IS_AP_ROLE(session))
-			lim_process_probe_req_frame(mac_ctx,
-					buf_descr, session);
+
+		if (!LIM_IS_AP_ROLE(session))
+			continue;
+
+		if (wlan_vdev_is_up(session->vdev) != QDF_STATUS_SUCCESS)
+			continue;
+
+		chan = wlan_vdev_get_active_channel(session->vdev);
+		/**
+		 * For GO present on 5G/6G/2G band channel and if probe req
+		 * is received for p2p listen on the listen channel then no
+		 * need to send probe resp on GO operating channel
+		 **/
+		if (!chan || chan->ch_freq != probe_req_freq) {
+			pe_debug("do not send probe resp to requested probe freq %d",
+				 probe_req_freq);
+			continue;
+		}
+
+		lim_indicate_probe_req_to_hdd(mac_ctx,
+					      buf_descr, session);
+		lim_process_probe_req_frame(mac_ctx,
+					    buf_descr, session);
 	}
 }
 

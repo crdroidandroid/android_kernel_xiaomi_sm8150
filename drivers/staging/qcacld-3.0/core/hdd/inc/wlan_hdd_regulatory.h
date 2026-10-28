@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -73,10 +74,20 @@ void hdd_reset_global_reg_params(void);
 /**
  * hdd_send_wiphy_regd_sync_event() - sends the regulatory sync event
  * @hdd_ctx: HDD context
+ * @send_sync_event: Send regd sync event bool flag
  *
  * Return: None
  */
-void hdd_send_wiphy_regd_sync_event(struct hdd_context *hdd_ctx);
+void hdd_send_wiphy_regd_sync_event(struct hdd_context *hdd_ctx,
+				    bool send_sync_event);
+
+/**
+ * hdd_reg_wait_for_country_change() - Wait for country change event
+ * @hdd_ctx: the HDD context
+ *
+ * Return: None
+ */
+void hdd_reg_wait_for_country_change(struct hdd_context *hdd_ctx);
 
 /**
  * hdd_reg_set_country() - helper function for setting the regulatory country
@@ -99,7 +110,7 @@ uint32_t hdd_reg_legacy_setband_to_reg_wifi_band_bitmap(uint8_t qca_setband);
 
 /**
  * hdd_reg_set_band() - helper function for setting the regulatory band
- * @hdd_ctx: the HDD context to set the band for
+ * @dev: the network device to set the band for
  * @band_bitmap: the band bitmap to configure
  *
  * Return: zero for success, non-zero error code for failure
@@ -119,6 +130,7 @@ void hdd_update_indoor_channel(struct  hdd_context *hdd_ctx,
 					bool disable);
 /**
  * hdd_modify_indoor_channel_state_flags() - modify wiphy flags and cds state
+ * @hdd_ctx: HDD context
  * @wiphy_chan: wiphy channel number
  * @cds_chan: cds channel structure
  * @chan_enum: channel enum maintain in reg db
@@ -138,11 +150,30 @@ void hdd_modify_indoor_channel_state_flags(
 /**
  * hdd_update_regdb_offload_config() - Update regdb offload disable ini
  * for regulatory component.
- *
- * @psoc: psoc ptr
+ * @hdd_ctx: HDD context
  *
  * Return: None
  */
 void hdd_update_regdb_offload_config(struct hdd_context *hdd_ctx);
 
+/**
+ * hdd_remove_vlp_depriority_channels() - Removes VLP depriority
+ * channels from the channel list.
+ * @pdev: PDEV object.
+ * @ch_freq_list: Frequency list pointer.
+ * @num_channels: Number of channels pointer.
+ *
+ * Return: None
+ */
+void hdd_remove_vlp_depriority_channels(struct wlan_objmgr_pdev *pdev,
+					uint16_t *ch_freq_list,
+					uint32_t *num_channels);
+
+/*
+ * hdd_convert_wlan_phy_to_reg_phy() - Convert wlan_phymode to reg_phymode
+ * @wlan_phy: wlan_phymode
+ *
+ * Return: reg_phymode
+ */
+enum reg_phymode hdd_convert_wlan_phy_to_reg_phy(enum wlan_phymode wlan_phy);
 #endif

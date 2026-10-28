@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2019-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -33,13 +34,7 @@
 #include "host_diag_core_event.h"
 #endif
 
-/**
- * wlan_cfr_is_ini_disabled() - Check if cfr feature is disabled
- * @pdev - the physical device object.
- *
- * Return : true if cfr is disabled, else false.
- */
-static bool
+bool
 wlan_cfr_is_ini_disabled(struct wlan_objmgr_pdev *pdev)
 {
 	struct wlan_objmgr_psoc *psoc;
@@ -64,7 +59,7 @@ wlan_cfr_is_ini_disabled(struct wlan_objmgr_pdev *pdev)
 
 /**
  * wlan_cfr_get_dbr_num_entries() - Get entry number of DBR ring
- * @pdev - the physical device object.
+ * @pdev: the physical device object.
  *
  * Return : Entry number of DBR ring.
  */
@@ -113,6 +108,7 @@ wlan_cfr_get_dbr_num_entries(struct wlan_objmgr_pdev *pdev)
 #ifdef WLAN_CFR_PM
 /**
  * cfr_wakelock_init(): Create/init wake lock for CFR
+ * @pcfr: CFR pdev context
  *
  * Create/init wake lock for CFR
  *
@@ -132,6 +128,7 @@ static void cfr_wakelock_init(struct pdev_cfr *pcfr)
 
 /**
  * cfr_wakelock_deinit(): Destroy/deinit wake lock for CFR
+ * @pcfr: CFR pdev context
  *
  * Destroy/deinit wake lock for CFR
  *
@@ -193,11 +190,108 @@ wlan_cfr_psoc_obj_destroy_handler(struct wlan_objmgr_psoc *psoc, void *arg)
 	return QDF_STATUS_SUCCESS;
 }
 
+#ifdef WLAN_RCC_ENHANCED_AOA_SUPPORT
+static QDF_STATUS wlan_cfr_get_aoa_caps(struct pdev_cfr *pa)
+{
+	struct wlan_objmgr_pdev *pdev = pa->pdev_obj;
+	struct wlan_objmgr_psoc *psoc;
+	struct target_psoc_info *tgt_psoc_info;
+	struct wlan_psoc_host_rcc_enh_aoa_caps_ext2 *aoa_caps;
+	uint32_t i, max_agc_gain_tbl_sz;
+
+	if (!pdev) {
+		cfr_err("Invalid pdev");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc) {
+		cfr_err("psoc is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	tgt_psoc_info = wlan_psoc_get_tgt_if_handle(psoc);
+	if (!tgt_psoc_info) {
+		cfr_err("target_psoc_info is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	pa->is_enh_aoa_data = false;
+
+	aoa_caps = target_psoc_get_aoa_caps(tgt_psoc_info);
+
+	if (!aoa_caps) {
+		cfr_info("NO enhanced AoA cap advertised");
+		return QDF_STATUS_SUCCESS;
+	}
+
+	max_agc_gain_tbl_sz = sizeof(uint16_t) * PSOC_MAX_NUM_AGC_GAIN_TBLS;
+	pa->max_entries_all_table = 0;
+	pa->max_agc_gain_tbls = aoa_caps->max_agc_gain_tbls;
+
+	if (pa->max_agc_gain_tbls > PSOC_MAX_NUM_AGC_GAIN_TBLS) {
+		cfr_err("Invalid num of tables advertised");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	qdf_mem_copy(pa->max_agc_gain_per_tbl_2g,
+		     aoa_caps->max_agc_gain_per_tbl_2g,
+		     max_agc_gain_tbl_sz);
+	qdf_mem_copy(pa->max_agc_gain_per_tbl_5g,
+		     aoa_caps->max_agc_gain_per_tbl_5g,
+		     max_agc_gain_tbl_sz);
+	qdf_mem_copy(pa->max_agc_gain_per_tbl_6g,
+		     aoa_caps->max_agc_gain_per_tbl_6g,
+		     max_agc_gain_tbl_sz);
+	qdf_mem_copy(pa->max_bdf_entries_per_tbl,
+		     aoa_caps->max_bdf_entries_per_tbl,
+		     (sizeof(uint8_t) * PSOC_MAX_NUM_AGC_GAIN_TBLS));
+
+	/* table 0's data always starts at offset 0 */
+	pa->start_ent[0] = 0;
+	for (i = 0; i < pa->max_agc_gain_tbls; i++) {
+		pa->max_entries_all_table +=
+			pa->max_bdf_entries_per_tbl[i];
+		if ((i + 1) < pa->max_agc_gain_tbls) {
+			pa->start_ent[i + 1] = (pa->max_bdf_entries_per_tbl[i] +
+					pa->start_ent[i]);
+		}
+	}
+
+	pa->gain_stop_index_array = qdf_mem_malloc(sizeof(uint16_t) *
+					pa->max_entries_all_table *
+					HOST_MAX_CHAINS);
+	if (!pa->gain_stop_index_array) {
+		qdf_err("Failed to allocate gain stop array");
+		return QDF_STATUS_E_NOMEM;
+	}
+
+	pa->enh_phase_delta_array = qdf_mem_malloc(sizeof(uint16_t) *
+					pa->max_entries_all_table *
+					HOST_MAX_CHAINS);
+	if (!pa->enh_phase_delta_array) {
+		qdf_err("Failed to allocate phase delta array");
+		qdf_mem_free(pa->gain_stop_index_array);
+		return QDF_STATUS_E_NOMEM;
+	}
+
+	pa->is_enh_aoa_data = true;
+
+	return QDF_STATUS_SUCCESS;
+}
+#else
+static QDF_STATUS wlan_cfr_get_aoa_caps(struct pdev_cfr *pa)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* WLAN_RCC_ENHANCED_AOA_SUPPORT */
+
 QDF_STATUS
 wlan_cfr_pdev_obj_create_handler(struct wlan_objmgr_pdev *pdev, void *arg)
 {
 	struct pdev_cfr *pa = NULL;
 	uint32_t idx;
+	QDF_STATUS status;
 
 	if (!pdev) {
 		cfr_err("PDEV is NULL\n");
@@ -220,6 +314,7 @@ wlan_cfr_pdev_obj_create_handler(struct wlan_objmgr_pdev *pdev, void *arg)
 	pa->lut_num = wlan_cfr_get_dbr_num_entries(pdev);
 	if (!pa->lut_num) {
 		cfr_err("lut num is 0");
+		qdf_mem_free(pa);
 		return QDF_STATUS_E_INVAL;
 	}
 	pa->lut = (struct look_up_table **)qdf_mem_malloc(pa->lut_num *
@@ -233,12 +328,43 @@ wlan_cfr_pdev_obj_create_handler(struct wlan_objmgr_pdev *pdev, void *arg)
 		pa->lut[idx] = (struct look_up_table *)qdf_mem_malloc(
 			sizeof(struct look_up_table));
 
+	/* Allocate AoA related variables here based on FW capability */
+	status = wlan_cfr_get_aoa_caps(pa);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		cfr_err("Failed to get aoa caps");
+		for (idx = 0; idx < pa->lut_num; idx++)
+			qdf_mem_free(pa->lut[idx]);
+		qdf_mem_free(pa);
+		return status;
+	}
+
 	cfr_wakelock_init(pa);
 	wlan_objmgr_pdev_component_obj_attach(pdev, WLAN_UMAC_COMP_CFR,
 					      (void *)pa, QDF_STATUS_SUCCESS);
 
 	return QDF_STATUS_SUCCESS;
 }
+
+#ifdef WLAN_RCC_ENHANCED_AOA_SUPPORT
+static inline
+void wlan_cfr_cleanup_enhanced_aoa(struct pdev_cfr *pa)
+{
+	/**
+	 * Free enahced AoA related allocations here.
+	 * Caller of this API should ensure pa is not NULL
+	 */
+	if (pa->gain_stop_index_array)
+		qdf_mem_free(pa->gain_stop_index_array);
+
+	if (pa->enh_phase_delta_array)
+		qdf_mem_free(pa->enh_phase_delta_array);
+}
+#else
+static inline
+void wlan_cfr_cleanup_enhanced_aoa(struct pdev_cfr *pa)
+{
+}
+#endif /* WLAN_RCC_ENHANCED_AOA_SUPPORT */
 
 QDF_STATUS
 wlan_cfr_pdev_obj_destroy_handler(struct wlan_objmgr_pdev *pdev, void *arg)
@@ -266,6 +392,8 @@ wlan_cfr_pdev_obj_destroy_handler(struct wlan_objmgr_pdev *pdev, void *arg)
 				qdf_mem_free(pa->lut[idx]);
 			qdf_mem_free(pa->lut);
 		}
+
+		wlan_cfr_cleanup_enhanced_aoa(pa);
 		qdf_mem_free(pa);
 	}
 
@@ -354,6 +482,7 @@ wlan_cfr_peer_obj_destroy_handler(struct wlan_objmgr_peer *peer, void *arg)
 	return QDF_STATUS_SUCCESS;
 }
 
+#ifdef WLAN_STREAMFS
 #ifdef CFR_USE_FIXED_FOLDER
 static char *cfr_get_dev_name(struct wlan_objmgr_pdev *pdev)
 {
@@ -445,6 +574,7 @@ QDF_STATUS cfr_streamfs_init(struct wlan_objmgr_pdev *pdev)
 
 	return QDF_STATUS_SUCCESS;
 }
+#endif
 
 QDF_STATUS cfr_streamfs_remove(struct wlan_objmgr_pdev *pdev)
 {
@@ -511,10 +641,14 @@ QDF_STATUS cfr_stop_indication(struct wlan_objmgr_vdev *vdev)
 		return QDF_STATUS_E_INVAL;
 	}
 
-	/* Don't write stop sting if there is valid cfr_nl_cb. Since
+	/* Don't write stop string if there is valid cfr_nl_cb. Since
 	 * userspace needn't stop event string
 	 */
 	if (pa->nl_cb.cfr_nl_cb)
+		return QDF_STATUS_SUCCESS;
+
+	if (pa->nl_cb.cfr_nl_cb_v3 &&
+	    pa->is_cfr_version_v3)
 		return QDF_STATUS_SUCCESS;
 
 	status = cfr_streamfs_write(pa, (const void *)CFR_STOP_STR,

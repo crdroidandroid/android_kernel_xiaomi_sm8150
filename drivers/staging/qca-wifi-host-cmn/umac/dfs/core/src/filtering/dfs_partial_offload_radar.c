@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2016-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  * Copyright (c) 2011, Atheros Communications Inc.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
@@ -27,12 +28,133 @@
 #include "wlan_dfs_lmac_api.h"
 #include "../dfs_internal.h"
 #include "../dfs_partial_offload_radar.h"
-#if defined(WLAN_DFS_PARTIAL_OFFLOAD) && defined(HOST_DFS_SPOOF_TEST)
+#if defined(WLAN_DFS_PARTIAL_OFFLOAD)
 #include "../dfs_process_radar_found_ind.h"
 #endif
 #include "../dfs_confirm_radar.h"
 
-/**
+#ifdef MOBILE_DFS_SUPPORT
+/*
+ * struct dfs_pulse dfs_fcc_radars_qcn7605 - FCC radar table for QCN7605
+ *					     chipsets.
+ */
+static const struct dfs_pulse dfs_fcc_radars_qcn7605[] = {
+	/* FCC TYPE 1 */
+	{18,  1,  700, 700, 0,  4,  5,  0,  1, 13,  0, 3,  1, 5, 0, 0},
+	{18,  1,  350, 350, 0,  4,  5,  0,  1, 13,  0, 3,  0, 5, 0, 0},
+
+	/* FCC TYPE 6 */
+	{9,   1, 3003, 3003, 1,  7,  5,  0,  1, 18,  0, 0,  1, 1000, 0, 1},
+
+	/* FCC TYPE 2 */
+	{23, 5, 4347, 6666, 0,  4, 11,  0,  7, 13,  0, 3,  0, 5, 0, 2},
+
+	/* FCC TYPE 3 */
+	{18, 10, 2000, 5000, 0,  4,  8,  6, 13, 22,  0, 3, 0, 5, 0, 5},
+
+	/* FCC TYPE 4 */
+	{16, 15, 2000, 5000, 0,  4,  7, 11, 23, 22,  0, 3, 0, 5, 0, 11},
+
+	/* FCC NEW TYPE 1 */
+	/* 518us to 938us pulses (min 56 pulses) */
+	{57, 1, 1066, 1930, 0, 4,  20,  0,  1, 13,  0, 3,  0, 5, 0, 21},
+
+	/* 938us to 2000 pulses (min 26 pulses) */
+	{27, 1,  500, 1066, 0, 4,  13,  0,  1, 22,  0, 3,  0, 5, 0, 22},
+
+	/* 2000 to 3067us pulses (min 17 pulses) */
+	{18, 1,  325,  500, 0, 4,  9,   0,  1, 22,  0, 3,  0, 5, 0, 23},
+};
+
+/*
+ * struct dfs_pulse dfs_mkk4_radars_qcn7605 - MKK4 radar table for QCN7605
+ *					      chipsets.
+ */
+static const struct dfs_pulse dfs_mkk4_radars_qcn7605[] = {
+	/* following two filters are specific to Japan/MKK4 */
+	/* 1389 +/- 6 us */
+	{18,  1,  720,  720, 0,  4,  6,  0,  1, 13,  0, 3, 0, 5, 0, 17},
+
+	/* 4000 +/- 6 us */
+	{18,  4,  250,  250, 0,  4,  5,  1,  6, 18,  0, 3, 0, 5, 0, 18},
+
+	/* 3846 +/- 7 us */
+	{18,  5,  260,  260, 0,  4,  6,  1,  6, 18,  0, 3, 1, 5, 0, 19},
+
+	/* following filters are common to both FCC and JAPAN */
+
+	/* FCC TYPE 1 */
+	{18,  1,  700, 700, 0,  4,  5,  0,  1, 18,  0, 3,  1, 5, 0, 0},
+	{18,  1,  350, 350, 0,  4,  5,  0,  1, 18,  0, 3,  0, 5, 0, 0},
+
+	/* FCC TYPE 6 */
+	{9,   1, 3003, 3003, 1,  7,  5,  0,  1, 18,  0, 0, 1,  1000, 0, 1},
+
+	/* FCC TYPE 2 */
+	{23, 5, 4347, 6666, 0,  4, 11,  0,  7, 22,  0, 3,  0, 5, 0, 2},
+
+	/* FCC TYPE 3 */
+	{18, 10, 2000, 5000, 0,  4,  8,  6, 13, 22,  0, 3, 0, 5, 0, 5},
+
+	/* FCC TYPE 4 */
+	{16, 15, 2000, 5000, 0,  4,  7, 11, 23, 22,  0, 3, 0, 5, 0, 11},
+};
+
+/*
+ * dfs_pulse dfs_etsi_radars_qcn7605 - ETSI radar table for QCN7605
+ *				       chipsets.
+ */
+static const struct dfs_pulse dfs_etsi_radars_qcn7605[] = {
+	/* EN 302 502 frequency hopping pulse */
+	/* PRF 3000, 1us duration, 9 pulses per burst */
+	{9,   1, 3000, 3000, 1,  4,  5,  0,  1, 18,  0, 0, 1,  1000, 0, 40},
+	/* PRF 4500, 20us duration, 9 pulses per burst */
+	{9,  20, 4500, 4500, 1,  4,  5, 19, 21, 18,  0, 0, 1,  1000, 0, 41},
+
+	/* Type 3 */
+	/* 10 15us, 200-1000 PRF, 15 pulses */
+	{15, 15, 200, 1000, 0, 4, 5, 8, 18, 22, 0, 0, 0, 5, 0, 42},
+
+	/* Type 4 */
+	/* 1-15us, 1200-1600 PRF, 15 pulses */
+	{15, 15, 1200, 1600, 0, 4, 5, 0, 18, 22, 0, 0, 0, 5, 0, 43},
+
+	/* TYPE staggered pulse */
+	/* Type 5*/
+	/* 0.8-2us, 2-3 bursts,300-400 PRF, 10 pulses each */
+	{30,  2,  300,  400, 2, 30,  3,  0,  5, 15, 0,   0, 1, 5, 0, 31},
+	/* Type 6 */
+	/* 0.8-2us, 2-3 bursts, 400-1200 PRF, 15 pulses each */
+	{30,  2,  400, 1200, 2, 30,  7,  0,  5, 15, 0,   0, 0, 5, 0, 32},
+
+	/* constant PRF based */
+	/* Type 1 */
+	/* 0.8-5us, 200  300 PRF, 10 pulses */
+	{10, 5,   200,  400, 0,  4,  5,  0,  8, 15, 0,   0, 2, 5, 0, 33},
+	{10, 5,   400,  600, 0,  4,  5,  0,  8, 15, 0,   0, 2, 5, 0, 37},
+	{10, 5,   600,  800, 0,  4,  5,  0,  8, 13, 0,   0, 2, 5, 0, 38},
+	{10, 5,   800, 1000, 0,  4,  5,  0,  8, 15, 0,   0, 2, 5, 0, 39},
+	/* {10, 5,   200, 1000, 0,  6,  5,  0,  8, 15, 0,   0, 2, 5, 33}, */
+
+	/* Type 2 */
+	/* 0.8-15us, 200-1600 PRF, 15 pulses */
+	{15, 15,  200, 1600, 0,  4, 8,  0, 18, 24, 0,   0, 0, 5, 0, 34},
+
+	/* Type 3 */
+	/* 0.8-15us, 2300-4000 PRF, 25 pulses*/
+	{25, 15, 2300, 4000, 0,  4, 10, 0, 18, 24, 0,   0, 0, 5, 0, 35},
+
+	/* Type 4 */
+	/* 20-30us, 2000-4000 PRF, 20 pulses*/
+	{20, 30, 2000, 4000, 0,  4, 6, 19, 33, 24, 0,   0, 0, 24,  1, 36},
+};
+#else
+static const struct dfs_pulse dfs_fcc_radars_qcn7605[]  = { };
+static const struct dfs_pulse dfs_etsi_radars_qcn7605[] = { };
+static const struct dfs_pulse dfs_mkk4_radars_qcn7605[] = { };
+#endif
+
+/*
  * struct dfs_pulse dfs_fcc_radars - FCC radar table for Offload chipsets.
  */
 static struct dfs_pulse dfs_fcc_radars[] = {
@@ -63,7 +185,7 @@ static struct dfs_pulse dfs_fcc_radars[] = {
 	{18, 1,  325,  500, 0, 4,  9,   0,  1, 22,  0, 3,  0, 5, 0, 23},
 };
 
-/**
+/*
  * struct dfs_pulse dfs_mkk4_radars - MKK4 radar table for Offload chipsets.
  */
 static struct dfs_pulse dfs_mkk4_radars[] = {
@@ -97,7 +219,7 @@ static struct dfs_pulse dfs_mkk4_radars[] = {
 	{16, 15, 2000, 5000, 0,  4,  7, 11, 23, 22,  0, 3, 0, 5, 0, 11},
 };
 
-/**
+/*
  * struct dfs_bin5pulse dfs_fcc_bin5pulses - FCC BIN5 pulses for Offload
  *                                           chipsets.
  */
@@ -105,7 +227,7 @@ static struct dfs_bin5pulse dfs_fcc_bin5pulses[] = {
 	{6, 28, 105, 12, 18, 5},
 };
 
-/**
+/*
  * struct dfs_bin5pulse dfs_jpn_bin5pulses - JAPAN BIN5 pulses for Offload
  *                                           chipsets.
  */
@@ -113,7 +235,7 @@ static struct dfs_bin5pulse dfs_jpn_bin5pulses[] = {
 	{5, 28, 105, 12, 22, 5},
 };
 
-/**
+/*
  * dfs_bin5pulse dfs_fcc_bin5pulses_ar900b - FCC BIN5 pulses for AR9300
  *                                           chipsets.
  *
@@ -128,7 +250,7 @@ static struct dfs_bin5pulse dfs_fcc_bin5pulses_ar900b[] = {
 	{5, 28, 105, 12, 20, 5},
 };
 
-/**
+/*
  * dfs_bin5pulse dfs_jpn_bin5pulses_ar900b - JAPAN BIN5 pulses for AR9300
  *                                           chipsets.
  */
@@ -136,7 +258,7 @@ static struct dfs_bin5pulse dfs_jpn_bin5pulses_ar900b[] = {
 	{5, 28, 105, 12, 20, 5},
 };
 
-/**
+/*
  * dfs_bin5pulse dfs_fcc_bin5pulses_qca9984 - FCC BIN5 pulses for QCA9984
  *                                            chipsets.
  * WAR : IR-83400
@@ -150,7 +272,7 @@ static struct dfs_bin5pulse dfs_fcc_bin5pulses_qca9984[] = {
 	{5, 20, 105, 12, 20, 0},
 };
 
-/**
+/*
  * dfs_bin5pulse dfs_jpn_bin5pulses_qca9984 - JAPAN BIN5 pulses for QCA9984
  *                                            chipsets.
  */
@@ -158,7 +280,7 @@ static struct dfs_bin5pulse dfs_jpn_bin5pulses_qca9984[] = {
 	{5, 20, 105, 12, 20, 0},
 };
 
-/**
+/*
  * dfs_pulse dfs_etsi_radars - ETSI radar table.
  */
 static struct dfs_pulse dfs_etsi_radars[] = {
@@ -207,7 +329,7 @@ static struct dfs_pulse dfs_etsi_radars[] = {
 	{20, 30, 2000, 4000, 0,  4, 6, 19, 33, 24, 0,   0, 0, 24,  1, 36},
 };
 
-/**
+/*
  * dfs_pulse dfs_china_radars - CHINA radar table.
  */
 static struct dfs_pulse dfs_china_radars[] = {
@@ -245,7 +367,7 @@ static struct dfs_pulse dfs_china_radars[] = {
 	{20,  1, 1000, 1000, 0,  6,  6,  0,  1, 18,  0, 3, 0, 0, 0, 50},
 };
 
-/**
+/*
  * dfs_pulse dfs_korea_radars - KOREA radar table.
  */
 static struct dfs_pulse dfs_korea_radars[] = {
@@ -276,11 +398,15 @@ static inline void dfs_assign_fcc_pulse_table(
 		uint32_t target_type,
 		struct wlan_lmac_if_target_tx_ops *tx_ops)
 {
-	rinfo->dfs_radars = dfs_fcc_radars;
-	rinfo->numradars = QDF_ARRAY_SIZE(dfs_fcc_radars);
+	if (tx_ops->tgt_is_tgt_type_qcn7605(target_type)) {
+		rinfo->dfs_radars = (struct dfs_pulse *)dfs_fcc_radars_qcn7605;
+		rinfo->numradars = QDF_ARRAY_SIZE(dfs_fcc_radars_qcn7605);
+	} else {
+		rinfo->dfs_radars = dfs_fcc_radars;
+		rinfo->numradars = QDF_ARRAY_SIZE(dfs_fcc_radars);
+	}
 
-	if (tx_ops->tgt_is_tgt_type_ar900b(target_type) ||
-			tx_ops->tgt_is_tgt_type_ipq4019(target_type)) {
+	if (tx_ops->tgt_is_tgt_type_ar900b(target_type)) {
 		rinfo->b5pulses = dfs_fcc_bin5pulses_ar900b;
 		rinfo->numb5radars = QDF_ARRAY_SIZE(dfs_fcc_bin5pulses_ar900b);
 	} else if (tx_ops->tgt_is_tgt_type_qca9984(target_type) ||
@@ -345,9 +471,10 @@ void dfs_handle_radar_tab_init_failure(struct wlan_dfs_radar_tab_info *rinfo)
 /**
  * dfs_merge_external_radar() - Get and merge the external radar table with
  * internal radar table.
- * @dfs: Pointer to the DFS structure.
  * @rinfo: Pointer to wlan_dfs_radar_tab_info structure.
+ * @external_radars: list of external radar pulses
  * @dfsdomain: dfs domain.
+ * @num_ext_radars: number of @external_radar entries
  *
  * Return: Pointer to the allocated merged radar table if success, else NULL.
  * The caller is responsible for freeing up the allocated memory when no longer
@@ -387,15 +514,14 @@ void dfs_update_radar_info(struct wlan_dfs_radar_tab_info *rinfo,
  * dfs_assign_mkk_bin5_radars() - Assign the MKK bin5 radar table
  * @rinfo: Pointer to wlan_dfs_radar_tab_info structure.
  * @target_type: Target type.
- * @tx_ops: target tx ops.
+ * @tgt_tx_ops: target tx ops.
  */
 static void
 dfs_assign_mkk_bin5_radars(struct wlan_dfs_radar_tab_info *rinfo,
 			   uint32_t target_type,
 			   struct wlan_lmac_if_target_tx_ops *tgt_tx_ops)
 {
-	if (tgt_tx_ops->tgt_is_tgt_type_ar900b(target_type) ||
-	    tgt_tx_ops->tgt_is_tgt_type_ipq4019(target_type)) {
+	if (tgt_tx_ops->tgt_is_tgt_type_ar900b(target_type)) {
 		rinfo->b5pulses = dfs_jpn_bin5pulses_ar900b;
 		rinfo->numb5radars = QDF_ARRAY_SIZE(
 				dfs_jpn_bin5pulses_ar900b);
@@ -416,12 +542,13 @@ void dfs_get_po_radars(struct wlan_dfs *dfs)
 	struct wlan_dfs_radar_tab_info rinfo;
 	struct wlan_objmgr_psoc *psoc;
 	struct wlan_lmac_if_target_tx_ops *tgt_tx_ops;
-	int i;
+	int i, num_radars;
 	uint32_t target_type;
 	int dfsdomain = DFS_FCC_DOMAIN;
 	struct dfs_pulse *external_radars, *merged_radars = NULL;
 	uint8_t num_ext_radars;
 	struct wlan_lmac_if_tx_ops *tx_ops;
+	struct dfs_pulse *dfs_radars;
 
 	/* Fetch current radar patterns from the lmac */
 	qdf_mem_zero(&rinfo, sizeof(rinfo));
@@ -448,13 +575,13 @@ void dfs_get_po_radars(struct wlan_dfs *dfs)
 	tgt_tx_ops = &tx_ops->target_tx_ops;
 	switch (dfsdomain) {
 	case DFS_FCC_DOMAIN:
-		dfs_debug(dfs, WLAN_DEBUG_DFS_ALWAYS, "FCC domain");
+		dfs_debug(dfs, WLAN_DEBUG_DFS, "FCC domain");
 		rinfo.dfsdomain = DFS_FCC_DOMAIN;
 		dfs_assign_fcc_pulse_table(&rinfo, target_type, tgt_tx_ops);
 		dfs->dfs_lowest_pri_limit = DFS_INVALID_PRI_LIMIT;
 		break;
 	case DFS_CN_DOMAIN:
-		dfs_debug(dfs, WLAN_DEBUG_DFS_ALWAYS,
+		dfs_debug(dfs, WLAN_DEBUG_DFS,
 			  "FCC domain -- Country China(156) override FCC radar pattern"
 			  );
 		rinfo.dfsdomain = DFS_FCC_DOMAIN;
@@ -470,31 +597,46 @@ void dfs_get_po_radars(struct wlan_dfs *dfs)
 		dfs->dfs_lowest_pri_limit = DFS_INVALID_PRI_LIMIT;
 		break;
 	case DFS_ETSI_DOMAIN:
-		dfs_debug(dfs, WLAN_DEBUG_DFS_ALWAYS, "ETSI domain");
+		dfs_debug(dfs, WLAN_DEBUG_DFS, "ETSI domain");
 		rinfo.dfsdomain = DFS_ETSI_DOMAIN;
 
+		if (tgt_tx_ops->tgt_is_tgt_type_qcn7605(target_type)) {
+			dfs_radars =
+				(struct dfs_pulse *)dfs_etsi_radars_qcn7605;
+			num_radars = QDF_ARRAY_SIZE(dfs_etsi_radars_qcn7605);
+		} else {
+			dfs_radars = dfs_etsi_radars;
+			num_radars = QDF_ARRAY_SIZE(dfs_etsi_radars);
+		}
+
 		if (dfs_is_en302_502_applicable(dfs)) {
-			rinfo.dfs_radars = dfs_etsi_radars;
-			rinfo.numradars = QDF_ARRAY_SIZE(dfs_etsi_radars);
+			rinfo.dfs_radars = dfs_radars;
+			rinfo.numradars = num_radars;
 		} else {
 			uint8_t offset = ETSI_LEGACY_PULSE_ARR_OFFSET;
-
-			rinfo.dfs_radars = &dfs_etsi_radars[offset];
-			rinfo.numradars =
-				QDF_ARRAY_SIZE(dfs_etsi_radars) - offset;
+			if (num_radars > offset) {
+				rinfo.dfs_radars = &dfs_radars[offset];
+				rinfo.numradars = num_radars - offset;
+			} else {
+				dfs_err(dfs, WLAN_DEBUG_DFS,
+					"ETSI num radars = %u, offset = %u",
+					num_radars, offset);
+				rinfo.dfs_radars = NULL;
+				rinfo.numradars = 0;
+			}
 		}
 		rinfo.b5pulses = NULL;
 		rinfo.numb5radars = 0;
 		dfs->dfs_lowest_pri_limit = DFS_INVALID_PRI_LIMIT;
 		break;
 	case DFS_KR_DOMAIN:
-		dfs_debug(dfs, WLAN_DEBUG_DFS_ALWAYS,
+		dfs_debug(dfs, WLAN_DEBUG_DFS,
 			  "ETSI domain -- Korea(412)");
 		rinfo.dfsdomain = DFS_ETSI_DOMAIN;
 
 		/*
 		 * So far we have treated Korea as part of ETSI and did not
-		 * support any radar patters specific to Korea other than
+		 * support any radar patterns specific to Korea other than
 		 * standard ETSI radar patterns. Ideally we would want to
 		 * treat Korea as a different domain. This is something that
 		 * we will address in the future. However, for now override
@@ -507,23 +649,37 @@ void dfs_get_po_radars(struct wlan_dfs *dfs)
 		dfs->dfs_lowest_pri_limit = DFS_INVALID_PRI_LIMIT;
 		break;
 	case DFS_MKKN_DOMAIN:
-		dfs_debug(dfs, WLAN_DEBUG_DFS_ALWAYS, "MKKN domain");
+		dfs_debug(dfs, WLAN_DEBUG_DFS, "MKKN domain");
 		rinfo.dfsdomain = DFS_MKKN_DOMAIN;
-		rinfo.dfs_radars = dfs_mkk4_radars;
-		rinfo.numradars = QDF_ARRAY_SIZE(dfs_mkk4_radars);
+		if (tgt_tx_ops->tgt_is_tgt_type_qcn7605(target_type)) {
+			rinfo.dfs_radars =
+				(struct dfs_pulse *)dfs_mkk4_radars_qcn7605;
+			rinfo.numradars =
+				QDF_ARRAY_SIZE(dfs_mkk4_radars_qcn7605);
+		} else {
+			rinfo.dfs_radars = dfs_mkk4_radars;
+			rinfo.numradars = QDF_ARRAY_SIZE(dfs_mkk4_radars);
+		}
 		dfs_assign_mkk_bin5_radars(&rinfo, target_type, tgt_tx_ops);
 		dfs->dfs_lowest_pri_limit = DFS_INVALID_PRI_LIMIT_MKKN;
 		break;
 	case DFS_MKK4_DOMAIN:
-		dfs_debug(dfs, WLAN_DEBUG_DFS_ALWAYS, "MKK4 domain");
+		dfs_debug(dfs, WLAN_DEBUG_DFS, "MKK4 domain");
 		rinfo.dfsdomain = DFS_MKK4_DOMAIN;
-		rinfo.dfs_radars = dfs_mkk4_radars;
-		rinfo.numradars = QDF_ARRAY_SIZE(dfs_mkk4_radars);
+		if (tgt_tx_ops->tgt_is_tgt_type_qcn7605(target_type)) {
+			rinfo.dfs_radars =
+				(struct dfs_pulse *)dfs_mkk4_radars_qcn7605;
+			rinfo.numradars =
+				QDF_ARRAY_SIZE(dfs_mkk4_radars_qcn7605);
+		} else {
+			rinfo.dfs_radars = dfs_mkk4_radars;
+			rinfo.numradars = QDF_ARRAY_SIZE(dfs_mkk4_radars);
+		}
 		dfs_assign_mkk_bin5_radars(&rinfo, target_type, tgt_tx_ops);
 		dfs->dfs_lowest_pri_limit = DFS_INVALID_PRI_LIMIT;
 		break;
 	default:
-		dfs_debug(dfs, WLAN_DEBUG_DFS_ALWAYS, "UNINIT domain");
+		dfs_debug(dfs, WLAN_DEBUG_DFS, "UNINIT domain");
 		dfs_handle_radar_tab_init_failure(&rinfo);
 		break;
 	}
@@ -543,11 +699,10 @@ void dfs_get_po_radars(struct wlan_dfs *dfs)
 	}
 
 	if (tgt_tx_ops->tgt_is_tgt_type_ar900b(target_type) ||
-			tgt_tx_ops->tgt_is_tgt_type_ipq4019(target_type) ||
 			tgt_tx_ops->tgt_is_tgt_type_qca9984(target_type) ||
 			tgt_tx_ops->tgt_is_tgt_type_qca9888(target_type)) {
 		/* Beeliner WAR: lower RSSI threshold to improve detection of
-		 * certian radar types
+		 * certain radar types
 		 */
 		/* Cascade WAR:
 		 * Cascade can report lower RSSI near the channel boundary then
@@ -570,6 +725,16 @@ void dfs_get_po_radars(struct wlan_dfs *dfs)
 	qdf_mem_free(merged_radars);
 }
 
+#if defined(WLAN_DFS_PARTIAL_OFFLOAD)
+void
+dfs_disable_radar_and_flush_pulses(struct wlan_dfs *dfs)
+{
+	dfs_radar_disable(dfs);
+	dfs_second_segment_radar_disable(dfs);
+	dfs_flush_additional_pulses(dfs);
+}
+#endif
+
 #if defined(WLAN_DFS_PARTIAL_OFFLOAD) && defined(HOST_DFS_SPOOF_TEST)
 void dfs_send_avg_params_to_fw(struct wlan_dfs *dfs,
 			       struct dfs_radar_found_params *params)
@@ -577,9 +742,12 @@ void dfs_send_avg_params_to_fw(struct wlan_dfs *dfs,
 	tgt_dfs_send_avg_params_to_fw(dfs->dfs_pdev_obj, params);
 }
 
-/**
+/*
  * dfs_no_res_from_fw_task() - The timer function that is called if there is no
  * response from fw after sending the average radar pulse parameters.
+ *
+ * NB: not using kernel-doc format since the kernel-doc script doesn't
+ *     handle the os_timer_func() macro
  */
 static os_timer_func(dfs_no_res_from_fw_task)
 {
@@ -663,7 +831,7 @@ void dfs_extract_radar_found_params(struct wlan_dfs *dfs,
 
 	/* Bangradar will not populate any of these average
 	 * parameters as pulse is not received. If these variables
-	 * are not resetted here, these go as radar_found params
+	 * are not reset here, these go as radar_found params
 	 * for bangradar if bangradar is issued after real radar.
 	 */
 	dfs->dfs_average_sidx = 0;
@@ -685,6 +853,7 @@ void dfs_radarfound_action_fcc(struct wlan_dfs *dfs, uint8_t seg_id)
 		      dfs->dfs_status_timeout_override);
 	dfs->dfs_seg_id = seg_id;
 	dfs_send_avg_params_to_fw(dfs, &params);
+	dfs_disable_radar_and_flush_pulses(dfs);
 }
 
 void dfs_host_wait_timer_reset(struct wlan_dfs *dfs)
@@ -700,12 +869,16 @@ void dfs_host_wait_timer_reset(struct wlan_dfs *dfs)
 static void dfs_action_on_spoof_success(struct wlan_dfs *dfs)
 {
 	dfs->dfs_spoof_test_done = 1;
+
+	/* On spoof success, enable the radar detection flags */
+	dfs_radar_enable(dfs, 0, 0);
+
 	if (dfs->dfs_radar_found_chan.dfs_ch_freq ==
 			dfs->dfs_curchan->dfs_ch_freq) {
 		dfs_debug(dfs, WLAN_DEBUG_DFS_ALWAYS,
-			  "cac timer started for channel %d",
+			  "Handling spoof success on chan: %d",
 			  dfs->dfs_curchan->dfs_ch_ieee);
-		dfs_start_cac_timer(dfs);
+		dfs_mlme_proc_spoof_success(dfs->dfs_pdev_obj);
 	} else {
 		dfs_remove_spoof_channel_from_nol(dfs);
 	}

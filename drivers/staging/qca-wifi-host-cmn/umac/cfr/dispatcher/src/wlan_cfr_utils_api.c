@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2019-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -96,7 +97,7 @@ QDF_STATUS wlan_cfr_deinit(void)
 
 QDF_STATUS wlan_cfr_pdev_open(struct wlan_objmgr_pdev *pdev)
 {
-	int status;
+	QDF_STATUS status;
 
 	if (wlan_cfr_is_feature_disabled(pdev)) {
 		cfr_err("cfr is disabled");
@@ -113,8 +114,8 @@ QDF_STATUS wlan_cfr_pdev_open(struct wlan_objmgr_pdev *pdev)
 	/* RealyFS init */
 	status = cfr_streamfs_init(pdev);
 
-	if (status != QDF_STATUS_SUCCESS) {
-		cfr_err("cfr_streamfs_init failed with %d\n", status);
+	if (QDF_IS_STATUS_ERROR(status) && status != QDF_STATUS_E_NOSUPPORT) {
+		cfr_debug("cfr_streamfs_init failed with %d\n", status);
 		return QDF_STATUS_SUCCESS;
 	}
 
@@ -123,7 +124,7 @@ QDF_STATUS wlan_cfr_pdev_open(struct wlan_objmgr_pdev *pdev)
 
 QDF_STATUS wlan_cfr_pdev_close(struct wlan_objmgr_pdev *pdev)
 {
-	int status = QDF_STATUS_SUCCESS;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
 
 	if (wlan_cfr_is_feature_disabled(pdev)) {
 		cfr_err("cfr is disabled");
@@ -141,7 +142,7 @@ QDF_STATUS wlan_cfr_pdev_close(struct wlan_objmgr_pdev *pdev)
 
 QDF_STATUS cfr_initialize_pdev(struct wlan_objmgr_pdev *pdev)
 {
-	int status = QDF_STATUS_SUCCESS;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
 
 	if (wlan_cfr_is_feature_disabled(pdev)) {
 		cfr_err("cfr is disabled");
@@ -161,7 +162,7 @@ qdf_export_symbol(cfr_initialize_pdev);
 
 QDF_STATUS cfr_deinitialize_pdev(struct wlan_objmgr_pdev *pdev)
 {
-	int status = QDF_STATUS_SUCCESS;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
 
 	if (wlan_cfr_is_feature_disabled(pdev)) {
 		cfr_err("cfr is disabled");
@@ -179,9 +180,10 @@ QDF_STATUS cfr_deinitialize_pdev(struct wlan_objmgr_pdev *pdev)
 }
 qdf_export_symbol(cfr_deinitialize_pdev);
 
-uint8_t count_set_bits(unsigned long value)
+uint8_t count_set_bits(unsigned long *bitmap)
 {
 	uint8_t count = 0;
+	unsigned long value = bitmap[0];
 
 	while (value) {
 		value &= (value - 1);

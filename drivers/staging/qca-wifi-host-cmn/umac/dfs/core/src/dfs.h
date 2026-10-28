@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2013, 2016-2020 The Linux Foundation.  All rights reserved.
+ * Copyright (c) 2013, 2016-2021 The Linux Foundation.  All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  * Copyright (c) 2005-2006 Atheros Communications, Inc.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
@@ -29,6 +30,7 @@
 #include <qdf_lock.h>        /* qdf_spinlock */
 #include <qdf_time.h>
 #include <qdf_timer.h>
+#include <qdf_hrtimer.h>
 #include <qdf_str.h>         /* qdf_str_lcopy */
 
 #include <wlan_dfs_ioctl.h>
@@ -42,9 +44,6 @@
 #include <osdep.h>
 #include <wlan_cmn.h>
 #include "target_type.h"
-#ifdef QCA_SUPPORT_AGILE_DFS
-#include <wlan_sm_engine.h> /* for struct wlan_sm */
-#endif
 #include <wlan_dfs_public_struct.h>
 #include <reg_services_public_struct.h>
 
@@ -54,21 +53,20 @@
 #define DC(x)  ((struct wlan_dfs *)(x))
 
 /**
- * dfs_log: dfs logging using submodule MASKs and
- * QDF trace level.
+ * dfs_log() - dfs logging using submodule MASKs and QDF trace level.
+ * @dfs: The dfs object pointer or NULL if dfs is not defined.
+ * @sm: Submodule BITMASK.
+ * @level: QDF trace level.
+ * @args: Variable argument list.
+ *
  * The logging is controlled by two bitmasks:
  * 1) submodule bitmask: sm
  * 2) trace level masks: level
  *
- * @dfs: The dfs object pointer or NULL if dfs is not defined.
- * @sm: Submodule BITMASK.
- * @level: QDF trace level.
- * @args...: Variable argument list.
- *
  * The submodule(sm) cannot be empty even if argument dfs is NULL.
  * Else the macro will create a  compilation  error.
- * One may provide WLAN_DEBUG_DFS_ALWAYS when  the argument dfs is NULL.
- * Example:-
+ * One may provide WLAN_DEBUG_DFS_ALWAYS when the argument @dfs is NULL.
+ *
  * dfs_log(NULL, WLAN_DEBUG_DFS_ALWAYS, QDF_TRACE_LEVEL_INFO,"Error pulse");
  *
  * Why DC(x) is required?
@@ -77,7 +75,7 @@
  * then during compilation (NULL)->dfs_debug_mask will dereference
  * a (void *) type, which is illegal. Therefore, we need
  * the cast: (DC(dfs))->dfs_debug_mask.
- * Example:-
+ *
  * dfs_log(NULL, WLAN_DEBUG_DFS, QDF_TRACE_LEVEL_INFO,"dfs is NULL");
  */
 #define dfs_log(dfs, sm, level, args...)  do {        \
@@ -110,13 +108,13 @@
 #define DFS_MAX(a, b) ((a) > (b)?(a) : (b))
 #define DFS_DIFF(a, b)(DFS_MAX(a, b) - DFS_MIN(a, b))
 
-/**
+/*
  * Maximum number of radar events to be processed in a single iteration.
  * Allows soft watchdog to run.
  */
 #define MAX_EVENTS 100
 
-/**
+/*
  * Constants to use for chirping detection.
  *
  * All are unconverted as HW reports them.
@@ -127,7 +125,7 @@
 
 #define MAX_DUR_FOR_LOW_RSSI 4
 
-/**
+/*
  * Cascade has issue with reported duration especially when there is a
  * crossover of chirp from one segment to another. It may report a value
  * of duration that is well below 50us for a valid FCC type 5 chirping
@@ -149,7 +147,7 @@
 #define DFS_MARGIN_EQUAL(a, b, margin)	((DFS_DIFF(a, b)) <= margin)
 #define DFS_MAX_STAGGERED_BURSTS    3
 
-/**
+/*
  * All filter thresholds in the radar filter tables are effective at a 50%
  * channel loading.
  */
@@ -256,12 +254,12 @@
 #define DFS_BIN_MAX_PULSES 60 /* max num of pulses in a burst */
 #define DFS_BIN5_PRI_LOWER_LIMIT 990 /* us */
 
-/**
+/*
  * To cover the single pusle burst case, change from 2010 us to
  * 2010000 us.
  */
 
-/**
+/*
  * This is reverted back to 2010 as larger value causes false
  * bin5 detect (EV76432, EV76320)
  */
@@ -270,7 +268,7 @@
 #define DFS_BIN5_WIDTH_MARGIN 4 /* us */
 #define DFS_BIN5_RSSI_MARGIN  5 /* dBm */
 
-/**
+/*
  * Following threshold is not specified but should be
  * okay statistically.
  */
@@ -290,16 +288,11 @@
 /* Max value of valid psidx diff */
 #define DFS_MAX_PSIDX_DIFF 16
 
-/**
+/*
  * Software use: channel interference used for as AR as well as RADAR
  * interference detection.
  */
 #define CHANNEL_INTERFERENCE    0x01
-
-#define CHANNEL_2GHZ      0x00080 /* 2 GHz spectrum channel. */
-#define CHANNEL_OFDM      0x00040 /* OFDM channel */
-#define CHANNEL_TURBO     0x00010 /* Turbo Channel */
-#define CHANNEL_108G (CHANNEL_2GHZ|CHANNEL_OFDM|CHANNEL_TURBO)
 
 /* qdf_packed - denotes structure is packed. */
 #define qdf_packed __qdf_packed
@@ -366,6 +359,13 @@
 		WLAN_DFSNOL_UNLOCK(dfs);                    \
 	} while (0)
 
+#define DFS_GET_NOL_LOCKED_STATUS(dfs, nchan)   \
+	do {                                          \
+		WLAN_DFSNOL_LOCK(dfs);                      \
+		dfs_get_radar_status(dfs, nchan);           \
+		WLAN_DFSNOL_UNLOCK(dfs);                    \
+	} while (0)
+
 #define DFS_PRINT_NOL_LOCKED(dfs)                           \
 	do {                                                \
 		WLAN_DFSNOL_LOCK(dfs);                      \
@@ -384,7 +384,7 @@
  * wait timer with this timeout.
  */
 #if defined(WLAN_DFS_PARTIAL_OFFLOAD) && defined(HOST_DFS_SPOOF_TEST)
-#define HOST_DFS_STATUS_WAIT_TIMER_MS 200
+#define HOST_DFS_STATUS_WAIT_TIMER_MS 350
 #endif
 
 /*
@@ -416,7 +416,8 @@
  *                 Agile detector in true 160MHz supported devices).
  * @DETECTOR_ID_2: Detector ID 2 (Agile detector in 80p80MHZ supported devices).
  * @AGILE_DETECTOR_ID_TRUE_160MHZ:  Agile detector ID in true 160MHz devices.
- * @AGILE_DETECTOR_ID_80p80: Agile detector ID in 80p80MHz supported devices.
+ * @AGILE_DETECTOR_11BE:  Agile detector ID in true 320 MHz devices.
+ * @AGILE_DETECTOR_ID_80P80: Agile detector ID in 80p80MHz supported devices.
  * @INVALID_DETECTOR_ID: Invalid detector id.
  */
 enum detector_id {
@@ -424,6 +425,7 @@ enum detector_id {
 	DETECTOR_ID_1,
 	DETECTOR_ID_2,
 	AGILE_DETECTOR_ID_TRUE_160MHZ = DETECTOR_ID_1,
+	AGILE_DETECTOR_11BE = DETECTOR_ID_1,
 	AGILE_DETECTOR_ID_80P80 = DETECTOR_ID_2,
 	INVALID_DETECTOR_ID,
 };
@@ -453,7 +455,7 @@ struct dfs_pulseparams {
 
 /**
  * struct dfs_pulseline - Pulseline structure.
- * @pl_elems[]:     array of pulses in delay line.
+ * @pl_elems:       array of pulses in delay line.
  * @pl_firstelem:   Index of the first element.
  * @pl_lastelem:    Index of the last element.
  * @pl_numelems:    Number of elements in the delay line.
@@ -476,6 +478,9 @@ struct dfs_pulseline {
 	((e)->re_flags & (DFS_EVENT_HW_CHIRP | DFS_EVENT_SW_CHIRP))
 
 /**
+ * DFS_EVENT_NOTCHIRP() - Check if event can be a chirp
+ * @e: event
+ *
  * Check if the given event is to be rejected as not possibly
  * a chirp.  This means:
  *   (a) it's a hardware or software checked chirp, and
@@ -553,13 +558,13 @@ struct dfs_event {
 /**
  * struct dfs_ar_state - DFS AR state structure.
  * @ar_prevwidth:         Previous width.
- * @ar_phyerrcount[]:     Phy error count.
+ * @ar_phyerrcount:       Phy error count.
  * @ar_acksum:            Acksum.
  * @ar_packetthreshold:   Thresh to determine traffic load.
  * @ar_parthreshold:      Thresh to determine peak.
  * @ar_radarrssi:         Rssi threshold for AR event.
  * @ar_prevtimestamp:     Prev time stamp.
- * @ar_peaklist[]:        Peak list.
+ * @ar_peaklist:          Peak list.
  */
 struct dfs_ar_state {
 	uint32_t ar_prevwidth;
@@ -598,7 +603,7 @@ struct dfs_delayelem {
 
 /**
  * struct dfs_delayline - DFS Delay Line.
- * @dl_elems[]:    Array of pulses in delay line.
+ * @dl_elems:      Array of pulses in delay line.
  * @dl_last_ts:    Last timestamp the delay line was used (in usecs).
  * @dl_firstelem:  Index of the first element.
  * @dl_lastelem:   Index of the last element.
@@ -681,7 +686,7 @@ struct dfs_filter {
 
 /**
  * struct dfs_filtertype - Structure of DFS Filter type.
- * @ft_filters[]:      Array of ptrs storing addresses for struct of dfs_filter.
+ * @ft_filters:        Array of ptrs storing addresses for struct of dfs_filter.
  * @ft_filterdur:      Duration of pulse which specifies filter type.
  * @ft_numfilters:     Num filters of this type.
  * @ft_last_ts:        Last timestamp this filtertype was used (in usecs).
@@ -722,6 +727,9 @@ struct dfs_filtertype {
  * @dfs_ch_mhz_freq_seg2:       Channel center frequency of secondary segment
  *                              in MHZ applicable only for 80+80MHZ mode of
  *                              operation.
+ * @dfs_ch_punc_pattern:        Bitmap representing puncturing patterns.
+ * @dfs_internal_radar_pattern: Bitmap representing puncturing patterns caused
+ *                              by radar.
  */
 struct dfs_channel {
 	uint16_t       dfs_ch_freq;
@@ -732,6 +740,16 @@ struct dfs_channel {
 	uint8_t        dfs_ch_vhtop_ch_freq_seg2;
 	uint16_t       dfs_ch_mhz_freq_seg1;
 	uint16_t       dfs_ch_mhz_freq_seg2;
+#ifdef WLAN_FEATURE_11BE
+	/* If the bitmap is all 0 then nothing is punctured. If any bit is 1
+	 * then corresponding 20MHz sub-channel is puntured. For example, for
+	 * channel 100 (BW 240MHz), it will treated as a 320MHz channel and the
+	 * bit-map will be b1111_0000_0000_0000 (where the most significant bit
+	 * indicates the rightmost sub20channel and the least significant bit
+	 * indicates the leftmost sub20channel).
+	 */
+	uint16_t       dfs_ch_punc_pattern;
+#endif
 };
 
 /**
@@ -754,7 +772,8 @@ struct dfs_state {
 
 /**
  * struct dfs_nolelem - DFS NOL element.
- * @nol_dfs           Back pointer to dfs object.
+ * @nolelem_list:     NOL element list node
+ * @nol_dfs:          Back pointer to dfs object.
  * @nol_freq:         Centre frequency.
  * @nol_chwidth:      Event width (MHz).
  * @nol_start_us:     NOL start time in us.
@@ -769,9 +788,9 @@ struct dfs_nolelem {
 	uint32_t       nol_chwidth;
 	uint64_t       nol_start_us;
 	uint32_t       nol_timeout_ms;
-	qdf_timer_t    nol_timer;
+	qdf_hrtimer_data_t    nol_timer;
 	struct dfs_nolelem *nol_next;
-} qdf_packed;
+};
 
 
 /**
@@ -820,7 +839,7 @@ struct dfs_bin5elem {
 
 /**
  * struct dfs_bin5radars - BIN5 radars.
- * @br_elems[]:    List of bin5 elems that fall within the time window.
+ * @br_elems:      List of bin5 elems that fall within the time window.
  * @br_firstelem:  Index of the first element.
  * @br_lastelem:   Index of the last element.
  * @br_numelems:   Number of elements in the delay line.
@@ -945,9 +964,9 @@ struct dfs_mode_switch_defer_params {
  * @DFS_AGILE_S_INIT:     Default state or the start state of the Agile SM.
  * @DFS_AGILE_S_RUNNING:  Agile Engine is being run.
  * @DFS_AGILE_S_COMPLETE: The Agile Engine's minimum run is complete.
-			  However, it is still running. Used only for RCAC
-			  as RCAC needs to run continuously (uninterrupted)
-			  until the channel change.
+ *                        However, it is still running. Used only for RCAC
+ *                        as RCAC needs to run continuously (uninterrupted)
+ *                        until the channel change.
  * @DFS_AGILE_S_MAX:      Max (invalid) state.
  */
 enum dfs_agile_sm_state {
@@ -966,119 +985,139 @@ struct dfs_rcac_params {
 	qdf_freq_t rcac_pri_freq;
 	struct ch_params rcac_ch_params;
 };
-#endif
 
 /**
+ * struct adfs_completion_params - Agile DFS completion parameters
+ * @ocac_status:   Off channel CAC completion status
+ * @center_freq1:  For 20/40/80/160Mhz, it is the center of the corresponding
+ *                 segment. For 80P80/165MHz, it is the center of the left
+ *                 80MHz.
+ * @center_freq2:  It is valid and non-zero only for 80P80/165MHz. It indicates
+ *                 the Center Frequency of the right 80MHz segment.
+ * @chan_width:    Channel Width
+ */
+struct adfs_completion_params {
+	enum ocac_status_type ocac_status;
+	uint32_t center_freq1;
+	uint32_t center_freq2;
+	uint32_t chan_width;
+};
+#endif
+
+#ifdef WLAN_DISP_CHAN_INFO
+/**
+ * struct dfs_cacelem - CAC parameters of a DFS channel (20 MHz channel).
+ * @cac_start_us: Time in microseconds when cac started (monotonic boot time).
+ * @cac_completed_time: CAC completed time in ms (monotonic boot time).
+ */
+struct dfs_cacelem {
+	uint64_t cac_start_us;
+	uint64_t cac_completed_time;
+};
+#endif
+
+#define DFS_PUNC_SM_SPIN_LOCK(_dfs_obj) \
+	qdf_spin_lock_bh(&((_dfs_obj)->dfs_punc_sm_lock))
+#define DFS_PUNC_SM_SPIN_UNLOCK(_dfs_obj) \
+	qdf_spin_unlock_bh(&((_dfs_obj)->dfs_punc_sm_lock))
+
+#define N_MAX_PUNC_SM 2
+
+/**
+ * enum dfs_punc_sm_evt - DFS Puncturing SM events.
+ * @DFS_PUNC_SM_EV_RADAR: Radar event on DFS puncturing SM.
+ * @DFS_PUNC_SM_EV_NOL_EXPIRY: NOL expiry event on DFS puncturing SM.
+ * @DFS_PUNC_SM_EV_CAC_EXPIRY: CAC expiry event on DFS puncturing SM.
+ * @DFS_PUNC_SM_EV_STOP: STOP event on DFS puncturing SM.
+ */
+enum dfs_punc_sm_evt {
+	DFS_PUNC_SM_EV_RADAR      = 0,
+	DFS_PUNC_SM_EV_NOL_EXPIRY = 1,
+	DFS_PUNC_SM_EV_CAC_EXPIRY = 2,
+	DFS_PUNC_SM_EV_STOP       = 3,
+};
+
+/**
+ * enum dfs_punc_sm_state - DFS Puncturing SM states.
+ * @DFS_S_UNPUNCTURED:    Default state or the start state of the puncturing SM.
+ * @DFS_S_PUNCTURED:      DFS channel is punctured.
+ * @DFS_S_CAC_WAIT:       The channel completed the NOL time and is waiting for
+ *                        CAC completion.
+ * @DFS_PUNCTURING_S_MAX: Max (invalid) state.
+ */
+enum dfs_punc_sm_state {
+	DFS_S_UNPUNCTURED    = 0,
+	DFS_S_PUNCTURED      = 1,
+	DFS_S_CAC_WAIT       = 2,
+	DFS_PUNCTURING_S_MAX = 3,
+};
+
+/**
+ * struct dfs_punc_obj -   DFS puncture object type. Each object represents one
+ *                         set of continuous punctured-channels. These channels
+ *                         were punctured by DFS component (NOT by other
+ *                         components).
+ * @punc_low_freq:         Low frequency of the continuous puncture object.
+ * @punc_high_freq:        High frequency of the continuous puncture object.
+ * @dfs_punc_cac_timer:    CAC timer for DFS unpuncturing for the puncture
+ *                         object.
+ * @dfs:                   Pointer to main DFS structure.
+ * @dfs_punc_sm_hdl:       The handle for the state machine.
+ * @dfs_punc_sm_cur_state: Current state of the Puncturing State Machine.
+ * @dfs_punc_sm_lock:      Puncturing state machine lock.
+ * @dfs_is_unpunctured:    Denotes the SM is unpunctured or not.
+ */
+struct dfs_punc_obj {
+	qdf_freq_t punc_low_freq;
+	qdf_freq_t punc_high_freq;
+	qdf_hrtimer_data_t dfs_punc_cac_timer;
+	struct wlan_dfs *dfs;
+	struct wlan_sm *dfs_punc_sm_hdl;
+	enum dfs_punc_sm_state dfs_punc_sm_cur_state;
+	qdf_spinlock_t dfs_punc_sm_lock;
+	bool dfs_is_unpunctured;
+};
+
+/**
+ * struct dfs_punc_unpunc - The type of the list of the DFS puncture objects.
+ * @dfs_punc_arr:  Array of puncture objects.
+ */
+struct dfs_punc_unpunc {
+	struct dfs_punc_obj dfs_punc_arr[N_MAX_PUNC_SM];
+};
+
+/*
+ * NB: not using kernel-doc format since the kernel-doc script doesn't
+ *     handle the TAILQ_HEAD() or STAILQ_HEAD() macros
+ *
  * struct wlan_dfs -                 The main dfs structure.
  * @dfs_debug_mask:                  Current debug bitmask.
  * @dfs_curchan_radindex:            Current channel radar index.
  * @dfs_extchan_radindex:            Extension channel radar index.
- * @dfsdomain:                       Current DFS domain.
- * @dfs_proc_phyerr:                 Flags for Phy Errs to process.
- * @dfs_eventq:                      Q of free dfs event objects.
- * @dfs_eventqlock:                  Lock for free dfs event list.
- * @dfs_radarq:                      Q of radar events.
- * @dfs_radarqlock:                  Lock for dfs q.
- * @dfs_arq:                         Q of AR events.
- * @dfs_arqlock:                     Lock for AR q.
  * @dfs_ar_state:                    AR state.
- * @dfs_radar[]:                     Per-Channel Radar detector state.
- * @dfs_radarf[]:                    One filter for each radar pulse type.
+ * @dfs_radar:                       Per-Channel Radar detector state.
+ * @dfs_radarf:                      One filter for each radar pulse type.
  * @dfs_rinfo:                       State vars for radar processing.
  * @dfs_b5radars:                    Array of bin5 radar events.
  * @dfs_ftindextable:                Map of radar durs to filter types.
- * @dfs_nol:                         Non occupancy list for radar.
- * @dfs_nol_count:                   How many items?
  * @dfs_defaultparams:               Default phy params per radar state.
- * @wlan_dfs_stats:                  DFS related stats.
- * @pulses:                          Pulse history.
  * @events:                          Events structure.
- * @wlan_radar_tasksched:            Radar task is scheduled.
- * @wlan_dfswait:                    Waiting on channel for radar detect.
- * @wlan_dfstest:                    Test timer in progress.
  * @dfs_caps:                        Object of wlan_dfs_caps structure.
- * @wlan_dfstest_ieeechan:           IEEE chan num to return to after a dfs mute
- *                                   test.
- * @wlan_dfs_cac_time:               CAC period.
- * @wlan_dfstesttime:                Time to stay off chan during dfs test.
- * @wlan_dfswaittimer:               Dfs wait timer.
- * @wlan_dfstesttimer:               Dfs mute test timer.
- * @wlan_dfs_debug_timer:            Dfs debug timer.
- * @dfs_bangradar_type:              Radar simulation type.
- * @is_radar_found_on_secondary_seg: Radar on second segment.
- * @is_radar_during_precac:          Radar found during precac.
- * @dfs_precac_lock:                 Lock to protect precac lists.
- * @dfs_precac_secondary_freq:       Second segment freq for precac.
- *                                   Applicable to only legacy chips.
- * @dfs_precac_secondary_freq_mhz:   Second segment freq in MHZ for precac.
- *                                   Applicable to only legacy chips.
- * @dfs_precac_primary_freq:         PreCAC Primary freq applicable only to
- *                                   legacy chips.
- * @dfs_precac_primary_freq_mhz:     PreCAC Primary freq in MHZ applicable only
- *                                   to legacy chips.
- * @dfs_defer_precac_channel_change: Defer precac channel change.
- * @dfs_precac_inter_chan:           Intermediate non-DFS channel used while
- *                                   doing precac.
- * @dfs_precac_inter_chan_freq:      Intermediate non-DFS freq used while
- *                                   doing precac.
- * @dfs_autoswitch_des_chan:         Desired channel which has to be used
- *                                   after precac.
- * @dfs_autoswitch_chan:             Desired channel of dfs_channel structure
- *                                   which will be prioritized for preCAC.
- * @dfs_autoswitch_des_mode:         Desired PHY mode which has to be used
- *                                   after precac.
- * @dfs_pre_cac_timeout_channel_change: Channel change due to precac timeout.
  * @wlan_dfs_task_timer:             Dfs wait timer.
  * @dur_multiplier:                  Duration multiplier.
  * @wlan_dfs_isdfsregdomain:         True when AP is in DFS domain
- * @wlan_dfs_false_rssi_thres:       False RSSI Threshold.
- * @wlan_dfs_peak_mag:               Peak mag.
- * @radar_log[]:                     Radar log.
- * @dfs_event_log_count:             Event log count.
- * @dfs_event_log_on:                Event log on.
- * @dfs_phyerr_count:                Same as number of PHY radar interrupts.
- * @dfs_phyerr_reject_count:         When TLV is supported, # of radar events
- *                                   ignored after TLV is parsed.
- * @dfs_phyerr_queued_count:         Number of radar events queued for matching
- *                                   the filters.
- * @dfs_phyerr_freq_min:             Phyerr min freq.
- * @dfs_phyerr_freq_max:             Phyerr max freq.
  * @dfs_phyerr_w53_counter:          Phyerr w53 counter.
- * @dfs_pri_multiplier:              Allow pulse if they are within multiple of
- *                                   PRI for the radar type.
- * @wlan_dfs_nol_timeout:            NOL timeout.
- * @update_nol:                      Update NOL.
  * @dfs_seq_num:                     Sequence number.
- * @dfs_nol_event[]:                 NOL event.
- * @dfs_nol_timer:                   NOL list processing.
- * @dfs_nol_free_list:               NOL free list.
- * @dfs_nol_elem_free_work:          The work queue to free an NOL element.
- * @dfs_cac_timer:                   CAC timer.
- * @dfs_cac_valid_timer:             Ignore CAC when this timer is running.
- * @dfs_cac_timeout_override:        Overridden cac timeout.
- * @dfs_enable:                      DFS Enable.
- * @dfs_cac_timer_running:           DFS CAC timer running.
- * @dfs_ignore_dfs:                  Ignore DFS.
- * @dfs_ignore_cac:                  Ignore CAC.
- * @dfs_cac_valid:                   DFS CAC valid.
- * @dfs_cac_valid_time:              Time for which CAC will be valid and will
- *                                   not be re-done.
- * @dfs_precac_timeout_override:     Overridden precac timeout.
- * @dfs_num_precac_freqs:            Number of PreCAC VHT80 frequencies.
- * @dfs_precac_list:                 PreCAC list (contains individual trees).
- * @dfs_precac_chwidth:              PreCAC channel width enum.
- * @dfs_curchan:                     DFS current channel.
- * @dfs_prevchan:                    DFS previous channel.
- * @dfs_cac_started_chan:            CAC started channel.
- * @dfs_pdev_obj:                    DFS pdev object.
- * @dfs_is_offload_enabled:          Set if DFS offload enabled.
- * @dfs_agile_precac_freq_mhz:       Freq in MHZ configured on Agile DFS engine.
- * @dfs_use_nol:                     Use the NOL when radar found(default: TRUE)
- * @dfs_nol_lock:                    Lock to protect nol list.
- * @tx_leakage_threshold:            Tx leakage threshold for dfs.
- * @dfs_use_nol_subchannel_marking:  Use subchannel marking logic to add only
- *                                   radar affected subchannel instead of all
- *                                   bonding channels.
+ * @dfs_min_sidx:                    Minimum sidx of the received radar pulses.
+ * @dfs_max_sidx:                    Maximum sidx of the received radar pulses.
+ * @dfs_data_struct_lock:            DFS data structure lock. This is to protect
+ *                                   all the filtering data structures. For
+ *                                   example: dfs_bin5radars, dfs_filtertype,
+ *                                   etc.
+ * @dfs_lowest_pri_limit:
+ * @dfs_eventq:                      Q of free dfs event objects.
+ * @dfs_radarq:                      Q of radar events.
+ * @dfs_arq:                         Q of AR events.
  * @dfs_host_wait_timer:             The timer that is started from host after
  *                                   sending the average radar parameters.
  *                                   Before this timeout host expects its dfs
@@ -1094,22 +1133,108 @@ struct dfs_rcac_params {
  *                                   radar parameters.
  * @dfs_no_res_from_fw:              Indicates no response from fw.
  * @dfs_spoof_check_failed:          Indicates if the spoof check has failed.
- * @dfs_spoof_test_done:             Indicates if the sppof test is done.
+ * @dfs_radar_found_chan:            The channel on which radar was found.
  * @dfs_status_timeout_override:     Used to change the timeout value of
  *                                   dfs_host_wait_timer.
+ * @dfs_allow_hw_pulses:             Allow/Block HW pulses. When synthetic
+ *                                   pulses are injected, the HW pulses should
+ *                                   be blocked and this variable should be
+ *                                   false so that HW pulses and synthetic
+ *                                   pulses do not get mixed up.
+ * @dfsdomain:                       Current DFS domain.
+ * @dfs_proc_phyerr:                 Flags for Phy Errs to process.
+ * @dfs_eventqlock:                  Lock for free dfs event list.
+ * @dfs_radarqlock:                  Lock for dfs q.
+ * @dfs_arqlock:                     Lock for AR q.
+ * @dfs_nol:                         Non occupancy list for radar.
+ * @dfs_mm_nolinfo:                  DFS NOL list present in persistent memory.
+ * @is_retain_nol_cfg_enabled:       Flag to indicate if the config for storing
+ *                                   NOL in persistent memory is enabled.
+ * @dfs_nol_count:                   How many items?
+ * @wlan_dfs_stats:                  DFS related stats.
+ * @pulses:                          Pulse history.
+ * @wlan_radar_tasksched:            Radar task is scheduled.
+ * @wlan_dfswait:                    Waiting on channel for radar detect.
+ * @wlan_dfstest:                    Test timer in progress.
+ * @wlan_dfstest_ieeechan:           IEEE chan num to return to after a dfs mute
+ *                                   test.
+ * @wlan_dfs_cac_time:               CAC period.
+ * @wlan_dfstesttime:                Time to stay off chan during dfs test.
+ * @wlan_dfstesttimer:               Dfs mute test timer.
+ * @dfs_bangradar_type:              Radar simulation type.
+ * @is_radar_found_on_secondary_seg: Radar on second segment.
+ * @is_radar_during_precac:          Radar found during precac.
+ * @dfs_precac_lock:                 Lock to protect precac lists.
+ * @dfs_precac_secondary_freq_mhz:   Second segment freq in MHZ for precac.
+ *                                   Applicable to only legacy chips.
+ * @dfs_precac_primary_freq_mhz:     PreCAC Primary freq in MHZ applicable only
+ *                                   to legacy chips.
+ * @dfs_defer_precac_channel_change: Defer precac channel change.
+ * @dfs_autoswitch_des_mode:         Desired PHY mode which has to be used
+ *                                   after precac.
+ * @dfs_autoswitch_chan:             Desired channel of dfs_channel structure
+ *                                   which will be prioritized for preCAC.
+ * @dfs_precac_inter_chan_freq:      Intermediate non-DFS freq used while
+ *                                   doing precac.
+ * @wlan_dfs_false_rssi_thres:       False RSSI Threshold.
+ * @wlan_dfs_peak_mag:               Peak mag.
+ * @radar_log:                       Radar log.
+ * @dfs_event_log_count:             Event log count.
+ * @dfs_event_log_on:                Event log on.
+ * @dfs_phyerr_count:                Same as number of PHY radar interrupts.
+ * @dfs_phyerr_reject_count:         When TLV is supported, # of radar events
+ *                                   ignored after TLV is parsed.
+ * @dfs_phyerr_queued_count:         Number of radar events queued for matching
+ *                                   the filters.
+ * @dfs_phyerr_freq_min:             Phyerr min freq.
+ * @dfs_phyerr_freq_max:             Phyerr max freq.
+ * @dfs_pri_multiplier:              Allow pulse if they are within multiple of
+ *                                   PRI for the radar type.
+ * @wlan_dfs_nol_timeout:            NOL timeout.
+ * @update_nol:                      Update NOL.
+ * @dfs_nol_free_list:               NOL free list.
+ * @dfs_nol_elem_free_work:          The work queue to free an NOL element.
+ * @dfs_cac_timer:                   CAC timer.
+ * @dfs_cac_valid_timer:             Ignore CAC when this timer is running.
+ * @dfs_cac_timeout_override:        Overridden cac timeout.
+ * @dfs_enable:                      DFS Enable.
+ * @dfs_cac_timer_running:           DFS CAC timer running.
+ * @dfs_ignore_dfs:                  Ignore DFS.
+ * @dfs_ignore_cac:                  Ignore CAC.
+ * @dfs_cac_valid:                   DFS CAC valid.
+ * @dfs_cac_valid_time:              Time for which CAC will be valid and will
+ *                                   not be re-done.
+ * @dfs_precac_timeout_override:     Overridden precac timeout.
+ * @dfs_disable_radar_marking:       To mark or unmark NOL chan as radar hit.
+ * @dfs_precac_list:                 PreCAC list (contains individual trees).
+ * @dfs_precac_chwidth:              PreCAC channel width enum.
+ * @dfs_curchan:                     DFS current channel.
+ * @dfs_prevchan:                    DFS previous channel.
+ * @dfs_cac_started_chan:            CAC started channel.
+ * @dfs_pdev_obj:                    DFS pdev object.
+ * @dfs_soc_obj:                     DFS soc object.
+ * @dfs_psoc_idx:                    DFS psoc index
+ * @adfs_completion_status:          Agile DFS completion parameters object.
+ * @dfs_agile_precac_freq_mhz:       Freq in MHZ configured on Agile DFS engine.
+ * @dfs_is_offload_enabled:          Set if DFS offload enabled.
+ * @dfs_is_bangradar_320_supported:  Set if DFS 320MHZ enabled.
+ * @dfs_is_radar_found_chan_freq_eq_center_freq:
+ *                                   Set if chan_freq parameter of the radar
+ *                                   found wmi event indicates channel center.
+ * @dfs_use_nol:                     Use the NOL when radar found(default: TRUE)
+ * @dfs_nol_lock:                    Lock to protect nol list.
+ * @tx_leakage_threshold:            Tx leakage threshold for dfs.
+ * @dfs_use_nol_subchannel_marking:  Use subchannel marking logic to add only
+ *                                   radar affected subchannel instead of all
+ *                                   bonding channels.
+ * @dfs_spoof_test_done:             Indicates if the sppof test is done.
  * @dfs_is_stadfs_enabled:           Is STADFS enabled.
- * @dfs_min_sidx:                    Minimum sidx of the received radar pulses.
- * @dfs_max_sidx:                    Maximum sidx of the received radar pulses.
  * @dfs_seg_id:                      Segment ID of the radar hit channel.
  * @dfs_is_chirp:                    Radar Chirp in pulse present or not.
+ * @dfs_is_fh_pulse:                 Frequency hopping radar present or not.
  * @dfs_bw_reduced:                  DFS bandwidth reduced channel bit.
  * @dfs_freq_offset:                 Frequency offset where radar was found.
  * @dfs_cac_aborted:                 DFS cac is aborted.
- * @dfs_disable_radar_marking:       To mark or unmark NOL chan as radar hit.
- * @dfs_data_struct_lock:            DFS data structure lock. This is to protect
- *                                   all the filtering data structures. For
- *                                   example: dfs_bin5radars, dfs_filtertype,
- *                                   etc.
  * @dfs_nol_ie_bandwidth:            Minimum Bandwidth of subchannels that
  *                                   are added to NOL.
  * @dfs_nol_ie_startfreq:            The centre frequency of the starting
@@ -1120,18 +1245,19 @@ struct dfs_rcac_params {
  *                                   to be sent in NOL IE with RCSA.
  * @dfs_is_rcsa_ie_sent:             To send or to not send RCSA IE.
  * @dfs_is_nol_ie_sent:              To send or to not send NOL IE.
- * @dfs_legacy_precac_ucfg:          User configuration for legacy preCAC in
- *                                   partial offload chipsets.
+ * @dfs_bw_expand_target_freq:       User configured Channel frequency for
+ *                                   bandwidth expansion feature.
+ * @dfs_bw_expand_des_mode:          User configured Channel Phymode for
+ *                                   bandwidth expansion feature.
+ * @dfs_use_bw_expand:               User configured value for enabling or
+ *                                   disabling BW Expansion feature.
+ * @dfs_use_puncture:                User configured value for enabling or
+ *                                   disabling DFS puncturing feature.
  * @dfs_agile_precac_ucfg:           User configuration for agile preCAC.
  * @dfs_agile_rcac_ucfg:             User configuration for Rolling CAC.
+ * @dfs_fw_adfs_support_320:         Target Agile DFS support for 320 BW.
  * @dfs_fw_adfs_support_non_160:     Target Agile DFS support for non-160 BWs.
  * @dfs_fw_adfs_support_160:         Target Agile DFS support for 160 BW.
- * @dfs_allow_hw_pulses:             Allow/Block HW pulses. When synthetic
- *                                   pulses are injected, the HW pulses should
- *                                   be blocked and this variable should be
- *                                   false so that HW pulses and synthetic
- *                                   pulses do not get mixed up.
- *                                   defer timer running.
  * @dfs_defer_params:                DFS deferred event parameters (allocated
  *                                   only for the duration of defer alone).
  * @dfs_agile_detector_id:           Agile detector ID for the DFS object.
@@ -1143,65 +1269,90 @@ struct dfs_rcac_params {
  * @dfs_chan_postnol_mode:           Phymode the AP switches to, post NOL.
  * @dfs_chan_postnol_cfreq2:         Secondary center frequency the AP
  *                                   switches to, post NOL.
+ * @dfs_channel_state_array:         Stores the channel states like CAC STARTED,
+ *                                   CAC REQUIRED, CAC COMPLETED, NOL,
+ *                                   PRECAC STARTED, PRECAC COMPLETED etc. of
+ *                                   all the DFS channels.
+ * @dfs_cacelems:                    Stores the CAC related parameters of a
+ *                                   channel such as: CAC started time, CAC
+ *                                   completed time.
+ * @dfs_punc_lst:                    List of DFS puncture objects.
  */
 struct wlan_dfs {
 	uint32_t       dfs_debug_mask;
+#ifdef WLAN_DFS_PARTIAL_OFFLOAD
 	int16_t        dfs_curchan_radindex;
 	int16_t        dfs_extchan_radindex;
-	uint32_t       dfsdomain;
-	uint32_t       dfs_proc_phyerr;
-
-	STAILQ_HEAD(, dfs_event) dfs_eventq;
-	qdf_spinlock_t dfs_eventqlock;
-
-	STAILQ_HEAD(, dfs_event) dfs_radarq;
-	qdf_spinlock_t dfs_radarqlock;
-
-	STAILQ_HEAD(, dfs_event) dfs_arq;
-	qdf_spinlock_t dfs_arqlock;
-
 	struct dfs_ar_state   dfs_ar_state;
 	struct dfs_state      dfs_radar[DFS_NUM_RADAR_STATES];
 	struct dfs_filtertype *dfs_radarf[DFS_MAX_RADAR_TYPES];
 	struct dfs_info       dfs_rinfo;
 	struct dfs_bin5radars *dfs_b5radars;
 	int8_t                **dfs_ftindextable;
-	struct dfs_nolelem    *dfs_nol;
-	int                   dfs_nol_count;
 	struct wlan_dfs_phyerr_param dfs_defaultparams;
+	struct dfs_event      *events;
+	struct wlan_dfs_caps dfs_caps;
+	qdf_timer_t    wlan_dfs_task_timer;
+	int            dur_multiplier;
+	uint16_t       wlan_dfs_isdfsregdomain;
+	int            dfs_phyerr_w53_counter;
+	uint32_t       dfs_seq_num;
+	int32_t        dfs_min_sidx;
+	int32_t        dfs_max_sidx;
+	qdf_spinlock_t dfs_data_struct_lock;
+	uint16_t       dfs_lowest_pri_limit;
+
+	STAILQ_HEAD(, dfs_event) dfs_eventq;
+	STAILQ_HEAD(, dfs_event) dfs_radarq;
+	STAILQ_HEAD(, dfs_event) dfs_arq;
+
+#ifdef HOST_DFS_SPOOF_TEST
+	qdf_timer_t    dfs_host_wait_timer;
+	uint32_t       dfs_average_pri;
+	uint32_t       dfs_average_duration;
+	uint32_t       dfs_average_sidx;
+	uint8_t        dfs_is_host_wait_running:1,
+				   dfs_average_params_sent:1,
+				   dfs_no_res_from_fw:1,
+				   dfs_spoof_check_failed:1;
+	struct dfs_channel dfs_radar_found_chan;
+	int            dfs_status_timeout_override;
+#endif
+#ifdef WLAN_DFS_SYNTHETIC_RADAR
+	bool           dfs_allow_hw_pulses;
+#endif
+#endif /* WLAN_DFS_PARTIAL_OFFLOAD */
+	uint32_t       dfsdomain;
+	uint32_t       dfs_proc_phyerr;
+
+	qdf_spinlock_t dfs_eventqlock;
+
+	qdf_spinlock_t dfs_radarqlock;
+
+	qdf_spinlock_t dfs_arqlock;
+	struct dfs_nolelem    *dfs_nol;
+	struct dfsreq_nolinfo *dfs_mm_nolinfo;
+	bool           is_retain_nol_cfg_enabled;
+	int                   dfs_nol_count;
 	struct dfs_stats      wlan_dfs_stats;
 	struct dfs_pulseline  *pulses;
-	struct dfs_event      *events;
-
 	uint32_t       wlan_radar_tasksched:1,
-				   wlan_dfswait:1,
-				   wlan_dfstest:1;
-	struct wlan_dfs_caps dfs_caps;
+		       wlan_dfswait:1,
+		       wlan_dfstest:1;
 	uint8_t        wlan_dfstest_ieeechan;
 	uint32_t       wlan_dfs_cac_time;
 	uint32_t       wlan_dfstesttime;
-	qdf_timer_t    wlan_dfswaittimer;
 	qdf_timer_t    wlan_dfstesttimer;
-	qdf_timer_t    wlan_dfs_debug_timer;
 	enum dfs_bangradar_types dfs_bangradar_type;
 	bool           is_radar_found_on_secondary_seg;
 	bool           is_radar_during_precac;
 	qdf_spinlock_t dfs_precac_lock;
-	bool           dfs_precac_enable;
-#ifdef CONFIG_CHAN_NUM_API
-	uint8_t        dfs_precac_secondary_freq;
-	uint8_t        dfs_precac_primary_freq;
-#endif
 #ifdef CONFIG_CHAN_FREQ_API
 	uint16_t        dfs_precac_secondary_freq_mhz;
 	uint16_t        dfs_precac_primary_freq_mhz;
 #endif
 	uint8_t        dfs_defer_precac_channel_change;
 #ifdef WLAN_DFS_PRECAC_AUTO_CHAN_SUPPORT
-#ifdef CONFIG_CHAN_NUM_API
-	uint8_t        dfs_precac_inter_chan;
-	uint8_t        dfs_autoswitch_des_chan;
-#endif
 	enum wlan_phymode dfs_autoswitch_des_mode;
 #endif
 #ifdef WLAN_DFS_PRECAC_AUTO_CHAN_SUPPORT
@@ -1210,10 +1361,6 @@ struct wlan_dfs {
 	uint16_t       dfs_precac_inter_chan_freq;
 #endif
 #endif
-	uint8_t        dfs_pre_cac_timeout_channel_change:1;
-	qdf_timer_t    wlan_dfs_task_timer;
-	int            dur_multiplier;
-	uint16_t       wlan_dfs_isdfsregdomain;
 	int            wlan_dfs_false_rssi_thres;
 	int            wlan_dfs_peak_mag;
 	struct dfs_event_log radar_log[DFS_EVENT_LOG_SIZE];
@@ -1224,18 +1371,14 @@ struct wlan_dfs {
 	int            dfs_phyerr_queued_count;
 	int            dfs_phyerr_freq_min;
 	int            dfs_phyerr_freq_max;
-	int            dfs_phyerr_w53_counter;
 	int            dfs_pri_multiplier;
 	int            wlan_dfs_nol_timeout;
 	bool           update_nol;
-	uint32_t       dfs_seq_num;
-	int            dfs_nol_event[DFS_CHAN_MAX];
-	qdf_timer_t    dfs_nol_timer;
 
 	TAILQ_HEAD(, dfs_nolelem) dfs_nol_free_list;
 	qdf_work_t     dfs_nol_elem_free_work;
 
-	qdf_timer_t    dfs_cac_timer;
+	qdf_hrtimer_data_t    dfs_cac_timer;
 	qdf_timer_t    dfs_cac_valid_timer;
 	int            dfs_cac_timeout_override;
 	uint8_t        dfs_enable:1,
@@ -1245,7 +1388,6 @@ struct wlan_dfs {
 				   dfs_cac_valid:1;
 	uint32_t       dfs_cac_valid_time;
 	int            dfs_precac_timeout_override;
-	uint8_t        dfs_num_precac_freqs;
 #if defined(WLAN_DFS_FULL_OFFLOAD) && defined(QCA_DFS_NOL_OFFLOAD)
 	uint8_t        dfs_disable_radar_marking;
 #endif
@@ -1259,40 +1401,26 @@ struct wlan_dfs {
 	struct dfs_soc_priv_obj *dfs_soc_obj;
 #if defined(QCA_SUPPORT_AGILE_DFS) || defined(ATH_SUPPORT_ZERO_CAC_DFS)
 	uint8_t dfs_psoc_idx;
-#endif
-#ifdef CONFIG_CHAN_NUM_API
-	uint8_t        dfs_agile_precac_freq;
+	struct adfs_completion_params adfs_completion_status;
 #endif
 #ifdef CONFIG_CHAN_FREQ_API
 	uint16_t       dfs_agile_precac_freq_mhz;
 #endif
 	bool           dfs_is_offload_enabled;
+	bool           dfs_is_bangradar_320_supported;
+	bool           dfs_is_radar_found_chan_freq_eq_center_freq;
 	int            dfs_use_nol;
 	qdf_spinlock_t dfs_nol_lock;
 	uint16_t tx_leakage_threshold;
 	bool dfs_use_nol_subchannel_marking;
 	uint8_t        dfs_spoof_test_done:1;
-#if defined(WLAN_DFS_PARTIAL_OFFLOAD) && defined(HOST_DFS_SPOOF_TEST)
-	qdf_timer_t    dfs_host_wait_timer;
-	uint32_t       dfs_average_pri;
-	uint32_t       dfs_average_duration;
-	uint32_t       dfs_average_sidx;
-	uint8_t        dfs_is_host_wait_running:1,
-				   dfs_average_params_sent:1,
-				   dfs_no_res_from_fw:1,
-				   dfs_spoof_check_failed:1;
-	struct dfs_channel dfs_radar_found_chan;
-	int            dfs_status_timeout_override;
-#endif
 	bool           dfs_is_stadfs_enabled;
-	int32_t        dfs_min_sidx;
-	int32_t        dfs_max_sidx;
 	uint8_t        dfs_seg_id;
 	uint8_t        dfs_is_chirp;
+	uint8_t        dfs_is_fh_pulse;
 	bool           dfs_bw_reduced;
 	int32_t        dfs_freq_offset;
 	bool           dfs_cac_aborted;
-	qdf_spinlock_t dfs_data_struct_lock;
 #if defined(QCA_DFS_RCSA_SUPPORT)
 	uint8_t        dfs_nol_ie_bandwidth;
 	uint16_t       dfs_nol_ie_startfreq;
@@ -1300,34 +1428,47 @@ struct wlan_dfs {
 	bool           dfs_is_rcsa_ie_sent;
 	bool           dfs_is_nol_ie_sent;
 #endif
-	uint8_t        dfs_legacy_precac_ucfg:1,
-		       dfs_agile_precac_ucfg:1,
+#if defined(QCA_DFS_BW_EXPAND)
+	qdf_freq_t      dfs_bw_expand_target_freq;
+	enum wlan_phymode dfs_bw_expand_des_mode;
+	bool           dfs_use_bw_expand;
+#endif
+	bool           dfs_use_puncture;
+	uint8_t        dfs_agile_precac_ucfg:1,
 #if defined(QCA_SUPPORT_ADFS_RCAC)
 		       dfs_agile_rcac_ucfg:1,
 #endif
+#ifdef WLAN_FEATURE_11BE
+		       dfs_fw_adfs_support_320:1,
+#endif
 		       dfs_fw_adfs_support_non_160:1,
 		       dfs_fw_adfs_support_160:1;
-#if defined(WLAN_DFS_PARTIAL_OFFLOAD) && defined(WLAN_DFS_SYNTHETIC_RADAR)
-	bool           dfs_allow_hw_pulses;
-#endif
 	struct dfs_mode_switch_defer_params dfs_defer_params;
 	uint8_t        dfs_agile_detector_id;
 #if defined(QCA_SUPPORT_ADFS_RCAC)
 	uint16_t       dfs_agile_rcac_freq_ucfg;
 	struct dfs_rcac_params dfs_rcac_param;
 #endif
-	uint16_t       dfs_lowest_pri_limit;
 #if defined(QCA_SUPPORT_DFS_CHAN_POSTNOL)
 	qdf_freq_t     dfs_chan_postnol_freq;
 	enum phy_ch_width dfs_chan_postnol_mode;
 	qdf_freq_t     dfs_chan_postnol_cfreq2;
+#endif
+#if defined(WLAN_DISP_CHAN_INFO)
+	enum channel_dfs_state dfs_channel_state_array[NUM_DFS_CHANS];
+	struct dfs_cacelem dfs_cacelems[NUM_DFS_CHANS];
+#endif /* WLAN_DISP_CHAN_INFO */
+#if defined(QCA_DFS_BW_PUNCTURE) && !defined(CONFIG_REG_CLIENT)
+	struct dfs_punc_unpunc dfs_punc_lst;
+#endif /* QCA_DFS_BW_PUNCTURE */
+#ifdef QCA_SUPPORT_AGILE_DFS
 #endif
 };
 
 #if defined(QCA_SUPPORT_AGILE_DFS) || defined(ATH_SUPPORT_ZERO_CAC_DFS)
 /**
  * struct wlan_dfs_priv - dfs private struct with agile capability info
- * @wlan_dfs: pointer to wlan_dfs object.
+ * @dfs: pointer to wlan_dfs object.
  * @agile_precac_active: agile precac active information for wlan_dfs_priv obj
  */
 struct wlan_dfs_priv {
@@ -1342,23 +1483,24 @@ struct wlan_dfs_priv {
  * @pdev: pointer to PDEV object information
  * @dfs_is_phyerr_filter_offload: For some chip like Rome indicates too many
  *                                phyerr packets in a short time, which causes
- *                                OS hang. If this feild is configured as true,
+ *                                OS hang. If this field is configured as true,
  *                                FW will do the pre-check, filter out some
  *                                kinds of invalid phyerrors and indicate
  *                                radar detection related information to host.
  * @dfs_priv: array of dfs private structs with agile capability info
  * @num_dfs_privs: array size of dfs private structs for given psoc.
- * @cur_dfs_index: index of the current dfs object using the Agile Engine.
+ * @cur_agile_dfs_index: index of the current dfs object using the Agile Engine.
  *                 It is used to index struct wlan_dfs_priv dfs_priv[] array.
  * @dfs_precac_timer: agile precac timer
  * @dfs_precac_timer_running: precac timer running flag
+ * @precac_state_started: true if pre-CAC has started
  * @ocac_status: Off channel CAC complete status
- * @dfs_nol_ctx: dfs NOL data for all radios.
+ * @dfs_psoc_nolinfo: dfs NOL data for all radios.
  * @dfs_rcac_timer: Agile RCAC (Rolling CAC) timer.
  * @dfs_agile_sm_hdl: The handle for the state machine that drives Agile
  *                    Engine.
  * @dfs_agile_sm_cur_state: Current state of the Agile State Machine.
- * @dfs_rcac_sm_lock: DFS Rolling CAC state machine lock.
+ * @dfs_agile_sm_lock: Agile state machine lock.
  */
 struct dfs_soc_priv_obj {
 	struct wlan_objmgr_psoc *psoc;
@@ -1368,14 +1510,14 @@ struct dfs_soc_priv_obj {
 	struct wlan_dfs_priv dfs_priv[WLAN_UMAC_MAX_PDEVS];
 	uint8_t num_dfs_privs;
 	uint8_t cur_agile_dfs_index;
-	qdf_timer_t     dfs_precac_timer;
+	qdf_hrtimer_data_t    dfs_precac_timer;
 	uint8_t dfs_precac_timer_running;
 	bool precac_state_started;
-	bool ocac_status;
+	enum ocac_status_type ocac_status;
 #endif
 	struct dfsreq_nolinfo *dfs_psoc_nolinfo;
 #ifdef QCA_SUPPORT_ADFS_RCAC
-	qdf_timer_t dfs_rcac_timer;
+	qdf_hrtimer_data_t dfs_rcac_timer;
 #endif
 #ifdef QCA_SUPPORT_AGILE_DFS
 	struct wlan_sm *dfs_agile_sm_hdl;
@@ -1385,7 +1527,7 @@ struct dfs_soc_priv_obj {
 };
 
 /**
- * enum DFS debug - This should match the table from if_ath.c.
+ * enum dfs_debug - This should match the table from if_ath.c.
  * @WLAN_DEBUG_DFS:             Minimal DFS debug.
  * @WLAN_DEBUG_DFS1:            Normal DFS debug.
  * @WLAN_DEBUG_DFS2:            Maximal DFS debug.
@@ -1402,8 +1544,11 @@ struct dfs_soc_priv_obj {
  *                              detection.
  * @WLAN_DEBUG_DFS_RANDOM_CHAN: Random channel selection.
  * @WLAN_DEBUG_DFS_AGILE:       Agile PreCAC/RCAC
+ * @WLAN_DEBUG_DFS_PUNCTURING:  DFS puncturing and unpuncturing.
+ * @WLAN_DEBUG_DFS_MAX:         Max flag
+ * @WLAN_DEBUG_DFS_ALWAYS:      Always debug
  */
-enum {
+enum dfs_debug {
 	WLAN_DEBUG_DFS  = 0x00000100,
 	WLAN_DEBUG_DFS1 = 0x00000200,
 	WLAN_DEBUG_DFS2 = 0x00000400,
@@ -1419,22 +1564,23 @@ enum {
 	WLAN_DEBUG_DFS_FALSE_DET2 = 0x00100000,
 	WLAN_DEBUG_DFS_RANDOM_CHAN = 0x00200000,
 	WLAN_DEBUG_DFS_AGILE       = 0x00400000,
+	WLAN_DEBUG_DFS_PUNCTURING  = 0x00800000,
 	WLAN_DEBUG_DFS_MAX        = 0x80000000,
 	WLAN_DEBUG_DFS_ALWAYS     = WLAN_DEBUG_DFS_MAX
 };
 
-/**
- * enum host dfs spoof check status.
- * @HOST_DFS_CHECK_PASSED: Host indicates RADAR detected and the FW
- *                         confirms it to be spoof radar to host.
- * @HOST_DFS_CHECK_FAILED: Host doesn't indicate RADAR detected or spoof
- *                         radar parameters by
- *                         WMI_HOST_DFS_RADAR_FOUND_CMDID doesn't match.
- * @HOST_DFS_STATUS_CHECK_HW_RADAR: Host indicates RADAR detected and the
- *                             FW confirms it to be real HW radar to host.
- */
 #if defined(WLAN_DFS_PARTIAL_OFFLOAD) && defined(HOST_DFS_SPOOF_TEST)
-enum {
+/**
+ * enum host_dfs_spoof_check_status - DFS spoof check status values
+ * @HOST_DFS_STATUS_CHECK_PASSED: Host indicates RADAR detected and the FW
+ *                                confirms it to be spoof radar to host.
+ * @HOST_DFS_STATUS_CHECK_FAILED: Host doesn't indicate RADAR detected or spoof
+ *                                radar parameters by
+ *                                WMI_HOST_DFS_RADAR_FOUND_CMDID doesn't match.
+ * @HOST_DFS_STATUS_CHECK_HW_RADAR: Host indicates RADAR detected and the FW
+ *                                  confirms it to be real HW radar to host.
+ */
+enum host_dfs_spoof_check_status {
 	HOST_DFS_STATUS_CHECK_PASSED = 0,
 	HOST_DFS_STATUS_CHECK_FAILED = 1,
 	HOST_DFS_STATUS_CHECK_HW_RADAR = 2
@@ -1631,14 +1777,22 @@ void dfs_get_nol(struct wlan_dfs *dfs,
 		int *nchan);
 
 /**
+ * dfs_get_radar_status() - Get the number of radar channels.
+ * @dfs: Pointer to wlan_dfs structure.
+ * @nchans: Pointer to get the number of radar channels.
+ */
+void dfs_get_radar_status(struct wlan_dfs *dfs,
+			  uint8_t *nchans);
+
+/**
  * dfs_set_nol() - Set NOL.
  * @dfs: Pointer to wlan_dfs structure.
  * @dfs_nol: Pointer to dfsreq_nolelem structure.
  * @nchan: Number of channels.
  */
 void dfs_set_nol(struct wlan_dfs *dfs,
-		struct dfsreq_nolelem *dfs_nol,
-		int nchan);
+		 struct dfsreq_nolelem *dfs_nol,
+		 int nchan);
 
 /**
  * dfs_nol_update() - NOL update
@@ -1713,7 +1867,7 @@ int dfs_bin5_addpulse(struct wlan_dfs *dfs,
  * dfs_bin5_check() - BIN5 check.
  * @dfs: Pointer to wlan_dfs structure.
  *
- * If the dfs structure is NULL (which should be illegal if everyting is working
+ * If the dfs structure is NULL (which should be illegal if everything is working
  * properly, then signify that a bin5 radar was found.
  */
 int dfs_bin5_check(struct wlan_dfs *dfs);
@@ -1793,9 +1947,8 @@ void dfs_print_filter(struct wlan_dfs *dfs,
  * @index: To save the index of dfs_radar[]
  * @ext_chan_flag: Extension channel flag;
  */
-struct dfs_state *dfs_getchanstate(struct wlan_dfs *dfs,
-		uint8_t *index,
-		int ext_ch_flag);
+struct dfs_state *dfs_getchanstate(struct wlan_dfs *dfs, uint8_t *index,
+				   int ext_chan_flag);
 
 /**
  * dfs_round() - DFS found.
@@ -1866,7 +2019,7 @@ void dfs_add_pulse(struct wlan_dfs *dfs,
 int dfs_bin_check(struct wlan_dfs *dfs,
 		struct dfs_filter *rf,
 		uint32_t deltaT,
-		uint32_t dur,
+		uint32_t width,
 		int ext_chan_flag);
 
 /**
@@ -1945,7 +2098,7 @@ int dfs_get_filter_threshold(struct wlan_dfs *dfs,
 		struct dfs_filter *rf,
 		int is_extchan_detect);
 
-#if defined(QCA_MCL_DFS_SUPPORT)
+#if defined(MOBILE_DFS_SUPPORT)
 /**
  * dfs_process_ar_event() - Process the ar event.
  * @dfs: Pointer to wlan_dfs structure.
@@ -2028,6 +2181,7 @@ void dfs_reset(struct wlan_dfs *dfs);
  * dfs_radar_enable() - Enables the radar.
  * @dfs: Pointer to wlan_dfs structure.
  * @no_cac: If no_cac is 0, it cancels the CAC.
+ * @opmode: Operational mode
  */
 #if defined(WLAN_DFS_PARTIAL_OFFLOAD)
 void dfs_radar_enable(struct wlan_dfs *dfs,
@@ -2069,7 +2223,24 @@ static inline void dfs_process_phyerr(struct wlan_dfs *dfs,
 }
 #endif
 
-#ifdef QCA_MCL_DFS_SUPPORT
+#ifdef QCA_SUPPORT_DFS_CHAN_POSTNOL
+/**
+ * dfs_switch_to_postnol_chan_if_nol_expired() - Find if NOL is expired
+ * in the postNOL channel configured. If true, trigger channel change.
+ * @dfs: Pointer to DFS of wlan_dfs structure.
+ *
+ * Return: True, if channel change is triggered, else false.
+ */
+bool dfs_switch_to_postnol_chan_if_nol_expired(struct wlan_dfs *dfs);
+#else
+static inline bool
+dfs_switch_to_postnol_chan_if_nol_expired(struct wlan_dfs *dfs)
+{
+	return false;
+}
+#endif
+
+#ifdef MOBILE_DFS_SUPPORT
 /**
  * dfs_process_phyerr_filter_offload() - Process radar event.
  * @dfs: Pointer to wlan_dfs structure.
@@ -2126,29 +2297,67 @@ void dfs_destroy_object(struct wlan_dfs *dfs);
  */
 void dfs_detach(struct wlan_dfs *dfs);
 
+#ifdef QCA_SUPPORT_DFS_CAC
 /**
- * dfs_cac_valid_reset() - Cancels the dfs_cac_valid_timer timer.
+ * dfs_stacac_stop() - Clear the STA CAC timer.
  * @dfs: Pointer to wlan_dfs structure.
- * @prevchan_ieee: Prevchan number.
- * @prevchan_flags: Prevchan flags.
  */
-#ifdef CONFIG_CHAN_NUM_API
-void dfs_cac_valid_reset(struct wlan_dfs *dfs,
-		uint8_t prevchan_ieee,
-		uint32_t prevchan_flags);
+void dfs_stacac_stop(struct wlan_dfs *dfs);
+
+/**
+ * dfs_is_cac_required() - Check if DFS CAC is required for the current channel.
+ * @dfs: Pointer to wlan_dfs structure.
+ * @cur_chan: Pointer to current channel of dfs_channel structure.
+ * @prev_chan: Pointer to previous channel of dfs_channel structure.
+ * @continue_current_cac: If AP can start CAC then this variable indicates
+ * whether to continue with the current CAC or restart the CAC. This variable
+ * is valid only if this function returns true.
+ * @is_vap_restart: Flag to indicate if vap is restarted/started.
+ * True: VAP restart. False: VAP start
+ *
+ * Return: true if AP requires CAC or can continue current CAC, else false.
+ */
+bool dfs_is_cac_required(struct wlan_dfs *dfs,
+			 struct dfs_channel *cur_chan,
+			 struct dfs_channel *prev_chan,
+			 bool *continue_current_cac,
+			 bool is_vap_restart);
+
+/**
+ * dfs_update_cac_elements() - Fill the dfs_cacelem data structure based
+ * on the dfs_ev events posted.
+ * @dfs: Pointer to wlan_dfs structure.
+ * @freq_list: Pointer to a list of frequencies in MHz
+ * @num_chan: Number of frequencies
+ * @dfs_chan: Pointer to dfs_channel
+ * @dfs_ev: DFS events
+ *
+ * Return: QDF STATUS
+ */
+#if defined(WLAN_DISP_CHAN_INFO)
+QDF_STATUS
+dfs_update_cac_elements(struct wlan_dfs *dfs, uint16_t *freq_list,
+			uint8_t num_chan, struct dfs_channel *dfs_chan,
+			enum WLAN_DFS_EVENTS dfs_ev);
+#else
+static inline QDF_STATUS
+dfs_update_cac_elements(struct wlan_dfs *dfs, uint16_t *freq_list,
+			uint8_t num_chan, struct dfs_channel *dfs_chan,
+			enum WLAN_DFS_EVENTS dfs_ev)
+{
+	return QDF_STATUS_SUCCESS;
+}
 #endif
 
 /**
- * dfs_cac_valid_reset_for_freq() - Cancels the dfs_cac_valid_timer timer.
+ * dfs_send_dfs_events_for_chan() - Send CAC RESET events
  * @dfs: Pointer to wlan_dfs structure.
- * @prevchan_chan: Prevchan frequency
- * @prevchan_flags: Prevchan flags.
+ * @chan: Pointer to dfs_channel structure.
+ * @event: WLAN_DFS_EVENTS values
  */
-#ifdef CONFIG_CHAN_FREQ_API
-void dfs_cac_valid_reset_for_freq(struct wlan_dfs *dfs,
-				  uint16_t prevchan_freq,
-				  uint32_t prevchan_flags);
-#endif
+void dfs_send_dfs_events_for_chan(struct wlan_dfs *dfs,
+				  struct dfs_channel *chan,
+				  enum WLAN_DFS_EVENTS event);
 
 /**
  * dfs_cac_stop() - Clear the AP CAC timer.
@@ -2168,6 +2377,207 @@ void dfs_cancel_cac_timer(struct wlan_dfs *dfs);
  */
 void dfs_start_cac_timer(struct wlan_dfs *dfs);
 
+/**
+ * dfs_cac_valid_reset_for_freq() - Cancels the dfs_cac_valid_timer timer.
+ * @dfs: Pointer to wlan_dfs structure.
+ * @prevchan_freq: Prevchan frequency
+ * @prevchan_flags: Prevchan flags.
+ */
+#ifdef CONFIG_CHAN_FREQ_API
+void dfs_cac_valid_reset_for_freq(struct wlan_dfs *dfs,
+				  uint16_t prevchan_freq,
+				  uint32_t prevchan_flags);
+#endif
+
+/**
+ * dfs_get_override_cac_timeout() -  Get override CAC timeout value.
+ * @dfs: Pointer to DFS object.
+ * @cac_timeout: Pointer to save the CAC timeout value.
+ */
+int dfs_get_override_cac_timeout(struct wlan_dfs *dfs,
+				 int *cac_timeout);
+
+/**
+ * dfs_override_cac_timeout() -  Override the default CAC timeout.
+ * @dfs: Pointer to DFS object.
+ * @cac_timeout: CAC timeout value.
+ */
+int dfs_override_cac_timeout(struct wlan_dfs *dfs,
+			     int cac_timeout);
+
+/**
+ * dfs_is_ap_cac_timer_running() - Returns the dfs cac timer.
+ * @dfs: Pointer to wlan_dfs structure.
+ */
+int dfs_is_ap_cac_timer_running(struct wlan_dfs *dfs);
+
+/**
+ * dfs_cac_timer_attach() - Initialize cac timers.
+ * @dfs: Pointer to wlan_dfs structure.
+ */
+void dfs_cac_timer_attach(struct wlan_dfs *dfs);
+
+/**
+ * dfs_cac_timer_reset() - Cancel dfs cac timers.
+ * @dfs: Pointer to wlan_dfs structure.
+ */
+void dfs_cac_timer_reset(struct wlan_dfs *dfs);
+
+/**
+ * dfs_cac_timer_detach() - Free dfs cac timers.
+ * @dfs: Pointer to wlan_dfs structure.
+ */
+void dfs_cac_timer_detach(struct wlan_dfs *dfs);
+
+/**
+ * dfs_puncture_cac_timer_detach() - Free puncture cac timers.
+ * @dfs: Pointer to wlan_dfs structure.
+ */
+#if defined(QCA_DFS_BW_PUNCTURE) && !defined(CONFIG_REG_CLIENT)
+void dfs_puncture_cac_timer_detach(struct wlan_dfs *dfs);
+#else
+static inline
+void dfs_puncture_cac_timer_detach(struct wlan_dfs *dfs)
+{
+}
+#endif
+
+/**
+ * dfs_deliver_cac_state_events() - Deliver the DFS CAC events namely
+ * WLAN_EV_CAC_STARTED on cac started channel(current channel) and
+ * WLAN_EV_CAC_RESET on previous dfs channel.
+ *
+ * @dfs: Pointer to wlan_dfs structure.
+ */
+#if defined(WLAN_DISP_CHAN_INFO)
+void dfs_deliver_cac_state_events(struct wlan_dfs *dfs);
+#else
+static inline
+void dfs_deliver_cac_state_events(struct wlan_dfs *dfs)
+{
+}
+#endif
+
+/*
+ * dfs_deliver_cac_state_events_for_prevchan() - Deliver the DFS CAC events
+ * on dfs_prevchan.
+ *
+ * @dfs: Pointer to wlan_dfs structure.
+ */
+#if defined(WLAN_DISP_CHAN_INFO)
+void dfs_deliver_cac_state_events_for_prevchan(struct wlan_dfs *dfs);
+#else
+static inline
+void dfs_deliver_cac_state_events_for_prevchan(struct wlan_dfs *dfs)
+{
+}
+#endif
+#else
+static inline
+void dfs_stacac_stop(struct wlan_dfs *dfs)
+{
+}
+
+static inline QDF_STATUS
+dfs_update_cac_elements(struct wlan_dfs *dfs, uint16_t *freq_list,
+			uint8_t num_chan, struct dfs_channel *dfs_chan,
+			enum WLAN_DFS_EVENTS dfs_ev)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static inline
+bool dfs_is_cac_required(struct wlan_dfs *dfs,
+			 struct dfs_channel *cur_chan,
+			 struct dfs_channel *prev_chan,
+			 bool *continue_current_cac,
+			 bool is_vap_restart)
+{
+	return false;
+}
+
+static inline
+void dfs_cac_stop(struct wlan_dfs *dfs)
+{
+}
+
+static inline
+void dfs_send_dfs_events_for_chan(struct wlan_dfs *dfs,
+				  struct dfs_channel *chan,
+				  enum WLAN_DFS_EVENTS event)
+{
+}
+
+static inline
+void dfs_cancel_cac_timer(struct wlan_dfs *dfs)
+{
+}
+
+static inline
+void dfs_start_cac_timer(struct wlan_dfs *dfs)
+{
+}
+
+#ifdef CONFIG_CHAN_FREQ_API
+static inline
+void dfs_cac_valid_reset_for_freq(struct wlan_dfs *dfs,
+				  uint16_t prevchan_freq,
+				  uint32_t prevchan_flags)
+{
+}
+#endif
+
+static inline
+int dfs_get_override_cac_timeout(struct wlan_dfs *dfs,
+				 int *cac_timeout)
+{
+	return 0;
+}
+
+static inline
+int dfs_override_cac_timeout(struct wlan_dfs *dfs,
+			     int cac_timeout)
+{
+	return 0;
+}
+
+static inline
+int dfs_is_ap_cac_timer_running(struct wlan_dfs *dfs)
+{
+	return 0;
+}
+
+static inline
+void dfs_cac_timer_attach(struct wlan_dfs *dfs)
+{
+}
+
+static inline
+void dfs_cac_timer_reset(struct wlan_dfs *dfs)
+{
+}
+
+static inline
+void dfs_cac_timer_detach(struct wlan_dfs *dfs)
+{
+}
+
+static inline
+void dfs_deliver_cac_state_events(struct wlan_dfs *dfs)
+{
+}
+
+static inline
+void dfs_deliver_cac_state_events_for_prevchan(struct wlan_dfs *dfs)
+{
+}
+
+static inline
+void dfs_puncture_cac_timer_detach(struct wlan_dfs *dfs)
+{
+}
+
+#endif
 /**
  * dfs_set_update_nol_flag() - Sets update_nol flag.
  * @dfs: Pointer to wlan_dfs structure.
@@ -2195,12 +2605,6 @@ int dfs_get_use_nol(struct wlan_dfs *dfs);
 int dfs_get_nol_timeout(struct wlan_dfs *dfs);
 
 /**
- * dfs_is_ap_cac_timer_running() - Returns the dfs cac timer.
- * @dfs: Pointer to wlan_dfs structure.
- */
-int dfs_is_ap_cac_timer_running(struct wlan_dfs *dfs);
-
-/**
  * dfs_control()- Used to process ioctls related to DFS.
  * @dfs: Pointer to wlan_dfs structure.
  * @id: Command type.
@@ -2223,29 +2627,20 @@ int dfs_control(struct wlan_dfs *dfs,
  */
 void dfs_getnol(struct wlan_dfs *dfs,
 		void *dfs_nolinfo);
-
 /**
- * dfs_get_override_cac_timeout() -  Get override CAC timeout value.
- * @dfs: Pointer to DFS object.
- * @cac_timeout: Pointer to save the CAC timeout value.
+ * dfs_getnol_status() - Wrapper function for dfs_get_radar_status()
+ * @dfs: Pointer to wlan_dfs structure.
+ * @nchans: Pointer to get the number of radar channels.
  */
-int dfs_get_override_cac_timeout(struct wlan_dfs *dfs,
-		int *cac_timeout);
-
-/**
- * dfs_override_cac_timeout() -  Override the default CAC timeout.
- * @dfs: Pointer to DFS object.
- * @cac_timeout: CAC timeout value.
- */
-int dfs_override_cac_timeout(struct wlan_dfs *dfs,
-		int cac_timeout);
+void dfs_getnol_status(struct wlan_dfs *dfs,
+		       uint8_t *nchans);
 
 /**
  * dfs_clear_nolhistory() - unmarks WLAN_CHAN_CLR_HISTORY_RADAR flag for
  *                          all the channels in dfs_ch_channels.
  * @dfs: Pointer to wlan_dfs structure.
  */
-#if !defined(QCA_MCL_DFS_SUPPORT)
+#if !defined(MOBILE_DFS_SUPPORT)
 void dfs_clear_nolhistory(struct wlan_dfs *dfs);
 #else
 static inline void
@@ -2310,23 +2705,6 @@ static inline int dfs_radar_disable(struct wlan_dfs *dfs)
 int dfs_get_debug_info(struct wlan_dfs *dfs,
 		void *data);
 
-/**
- * dfs_cac_timer_attach() - Initialize cac timers.
- * @dfs: Pointer to wlan_dfs structure.
- */
-void dfs_cac_timer_attach(struct wlan_dfs *dfs);
-
-/**
- * dfs_cac_timer_reset() - Cancel dfs cac timers.
- * @dfs: Pointer to wlan_dfs structure.
- */
-void dfs_cac_timer_reset(struct wlan_dfs *dfs);
-
-/**
- * dfs_cac_timer_detach() - Free dfs cac timers.
- * @dfs: Pointer to wlan_dfs structure.
- */
-void dfs_cac_timer_detach(struct wlan_dfs *dfs);
 
 /**
  * dfs_nol_timer_init() - Initialize NOL timers.
@@ -2351,12 +2729,6 @@ void dfs_nol_detach(struct wlan_dfs *dfs);
  * @dfs: Pointer to wlan_dfs structure.
  */
 void dfs_print_nolhistory(struct wlan_dfs *dfs);
-
-/**
- * dfs_stacac_stop() - Clear the STA CAC timer.
- * @dfs: Pointer to wlan_dfs structure.
- */
-void dfs_stacac_stop(struct wlan_dfs *dfs);
 
 /**
  * dfs_find_precac_secondary_vht80_chan() - Get a VHT80 channel with the
@@ -2480,26 +2852,6 @@ static inline bool dfs_is_en302_502_applicable(struct wlan_dfs *dfs)
 }
 #endif
 
-/**
- * dfs_set_current_channel() - Set DFS current channel.
- * @dfs: Pointer to wlan_dfs structure.
- * @dfs_ch_freq: Frequency in Mhz.
- * @dfs_ch_flags: Channel flags.
- * @dfs_ch_flagext: Extended channel flags.
- * @dfs_ch_ieee: IEEE channel number.
- * @dfs_ch_vhtop_ch_freq_seg1: Channel Center frequency1.
- * @dfs_ch_vhtop_ch_freq_seg2: Channel Center frequency2.
- */
-#ifdef CONFIG_CHAN_NUM_API
-void dfs_set_current_channel(struct wlan_dfs *dfs,
-		uint16_t dfs_ch_freq,
-		uint64_t dfs_ch_flags,
-		uint16_t dfs_ch_flagext,
-		uint8_t dfs_ch_ieee,
-		uint8_t dfs_ch_vhtop_ch_freq_seg1,
-		uint8_t dfs_ch_vhtop_ch_freq_seg2);
-#endif
-
 #ifdef CONFIG_CHAN_FREQ_API
 /**
  * dfs_set_current_channel_for_freq() - Set DFS current channel.
@@ -2513,6 +2865,7 @@ void dfs_set_current_channel(struct wlan_dfs *dfs,
  * @dfs_chan_mhz_freq_seg1: Channel center frequency of primary segment in MHZ.
  * @dfs_chan_mhz_freq_seg2: Channel center frequency of secondary segment in MHZ
  *                          applicable only for 80+80MHZ mode of operation.
+ * @dfs_chan_op_puncture_bitmap: Static channel puncturing of current channel.
  * @is_channel_updated: boolean to represent channel update.
  */
 void dfs_set_current_channel_for_freq(struct wlan_dfs *dfs,
@@ -2524,8 +2877,8 @@ void dfs_set_current_channel_for_freq(struct wlan_dfs *dfs,
 				      uint8_t dfs_chan_vhtop_freq_seg2,
 				      uint16_t dfs_chan_mhz_freq_seg1,
 				      uint16_t dfs_chan_mhz_freq_seg2,
+				      uint16_t dfs_chan_op_puncture_bitmap,
 				      bool *is_channel_updated);
-
 #endif
 /**
  * dfs_get_nol_chfreq_and_chwidth() - Get channel freq and width from NOL list.
@@ -2540,104 +2893,6 @@ void dfs_get_nol_chfreq_and_chwidth(struct dfsreq_nolelem *dfs_nol,
 		int index);
 
 /**
- * dfs_process_phyerr_owl() - Process an Owl-style phy error.
- * @dfs: Pointer to wlan_dfs structure.
- * @buf: Phyerr buffer
- * @datalen: Phyerr buf len
- * @rssi: RSSI
- * @ext_rssi: Extension RSSI.
- * @rs_tstamp: Time stamp.
- * @fulltsf: TSF64.
- * @e: Pointer to dfs_phy_err structure.
- *
- * Return: Returns 1.
- */
-int dfs_process_phyerr_owl(struct wlan_dfs *dfs,
-		void *buf,
-		uint16_t datalen,
-		uint8_t rssi,
-		uint8_t ext_rssi,
-		uint32_t rs_tstamp,
-		uint64_t fulltsf,
-		struct dfs_phy_err *e);
-
-/**
- * dfs_process_phyerr_sowl() -Process a Sowl/Howl style phy error.
- * @dfs: Pointer to wlan_dfs structure.
- * @buf: Phyerr buffer
- * @datalen: Phyerr buf len
- * @rssi: RSSI
- * @ext_rssi: Extension RSSI.
- * @rs_tstamp: Time stamp.
- * @fulltsf: TSF64.
- * @e: Pointer to dfs_phy_err structure.
- *
- * Return: Returns 1.
- */
-int dfs_process_phyerr_sowl(struct wlan_dfs *dfs,
-		void *buf,
-		uint16_t datalen,
-		uint8_t rssi,
-		uint8_t ext_rssi,
-		uint32_t rs_tstamp,
-		uint64_t fulltsf,
-		struct dfs_phy_err *e);
-
-/**
- * dfs_process_phyerr_merlin() - Process a Merlin/Osprey style phy error.
- *                               dfs_phy_err struct.
- * @dfs: Pointer to wlan_dfs structure.
- * @buf: Phyerr buffer
- * @datalen: Phyerr buf len
- * @rssi: RSSI
- * @ext_rssi: Extension RSSI.
- * @rs_tstamp: Time stamp.
- * @fulltsf: TSF64.
- * @e: Pointer to dfs_phy_err structure.
- *
- * Return: Returns 1.
- */
-int dfs_process_phyerr_merlin(struct wlan_dfs *dfs,
-		void *buf,
-		uint16_t datalen,
-		uint8_t rssi,
-		uint8_t ext_rssi,
-		uint32_t rs_tstamp,
-		uint64_t fulltsf,
-		struct dfs_phy_err *e);
-
-/*
- * __dfs_process_radarevent() - Continuation of process a radar event function.
- * @dfs: Pointer to wlan_dfs structure.
- * @ft: Pointer to dfs_filtertype structure.
- * @re: Pointer to dfs_event structure.
- * @this_ts: Timestamp.
- *
- * There is currently no way to specify that a radar event has occurred on
- * a specific channel, so the current methodology is to mark both the pri
- * and ext channels as being unavailable.  This should be fixed for 802.11ac
- * or we'll quickly run out of valid channels to use.
- *
- * Return: If a radar event is found, return 1.  Otherwise, return 0.
- */
-void __dfs_process_radarevent(struct wlan_dfs *dfs,
-		struct dfs_filtertype *ft,
-		struct dfs_event *re,
-		uint64_t this_ts,
-		int *found,
-		int *false_radar_found);
-
-/**
- * dfs_radar_found_action() - Radar found action
- * @dfs: Pointer to wlan_dfs structure.
- * @bangradar: true if radar is due to bangradar command.
- * @seg_id: Segment id.
- */
-void dfs_radar_found_action(struct wlan_dfs *dfs,
-			    bool bangradar,
-			    uint8_t seg_id);
-
-/**
  * bin5_rules_check_internal() - This is a extension of dfs_bin5_check().
  * @dfs: Pointer to wlan_dfs structure.
  * @br: Pointer to dfs_bin5radars structure.
@@ -2646,6 +2901,7 @@ void dfs_radar_found_action(struct wlan_dfs *dfs,
  * @prev: prev index.
  * @i: Index.
  * @this: index to br_elems[]
+ * @index: index array.
  */
 void bin5_rules_check_internal(struct wlan_dfs *dfs,
 		struct dfs_bin5radars *br,
@@ -2679,17 +2935,6 @@ void dfs_update_cur_chan_flags(struct wlan_dfs *dfs,
 		uint16_t flagext);
 
 /**
- * dfs_radarevent_basic_sanity() - Check basic sanity of the radar event
- * @dfs: Pointer to wlan_dfs structure.
- * @chan: Current channel.
- *
- * Return: If a radar event found on NON-DFS channel  return 0.  Otherwise,
- * return 1.
- */
-int dfs_radarevent_basic_sanity(struct wlan_dfs *dfs,
-		struct dfs_channel *chan);
-
-/**
  * wlan_psoc_get_dfs_txops() - Get dfs_tx_ops pointer
  * @psoc: Pointer to psoc structure.
  *
@@ -2717,11 +2962,11 @@ int dfs_second_segment_radar_disable(struct wlan_dfs *dfs);
 
 /**
  * dfs_fetch_nol_ie_info() - Fill NOL information to be sent with RCSA.
- * @dfs                    - Pointer to wlan_dfs structure.
- * @nol_ie_bandwidth       - Minimum subchannel bandwidth.
- * @nol_ie_startfreq       - Radar affected channel list's first subchannel's
- *                         - centre frequency.
- * @nol_ie_bitmap          - NOL bitmap denoting affected subchannels.
+ * @dfs:                    Pointer to wlan_dfs structure.
+ * @nol_ie_bandwidth:       Minimum subchannel bandwidth.
+ * @nol_ie_startfreq:       Radar affected channel list's first subchannel's
+ *                          centre frequency.
+ * @nol_ie_bitmap:          NOL bitmap denoting affected subchannels.
  */
 #if defined(QCA_DFS_RCSA_SUPPORT)
 void dfs_fetch_nol_ie_info(struct wlan_dfs *dfs, uint8_t *nol_ie_bandwidth,
@@ -2756,6 +3001,35 @@ void dfs_set_rcsa_flags(struct wlan_dfs *dfs, bool is_rcsa_ie_sent,
 #endif
 
 /**
+ * dfs_get_radar_bitmap_from_nolie() - Read the NOL IE bitmap of the RCSA
+ * frame, puncture the nol infected channels and formulate the radar puncture
+ * bitmap.
+ * @dfs: Pointer to wlan_dfs structure.
+ * @nol_ie_start_freq: NOL IE start frequency
+ * @nol_ie_bitmap: NOL bitmap
+ * @is_ignore_radar_puncture: Boolean Flag to check if radar should be ignored
+ *
+ * Return: radar puncture bitmap
+ */
+#if defined(WLAN_FEATURE_11BE) && defined(QCA_DFS_BW_PUNCTURE) && \
+	defined(QCA_DFS_RCSA_SUPPORT)
+uint16_t
+dfs_get_radar_bitmap_from_nolie(struct wlan_dfs *dfs,
+				qdf_freq_t nol_ie_start_freq,
+				uint8_t nol_ie_bitmap,
+				bool *is_ignore_radar_puncture);
+#else
+static inline uint16_t
+dfs_get_radar_bitmap_from_nolie(struct wlan_dfs *dfs,
+				qdf_freq_t nol_ie_start_freq,
+				uint8_t nol_ie_bitmap,
+				bool *is_ignore_radar_puncture)
+{
+	return NO_SCHANS_PUNC;
+}
+#endif
+
+/**
  * dfs_get_rcsa_flags() - Get flags that are required for sending RCSA and
  * NOL IE.
  * @dfs: Pointer to wlan_dfs structure.
@@ -2777,11 +3051,11 @@ void dfs_get_rcsa_flags(struct wlan_dfs *dfs, bool *is_rcsa_ie_sent,
 
 /**
  * dfs_process_nol_ie_bitmap() - Update NOL with external radar information.
- * @dfs               - Pointer to wlan_dfs structure.
- * @nol_ie_bandwidth  - Minimum subchannel bandwidth.
- * @nol_ie_starfreq   - Radar affected channel list's first subchannel's
- *                    - centre frequency.
- * @nol_ie_bitmap     - Bitmap denoting radar affected subchannels.
+ * @dfs:               Pointer to wlan_dfs structure.
+ * @nol_ie_bandwidth:  Minimum subchannel bandwidth.
+ * @nol_ie_startfreq:  Radar affected channel list's first subchannel's
+ *                     centre frequency.
+ * @nol_ie_bitmap:     Bitmap denoting radar affected subchannels.
  *
  * Return: True if NOL IE should be propagated, else false.
  */
@@ -2798,22 +3072,6 @@ bool dfs_process_nol_ie_bitmap(struct wlan_dfs *dfs, uint8_t nol_ie_bandwidth,
 	return false;
 }
 #endif
-
-/**
- * dfs_is_cac_required() - Check if DFS CAC is required for the current channel.
- * @dfs: Pointer to wlan_dfs structure.
- * @cur_chan: Pointer to current channel of dfs_channel structure.
- * @prev_chan: Pointer to previous channel of dfs_channel structure.
- * @continue_current_cac: If AP can start CAC then this variable indicates
- * whether to continue with the current CAC or restart the CAC. This variable
- * is valid only if this function returns true.
- *
- * Return: true if AP requires CAC or can continue current CAC, else false.
- */
-bool dfs_is_cac_required(struct wlan_dfs *dfs,
-			 struct dfs_channel *cur_chan,
-			 struct dfs_channel *prev_chan,
-			 bool *continue_current_cac);
 
 /**
  * dfs_task_testtimer_reset() - stop dfs test timer.
@@ -2848,6 +3106,7 @@ void dfs_timer_detach(struct wlan_dfs *dfs);
  * dfs_is_disable_radar_marking_set() - Check if radar marking is set on
  * NOL chan.
  * @dfs: Pointer to wlan_dfs structure.
+ * @disable_radar_marking: Is radar marking disabled.
  */
 #if defined(WLAN_DFS_FULL_OFFLOAD) && defined(QCA_DFS_NOL_OFFLOAD)
 int dfs_is_disable_radar_marking_set(struct wlan_dfs *dfs,
@@ -2865,11 +3124,16 @@ static inline int dfs_is_disable_radar_marking_set(struct wlan_dfs *dfs,
  */
 #if defined(WLAN_DFS_FULL_OFFLOAD) && defined(QCA_DFS_NOL_OFFLOAD)
 bool dfs_get_disable_radar_marking(struct wlan_dfs *dfs);
+#else
+static inline bool dfs_get_disable_radar_marking(struct wlan_dfs *dfs)
+{
+	return false;
+}
 #endif
 
 /**
  * dfs_reset_agile_config() - Reset the ADFS config variables.
- * @dfs: Pointer to dfs_soc_priv_obj.
+ * @dfs_soc: Pointer to dfs_soc_priv_obj.
  */
 #ifdef QCA_SUPPORT_AGILE_DFS
 void dfs_reset_agile_config(struct dfs_soc_priv_obj *dfs_soc);
@@ -2939,7 +3203,15 @@ void dfs_reinit_nol_from_psoc_copy(struct wlan_dfs *dfs,
  *
  * Return: True if mode switch is in progress, else false.
  */
+#ifdef QCA_HW_MODE_SWITCH
 bool dfs_is_hw_mode_switch_in_progress(struct wlan_dfs *dfs);
+#else
+static inline
+bool dfs_is_hw_mode_switch_in_progress(struct wlan_dfs *dfs)
+{
+	return false;
+}
+#endif
 
 /**
  * dfs_start_mode_switch_defer_timer() - start mode switch defer timer.
@@ -2951,7 +3223,7 @@ void dfs_start_mode_switch_defer_timer(struct wlan_dfs *dfs);
 
 /**
  * dfs_complete_deferred_tasks() - Process mode switch completion event and
- * handle deffered tasks.
+ * handle deferred tasks.
  * @dfs: Pointer to wlan_dfs object.
  *
  * Return: void.
@@ -3036,84 +3308,96 @@ uint8_t dfs_find_dfs_sub_channels_for_freq(struct  wlan_dfs *dfs,
 					   struct dfs_channel *chan,
 					   uint16_t *subchan_arr);
 
-#ifdef QCA_SUPPORT_DFS_CHAN_POSTNOL
 /**
- * dfs_set_postnol_freq() - DFS API to set postNOL frequency.
- * @dfs: Pointer to wlan_dfs object.
- * @postnol_freq: PostNOL frequency value configured by the user.
+ * dfs_clear_cac_started_chan() - Clear dfs cac started channel.
+ * @dfs: Pointer to wlan_dfs structure.
  */
-void dfs_set_postnol_freq(struct wlan_dfs *dfs, qdf_freq_t postnol_freq);
+void dfs_clear_cac_started_chan(struct wlan_dfs *dfs);
 
+#ifdef QCA_DFS_BANGRADAR
 /**
- * dfs_set_postnol_mode() - DFS API to set postNOL mode.
- * @dfs: Pointer to wlan_dfs object.
- * @postnol_mode: PostNOL frequency value configured by the user.
+ * dfs_bang_radar() - Handles all type of Bangradar.
+ * @dfs: Pointer to wlan_dfs structure.
+ * @indata: reference to input data
+ * @insize:  input data size
+ *
  */
-void dfs_set_postnol_mode(struct wlan_dfs *dfs, uint8_t postnol_mode);
-
-/**
- * dfs_set_postnol_cfreq2() - DFS API to set postNOL secondary center frequency.
- * @dfs: Pointer to wlan_dfs object.
- * @postnol_cfreq2: PostNOL secondary center frequency value configured by the
- * user.
- */
-void dfs_set_postnol_cfreq2(struct wlan_dfs *dfs, qdf_freq_t postnol_cfreq2);
-
-/**
- * dfs_get_postnol_freq() - DFS API to get postNOL frequency.
- * @dfs: Pointer to wlan_dfs object.
- * @postnol_freq: PostNOL frequency value configured by the user.
- */
-void dfs_get_postnol_freq(struct wlan_dfs *dfs, qdf_freq_t *postnol_freq);
-
-/**
- * dfs_get_postnol_mode() - DFS API to get postNOL mode.
- * @dfs: Pointer to wlan_dfs object.
- * @postnol_mode: PostNOL frequency value configured by the user.
- */
-void dfs_get_postnol_mode(struct wlan_dfs *dfs, uint8_t *postnol_mode);
-
-/**
- * dfs_get_postnol_cfreq2() - DFS API to get postNOL secondary center frequency.
- * @dfs: Pointer to wlan_dfs object.
- * @postnol_cfreq2: PostNOL secondary center frequency value configured by the
- * user.
- */
-void dfs_get_postnol_cfreq2(struct wlan_dfs *dfs, qdf_freq_t *postnol_cfreq2);
+int dfs_bang_radar(struct wlan_dfs *dfs, void *indata, uint32_t insize);
 #else
-static inline void
-dfs_set_postnol_freq(struct wlan_dfs *dfs, qdf_freq_t postnol_freq)
+static inline int
+dfs_bang_radar(struct wlan_dfs *dfs, void *indata, uint32_t insize)
+{
+	return 0;
+}
+#endif
+
+#if defined(QCA_SUPPORT_DFS_CHAN_POSTNOL)
+void dfs_postnol_attach(struct wlan_dfs *dfs);
+#else
+static inline void dfs_postnol_attach(struct wlan_dfs *dfs)
 {
 }
+#endif
 
-static inline void
-dfs_set_postnol_mode(struct wlan_dfs *dfs, uint8_t postnol_mode)
+#ifdef CONFIG_HOST_FIND_CHAN
+/**
+ * wlan_is_chan_radar() - Checks if a given dfs channel is in NOL or not.
+ * @dfs: Pointer to wlan_dfs structure.
+ * @chan: Pointer to the dfs channel structure.
+ *
+ * Return: True if the channel has detected radar, else false.
+ */
+bool wlan_is_chan_radar(struct wlan_dfs *dfs, struct dfs_channel *chan);
+
+/**
+ * wlan_is_chan_history_radar() - Checks if a given dfs channel is in NOL
+ * history or not.
+ * @dfs: Pointer to wlan_dfs structure.
+ * @chan: Pointer to the dfs channel structure.
+ *
+ * Return: True if the channel is marked as radar history, else false.
+ */
+bool wlan_is_chan_history_radar(struct wlan_dfs *dfs, struct dfs_channel *chan);
+#else
+static inline bool
+wlan_is_chan_radar(struct wlan_dfs *dfs, struct dfs_channel *chan)
 {
+	return false;
 }
 
-static inline void
-dfs_set_postnol_cfreq2(struct wlan_dfs *dfs, qdf_freq_t postnol_cfreq2)
+static inline bool
+wlan_is_chan_history_radar(struct wlan_dfs *dfs, struct dfs_channel *chan)
 {
+	return false;
 }
+#endif /* CONFIG_HOST_FIND_CHAN */
 
-static inline void
-dfs_get_postnol_freq(struct wlan_dfs *dfs, qdf_freq_t *postnol_freq)
+#if defined(QCA_SUPPORT_ADFS_RCAC) && \
+	defined(WLAN_DFS_PRECAC_AUTO_CHAN_SUPPORT) && \
+	defined(QCA_SUPPORT_AGILE_DFS)
+/**
+ * dfs_restart_rcac_on_nol_expiry() - If the chosen desired channel is
+ * radar infected during RCAC, trigger RCAC on desired channel after
+ * NOL expiry.
+ * @dfs: Pointer to wlan_dfs structure.
+ *
+ * Return: True if rcac is started, false otherwise
+ */
+bool dfs_restart_rcac_on_nol_expiry(struct wlan_dfs *dfs);
+#else
+static inline bool
+dfs_restart_rcac_on_nol_expiry(struct wlan_dfs *dfs)
 {
-	*postnol_freq = 0;
+	return false;
 }
+#endif
 
-static inline void
-dfs_get_postnol_mode(struct wlan_dfs *dfs, uint8_t *postnol_mode)
-{
-	*postnol_mode = CH_WIDTH_INVALID;
-}
-
-static inline void
-dfs_get_postnol_cfreq2(struct wlan_dfs *dfs, qdf_freq_t *postnol_cfreq2)
-{
-	*postnol_cfreq2 = 0;
-}
-
-#endif /* QCA_SUPPORT_DFS_CHAN_POSTNOL */
-
+/**
+ * dfs_chan_to_ch_width() - Outputs the channel width in MHz of the given input
+ *                          dfs_channel.
+ * @chan: Pointer to the input dfs_channel structure.
+ *
+ * Return: Channel width in MHz. (uint16) -EINVAL on invalid channel.
+ */
+uint16_t dfs_chan_to_ch_width(struct dfs_channel *chan);
 #endif  /* _DFS_H_ */

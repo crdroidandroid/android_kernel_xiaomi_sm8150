@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2016-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -21,6 +22,14 @@
 #include "dp_internal.h"
 #include <qdf_time.h>
 
+#define dp_reo_alert(params...) QDF_TRACE_FATAL(QDF_MODULE_ID_DP_REO, params)
+#define dp_reo_err(params...) QDF_TRACE_ERROR(QDF_MODULE_ID_DP_REO, params)
+#define dp_reo_warn(params...) QDF_TRACE_WARN(QDF_MODULE_ID_DP_REO, params)
+#define dp_reo_info(params...) \
+	__QDF_TRACE_FL(QDF_TRACE_LEVEL_INFO_HIGH, QDF_MODULE_ID_DP_REO, ## params)
+#define dp_reo_debug(params...) QDF_TRACE_DEBUG(QDF_MODULE_ID_DP_REO, params)
+
+#ifndef CONFIG_BORON
 #ifdef WLAN_FEATURE_DP_EVENT_HISTORY
 /**
  * dp_reo_cmd_srng_event_record() - Record reo cmds posted
@@ -57,6 +66,25 @@ void dp_reo_cmd_srng_event_record(struct dp_soc *soc,
 }
 #endif /*WLAN_FEATURE_DP_EVENT_HISTORY */
 
+#ifdef DP_UMAC_HW_RESET_SUPPORT
+void dp_pause_reo_send_cmd(struct dp_soc *soc)
+{
+	hal_unregister_reo_send_cmd(soc->hal_soc);
+}
+
+void dp_resume_reo_send_cmd(struct dp_soc *soc)
+{
+	hal_register_reo_send_cmd(soc->hal_soc);
+}
+
+void
+dp_reset_rx_reo_tid_queue(struct dp_soc *soc, void *hw_qdesc_vaddr,
+			  uint32_t size)
+{
+	hal_reset_rx_reo_tid_queue(soc->hal_soc, hw_qdesc_vaddr, size);
+}
+#endif
+
 QDF_STATUS dp_reo_send_cmd(struct dp_soc *soc, enum hal_reo_cmd_type type,
 		     struct hal_reo_cmd_params *params,
 		     void (*callback_fn), void *data)
@@ -64,35 +92,10 @@ QDF_STATUS dp_reo_send_cmd(struct dp_soc *soc, enum hal_reo_cmd_type type,
 	struct dp_reo_cmd_info *reo_cmd;
 	int num;
 
-	switch (type) {
-	case CMD_GET_QUEUE_STATS:
-		num = hal_reo_cmd_queue_stats(soc->reo_cmd_ring.hal_srng,
-					      soc->hal_soc, params);
-		break;
-	case CMD_FLUSH_QUEUE:
-		num = hal_reo_cmd_flush_queue(soc->reo_cmd_ring.hal_srng,
-					      soc->hal_soc, params);
-		break;
-	case CMD_FLUSH_CACHE:
-		num = hal_reo_cmd_flush_cache(soc->reo_cmd_ring.hal_srng,
-					      soc->hal_soc, params);
-		break;
-	case CMD_UNBLOCK_CACHE:
-		num = hal_reo_cmd_unblock_cache(soc->reo_cmd_ring.hal_srng,
-						soc->hal_soc, params);
-		break;
-	case CMD_FLUSH_TIMEOUT_LIST:
-		num = hal_reo_cmd_flush_timeout_list(soc->reo_cmd_ring.hal_srng,
-						     soc->hal_soc, params);
-		break;
-	case CMD_UPDATE_RX_REO_QUEUE:
-		num = hal_reo_cmd_update_rx_queue(soc->reo_cmd_ring.hal_srng,
-						  soc->hal_soc, params);
-		break;
-	default:
-		dp_err_log("Invalid REO command type: %d", type);
+	num = hal_reo_send_cmd(soc->hal_soc, soc->reo_cmd_ring.hal_srng, type,
+			       params);
+	if (num < 0)
 		return QDF_STATUS_E_INVAL;
-	};
 
 	dp_reo_cmd_srng_event_record(soc, type, num);
 
@@ -123,7 +126,7 @@ QDF_STATUS dp_reo_send_cmd(struct dp_soc *soc, enum hal_reo_cmd_type type,
 
 uint32_t dp_reo_status_ring_handler(struct dp_intr *int_ctx, struct dp_soc *soc)
 {
-	uint32_t *reo_desc;
+	hal_ring_desc_t reo_desc;
 	struct dp_reo_cmd_info *reo_cmd = NULL;
 	union hal_reo_status reo_status;
 	int num;
@@ -137,55 +140,15 @@ uint32_t dp_reo_status_ring_handler(struct dp_intr *int_ctx, struct dp_soc *soc)
 
 	while (reo_desc) {
 		uint16_t tlv = HAL_GET_TLV(reo_desc);
+		QDF_STATUS status;
+
 		processed_count++;
 
-		switch (tlv) {
-		case HAL_REO_QUEUE_STATS_STATUS_TLV:
-			hal_reo_queue_stats_status(reo_desc,
-					   &reo_status.queue_status,
-					   soc->hal_soc);
-			num = reo_status.queue_status.header.cmd_num;
-			break;
-		case HAL_REO_FLUSH_QUEUE_STATUS_TLV:
-			hal_reo_flush_queue_status(reo_desc,
-						   &reo_status.fl_queue_status,
-						   soc->hal_soc);
-			num = reo_status.fl_queue_status.header.cmd_num;
-			break;
-		case HAL_REO_FLUSH_CACHE_STATUS_TLV:
-			hal_reo_flush_cache_status(reo_desc,
-						   &reo_status.fl_cache_status,
-						   soc->hal_soc);
-			num = reo_status.fl_cache_status.header.cmd_num;
-			break;
-		case HAL_REO_UNBLK_CACHE_STATUS_TLV:
-			hal_reo_unblock_cache_status(reo_desc, soc->hal_soc,
-						&reo_status.unblk_cache_status);
-			num = reo_status.unblk_cache_status.header.cmd_num;
-			break;
-		case HAL_REO_TIMOUT_LIST_STATUS_TLV:
-			hal_reo_flush_timeout_list_status(reo_desc,
-						&reo_status.fl_timeout_status,
-						soc->hal_soc);
-			num = reo_status.fl_timeout_status.header.cmd_num;
-			break;
-		case HAL_REO_DESC_THRES_STATUS_TLV:
-			hal_reo_desc_thres_reached_status(reo_desc,
-						&reo_status.thres_status,
-						soc->hal_soc);
-			num = reo_status.thres_status.header.cmd_num;
-			break;
-		case HAL_REO_UPDATE_RX_QUEUE_STATUS_TLV:
-			hal_reo_rx_update_queue_status(reo_desc,
-						&reo_status.rx_queue_status,
-						soc->hal_soc);
-			num = reo_status.rx_queue_status.header.cmd_num;
-			break;
-		default:
-			QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_WARN,
-				"%s, no handler for TLV:%d", __func__, tlv);
+		status = hal_reo_status_update(soc->hal_soc,
+					       reo_desc,
+					       &reo_status, tlv, &num);
+		if (status != QDF_STATUS_SUCCESS)
 			goto next;
-		} /* switch */
 
 		qdf_spin_lock_bh(&soc->rx.reo_cmd_lock);
 		TAILQ_FOREACH(reo_cmd, &soc->rx.reo_cmd_list,
@@ -213,11 +176,6 @@ next:
 	return processed_count;
 }
 
-/**
- * dp_reo_cmdlist_destroy - Free REO commands in the queue
- * @soc: DP SoC hanle
- *
- */
 void dp_reo_cmdlist_destroy(struct dp_soc *soc)
 {
 	struct dp_reo_cmd_info *reo_cmd = NULL;
@@ -237,3 +195,12 @@ void dp_reo_cmdlist_destroy(struct dp_soc *soc)
 	}
 	qdf_spin_unlock_bh(&soc->rx.reo_cmd_lock);
 }
+
+#ifdef DP_UMAC_HW_RESET_SUPPORT
+void dp_cleanup_reo_cmd_module(struct dp_soc *soc)
+{
+	dp_reo_cmdlist_destroy(soc);
+	dp_reo_desc_freelist_destroy(soc);
+}
+#endif
+#endif /* CONFIG_BORON */

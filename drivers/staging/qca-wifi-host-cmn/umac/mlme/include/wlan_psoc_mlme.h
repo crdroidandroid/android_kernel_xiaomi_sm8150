@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2019-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2019-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -27,11 +28,14 @@
 #ifdef FEATURE_VDEV_OPS_WAKELOCK
 #include <target_if_psoc_wake_lock.h>
 #endif
+
 /* Max RNR size given max vaps are 16 */
-#define MAX_RNR_SIZE 256
+#define MAX_RNR_SIZE (16 * 16 /* 11be compatible tbtt_info length */ \
+			+ 4   /* Neighbor AP info field length */    \
+			+ 2   /* RNR header bytes */)
 
 /**
- * struct wlan_rnr_global_cache - RNR cache buffer per soc
+ * struct wlan_6ghz_rnr_global_cache - 6 GHz RNR cache buffer per soc
  * @rnr_buf: RNR cache buffer
  * @rnr_cnt: Count of APs in cache
  * @rnr_size: Size of RNR cache (RNR IE)
@@ -49,10 +53,13 @@ struct wlan_6ghz_rnr_global_cache {
  * @ht_cap: If dev is configured as HT capable
  * @vht_cap:If dev is configured as VHT capable
  * @he_cap: If dev is configured as HE capable
+ * @eht_cap: If dev is configured as EHT capable
  * @vht_24G_cap:If dev is configured as VHT capable for 2.4Ghz
  * @beamformee_cap:If dev is configured as BF capable
- * @bw_above_20_5ghz: BW greater than 20Mhz supprted for 5Ghz
- * @bw_above_20_24ghz: BW greater than 20Mhz supprted for 2.4Ghz
+ * @bw_above_20_5ghz: BW greater than 20Mhz supported for 5Ghz
+ * @bw_above_20_24ghz: BW greater than 20Mhz supported for 2.4Ghz
+ * @max_chan_switch_ie: If max channel switch IE is supported
+ * @early_rx: extra sleep time for adaptive early rx
  */
 struct psoc_phy_config {
 	uint8_t vdev_nss_24g;
@@ -60,40 +67,122 @@ struct psoc_phy_config {
 	uint32_t ht_cap:1,
 		 vht_cap:1,
 		 he_cap:1,
+		 eht_cap:1,
 		 vht_24G_cap:1,
 		 beamformee_cap:1,
 		 bw_above_20_5ghz:1,
-		 bw_above_20_24ghz:1;
+		 bw_above_20_24ghz:1,
+		 max_chan_switch_ie:1;
+	uint8_t early_rx;
+};
+
+/* Maximum number of allowed BSSIDs that is configured through userspace */
+#define WLAN_MAX_NUM_ALLOWED_BSSIDS 8
+
+/**
+ * struct psoc_mlo_config - psoc mlo config
+ * @reconfig_reassoc_en: If reassoc on ML reconfig AP addition is enabled
+ * @num_links: Number of links
+ * @allowed_bss_link_addr: Allowed BSS link mac addresses
+ */
+struct psoc_mlo_config {
+	uint8_t reconfig_reassoc_en;
+#ifdef WLAN_FEATURE_11BE_MLO
+	uint8_t num_links;
+	struct qdf_mac_addr allowed_bss_link_addr[WLAN_MAX_NUM_ALLOWED_BSSIDS];
+#endif
 };
 
 /**
  * struct psoc_config - psoc level configs
  * @score_config:          BSS scoring related config
  * @phy_config:            Psoc Phy config
+ * @mlo_config:            Psoc mlo config
  */
 struct psoc_config {
 	struct scoring_cfg score_config;
 	struct psoc_phy_config phy_config;
+	struct psoc_mlo_config mlo_config;
 };
+
+#ifdef WLAN_FEATURE_11BE_MLO_ADV_FEATURE
+/**
+ * enum wlan_peer_tbl_trans_entry_flags - Peer table transition flags
+ * @WLAN_PEER_TBL_TRANS_CREATE: Peer table modify due to create
+ * @WLAN_PEER_TBL_TRANS_DESTROY: Peer table modify due to destroy
+ * @WLAN_PEER_TBL_TRANS_CONNECT: Peer table modify during connect
+ * @WLAN_PEER_TBL_TRANS_DISCONNECT: Peer table modify during disconnect
+ * @WLAN_PEER_TBL_TRANS_ROAM: Peer table modify during roaming
+ * @WLAN_PEER_TBL_TRANS_LINK_SWITCH: Peer table modify during link switch
+ */
+enum wlan_peer_tbl_trans_entry_flags {
+	WLAN_PEER_TBL_TRANS_CREATE = BIT(0),
+	WLAN_PEER_TBL_TRANS_DESTROY = BIT(1),
+	WLAN_PEER_TBL_TRANS_CONNECT = BIT(2),
+	WLAN_PEER_TBL_TRANS_DISCONNECT = BIT(3),
+	WLAN_PEER_TBL_TRANS_ROAM = BIT(4),
+	WLAN_PEER_TBL_TRANS_LINK_SWITCH = BIT(5),
+};
+
+/**
+ * struct wlan_peer_tbl_trans_entry - Peer transition history node
+ * @node: Node of the entry
+ * @ts: Timestamp of peer table modify
+ * @vdev_id: Peer's vdev's ID
+ * @opmode: Peer's VDEV opmode
+ * @is_mlo: %true if peer's VDEV MLO else %false
+ * @is_mlo_link: %true if peer's VDEV mlo link, else %false
+ * @is_primary: %true if this peer is primary
+ * @is_first_link: %true if this peer is the first link, else %false
+ * @auth_status: Status of auth from FW roam sync
+ * @num_roam_links: Count of roamed link from FW roam sync
+ * @peer_addr: MAC address of peer
+ * @peer_mld_addr: MLD address of peer
+ * @peer_flags: Peer flags from enum wlan_peer_tbl_trans_entry_flags
+ */
+struct wlan_peer_tbl_trans_entry {
+	qdf_list_node_t node;
+	qdf_time_t ts;
+	uint8_t vdev_id;
+	enum QDF_OPMODE opmode;
+	uint8_t is_mlo:1,
+		is_mlo_link:1,
+		is_primary:1,
+		is_first_link:1,
+		auth_status:2,
+		num_roam_links:2;
+	struct qdf_mac_addr peer_addr;
+	struct qdf_mac_addr peer_mld_addr;
+	unsigned long peer_flags;
+};
+#endif
 
 /**
  * struct psoc_mlme_obj -  PSoC MLME component object
  * @psoc:                  PSoC object
  * @ext_psoc_ptr:          PSoC legacy pointer
  * @psoc_vdev_rt:          PSoC Vdev response timer
+ * @vdev_rsp_timer_mutex:  vdev rsp timer mutex to avoid race condition issue
  * @psoc_mlme_wakelock:    Wakelock to prevent system going to suspend
  * @rnr_6ghz_cache:        Cache of 6Ghz vap in RNR ie format
+ * @rnr_6ghz_cache_legacy: Legacy (13TBTT) cache of 6Ghz vap in RNR ie format
  * @psoc_cfg:              Psoc level configs
+ * @peer_history_list:     Peer table transition history
  */
 struct psoc_mlme_obj {
 	struct wlan_objmgr_psoc *psoc;
 	mlme_psoc_ext_t *ext_psoc_ptr;
 	struct vdev_response_timer psoc_vdev_rt[WLAN_UMAC_PSOC_MAX_VDEVS];
+	qdf_mutex_t vdev_rsp_timer_mutex;
 #ifdef FEATURE_VDEV_OPS_WAKELOCK
 	struct psoc_mlme_wakelock psoc_mlme_wakelock;
 #endif
-	struct wlan_6ghz_rnr_global_cache rnr_6ghz_cache;
+	struct wlan_6ghz_rnr_global_cache rnr_6ghz_cache[WLAN_UMAC_MAX_PDEVS];
+	struct wlan_6ghz_rnr_global_cache rnr_6ghz_cache_legacy[WLAN_UMAC_MAX_PDEVS];
 	struct psoc_config psoc_cfg;
+#ifdef WLAN_FEATURE_11BE_MLO_ADV_FEATURE
+	qdf_list_t peer_history_list;
+#endif
 };
 
 #endif

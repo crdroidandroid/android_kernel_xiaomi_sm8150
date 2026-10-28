@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2020-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -24,7 +25,7 @@
 
 /**
  * hif_initialize_ipci_ops() - initialize the pci ops
- * @bus_ops: hif_bus_ops table pointer to initialize
+ * @hif_sc: hif_context
  *
  * Return: QDF_STATUS_SUCCESS
  */
@@ -46,10 +47,6 @@ QDF_STATUS hif_initialize_ipci_ops(struct hif_softc *hif_sc)
 	bus_ops->hif_nointrs = &hif_ipci_nointrs;
 	bus_ops->hif_enable_bus = &hif_ipci_enable_bus;
 	bus_ops->hif_disable_bus = &hif_ipci_disable_bus;
-#ifdef FEATURE_RUNTIME_PM
-	bus_ops->hif_bus_get_rpm_ctx = &hif_ipci_get_rpm_ctx;
-	bus_ops->hif_bus_get_dev = &hif_ipci_get_dev;
-#endif
 	bus_ops->hif_bus_configure = &hif_ipci_bus_configure;
 	bus_ops->hif_get_config_item = &hif_dummy_get_config_item;
 	bus_ops->hif_set_mailbox_swap = &hif_dummy_set_mailbox_swap;
@@ -62,6 +59,8 @@ QDF_STATUS hif_initialize_ipci_ops(struct hif_softc *hif_sc)
 	bus_ops->hif_irq_enable = &hif_dummy_irq_enable;
 	bus_ops->hif_dump_registers = &hif_ipci_dump_registers;
 	bus_ops->hif_dump_target_memory = &hif_ce_dump_target_memory;
+	bus_ops->hif_reg_read32 = &hif_dummy_bus_reg_read32;
+	bus_ops->hif_reg_write32 = &hif_dummy_bus_reg_write32;
 	bus_ops->hif_ipa_get_ce_resource = &hif_ce_ipa_get_ce_resource;
 	bus_ops->hif_mask_interrupt_call = &hif_dummy_mask_interrupt_call;
 	bus_ops->hif_enable_power_management =
@@ -83,17 +82,27 @@ QDF_STATUS hif_initialize_ipci_ops(struct hif_softc *hif_sc)
 	bus_ops->hif_config_irq_affinity =
 		&hif_dummy_config_irq_affinity;
 #endif
+	bus_ops->hif_config_irq_by_ceid = &hif_dummy_config_irq_by_ceid;
+	bus_ops->hif_config_irq_clear_cpu_affinity =
+		&hif_ipci_config_irq_clear_cpu_affinity;
 	bus_ops->hif_log_bus_info = &hif_dummy_log_bus_info;
+#ifndef QCA_WIFI_WCN6450
 	bus_ops->hif_enable_grp_irqs = hif_ipci_enable_grp_irqs;
 	bus_ops->hif_disable_grp_irqs = hif_ipci_disable_grp_irqs;
-
+#endif
+#ifdef FEATURE_IRQ_AFFINITY
+	bus_ops->hif_set_grp_intr_affinity = &hif_ipci_set_grp_intr_affinity;
+#endif
+#ifdef WLAN_FEATURE_AFFINITY_MGR
+	bus_ops->hif_affinity_mgr_set_affinity = &hif_affinity_mgr_affine_irq;
+#endif
 	return QDF_STATUS_SUCCESS;
 }
 
 /**
  * hif_ipci_get_context_size() - return the size of the ipci context
  *
- * Return the size of the context.  (0 for invalid bus)
+ * Return: the size of the context.  (0 for invalid bus)
  */
 int hif_ipci_get_context_size(void)
 {

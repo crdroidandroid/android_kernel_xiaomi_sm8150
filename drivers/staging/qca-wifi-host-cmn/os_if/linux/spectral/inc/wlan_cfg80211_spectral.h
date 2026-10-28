@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2017, 2019-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017, 2019-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -36,6 +37,10 @@ extern const struct nla_policy
 	spectral_scan_policy
 	[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_MAX + 1];
 
+extern const struct nla_policy
+	spectral_scan_get_status_policy
+	[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_STATUS_MAX + 1];
+
 #define CONFIG_REQUESTED(type)    ((type == \
 	QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_REQUEST_TYPE_SCAN_AND_CONFIG) || \
 	(type == QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_REQUEST_TYPE_CONFIG))
@@ -47,8 +52,7 @@ extern const struct nla_policy
 /**
  * wlan_cfg80211_register_spectral_cmd_handler() - Registration api for spectral
  * @pdev:    Pointer to pdev
- * @idx:     Index in function table
- * @handler: Pointer to handler
+ * @handlers: Pointer to handlers
  *
  * Return: 0 on success, negative value on failure
  */
@@ -166,4 +170,17 @@ QDF_STATUS wlan_cfg80211_spectral_scan_dma_debug_config(
 		struct wlan_objmgr_vdev *vdev,
 		struct nlattr **tb,
 		enum spectral_scan_mode sscan_mode);
+
+/**
+ * wlan_cfg80211_spectral_scan_complete_event - Trigger spectral scan
+ * completion event.
+ * @pdev:       Pointer to pdev
+ * @sptrl_event: spectral scan event structure
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+wlan_cfg80211_spectral_scan_complete_event
+				(struct wlan_objmgr_pdev *pdev,
+				 struct spectral_scan_event *sptrl_event);
 #endif

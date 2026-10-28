@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2011,2017-2020 The Linux Foundation. All rights reserved.
- *
+ * Copyright (c) 2011,2017-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -85,7 +85,11 @@ static inline void target_if_spectral_hexdump(unsigned char *_buf, int _len)
 
 		if (!mod) {
 			if (i) {
-				qdf_assert_always(loc < sizeof(hexdump_line));
+				if (loc >= sizeof(hexdump_line)) {
+					spectral_err("loc index is %u, greater than hexdump_line array size",
+						     loc);
+					return;
+				}
 				loc += snprintf(&hexdump_line[loc],
 						sizeof(hexdump_line) - loc,
 						"  %s", ascii);
@@ -96,7 +100,11 @@ static inline void target_if_spectral_hexdump(unsigned char *_buf, int _len)
 			}
 		}
 
-		qdf_assert_always(loc < sizeof(hexdump_line));
+		if (loc >= sizeof(hexdump_line)) {
+			spectral_err("loc index is %u, greater than hexdump_line array size",
+				     loc);
+			return;
+		}
 		loc += snprintf(&hexdump_line[loc], sizeof(hexdump_line) - loc,
 				" %02x", pc[i]);
 
@@ -108,13 +116,21 @@ static inline void target_if_spectral_hexdump(unsigned char *_buf, int _len)
 	}
 
 	while ((i % SPECTRAL_HEXDUMP_NUM_OCTETS_PER_LINE) != 0) {
-		qdf_assert_always(loc < sizeof(hexdump_line));
+		if (loc >= sizeof(hexdump_line)) {
+			spectral_err("loc index is %u, greater than hexdump_line array size",
+				     loc);
+			return;
+		}
 		loc += snprintf(&hexdump_line[loc], sizeof(hexdump_line) - loc,
 				"   ");
 		i++;
 	}
 
-	qdf_assert_always(loc < sizeof(hexdump_line));
+	if (loc >= sizeof(hexdump_line)) {
+		spectral_err("loc index is %u, greater than hexdump_line array size",
+			     loc);
+		return;
+	}
 	snprintf(&hexdump_line[loc], sizeof(hexdump_line) - loc, "  %s", ascii);
 	spectral_debug("%s", hexdump_line);
 }
@@ -195,6 +211,51 @@ QDF_STATUS target_if_spectral_fw_hang(struct target_if_spectral *spectral)
 		GET_WMI_HDL_FROM_PDEV(spectral->pdev_obj), &param);
 }
 
+#ifdef OPTIMIZED_SAMP_MESSAGE
+void
+target_if_dbg_print_samp_msg(struct spectral_samp_msg *ss_msg)
+{
+	int span, det;
+	struct samp_detector_info *det_info;
+	struct samp_freq_span_info *span_info;
+
+	spectral_dbg_line();
+	spectral_debug("Spectral Message");
+	spectral_dbg_line();
+	spectral_debug("Signature        :   0x%x", ss_msg->signature);
+	spectral_debug("Freq             :   %u", ss_msg->pri20_freq);
+	spectral_debug("sscan width      :   %d", ss_msg->sscan_bw);
+	spectral_debug("sscan cfreq1     :   %u", ss_msg->sscan_cfreq1);
+	spectral_debug("sscan cfreq2     :   %u", ss_msg->sscan_cfreq2);
+	spectral_debug("bin power count  :   %d", ss_msg->bin_pwr_count);
+	spectral_debug("Number of spans  :   %d", ss_msg->num_freq_spans);
+	spectral_dbg_line();
+	for (span = 0; span < ss_msg->num_freq_spans; span++) {
+		span_info = &ss_msg->freq_span_info[span];
+		spectral_debug("-------- Span ID : %d --------", span);
+		spectral_debug("Number of detectors  :  %d",
+			       span_info->num_detectors);
+		spectral_dbg_line();
+		for (det = 0; det < span_info->num_detectors; det++) {
+			det_info = &span_info->detector_info[det];
+			spectral_debug("------ Detector ID : %d ------", det);
+			spectral_dbg_line();
+			spectral_debug("RSSI            : %d", det_info->rssi);
+			spectral_debug("Timestamp       : %u",
+				       det_info->timestamp);
+			spectral_debug("Start bin index : %d",
+				       det_info->start_bin_idx);
+			spectral_debug("End bin index   : %d",
+				       det_info->end_bin_idx);
+			spectral_debug("Start frequency : %d",
+				       det_info->start_frequency);
+			spectral_debug("End frequency   : %d",
+				       det_info->end_frequency);
+			spectral_dbg_line();
+		}
+	}
+}
+#else
 void
 target_if_dbg_print_samp_param(struct target_if_samp_msg_params *p)
 {
@@ -261,6 +322,7 @@ target_if_dbg_print_samp_msg(struct spectral_samp_msg *ss_msg)
 			       pi->interf[i].interf_max_freq);
 	}
 }
+#endif /* OPTIMIZED_SAMP_MESSAGE */
 
 uint32_t
 target_if_get_offset_swar_sec80(uint32_t channel_width)
@@ -309,7 +371,7 @@ target_if_dump_summary_report_gen2(struct spectral_phyerr_tlv_gen2 *ptlv,
 	 */
 
 	/*
-	 * For easy comparision between MDK team and OS team, the MDK script
+	 * For easy comparison between MDK team and OS team, the MDK script
 	 * variable names have been used
 	 */
 
@@ -453,7 +515,7 @@ target_if_process_sfft_report_gen2(
 	 * Proper code will later use the right sizes.
 	 */
 	/*
-	 * For easy comparision between MDK team and OS team, the MDK script
+	 * For easy comparison between MDK team and OS team, the MDK script
 	 * variable names have been used
 	 */
 	uint32_t relpwr_db;
@@ -668,7 +730,7 @@ target_if_dump_sfft_report_gen2(struct spectral_phyerr_tlv_gen2 *ptlv,
 	 * Proper code will later use the right sizes.
 	 */
 	/*
-	 * For easy comparision between MDK team and OS team, the MDK script
+	 * For easy comparison between MDK team and OS team, the MDK script
 	 * variable names have been used
 	 */
 	uint32_t relpwr_db;
@@ -750,6 +812,7 @@ target_if_dump_sfft_report_gen2(struct spectral_phyerr_tlv_gen2 *ptlv,
 	return 0;
 }
 
+#ifndef OPTIMIZED_SAMP_MESSAGE
 #ifdef SPECTRAL_DEBUG_SAMP_MSG
 /**
  * target_if_spectral_log_SAMP_param() - Log SAMP parameters
@@ -771,7 +834,912 @@ target_if_spectral_log_SAMP_param(struct target_if_samp_msg_params *params)
 {
 }
 #endif
+#endif /* OPTIMIZED_SAMP_MESSAGE */
 
+#ifdef OPTIMIZED_SAMP_MESSAGE
+/**
+ * target_if_spectral_unify_cfreq_format() - Unify the cfreq representations.
+ * @spectral: Pointer to target_if spectral internal structure
+ * @cfreq1: cfreq1 value received in the Spectral report
+ * @cfreq2: cfreq2 value received in the Spectral report
+ * @pri20_freq: Primary 20MHz frequency of operation
+ * @ch_width: channel width. If the center frequencies are of operating channel,
+ * pass the operating channel width, else pass the sscan channel width.
+ * @smode: Spectral scan mode
+ *
+ * This API converts the cfreq1 and cfreq2 representations as follows.
+ * For a contiguous channel, cfreq1 will represent the center of the entire
+ * span and cfreq2 will be 0. For a discontiguous channel like 80p80, cfreq1
+ * will represent the center of primary segment whereas cfreq2 will
+ * represent the center of secondary segment.
+ *
+ * Return: Success/Failure
+ */
+static QDF_STATUS
+target_if_spectral_unify_cfreq_format(struct target_if_spectral *spectral,
+				      uint32_t *cfreq1, uint32_t *cfreq2,
+				      uint32_t pri20_freq,
+				      enum phy_ch_width ch_width,
+				      enum spectral_scan_mode smode)
+
+{
+	uint32_t reported_cfreq1, reported_cfreq2;
+	struct wlan_objmgr_psoc *psoc;
+
+	if (!spectral) {
+		spectral_err_rl("Spectral LMAC object is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+	if (!spectral->pdev_obj) {
+		spectral_err_rl("Spectral PDEV is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	psoc = wlan_pdev_get_psoc(spectral->pdev_obj);
+	if (!psoc) {
+		spectral_err_rl("psoc is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	reported_cfreq1 = *cfreq1;
+	reported_cfreq2 = *cfreq2;
+
+	if (ch_width == CH_WIDTH_160MHZ &&
+	    spectral->rparams.fragmentation_160[smode]) {
+		/* cfreq should be 0 for 160MHz as it is contiguous */
+		*cfreq2 = 0;
+
+		/**
+		 * For gen3 chipsets that use fragmentation, cfreq1 is center of
+		 * pri80, and cfreq2 is center of sec80. Averaging them gives
+		 * the center of the 160MHz span.
+		 * Whereas gen2 chipsets report the center of the 160MHz span in
+		 * cfreq2 itself.
+		 */
+		if (spectral->spectral_gen == SPECTRAL_GEN3)
+			*cfreq1 = (reported_cfreq1 + reported_cfreq2) >> 1;
+		else
+			*cfreq1 = reported_cfreq2;
+	} else if (ch_width == CH_WIDTH_80P80MHZ &&
+		   wlan_psoc_nif_fw_ext_cap_get(
+		   psoc, WLAN_SOC_RESTRICTED_80P80_SUPPORT)) {
+			/* In restricted 80p80 case */
+			const struct bonded_channel_freq
+					*bonded_chan_ptr = NULL;
+			enum channel_state state;
+
+			/* Get the 80MHz channel containing the pri20 freq */
+			state =
+			    wlan_reg_get_5g_bonded_channel_and_state_for_pwrmode
+				(spectral->pdev_obj, pri20_freq, CH_WIDTH_80MHZ,
+				 &bonded_chan_ptr, REG_CURRENT_PWR_MODE,
+				 NO_SCHANS_PUNC);
+
+			if (state == CHANNEL_STATE_DISABLE ||
+			    state == CHANNEL_STATE_INVALID) {
+				spectral_err_rl("Channel state is disable or invalid");
+				return QDF_STATUS_E_FAILURE;
+			}
+
+			if (!bonded_chan_ptr) {
+				spectral_err_rl("Bonded channel is not found");
+				return QDF_STATUS_E_FAILURE;
+			}
+
+			/* cfreq1 is the center of the pri80 segment */
+			*cfreq1 = (bonded_chan_ptr->start_freq +
+				   bonded_chan_ptr->end_freq) >> 1;
+
+			/**
+			 * cfreq2 is 85MHz away from cfreq1. Whether it is
+			 * higher or lower depends on pri20_freq's relationship
+			 * with the reported center frequency.
+			 */
+			if (pri20_freq < reported_cfreq1)
+				*cfreq2 = *cfreq1 + FREQ_OFFSET_85MHZ;
+			else
+				*cfreq2 = *cfreq1 - FREQ_OFFSET_85MHZ;
+	} else {
+		/* All other cases are reporting the cfreq properly */
+		*cfreq1 = reported_cfreq1;
+		*cfreq2 = reported_cfreq2;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * target_if_populate_det_start_end_freqs() - Populate the start and end
+ * frequencies, on per-detector level.
+ * @spectral: Pointer to target_if spectral internal structure
+ * @smode: Spectral scan mode
+ *
+ * Populate the start and end frequencies, on per-detector level.
+ *
+ * Return: Success/Failure
+ */
+static QDF_STATUS
+target_if_populate_det_start_end_freqs(struct target_if_spectral *spectral,
+				       enum spectral_scan_mode smode)
+{
+	struct per_session_report_info *rpt_info;
+	struct per_session_det_map *det_map;
+	struct per_session_dest_det_info *dest_det_info;
+	enum phy_ch_width ch_width;
+	struct sscan_detector_list *detector_list;
+	bool is_fragmentation_160;
+	uint8_t det;
+	uint32_t cfreq;
+	uint32_t start_end_freq_arr[2];
+
+	if (!spectral) {
+		spectral_err_rl("Spectral LMAC object is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+	if (smode >= SPECTRAL_SCAN_MODE_MAX) {
+		spectral_err_rl("Invalid Spectral mode");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	qdf_spin_lock_bh(&spectral->session_report_info_lock);
+
+	ch_width = spectral->report_info[smode].sscan_bw;
+	is_fragmentation_160 = spectral->rparams.fragmentation_160[smode];
+
+	rpt_info = &spectral->report_info[smode];
+
+	qdf_spin_lock_bh(&spectral->detector_list_lock);
+	detector_list = &spectral->detector_list[smode][ch_width];
+
+	for (det = 0; det < detector_list->num_detectors; det++) {
+		qdf_spin_lock_bh(&spectral->session_det_map_lock);
+		det_map = &spectral->det_map
+				[detector_list->detectors[det]];
+		dest_det_info = &det_map->dest_det_info[0];
+
+		switch (det) {
+		case 0:
+			if (ch_width == CH_WIDTH_160MHZ &&
+			    is_fragmentation_160) {
+				if (rpt_info->pri20_freq <
+				    rpt_info->sscan_cfreq1)
+					cfreq = rpt_info->sscan_cfreq1 -
+						FREQ_OFFSET_40MHZ;
+				else
+					cfreq = rpt_info->sscan_cfreq1 +
+						FREQ_OFFSET_40MHZ;
+			} else
+				cfreq = rpt_info->sscan_cfreq1;
+			break;
+
+		case 1:
+			if (ch_width == CH_WIDTH_160MHZ &&
+			    is_fragmentation_160) {
+				if (rpt_info->pri20_freq <
+				    rpt_info->sscan_cfreq1)
+					cfreq = rpt_info->sscan_cfreq1 +
+						FREQ_OFFSET_40MHZ;
+				else
+					cfreq = rpt_info->sscan_cfreq1 -
+						FREQ_OFFSET_40MHZ;
+			} else
+				cfreq = rpt_info->sscan_cfreq2;
+			break;
+
+		default:
+			qdf_spin_unlock_bh(&spectral->session_det_map_lock);
+			qdf_spin_unlock_bh(&spectral->detector_list_lock);
+			qdf_spin_unlock_bh(
+					&spectral->session_report_info_lock);
+
+			return QDF_STATUS_E_FAILURE;
+		}
+
+		/* Set start and end frequencies */
+		target_if_spectral_set_start_end_freq(cfreq,
+						      ch_width,
+						      is_fragmentation_160,
+						      start_end_freq_arr);
+		dest_det_info->start_freq = start_end_freq_arr[0];
+		dest_det_info->end_freq = start_end_freq_arr[1];
+
+		qdf_spin_unlock_bh(&spectral->session_det_map_lock);
+	}
+
+	qdf_spin_unlock_bh(&spectral->detector_list_lock);
+	qdf_spin_unlock_bh(&spectral->session_report_info_lock);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
+target_if_populate_fft_bins_info(struct target_if_spectral *spectral,
+				 enum spectral_scan_mode smode)
+{
+	struct per_session_det_map *det_map;
+	struct per_session_dest_det_info *dest_det_info;
+	enum phy_ch_width ch_width;
+	struct sscan_detector_list *detector_list;
+	bool is_fragmentation_160;
+	uint8_t spectral_fft_size;
+	uint8_t rpt_mode;
+	int num_fft_bins;
+	uint16_t start_bin;
+	uint8_t det;
+
+	if (!spectral) {
+		spectral_err_rl("Spectral LMAC object is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+	if (smode >= SPECTRAL_SCAN_MODE_MAX) {
+		spectral_err_rl("Invalid Spectral mode");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	qdf_spin_lock_bh(&spectral->session_report_info_lock);
+
+	ch_width = spectral->report_info[smode].sscan_bw;
+	is_fragmentation_160 = spectral->rparams.fragmentation_160[smode];
+	spectral_fft_size = spectral->params[smode].ss_fft_size;
+	rpt_mode = spectral->params[smode].ss_rpt_mode;
+	num_fft_bins =
+		target_if_spectral_get_num_fft_bins(spectral_fft_size,
+						    rpt_mode);
+	if (num_fft_bins < 0) {
+		qdf_spin_unlock_bh(&spectral->session_report_info_lock);
+		spectral_err_rl("Invalid number of FFT bins %d",
+				num_fft_bins);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	qdf_spin_lock_bh(&spectral->detector_list_lock);
+	detector_list = &spectral->detector_list[smode][ch_width];
+
+	for (det = 0; det < detector_list->num_detectors; det++) {
+		uint16_t lb_extrabins_offset = 0;
+
+		qdf_spin_lock_bh(&spectral->session_det_map_lock);
+		det_map = &spectral->det_map
+				[detector_list->detectors[det]];
+		dest_det_info = &det_map->dest_det_info[0];
+		dest_det_info->lb_extrabins_num = spectral->lb_edge_extrabins;
+		dest_det_info->rb_extrabins_num = spectral->rb_edge_extrabins;
+		switch (det) {
+		case 0:
+			if (ch_width == CH_WIDTH_160MHZ &&
+			    is_fragmentation_160 &&
+			    spectral->report_info[smode].pri20_freq >
+			    spectral->report_info[smode].sscan_cfreq1) {
+				start_bin = num_fft_bins;
+				lb_extrabins_offset =
+					dest_det_info->lb_extrabins_num +
+					dest_det_info->rb_extrabins_num;
+			} else {
+				start_bin = 0;
+			}
+			break;
+		case 1:
+			if (ch_width == CH_WIDTH_160MHZ &&
+			    is_fragmentation_160 &&
+			    spectral->report_info[smode].pri20_freq >
+			    spectral->report_info[smode].sscan_cfreq1)
+				start_bin = 0;
+			else {
+				start_bin = num_fft_bins;
+				lb_extrabins_offset =
+					dest_det_info->lb_extrabins_num +
+					dest_det_info->rb_extrabins_num;
+			}
+			break;
+		default:
+			qdf_spin_unlock_bh(&spectral->session_det_map_lock);
+			qdf_spin_unlock_bh(&spectral->detector_list_lock);
+			qdf_spin_unlock_bh(
+					&spectral->session_report_info_lock);
+
+			return QDF_STATUS_E_FAILURE;
+		}
+		dest_det_info->dest_start_bin_idx = start_bin;
+		dest_det_info->dest_end_bin_idx =
+					dest_det_info->dest_start_bin_idx;
+		if (num_fft_bins > 0)
+			dest_det_info->dest_end_bin_idx += (num_fft_bins - 1);
+
+		if (dest_det_info->lb_extrabins_num) {
+			if (is_ch_width_160_or_80p80(ch_width)) {
+				dest_det_info->lb_extrabins_start_idx =
+							2 * num_fft_bins +
+							lb_extrabins_offset;
+			} else {
+				dest_det_info->lb_extrabins_start_idx =
+								num_fft_bins;
+			}
+		}
+		if (dest_det_info->rb_extrabins_num)
+			dest_det_info->rb_extrabins_start_idx =
+					dest_det_info->lb_extrabins_start_idx +
+					dest_det_info->lb_extrabins_num;
+		dest_det_info->src_start_bin_idx = 0;
+		qdf_spin_unlock_bh(&spectral->session_det_map_lock);
+	}
+	qdf_spin_unlock_bh(&spectral->detector_list_lock);
+	qdf_spin_unlock_bh(&spectral->session_report_info_lock);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * target_if_update_session_info_from_report_ctx() - Update per-session
+ * information from the consume report context. This includes populating start
+ * and end bin indices, and set the start and end frequency per-detector.
+ * @spectral: Pointer to target_if spectral internal structure
+ * @fft_bin_size: Size of 1 FFT bin (in bytes)
+ * @cfreq1: Center frequency of Detector 1
+ * @cfreq2: Center frequency of Detector 2
+ * @smode: Spectral scan mode
+ *
+ * Update per-session information from the consume report context.
+ *
+ * Return: Success/Failure
+ */
+static QDF_STATUS
+target_if_update_session_info_from_report_ctx(
+				struct target_if_spectral *spectral,
+				uint8_t fft_bin_size,
+				uint32_t cfreq1, uint32_t cfreq2,
+				enum spectral_scan_mode smode)
+{
+	struct target_if_spectral_ops *p_sops;
+	struct per_session_report_info *rpt_info;
+	struct per_session_det_map *det_map;
+	struct per_session_dest_det_info *dest_det_info;
+	enum phy_ch_width ch_width;
+	struct wlan_objmgr_psoc *psoc;
+	bool is_fragmentation_160;
+	uint32_t start_end_freq_arr[2];
+	QDF_STATUS ret;
+	bool is_session_info_expected;
+
+	if (!spectral) {
+		spectral_err_rl("Spectral LMAC object is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	ret = spectral_is_session_info_expected_from_target(
+				spectral->pdev_obj,
+				&is_session_info_expected);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		spectral_err_rl("Failed to check if session info is expected");
+		return ret;
+	}
+
+	/* If FW sends this information, use it, no need to get it from here */
+	if (is_session_info_expected)
+		return QDF_STATUS_SUCCESS;
+
+	if (smode >= SPECTRAL_SCAN_MODE_MAX) {
+		spectral_err_rl("Invalid Spectral mode");
+		return QDF_STATUS_E_FAILURE;
+	}
+	if (!spectral->pdev_obj) {
+		spectral_err_rl("Spectral PDEV is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	psoc = wlan_pdev_get_psoc(spectral->pdev_obj);
+	if (!psoc) {
+		spectral_err_rl("psoc is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	p_sops = GET_TARGET_IF_SPECTRAL_OPS(spectral);
+
+	qdf_spin_lock_bh(&spectral->session_report_info_lock);
+
+	rpt_info = &spectral->report_info[smode];
+	ch_width = rpt_info->sscan_bw;
+	is_fragmentation_160 = spectral->rparams.fragmentation_160[smode];
+
+	rpt_info->pri20_freq = p_sops->get_current_channel(spectral, smode);
+	rpt_info->cfreq1 = cfreq1;
+	rpt_info->cfreq2 = cfreq2;
+
+	if (spectral_debug_level & DEBUG_SPECTRAL4)
+		spectral_debug("Before conversion: cfreq1: %u cfreq2: %u",
+			       rpt_info->cfreq1, rpt_info->cfreq2);
+
+	ret = target_if_spectral_unify_cfreq_format(
+		spectral, &rpt_info->cfreq1, &rpt_info->cfreq2,
+		rpt_info->pri20_freq, rpt_info->operating_bw, smode);
+
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		qdf_spin_unlock_bh(&spectral->session_report_info_lock);
+		spectral_err_rl("Unable to unify cfreq1/cfreq2");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (spectral_debug_level & DEBUG_SPECTRAL4)
+		spectral_debug("After conversion: cfreq1: %d cfreq2: %d",
+			       rpt_info->cfreq1, rpt_info->cfreq2);
+
+	/* For Agile mode, sscan_cfreq1 and sscan_cfreq2 are populated
+	 * during Spectral start scan
+	 */
+	if (smode == SPECTRAL_SCAN_MODE_NORMAL) {
+		rpt_info->sscan_cfreq1 = rpt_info->cfreq1;
+		rpt_info->sscan_cfreq2 = rpt_info->cfreq2;
+	}
+	qdf_spin_unlock_bh(&spectral->session_report_info_lock);
+
+	if (ch_width == CH_WIDTH_80P80MHZ && wlan_psoc_nif_fw_ext_cap_get(
+	    psoc, WLAN_SOC_RESTRICTED_80P80_SUPPORT)) {
+		/* Restricted 80p80 */
+		struct spectral_fft_bin_markers_160_165mhz *marker;
+		struct sscan_detector_list *detector_list;
+
+		marker = &spectral->rparams.marker[smode];
+		if (!marker->is_valid)
+			return QDF_STATUS_E_FAILURE;
+
+		/**
+		 * Restricted 80p80 on Pine has only 1 detector for
+		 * normal/agile spectral scan. So, detector_list will
+		 * have only one detector
+		 */
+		qdf_spin_lock_bh(&spectral->detector_list_lock);
+		detector_list = &spectral->detector_list[smode][ch_width];
+
+		qdf_spin_lock_bh(&spectral->session_det_map_lock);
+		det_map = &spectral->det_map[detector_list->detectors[0]];
+
+		dest_det_info = &det_map->dest_det_info[0];
+		dest_det_info->dest_start_bin_idx = marker->start_pri80;
+		dest_det_info->dest_end_bin_idx =
+					dest_det_info->dest_start_bin_idx +
+					marker->num_pri80 - 1;
+		dest_det_info->src_start_bin_idx = marker->start_pri80 *
+						   fft_bin_size;
+		/* Set start and end frequencies */
+		qdf_spin_lock_bh(&spectral->session_report_info_lock);
+		target_if_spectral_set_start_end_freq(rpt_info->sscan_cfreq1,
+						      ch_width,
+						      is_fragmentation_160,
+						      start_end_freq_arr);
+		dest_det_info->start_freq = start_end_freq_arr[0];
+		dest_det_info->end_freq = start_end_freq_arr[1];
+
+
+		dest_det_info = &det_map->dest_det_info[1];
+		dest_det_info->dest_start_bin_idx = marker->start_sec80;
+		dest_det_info->dest_end_bin_idx =
+					dest_det_info->dest_start_bin_idx +
+					marker->num_sec80 - 1;
+		dest_det_info->src_start_bin_idx = marker->start_sec80 *
+						   fft_bin_size;
+		/* Set start and end frequencies */
+		target_if_spectral_set_start_end_freq(rpt_info->sscan_cfreq2,
+						      ch_width,
+						      is_fragmentation_160,
+						      start_end_freq_arr);
+		dest_det_info->start_freq = start_end_freq_arr[0];
+		dest_det_info->end_freq = start_end_freq_arr[1];
+
+		dest_det_info = &det_map->dest_det_info[2];
+		dest_det_info->dest_start_bin_idx = marker->start_5mhz;
+		dest_det_info->dest_end_bin_idx =
+					dest_det_info->dest_start_bin_idx +
+					marker->num_5mhz - 1;
+		dest_det_info->src_start_bin_idx = marker->start_5mhz *
+						   fft_bin_size;
+		/* Set start and end frequencies */
+		dest_det_info->start_freq =
+				min(det_map->dest_det_info[0].end_freq,
+				    det_map->dest_det_info[1].end_freq);
+		dest_det_info->end_freq =
+				max(det_map->dest_det_info[0].start_freq,
+				    det_map->dest_det_info[1].start_freq);
+
+		qdf_spin_unlock_bh(&spectral->session_report_info_lock);
+		qdf_spin_unlock_bh(&spectral->session_det_map_lock);
+		qdf_spin_unlock_bh(&spectral->detector_list_lock);
+	} else {
+		ret = target_if_populate_fft_bins_info(spectral, smode);
+		if (QDF_IS_STATUS_ERROR(ret)) {
+			spectral_err_rl("Error in populating fft bins info");
+			return QDF_STATUS_E_FAILURE;
+		}
+
+		ret = target_if_populate_det_start_end_freqs(spectral, smode);
+		if (QDF_IS_STATUS_ERROR(ret)) {
+			spectral_err_rl("Failed to populate start/end freqs");
+			return QDF_STATUS_E_FAILURE;
+		}
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* OPTIMIZED_SAMP_MESSAGE */
+
+#ifdef OPTIMIZED_SAMP_MESSAGE
+/**
+ * target_if_spectral_populate_samp_params_gen2() - Populate the SAMP params
+ * for gen2. SAMP params are to be used for populating SAMP msg.
+ * @spectral: Pointer to spectral object
+ * @phyerr_info: Pointer to processed phyerr info
+ * @params: Pointer to Spectral SAMP message fields to be populated
+ *
+ * Populate the SAMP params for gen2, which will be used to populate SAMP msg.
+ *
+ * Return: Success/Failure
+ */
+static QDF_STATUS
+target_if_spectral_populate_samp_params_gen2(
+			struct target_if_spectral *spectral,
+			struct spectral_process_phyerr_info_gen2 *phyerr_info,
+			struct target_if_samp_msg_params *params)
+{
+	uint8_t chn_idx_highest_enabled;
+	uint8_t chn_idx_lowest_enabled;
+	int8_t control_rssi;
+	int8_t extension_rssi;
+	struct target_if_spectral_rfqual_info *p_rfqual;
+	struct spectral_search_fft_info_gen2 *p_sfft;
+	struct spectral_phyerr_fft_gen2 *pfft;
+	struct target_if_spectral_acs_stats *acs_stats;
+	enum phy_ch_width ch_width;
+	enum spectral_scan_mode smode = SPECTRAL_SCAN_MODE_NORMAL;
+
+	if (!spectral) {
+		spectral_err_rl("Spectral LMAC object is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+	if (!phyerr_info) {
+		spectral_err_rl("Pointer to phyerr info is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+	if (!params) {
+		spectral_err_rl("SAMP msg params structure is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	qdf_spin_lock_bh(&spectral->session_report_info_lock);
+	ch_width = spectral->report_info[smode].sscan_bw;
+	qdf_spin_unlock_bh(&spectral->session_report_info_lock);
+
+	acs_stats = phyerr_info->acs_stats;
+	pfft = phyerr_info->pfft;
+	p_sfft = phyerr_info->p_sfft;
+	p_rfqual = phyerr_info->p_rfqual;
+
+	params->hw_detector_id = phyerr_info->seg_id;
+	params->rssi = p_rfqual->rssi_comb;
+	if (spectral->is_sec80_rssi_war_required && phyerr_info->seg_id == 1)
+		params->rssi = target_if_get_combrssi_sec80_seg_gen2(spectral,
+								     p_sfft);
+
+	chn_idx_highest_enabled =
+		   ((spectral->params[smode].ss_chn_mask & 0x8) ? 3 :
+		    (spectral->params[smode].ss_chn_mask & 0x4) ? 2 :
+		    (spectral->params[smode].ss_chn_mask & 0x2) ? 1 : 0);
+	chn_idx_lowest_enabled =
+		   ((spectral->params[smode].ss_chn_mask & 0x1) ? 0 :
+		    (spectral->params[smode].ss_chn_mask & 0x2) ? 1 :
+		    (spectral->params[smode].ss_chn_mask & 0x4) ? 2 : 3);
+	control_rssi =
+		p_rfqual->pc_rssi_info[chn_idx_highest_enabled].rssi_pri20;
+	extension_rssi =
+		p_rfqual->pc_rssi_info[chn_idx_highest_enabled].rssi_sec20;
+
+	if (spectral->upper_is_control)
+		params->upper_rssi = control_rssi;
+	else
+		params->upper_rssi = extension_rssi;
+
+	if (spectral->lower_is_control)
+		params->lower_rssi = control_rssi;
+	else
+		params->lower_rssi = extension_rssi;
+
+	if (spectral->sc_spectral_noise_pwr_cal) {
+		int idx;
+
+		for (idx = 0; idx < HOST_MAX_ANTENNA; idx++) {
+			params->chain_ctl_rssi[idx] =
+				p_rfqual->pc_rssi_info[idx].rssi_pri20;
+			params->chain_ext_rssi[idx] =
+				p_rfqual->pc_rssi_info[idx].rssi_sec20;
+		}
+	}
+	params->timestamp = (phyerr_info->tsf64 & SPECTRAL_TSMASK);
+	params->max_mag = p_sfft->peak_mag;
+	params->max_index = p_sfft->peak_inx;
+
+	/*
+	 * For VHT80_80/VHT160, the noise floor for primary
+	 * 80MHz segment is populated with the lowest enabled
+	 * antenna chain and the noise floor for secondary 80MHz segment
+	 * is populated with the highest enabled antenna chain.
+	 * For modes upto VHT80, the noise floor is populated with the
+	 * one corresponding to the highest enabled antenna chain.
+	 */
+	if (is_ch_width_160_or_80p80(ch_width) && phyerr_info->seg_id == 0)
+		params->noise_floor =
+				p_rfqual->noise_floor[chn_idx_lowest_enabled];
+	else
+		params->noise_floor =
+				p_rfqual->noise_floor[chn_idx_highest_enabled];
+
+	acs_stats->ctrl_nf = params->noise_floor;
+	acs_stats->ext_nf = params->noise_floor;
+	acs_stats->nfc_ctl_rssi = control_rssi;
+	acs_stats->nfc_ext_rssi = extension_rssi;
+
+	params->bin_pwr_data = (uint8_t *)pfft;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+int
+target_if_process_phyerr_gen2(struct target_if_spectral *spectral,
+			      uint8_t *data,
+			      uint32_t datalen,
+			      struct target_if_spectral_rfqual_info *p_rfqual,
+			      struct target_if_spectral_chan_info *p_chaninfo,
+			      uint64_t tsf64,
+			      struct target_if_spectral_acs_stats *acs_stats)
+{
+	/*
+	 * XXX : The classifier do not use all the members of the SAMP
+	 *       message data format.
+	 *       The classifier only depends upon the following parameters
+	 *
+	 *          1. Frequency
+	 *          2. Spectral RSSI
+	 *          3. Bin Power Count
+	 *          4. Bin Power values
+	 *          5. Spectral Timestamp
+	 *          6. MAC Address
+	 *
+	 *       This function prepares the params structure and populates it
+	 *       with relevant values, this is in turn passed to
+	 *       spectral_fill_samp_msg()
+	 *       to prepare fully formatted Spectral SAMP message
+	 *
+	 *       XXX : Need to verify
+	 *          1. Order of FFT bin values
+	 *
+	 */
+
+	struct target_if_samp_msg_params params;
+	struct spectral_search_fft_info_gen2 search_fft_info;
+	struct spectral_search_fft_info_gen2 *p_sfft = &search_fft_info;
+	struct spectral_search_fft_info_gen2 search_fft_info_sec80;
+	struct spectral_search_fft_info_gen2 *p_sfft_sec80 =
+		&search_fft_info_sec80;
+	uint32_t segid_skiplen = 0;
+	struct spectral_phyerr_tlv_gen2 *ptlv = NULL;
+	struct spectral_phyerr_tlv_gen2 *ptlv_sec80 = NULL;
+	struct spectral_phyerr_fft_gen2 *pfft = NULL;
+	struct spectral_phyerr_fft_gen2 *pfft_sec80 = NULL;
+	struct spectral_process_phyerr_info_gen2 process_phyerr_fields;
+	struct spectral_process_phyerr_info_gen2 *phyerr_info =
+						&process_phyerr_fields;
+	uint8_t segid = 0;
+	uint8_t segid_sec80;
+	enum phy_ch_width ch_width;
+	QDF_STATUS ret;
+	struct target_if_spectral_ops *p_sops;
+
+	if (!spectral) {
+		spectral_err_rl("Spectral LMAC object is null");
+		return -EPERM;
+	}
+
+	p_sops = GET_TARGET_IF_SPECTRAL_OPS(spectral);
+	/* Drop the sample if Spectral is not active */
+	if (!p_sops->is_spectral_active(spectral,
+					SPECTRAL_SCAN_MODE_NORMAL)) {
+		spectral_info_rl("Spectral scan is not active");
+		goto fail_no_print;
+	}
+
+	if (!data) {
+		spectral_err_rl("Phyerror event buffer is null");
+		goto fail;
+	}
+	if (!p_rfqual) {
+		spectral_err_rl("RF quality information is null");
+		goto fail;
+	}
+	if (!p_chaninfo) {
+		spectral_err_rl("Channel information is null");
+		goto fail;
+	}
+	if (!acs_stats) {
+		spectral_err_rl("ACS stats pointer is null");
+		goto fail;
+	}
+
+	qdf_spin_lock_bh(&spectral->session_report_info_lock);
+	ch_width = spectral->report_info[SPECTRAL_SCAN_MODE_NORMAL].sscan_bw;
+	qdf_spin_unlock_bh(&spectral->session_report_info_lock);
+
+	ptlv = (struct spectral_phyerr_tlv_gen2 *)data;
+
+	if (spectral->is_160_format)
+		segid_skiplen = sizeof(SPECTRAL_SEGID_INFO);
+
+	pfft = (struct spectral_phyerr_fft_gen2 *)(
+			data +
+			sizeof(struct spectral_phyerr_tlv_gen2) +
+			sizeof(struct spectral_phyerr_hdr_gen2) +
+			segid_skiplen);
+
+	/*
+	 * XXX Extend SPECTRAL_DPRINTK() to use spectral_debug_level,
+	 * and use this facility inside spectral_dump_phyerr_data()
+	 * and supporting functions.
+	 */
+	if (spectral_debug_level & (DEBUG_SPECTRAL2 | DEBUG_SPECTRAL4))
+		target_if_spectral_dump_phyerr_data_gen2(
+					data, datalen,
+					spectral->is_160_format);
+
+	if (ptlv->signature != SPECTRAL_PHYERR_SIGNATURE_GEN2) {
+		/*
+		 * EV# 118023: We tentatively disable the below print
+		 * and provide stats instead.
+		 */
+		spectral->diag_stats.spectral_mismatch++;
+		goto fail;
+	}
+
+	qdf_mem_zero(&params, sizeof(params));
+
+	if (ptlv->tag == TLV_TAG_SEARCH_FFT_REPORT_GEN2) {
+		if (spectral->is_160_format) {
+			segid = *((SPECTRAL_SEGID_INFO *)(
+				  (uint8_t *)ptlv +
+				  sizeof(struct spectral_phyerr_tlv_gen2) +
+				  sizeof(struct spectral_phyerr_hdr_gen2)));
+
+			if (segid != 0) {
+				struct spectral_diag_stats *p_diag_stats =
+					&spectral->diag_stats;
+				p_diag_stats->spectral_vhtseg1id_mismatch++;
+				goto fail;
+			}
+		}
+
+		target_if_process_sfft_report_gen2(ptlv, ptlv->length,
+						   p_sfft);
+
+		ret = target_if_update_session_info_from_report_ctx(
+						spectral, FFT_BIN_SIZE_1BYTE,
+						p_chaninfo->center_freq1,
+						p_chaninfo->center_freq2,
+						SPECTRAL_SCAN_MODE_NORMAL);
+		if (QDF_IS_STATUS_ERROR(ret)) {
+			spectral_err_rl("Failed to update per-session info");
+			goto fail;
+		}
+
+		phyerr_info->p_rfqual = p_rfqual;
+		phyerr_info->p_sfft = p_sfft;
+		phyerr_info->pfft = pfft;
+		phyerr_info->acs_stats = acs_stats;
+		phyerr_info->tsf64 = tsf64;
+		phyerr_info->seg_id = segid;
+
+		ret = target_if_spectral_populate_samp_params_gen2(spectral,
+								   phyerr_info,
+								   &params);
+		if (QDF_IS_STATUS_ERROR(ret)) {
+			spectral_err_rl("Failed to populate SAMP params");
+			goto fail;
+		}
+
+		ret = target_if_spectral_fill_samp_msg(spectral, &params);
+		if (QDF_IS_STATUS_ERROR(ret)) {
+			spectral_err_rl("Failed to fill the SAMP msg");
+			goto fail;
+		}
+
+		if (spectral->is_160_format &&
+		    is_ch_width_160_or_80p80(ch_width)) {
+			/*
+			 * We expect to see one more Search FFT report, and it
+			 * should be equal in size to the current one.
+			 */
+			if (datalen < (
+				2 * (sizeof(struct spectral_phyerr_tlv_gen2) +
+				     ptlv->length))) {
+				struct spectral_diag_stats *p_diag_stats =
+					&spectral->diag_stats;
+				p_diag_stats->spectral_sec80_sfft_insufflen++;
+				goto fail;
+			}
+
+			ptlv_sec80 = (struct spectral_phyerr_tlv_gen2 *)(
+				      data +
+				      sizeof(struct spectral_phyerr_tlv_gen2) +
+				      ptlv->length);
+
+			if (ptlv_sec80->signature !=
+			    SPECTRAL_PHYERR_SIGNATURE_GEN2) {
+				spectral->diag_stats.spectral_mismatch++;
+				goto fail;
+			}
+
+			if (ptlv_sec80->tag != TLV_TAG_SEARCH_FFT_REPORT_GEN2) {
+				spectral->diag_stats.spectral_no_sec80_sfft++;
+				goto fail;
+			}
+
+			segid_sec80 = *((SPECTRAL_SEGID_INFO *)(
+				(uint8_t *)ptlv_sec80 +
+				sizeof(struct spectral_phyerr_tlv_gen2) +
+				sizeof(struct spectral_phyerr_hdr_gen2)));
+
+			if (segid_sec80 != 1) {
+				struct spectral_diag_stats *p_diag_stats =
+					&spectral->diag_stats;
+				p_diag_stats->spectral_vhtseg2id_mismatch++;
+				goto fail;
+			}
+
+			target_if_process_sfft_report_gen2(ptlv_sec80,
+							   ptlv_sec80->length,
+							   p_sfft_sec80);
+
+			pfft_sec80 = (struct spectral_phyerr_fft_gen2 *)(
+				((uint8_t *)ptlv_sec80) +
+				sizeof(struct spectral_phyerr_tlv_gen2) +
+				sizeof(struct spectral_phyerr_hdr_gen2) +
+				segid_skiplen);
+
+			qdf_mem_zero(&params, sizeof(params));
+
+			phyerr_info->p_rfqual = p_rfqual;
+			phyerr_info->p_sfft = p_sfft_sec80;
+			phyerr_info->pfft = pfft_sec80;
+			phyerr_info->acs_stats = acs_stats;
+			phyerr_info->tsf64 = tsf64;
+			phyerr_info->seg_id = segid_sec80;
+
+			ret = target_if_spectral_populate_samp_params_gen2(
+							spectral, phyerr_info,
+							&params);
+			if (QDF_IS_STATUS_ERROR(ret)) {
+				spectral_err_rl("Failed to populate SAMP params");
+				goto fail;
+			}
+			ret = target_if_spectral_fill_samp_msg(spectral,
+							       &params);
+			if (QDF_IS_STATUS_ERROR(ret)) {
+				spectral_err_rl("Failed to fill the SAMP msg");
+				goto fail;
+			}
+		}
+	}
+
+	if (spectral_debug_level & DEBUG_SPECTRAL4)
+		spectral_debug_level = DEBUG_SPECTRAL;
+
+	return 0;
+
+fail:
+	spectral_err_rl("Error while processing Spectral report");
+
+fail_no_print:
+	if (spectral_debug_level & DEBUG_SPECTRAL4)
+		spectral_debug_level = DEBUG_SPECTRAL;
+
+	free_samp_msg_skb(spectral, SPECTRAL_SCAN_MODE_NORMAL);
+	return -EPERM;
+}
+
+#else
 int
 target_if_process_phyerr_gen2(struct target_if_spectral *spectral,
 			      uint8_t *data,
@@ -1095,6 +2063,7 @@ target_if_process_phyerr_gen2(struct target_if_spectral *spectral,
 
 	return 0;
 }
+#endif /* OPTIMIZED_SAMP_MESSAGE */
 
 int
 target_if_spectral_dump_hdr_gen2(struct spectral_phyerr_hdr_gen2 *phdr)
@@ -1226,6 +2195,75 @@ target_if_spectral_dump_phyerr_data_gen2(uint8_t *data, uint32_t datalen,
 	return 0;
 }
 
+QDF_STATUS
+target_if_spectral_copy_fft_bins(struct target_if_spectral *spectral,
+				 const void *src_fft_buf,
+				 void *dest_fft_buf,
+				 uint32_t fft_bin_count,
+				 uint32_t *bytes_copied,
+				 uint16_t pwr_format)
+{
+	uint16_t idx, dword_idx, fft_bin_idx;
+	uint8_t num_bins_per_dword, hw_fft_bin_width_bits;
+	uint32_t num_dwords;
+	uint16_t fft_bin_val;
+	struct spectral_report_params *rparams;
+	const uint32_t *dword_ptr;
+	uint32_t dword;
+	uint8_t *fft_bin_buf;
+
+	*bytes_copied = 0;
+
+	if (!spectral) {
+		spectral_err("spectral lmac object is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (!src_fft_buf) {
+		spectral_err("source fft bin buffer is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (!dest_fft_buf) {
+		spectral_err("destination fft bin buffer is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	rparams = &spectral->rparams;
+	num_bins_per_dword = SPECTRAL_DWORD_SIZE / rparams->hw_fft_bin_width;
+	num_dwords = fft_bin_count / num_bins_per_dword;
+	hw_fft_bin_width_bits = rparams->hw_fft_bin_width * QDF_CHAR_BIT;
+
+	fft_bin_idx = 0;
+	dword_ptr = src_fft_buf;
+	fft_bin_buf = dest_fft_buf;
+	for (dword_idx = 0; dword_idx < num_dwords; dword_idx++) {
+		dword = *dword_ptr++; /* Read a DWORD */
+		for (idx = 0; idx < num_bins_per_dword; idx++) {
+			/**
+			 * If we use QDF_GET_BITS, when hw_fft_bin_width_bits is
+			 * 32, on certain platforms, we could end up doing a
+			 * 32-bit left shift operation on 32-bit constant
+			 * integer '1'. As per C standard, result of shifting an
+			 * operand by a count greater than or equal to width
+			 * (in bits) of the operand is undefined.
+			 * If we use QDF_GET_BITS_64, we can avoid that.
+			 */
+			fft_bin_val = (uint16_t)QDF_GET_BITS64(
+					dword,
+					idx * hw_fft_bin_width_bits,
+					hw_fft_bin_width_bits);
+
+			fft_bin_buf[fft_bin_idx++] =
+				clamp_fft_bin_value(fft_bin_val, pwr_format);
+		}
+	}
+
+	*bytes_copied = num_dwords *  SPECTRAL_DWORD_SIZE;
+
+	return QDF_STATUS_SUCCESS;
+}
+
 #ifdef DIRECT_BUF_RX_ENABLE
 /**
  * target_if_get_spectral_mode() - Get Spectral scan mode corresponding to a
@@ -1299,11 +2337,10 @@ target_if_spectral_get_bin_count_after_len_adj(
 				fft_bin_count >>= 1;
 			break;
 		case SPECTRAL_FFTBIN_SIZE_NO_WAR:
+			fallthrough;
+		default:
 			*fft_bin_size = 1;
 			/* No length adjustment */
-			break;
-		default:
-			qdf_assert_always(0);
 		}
 
 		if (rpt_mode == 2 && swar->inband_fftbin_size_adj)
@@ -1313,10 +2350,12 @@ target_if_spectral_get_bin_count_after_len_adj(
 	return fft_bin_count;
 }
 
+#ifndef OPTIMIZED_SAMP_MESSAGE
 /**
  * target_if_process_sfft_report_gen3() - Process Search FFT Report for gen3
  * @p_fft_report: Pointer to fft report
  * @p_sfft: Pointer to search fft report
+ * @rparams: pointer to report params object
  *
  * Process Search FFT Report for gen3
  *
@@ -1325,50 +2364,75 @@ target_if_spectral_get_bin_count_after_len_adj(
 static int
 target_if_process_sfft_report_gen3(
 	struct spectral_phyerr_fft_report_gen3 *p_fft_report,
-	struct spectral_search_fft_info_gen3 *p_sfft)
+	struct spectral_search_fft_info_gen3 *p_sfft,
+	struct spectral_report_params *rparams)
 {
+	int32_t peak_sidx = 0;
+	int32_t peak_mag;
+
+	if (!p_fft_report || !p_sfft || !rparams) {
+		spectral_err("null params: p_fft_report %pK p_sfft %pK rparams %pK",
+			     p_fft_report, p_sfft, rparams);
+		return -EINVAL;
+	}
+
 	/*
 	 * For simplicity, everything is defined as uint32_t (except one).
 	 * Proper code will later use the right sizes.
 	 */
 	/*
-	 * For easy comparision between MDK team and OS team, the MDK script
+	 * For easy comparison between MDK team and OS team, the MDK script
 	 * variable names have been used
 	 */
-	int32_t peak_sidx;
-	int32_t peak_mag;
 
 	/* Populate the Search FFT Info */
-	if (p_sfft) {
-		p_sfft->timestamp = p_fft_report->fft_timestamp;
+	p_sfft->timestamp = p_fft_report->fft_timestamp;
 
-		p_sfft->fft_detector_id = get_bitfield(p_fft_report->hdr_a,
-						       2, 0);
-		p_sfft->fft_num = get_bitfield(p_fft_report->hdr_a, 3, 2);
+	p_sfft->fft_detector_id = get_bitfield(p_fft_report->hdr_a,
+					       2, 0);
+	p_sfft->fft_num = get_bitfield(p_fft_report->hdr_a, 3, 2);
+
+	switch (rparams->version) {
+	case SPECTRAL_REPORT_FORMAT_VERSION_1:
 		p_sfft->fft_radar_check = get_bitfield(p_fft_report->hdr_a,
 						       12, 5);
-
 		peak_sidx = get_bitfield(p_fft_report->hdr_a, 11, 17);
-		p_sfft->fft_peak_sidx = unsigned_to_signed(peak_sidx, 11);
 		p_sfft->fft_chn_idx = get_bitfield(p_fft_report->hdr_a, 3, 28);
-
 		p_sfft->fft_base_pwr_db = get_bitfield(p_fft_report->hdr_b,
 						       9, 0);
 		p_sfft->fft_total_gain_db = get_bitfield(p_fft_report->hdr_b,
 							 8, 9);
-
-		p_sfft->fft_num_str_bins_ib = get_bitfield(p_fft_report->hdr_c,
-							   8, 0);
-		peak_mag = get_bitfield(p_fft_report->hdr_c, 10, 8);
-		p_sfft->fft_peak_mag = unsigned_to_signed(peak_mag, 10);
-		p_sfft->fft_avgpwr_db = get_bitfield(p_fft_report->hdr_c,
-						     7, 18);
-		p_sfft->fft_relpwr_db = get_bitfield(p_fft_report->hdr_c,
-						     7, 25);
+		break;
+	case SPECTRAL_REPORT_FORMAT_VERSION_2:
+		p_sfft->fft_radar_check = get_bitfield(p_fft_report->hdr_a,
+						       14, 5);
+		peak_sidx = get_bitfield(p_fft_report->hdr_a, 11, 19);
+		p_sfft->fft_chn_idx = get_bitfield(p_fft_report->hdr_b, 3, 0);
+		p_sfft->fft_base_pwr_db = get_bitfield(p_fft_report->hdr_b,
+						       9, 3);
+		p_sfft->fft_total_gain_db = get_bitfield(p_fft_report->hdr_b,
+							 8, 12);
+		break;
+	default:
+		spectral_err_rl("Invalid spectral report format: %d",
+				rparams->version);
+		return -EINVAL;
 	}
+
+	p_sfft->fft_peak_sidx = unsigned_to_signed(peak_sidx, 11);
+
+	p_sfft->fft_num_str_bins_ib = get_bitfield(p_fft_report->hdr_c,
+						   8, 0);
+	peak_mag = get_bitfield(p_fft_report->hdr_c, 10, 8);
+	p_sfft->fft_peak_mag = unsigned_to_signed(peak_mag, 10);
+	p_sfft->fft_avgpwr_db = get_bitfield(p_fft_report->hdr_c,
+					     7, 18);
+	p_sfft->fft_relpwr_db = get_bitfield(p_fft_report->hdr_c,
+					     7, 25);
 
 	return 0;
 }
+#endif
 
 /**
  * target_if_dump_fft_report_gen3() - Dump FFT Report for gen3
@@ -1387,14 +2451,37 @@ target_if_dump_fft_report_gen3(struct target_if_spectral *spectral,
 			struct spectral_phyerr_fft_report_gen3 *p_fft_report,
 			struct spectral_search_fft_info_gen3 *p_sfft)
 {
-	size_t fft_hdr_length = (p_fft_report->fft_hdr_length * 4);
-	size_t report_len = (fft_hdr_length + 8);
+	size_t fft_hdr_length;
+	size_t report_len;
 	size_t fft_bin_len;
 	size_t fft_bin_count;
 	size_t fft_bin_size;
 	size_t fft_bin_len_inband_tfer = 0;
-	uint8_t *fft_bin_buf = NULL;
+	uint8_t tag, signature;
 
+	if (!spectral) {
+		spectral_err_rl("spectral pointer is null.");
+		return;
+	}
+
+	/* There won't be FFT report/bins in report mode 0, so return */
+	if (!spectral->params[smode].ss_rpt_mode)
+		return;
+
+	fft_hdr_length = get_bitfield(
+				p_fft_report->fft_hdr_lts,
+				SPECTRAL_REPORT_LTS_HDR_LENGTH_SIZE_GEN3,
+				SPECTRAL_REPORT_LTS_HDR_LENGTH_POS_GEN3) * 4;
+
+	tag = get_bitfield(p_fft_report->fft_hdr_lts,
+			   SPECTRAL_REPORT_LTS_TAG_SIZE_GEN3,
+			   SPECTRAL_REPORT_LTS_TAG_POS_GEN3);
+
+	signature = get_bitfield(p_fft_report->fft_hdr_lts,
+				 SPECTRAL_REPORT_LTS_SIGNATURE_SIZE_GEN3,
+				 SPECTRAL_REPORT_LTS_SIGNATURE_POS_GEN3);
+
+	report_len = (fft_hdr_length + 8);
 	fft_bin_len = fft_hdr_length - spectral->rparams.fft_report_hdr_len;
 	fft_bin_count = target_if_spectral_get_bin_count_after_len_adj(
 			fft_bin_len,
@@ -1407,10 +2494,10 @@ target_if_dump_fft_report_gen3(struct target_if_spectral *spectral,
 
 	spectral_debug("Spectral FFT Report");
 	spectral_debug("fft_timestamp = 0x%x", p_fft_report->fft_timestamp);
-	spectral_debug("fft_hdr_length = %u(32 bit words)",
-		       p_fft_report->fft_hdr_length);
-	spectral_debug("fft_hdr_tag = 0x%x", p_fft_report->fft_hdr_tag);
-	spectral_debug("fft_hdr_sig = 0x%x", p_fft_report->fft_hdr_sig);
+	spectral_debug("fft_hdr_length = %zu(32 bit words)",
+		       fft_hdr_length >> 2);
+	spectral_debug("fft_hdr_tag = 0x%x", tag);
+	spectral_debug("fft_hdr_sig = 0x%x", signature);
 
 	spectral_debug("Length field in search fft report is %zu(0x%zx) bytes",
 		       fft_hdr_length, fft_hdr_length);
@@ -1445,42 +2532,82 @@ target_if_dump_fft_report_gen3(struct target_if_spectral *spectral,
 	spectral_debug("fft_relpwr_db = %u", p_sfft->fft_relpwr_db);
 
 	if (fft_bin_count > 0) {
-		int idx;
+		uint8_t *fft_bin_buf;
+		uint32_t bytes_copied;
+		QDF_STATUS status;
 
-		spectral_debug("FFT bins:");
-		if (spectral->len_adj_swar.fftbin_size_war ==
-				SPECTRAL_FFTBIN_SIZE_WAR_4BYTE_TO_1BYTE) {
-			uint32_t *binptr_32 = (uint32_t *)&p_fft_report->buf;
-
-			fft_bin_buf = (uint8_t *)qdf_mem_malloc(MAX_NUM_BINS);
-			if (!fft_bin_buf) {
-				spectral_err("Failed to allocate memory");
-				return;
-			}
-			for (idx = 0; idx < fft_bin_count; idx++)
-				fft_bin_buf[idx] = *(binptr_32++);
-		} else if (spectral->len_adj_swar.fftbin_size_war ==
-				SPECTRAL_FFTBIN_SIZE_WAR_2BYTE_TO_1BYTE) {
-			uint16_t *binptr_16 = (uint16_t *)&p_fft_report->buf;
-
-			fft_bin_buf = (uint8_t *)qdf_mem_malloc(MAX_NUM_BINS);
-			if (!fft_bin_buf) {
-				spectral_err("Failed to allocate memory");
-				return;
-			}
-			for (idx = 0; idx < fft_bin_count; idx++)
-				fft_bin_buf[idx] = *(binptr_16++);
-		} else {
-			fft_bin_buf = (uint8_t *)&p_fft_report->buf;
+		fft_bin_buf = qdf_mem_malloc(fft_bin_count);
+		if (!fft_bin_buf) {
+			spectral_err_rl("memory allocation failed");
+			return;
 		}
-		target_if_spectral_hexdump(fft_bin_buf, fft_bin_count);
-		if ((spectral->len_adj_swar.fftbin_size_war !=
-				SPECTRAL_FFTBIN_SIZE_NO_WAR) && fft_bin_buf)
+
+		status = target_if_spectral_copy_fft_bins(
+				spectral, &p_fft_report->buf,
+				fft_bin_buf, fft_bin_count, &bytes_copied,
+				spectral->params[smode].ss_pwr_format);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			spectral_err_rl("Unable to populate FFT bins");
 			qdf_mem_free(fft_bin_buf);
+			return;
+		}
+
+		spectral_debug("FFT bin buffer size = %zu", fft_bin_count);
+		spectral_debug("FFT bins:");
+		target_if_spectral_hexdump(fft_bin_buf, fft_bin_count);
+		qdf_mem_free(fft_bin_buf);
 	}
 }
 #endif
 
+#ifdef OPTIMIZED_SAMP_MESSAGE
+QDF_STATUS
+target_if_160mhz_delivery_state_change(struct target_if_spectral *spectral,
+				       enum spectral_scan_mode smode,
+				       uint8_t detector_id) {
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+
+	if (smode >= SPECTRAL_SCAN_MODE_MAX) {
+		spectral_err_rl("Invalid Spectral mode %d", smode);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (!is_ch_width_160_or_80p80(spectral->report_info[smode].sscan_bw)) {
+		spectral_err_rl("Scan BW %d is not 160/80p80 for mode %d",
+				spectral->report_info[smode].sscan_bw, smode);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	switch (spectral->state_160mhz_delivery[smode]) {
+	case SPECTRAL_REPORT_WAIT_PRIMARY80:
+		if (detector_id == SPECTRAL_DETECTOR_ID_0)
+			spectral->state_160mhz_delivery[smode] =
+				SPECTRAL_REPORT_WAIT_SECONDARY80;
+		else {
+			status = QDF_STATUS_E_FAILURE;
+			spectral->diag_stats.spectral_vhtseg1id_mismatch++;
+		}
+		break;
+
+	case SPECTRAL_REPORT_WAIT_SECONDARY80:
+		if (detector_id == SPECTRAL_DETECTOR_ID_1)
+			spectral->state_160mhz_delivery[smode] =
+				SPECTRAL_REPORT_WAIT_PRIMARY80;
+		else {
+			spectral->state_160mhz_delivery[smode] =
+				SPECTRAL_REPORT_WAIT_PRIMARY80;
+			status = QDF_STATUS_E_FAILURE;
+			spectral->diag_stats.spectral_vhtseg2id_mismatch++;
+		}
+		break;
+
+	default:
+		break;
+	}
+
+	return status;
+}
+#else
 QDF_STATUS
 target_if_160mhz_delivery_state_change(struct target_if_spectral *spectral,
 				       enum spectral_scan_mode smode,
@@ -1538,33 +2665,40 @@ target_if_160mhz_delivery_state_change(struct target_if_spectral *spectral,
 
 	return status;
 }
+#endif /* OPTIMIZED_SAMP_MESSAGE */
 
 #ifdef DIRECT_BUF_RX_ENABLE
 /**
  * target_if_get_detector_id_sscan_summary_report_gen3() - Get Spectral detector
  * ID from Spectral summary report
  * @data: Pointer to Spectral summary report
+ * @detector_id: Pointer to detector id
  *
- * Return: Detector ID
+ * Return: QDF_STATUS
  */
-static uint8_t
-target_if_get_detector_id_sscan_summary_report_gen3(uint8_t *data) {
+static QDF_STATUS
+target_if_get_detector_id_sscan_summary_report_gen3(uint8_t *data,
+						    uint8_t *detector_id)
+{
 	struct spectral_sscan_summary_report_gen3 *psscan_summary_report;
-	uint8_t detector_id;
 
-	qdf_assert_always(data);
+	if (!data) {
+		spectral_err("Argument(data) is null.");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
 
 	psscan_summary_report =
 		(struct spectral_sscan_summary_report_gen3 *)data;
 
-	detector_id = get_bitfield(
+	*detector_id = get_bitfield(
 			psscan_summary_report->hdr_a,
 			SSCAN_SUMMARY_REPORT_HDR_A_DETECTOR_ID_SIZE_GEN3,
 			SSCAN_SUMMARY_REPORT_HDR_A_DETECTOR_ID_POS_GEN3);
 
-	return detector_id;
+	return QDF_STATUS_SUCCESS;
 }
 
+#ifndef OPTIMIZED_SAMP_MESSAGE
 /**
  * target_if_consume_sscan_summary_report_gen3() - Consume Spectral summary
  * report
@@ -1583,9 +2717,11 @@ target_if_consume_sscan_summary_report_gen3(
 				struct spectral_report_params *rparams) {
 	struct spectral_sscan_summary_report_gen3 *psscan_summary_report;
 
-	qdf_assert_always(data);
-	qdf_assert_always(fields);
-	qdf_assert_always(rparams);
+	if (!data || !fields || !rparams) {
+		spectral_err("null arguments: data %pK, fields %pK, rparams %pK.",
+			     data, fields, rparams);
+		return;
+	}
 
 	psscan_summary_report =
 		(struct spectral_sscan_summary_report_gen3 *)data;
@@ -1617,9 +2753,12 @@ target_if_consume_sscan_summary_report_gen3(
 			SSCAN_SUMMARY_REPORT_HDR_C_GAINCHANGE_POS_GEN3_V2);
 		break;
 	default:
-		qdf_assert_always(0);
+		spectral_err("Invalid spectral report format version: %d.",
+			     rparams->version);
+		return;
 	}
 }
+#endif
 
 /**
  * target_if_verify_sig_and_tag_gen3() - Verify tag and signature
@@ -1638,13 +2777,21 @@ target_if_verify_sig_and_tag_gen3(struct target_if_spectral *spectral,
 {
 	uint8_t tag = 0;
 	uint8_t signature = 0;
+	uint32_t lts;
 
+	lts = *((uint32_t *)(data + SPECTRAL_PHYERR_HDR_LTS_POS));
 	/* Peek into the data to figure out whether
 	 *      1) Signature matches the expected value
 	 *      2) What is inside the package (TAG ID is used for finding this)
 	 */
-	tag = *(data + PHYERR_HDR_TAG_POS);
-	signature = *(data + PHYERR_HDR_SIG_POS);
+	tag = get_bitfield(lts,
+			   SPECTRAL_REPORT_LTS_TAG_SIZE_GEN3,
+			   SPECTRAL_REPORT_LTS_TAG_POS_GEN3);
+
+	signature = get_bitfield(lts,
+				 SPECTRAL_REPORT_LTS_SIGNATURE_SIZE_GEN3,
+				 SPECTRAL_REPORT_LTS_SIGNATURE_POS_GEN3);
+
 
 	if (signature != SPECTRAL_PHYERR_SIGNATURE_GEN3) {
 		spectral->diag_stats.spectral_mismatch++;
@@ -1736,6 +2883,34 @@ static void target_if_spectral_check_buffer_poisoning(
 	}
 }
 
+#ifdef OPTIMIZED_SAMP_MESSAGE
+static void target_if_spectral_verify_ts(struct target_if_spectral *spectral,
+					 uint8_t *buf, uint32_t current_ts,
+					 uint8_t detector_id)
+{
+	if (!spectral) {
+		spectral_err_rl("Spectral LMAC object is null");
+		return;
+	}
+	if (detector_id >= MAX_DETECTORS_PER_PDEV) {
+		spectral_err_rl("Spectral detector_id %d exceeds range",
+				detector_id);
+		return;
+	}
+
+	if (!spectral->dbr_buff_debug)
+		return;
+
+	if (spectral->prev_tstamp[detector_id]) {
+		if (current_ts == spectral->prev_tstamp[detector_id]) {
+			spectral_err("Spectral timestamp(%u) in the current buffer(%pK) is equal to the previous timestamp, same report DMAed twice? Asserting the FW",
+				     current_ts, buf);
+			target_if_spectral_fw_hang(spectral);
+		}
+	}
+	spectral->prev_tstamp[detector_id] = current_ts;
+}
+#else
 static void target_if_spectral_verify_ts(struct target_if_spectral *spectral,
 					 uint8_t *buf, uint32_t current_ts)
 {
@@ -1756,6 +2931,7 @@ static void target_if_spectral_verify_ts(struct target_if_spectral *spectral,
 	}
 	spectral->prev_tstamp = current_ts;
 }
+#endif /* OPTIMIZED_SAMP_MESSAGE */
 #else
 static void target_if_spectral_check_buffer_poisoning(
 	struct target_if_spectral *spectral,
@@ -1764,10 +2940,18 @@ static void target_if_spectral_check_buffer_poisoning(
 {
 }
 
+#ifdef OPTIMIZED_SAMP_MESSAGE
+static void target_if_spectral_verify_ts(struct target_if_spectral *spectral,
+					 uint8_t *buf, uint32_t current_ts,
+					 uint8_t detector_id)
+{
+}
+#else
 static void target_if_spectral_verify_ts(struct target_if_spectral *spectral,
 					 uint8_t *buf, uint32_t current_ts)
 {
 }
+#endif /* OPTIMIZED_SAMP_MESSAGE */
 #endif
 
 /**
@@ -1777,17 +2961,23 @@ static void target_if_spectral_verify_ts(struct target_if_spectral *spectral,
  * @raw_timestamp: Spectral time stamp reported by target
  * @reset_delay: Reset delay at target
  * @smode: Spectral scan mode
+ * @tstamp: Pointer to adjusted timestamp
  *
  * Correct time stamp to account for reset in time stamp due to target reset
  *
- * Return: Adjusted time stamp
+ * Return: QDF_STATUS
  */
-static uint32_t
+static QDF_STATUS
 target_if_spectral_get_adjusted_timestamp(struct spectral_timestamp_war *twar,
 					  uint32_t raw_timestamp,
 					  uint32_t reset_delay,
-					  enum spectral_scan_mode smode) {
-	qdf_assert_always(smode < SPECTRAL_SCAN_MODE_MAX);
+					  enum spectral_scan_mode smode,
+					  uint32_t *tstamp)
+{
+	if (smode >= SPECTRAL_SCAN_MODE_MAX) {
+		spectral_err("Invalid spectral scan mode: %d", smode);
+		return QDF_STATUS_E_INVAL;
+	}
 
 	if (reset_delay) {
 		enum spectral_scan_mode m =
@@ -1805,9 +2995,724 @@ target_if_spectral_get_adjusted_timestamp(struct spectral_timestamp_war *twar,
 	}
 	twar->last_fft_timestamp[smode] = raw_timestamp;
 
-	return raw_timestamp + twar->timestamp_war_offset[smode];
+	*tstamp = raw_timestamp + twar->timestamp_war_offset[smode];
+
+	return QDF_STATUS_SUCCESS;
 }
 
+#ifdef BIG_ENDIAN_HOST
+QDF_STATUS target_if_byte_swap_spectral_headers_gen3(
+	 struct target_if_spectral *spectral,
+	 void *data)
+{
+	int i;
+	uint32_t *ptr32;
+	size_t words32;
+
+	if (!data || !spectral) {
+		spectral_err_rl("null params: data %pK, spectral %pK.",
+				data, spectral);
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	ptr32 = (uint32_t *)data;
+
+	/* Summary Report */
+	words32 = sizeof(struct spectral_sscan_summary_report_gen3) >> 2;
+	for (i = 0; i < words32; ++i) {
+		*ptr32 = qdf_le32_to_cpu(*ptr32);
+		++ptr32;
+	}
+
+	/* No need to swap the padding bytes */
+	ptr32 += (spectral->rparams.ssummary_padding_bytes >> 2);
+
+	/* Search FFT Report */
+	words32 = sizeof(struct spectral_phyerr_fft_report_gen3) >> 2;
+	for (i = 0; i < words32; ++i) {
+		*ptr32 = qdf_le32_to_cpu(*ptr32);
+		++ptr32;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS target_if_byte_swap_spectral_fft_bins_gen3(
+	const struct spectral_report_params *rparams,
+	void *bin_pwr_data, size_t num_fftbins)
+{
+	uint16_t dword_idx, num_dwords;
+	uint8_t num_bins_per_dword;
+	uint32_t *dword_ptr;
+
+	if (!bin_pwr_data || !rparams) {
+		spectral_err_rl("null params, bin_pwr_data %pK, rparams %pK.",
+				bin_pwr_data, rparams);
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	num_bins_per_dword = SPECTRAL_DWORD_SIZE / rparams->hw_fft_bin_width;
+	num_dwords = num_fftbins / num_bins_per_dword;
+	dword_ptr = (uint32_t *)bin_pwr_data;
+
+	for (dword_idx = 0; dword_idx < num_dwords; dword_idx++) {
+		/* Read a DWORD, byteswap it, and copy it back */
+		*dword_ptr = qdf_le32_to_cpu(*dword_ptr);
+		++dword_ptr;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* BIG_ENDIAN_HOST */
+
+#ifdef OPTIMIZED_SAMP_MESSAGE
+/**
+ * target_if_consume_sscan_summary_report_gen3() - Consume Spectral summary
+ * report
+ * @data: Pointer to Spectral summary report
+ * @fields: Pointer to structure to be populated with extracted fields
+ * @spectral: Pointer to spectral object
+ *
+ * Consume Spectral summary report for gen3
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS
+target_if_consume_sscan_summary_report_gen3(
+				uint8_t **data,
+				struct sscan_report_fields_gen3 *fields,
+				struct target_if_spectral *spectral)
+{
+	struct spectral_sscan_summary_report_gen3 *psscan_summary_report;
+	struct spectral_sscan_summary_report_padding_gen3_v2 *padding;
+	bool scan_radio_blanking;
+	QDF_STATUS ret;
+	uint8_t dtr_id;
+
+	if (!data) {
+		spectral_err_rl("Summary report buffer is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (!fields) {
+		spectral_err_rl("Invalid pointer to Summary report fields");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (!spectral) {
+		spectral_err_rl("Spectral LMAC object is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	/* Validate Spectral scan summary report */
+	if (target_if_verify_sig_and_tag_gen3(
+			spectral, *data,
+			TLV_TAG_SPECTRAL_SUMMARY_REPORT_GEN3) != 0) {
+		spectral_err_rl("Wrong tag/sig in sscan summary");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	ret = target_if_get_detector_id_sscan_summary_report_gen3(*data,
+								  &dtr_id);
+	if (QDF_IS_STATUS_ERROR(ret))
+		return QDF_STATUS_E_FAILURE;
+
+	fields->sscan_detector_id = dtr_id;
+	if (fields->sscan_detector_id >=
+	    spectral->rparams.num_spectral_detectors) {
+		spectral->diag_stats.spectral_invalid_detector_id++;
+		spectral_err_rl("Invalid detector id %u, expected is 0 to %u",
+				fields->sscan_detector_id,
+				spectral->rparams.num_spectral_detectors);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	psscan_summary_report =
+		(struct spectral_sscan_summary_report_gen3 *)*data;
+
+	fields->sscan_agc_total_gain = get_bitfield(
+			psscan_summary_report->hdr_a,
+			SSCAN_SUMMARY_REPORT_HDR_A_AGC_TOTAL_GAIN_SIZE_GEN3,
+			SSCAN_SUMMARY_REPORT_HDR_A_AGC_TOTAL_GAIN_POS_GEN3);
+	fields->inband_pwr_db = get_bitfield(
+			psscan_summary_report->hdr_a,
+			SSCAN_SUMMARY_REPORT_HDR_A_INBAND_PWR_DB_SIZE_GEN3,
+			SSCAN_SUMMARY_REPORT_HDR_A_INBAND_PWR_DB_POS_GEN3);
+	fields->sscan_pri80 = get_bitfield(
+			psscan_summary_report->hdr_a,
+			SSCAN_SUMMARY_REPORT_HDR_A_PRI80_SIZE_GEN3,
+			SSCAN_SUMMARY_REPORT_HDR_A_PRI80_POS_GEN3);
+
+	switch (spectral->rparams.version) {
+	case SPECTRAL_REPORT_FORMAT_VERSION_1:
+		fields->sscan_gainchange = get_bitfield(
+			psscan_summary_report->hdr_b,
+			SSCAN_SUMMARY_REPORT_HDR_B_GAINCHANGE_SIZE_GEN3_V1,
+			SSCAN_SUMMARY_REPORT_HDR_B_GAINCHANGE_POS_GEN3_V1);
+		break;
+	case SPECTRAL_REPORT_FORMAT_VERSION_2:
+		fields->sscan_gainchange = get_bitfield(
+			psscan_summary_report->hdr_c,
+			SSCAN_SUMMARY_REPORT_HDR_C_GAINCHANGE_SIZE_GEN3_V2,
+			SSCAN_SUMMARY_REPORT_HDR_C_GAINCHANGE_POS_GEN3_V2);
+		break;
+	default:
+		spectral_err_rl("Invalid spectral version: %d.",
+				spectral->rparams.version);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	/* Advance buf pointer to the search fft report */
+	*data += sizeof(struct spectral_sscan_summary_report_gen3);
+
+	if (!spectral->rparams.ssummary_padding_bytes)
+		return QDF_STATUS_SUCCESS;
+
+	scan_radio_blanking =
+		wlan_pdev_nif_feat_ext_cap_get(spectral->pdev_obj,
+					       WLAN_PDEV_FEXT_SCAN_BLANKING_EN);
+	padding = (struct spectral_sscan_summary_report_padding_gen3_v2 *)*data;
+
+	if (scan_radio_blanking) {
+		uint32_t blanking_tag = padding->hdr_a;
+
+		if (blanking_tag ==
+		    SSCAN_SUMMARY_REPORT_PAD_HDR_A_BLANKING_TAG_GEN3_V2)
+			fields->blanking_status = 1;
+		else
+			fields->blanking_status = 0;
+	}
+
+	*data += sizeof(struct spectral_sscan_summary_report_padding_gen3_v2);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * target_if_process_sfft_report_gen3() - Validate and Process Search
+ * FFT Report for gen3
+ * @data: Pointer to Spectral FFT report
+ * @p_sfft: Pointer to search fft report
+ * @spectral: Pointer to spectral object
+ * @sscan_detector_id: Spectral detector id extracted from Summary report
+ * @reset_delay: Time taken for warm reset in usec
+ *
+ * Validate and Process Search FFT Report for gen3
+ *
+ * Return: Success/Failure
+ */
+static QDF_STATUS
+target_if_process_sfft_report_gen3(
+	uint8_t *data,
+	struct spectral_search_fft_info_gen3 *p_sfft,
+	struct target_if_spectral *spectral,
+	enum spectral_detector_id sscan_detector_id,
+	uint32_t reset_delay)
+{
+	struct spectral_phyerr_fft_report_gen3 *p_fft_report;
+	int32_t peak_sidx = 0;
+	int32_t peak_mag;
+	int fft_hdr_length = 0;
+	uint32_t tstamp;
+	struct target_if_spectral_ops *p_sops;
+	enum spectral_scan_mode spectral_mode;
+	QDF_STATUS ret;
+
+	if (!data) {
+		spectral_err_rl("FFT report buffer is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (!p_sfft) {
+		spectral_err_rl("Invalid pointer to Search FFT report info");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (!spectral) {
+		spectral_err_rl("Spectral LMAC object is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	/*
+	 * For easy comparison between MDK team and OS team, the MDK script
+	 * variable names have been used
+	 */
+
+	p_sops = GET_TARGET_IF_SPECTRAL_OPS(spectral);
+
+	/* Validate Spectral search FFT report */
+	if (target_if_verify_sig_and_tag_gen3(
+			spectral, data, TLV_TAG_SEARCH_FFT_REPORT_GEN3) != 0) {
+		spectral_err_rl("Unexpected tag/sig in sfft, detid= %u",
+				sscan_detector_id);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	p_fft_report = (struct spectral_phyerr_fft_report_gen3 *)data;
+
+	fft_hdr_length = get_bitfield(
+			p_fft_report->fft_hdr_lts,
+			SPECTRAL_REPORT_LTS_HDR_LENGTH_SIZE_GEN3,
+			SPECTRAL_REPORT_LTS_HDR_LENGTH_POS_GEN3) * 4;
+	if (fft_hdr_length < 16) {
+		spectral_err("Wrong TLV length %u, detector id = %d",
+			     fft_hdr_length, sscan_detector_id);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	p_sfft->fft_detector_id = get_bitfield(
+					p_fft_report->hdr_a,
+					FFT_REPORT_HDR_A_DETECTOR_ID_SIZE_GEN3,
+					FFT_REPORT_HDR_A_DETECTOR_ID_POS_GEN3);
+
+	/* It is expected to have same detector id for
+	 * summary and fft report
+	 */
+	if (sscan_detector_id != p_sfft->fft_detector_id) {
+		spectral_err_rl("Different detid in ssummary(%u) and sfft(%u)",
+				sscan_detector_id, p_sfft->fft_detector_id);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (p_sfft->fft_detector_id >
+				spectral->rparams.num_spectral_detectors) {
+		spectral->diag_stats.spectral_invalid_detector_id++;
+		spectral_err("Invalid detector id %u, expected is 0 to %u",
+			     p_sfft->fft_detector_id,
+			     spectral->rparams.num_spectral_detectors);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	spectral_mode = target_if_get_spectral_mode(p_sfft->fft_detector_id,
+						    &spectral->rparams);
+	if (spectral_mode >= SPECTRAL_SCAN_MODE_MAX) {
+		spectral_err_rl("No valid Spectral mode for detector id %u",
+				p_sfft->fft_detector_id);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	/* Populate the Search FFT Info */
+	p_sfft->timestamp = p_fft_report->fft_timestamp;
+	p_sfft->last_raw_timestamp = spectral->timestamp_war.
+					last_fft_timestamp[spectral_mode];
+	ret = target_if_spectral_get_adjusted_timestamp(
+						&spectral->timestamp_war,
+						p_sfft->timestamp,
+						reset_delay,
+						spectral_mode,
+						&tstamp);
+
+	if (QDF_IS_STATUS_ERROR(ret))
+		return QDF_STATUS_E_FAILURE;
+
+	p_sfft->adjusted_timestamp =  tstamp;
+	/* Timestamp verification */
+	target_if_spectral_verify_ts(spectral, data,
+				     p_sfft->adjusted_timestamp,
+				     p_sfft->fft_detector_id);
+
+
+	p_sfft->fft_num = get_bitfield(p_fft_report->hdr_a,
+				       FFT_REPORT_HDR_A_FFT_NUM_SIZE_GEN3,
+				       FFT_REPORT_HDR_A_FFT_NUM_POS_GEN3);
+
+	switch (spectral->rparams.version) {
+	case SPECTRAL_REPORT_FORMAT_VERSION_1:
+		p_sfft->fft_radar_check = get_bitfield(p_fft_report->hdr_a,
+				FFT_REPORT_HDR_A_RADAR_CHECK_SIZE_GEN3_V1,
+				FFT_REPORT_HDR_A_RADAR_CHECK_POS_GEN3_V1);
+		peak_sidx = get_bitfield(
+				p_fft_report->hdr_a,
+				FFT_REPORT_HDR_A_PEAK_INDEX_SIZE_GEN3_V1,
+				FFT_REPORT_HDR_A_PEAK_INDEX_POS_GEN3_V1);
+		p_sfft->fft_chn_idx = get_bitfield(p_fft_report->hdr_a,
+				FFT_REPORT_HDR_A_CHAIN_INDEX_SIZE_GEN3_V1,
+				FFT_REPORT_HDR_A_CHAIN_INDEX_POS_GEN3_V1);
+		p_sfft->fft_base_pwr_db = get_bitfield(p_fft_report->hdr_b,
+				FFT_REPORT_HDR_B_BASE_PWR_SIZE_GEN3_V1,
+				FFT_REPORT_HDR_B_BASE_PWR_POS_GEN3_V1);
+		p_sfft->fft_total_gain_db = get_bitfield(p_fft_report->hdr_b,
+				FFT_REPORT_HDR_B_TOTAL_GAIN_SIZE_GEN3_V1,
+				FFT_REPORT_HDR_B_TOTAL_GAIN_POS_GEN3_V1);
+		break;
+	case SPECTRAL_REPORT_FORMAT_VERSION_2:
+		p_sfft->fft_radar_check = get_bitfield(p_fft_report->hdr_a,
+				FFT_REPORT_HDR_A_RADAR_CHECK_SIZE_GEN3_V2,
+				FFT_REPORT_HDR_A_RADAR_CHECK_POS_GEN3_V2);
+		peak_sidx = get_bitfield(
+				p_fft_report->hdr_a,
+				FFT_REPORT_HDR_A_PEAK_INDEX_SIZE_GEN3_V2,
+				FFT_REPORT_HDR_A_PEAK_INDEX_POS_GEN3_V2);
+		p_sfft->fft_chn_idx = get_bitfield(p_fft_report->hdr_b,
+				FFT_REPORT_HDR_B_CHAIN_INDEX_SIZE_GEN3_V2,
+				FFT_REPORT_HDR_B_CHAIN_INDEX_POS_GEN3_V2);
+		p_sfft->fft_base_pwr_db = get_bitfield(p_fft_report->hdr_b,
+				FFT_REPORT_HDR_B_BASE_PWR_SIZE_GEN3_V2,
+				FFT_REPORT_HDR_B_BASE_PWR_POS_GEN3_V2);
+		p_sfft->fft_total_gain_db = get_bitfield(p_fft_report->hdr_b,
+				FFT_REPORT_HDR_B_TOTAL_GAIN_SIZE_GEN3_V2,
+				FFT_REPORT_HDR_B_TOTAL_GAIN_POS_GEN3_V2);
+		break;
+	default:
+		spectral_err_rl("Invalid spectral version: %d.",
+				spectral->rparams.version);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	p_sfft->fft_peak_sidx = unsigned_to_signed(peak_sidx,
+				FFT_REPORT_HDR_A_PEAK_INDEX_SIZE_GEN3_V1);
+
+	p_sfft->fft_num_str_bins_ib = get_bitfield(p_fft_report->hdr_c,
+				FFT_REPORT_HDR_C_NUM_STRONG_BINS_SIZE_GEN3,
+				FFT_REPORT_HDR_C_NUM_STRONG_BINS_POS_GEN3);
+	peak_mag = get_bitfield(p_fft_report->hdr_c,
+				FFT_REPORT_HDR_C_PEAK_MAGNITUDE_SIZE_GEN3,
+				FFT_REPORT_HDR_C_PEAK_MAGNITUDE_POS_GEN3);
+	p_sfft->fft_peak_mag = unsigned_to_signed(peak_mag,
+				FFT_REPORT_HDR_C_PEAK_MAGNITUDE_SIZE_GEN3);
+	p_sfft->fft_avgpwr_db = get_bitfield(p_fft_report->hdr_c,
+				FFT_REPORT_HDR_C_AVG_PWR_SIZE_GEN3,
+				FFT_REPORT_HDR_C_AVG_PWR_POS_GEN3);
+	p_sfft->fft_relpwr_db = get_bitfield(p_fft_report->hdr_c,
+				FFT_REPORT_HDR_C_RELATIVE_PWR_SIZE_GEN3,
+				FFT_REPORT_HDR_C_RELATIVE_PWR_POS_GEN3);
+
+	p_sfft->fft_bin_count =
+		target_if_spectral_get_bin_count_after_len_adj(
+			fft_hdr_length - spectral->rparams.fft_report_hdr_len,
+			spectral->params[spectral_mode].ss_rpt_mode,
+			&spectral->len_adj_swar,
+			(size_t *)&p_sfft->fft_bin_size);
+
+	p_sfft->bin_pwr_data = (uint8_t *)p_fft_report + SPECTRAL_FFT_BINS_POS;
+
+	/* Apply byte-swap on the FFT bins.
+	 * NOTE: Until this point, bytes of the FFT bins could be in
+	 *       reverse order on a big-endian machine. If the consumers
+	 *       of FFT bins expects bytes in the correct order,
+	 *       they should use them only after this point.
+	 */
+	if (p_sops->byte_swap_fft_bins) {
+		ret = p_sops->byte_swap_fft_bins(&spectral->rparams,
+						 &p_sfft->bin_pwr_data,
+						 p_sfft->fft_bin_count);
+		if (QDF_IS_STATUS_ERROR(ret)) {
+			spectral_err_rl("Byte-swap on the FFT bins failed");
+			return QDF_STATUS_E_FAILURE;
+		}
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * target_if_spectral_populate_samp_params_gen3() - Populate the SAMP params
+ * for gen3. SAMP params are to be used for populating SAMP msg.
+ * @spectral: Pointer to spectral object
+ * @p_sfft: Fields extracted from FFT report
+ * @sscan_fields: Fields extracted from Summary report
+ * @report: Pointer to spectral report
+ * @params: Pointer to Spectral SAMP message fields to be populated
+ *
+ * Populate the SAMP params for gen3, which will be used to populate SAMP msg.
+ *
+ * Return: Success/Failure
+ */
+static QDF_STATUS
+target_if_spectral_populate_samp_params_gen3(
+		struct target_if_spectral *spectral,
+		struct spectral_search_fft_info_gen3 *p_sfft,
+		struct sscan_report_fields_gen3 *sscan_fields,
+		struct spectral_report *report,
+		struct target_if_samp_msg_params *params)
+{
+	enum spectral_scan_mode spectral_mode;
+	uint8_t chn_idx_lowest_enabled;
+	struct wlan_objmgr_vdev *vdev;
+	uint8_t vdev_rxchainmask;
+
+	if (!p_sfft) {
+		spectral_err_rl("Invalid pointer to Search FFT report info");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+	if (!spectral) {
+		spectral_err_rl("Spectral LMAC object is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+	if (!sscan_fields) {
+		spectral_err_rl("Invalid pointer to Summary report fields");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+	if (!report) {
+		spectral_err_rl("Spectral report is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+	if (!params) {
+		spectral_err_rl("SAMP msg params structure is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	/* RSSI is in 1/2 dBm steps, Convert it to dBm scale */
+	params->rssi = (sscan_fields->inband_pwr_db) >> 1;
+
+	params->hw_detector_id = p_sfft->fft_detector_id;
+	params->raw_timestamp = p_sfft->timestamp;
+	params->last_raw_timestamp = p_sfft->last_raw_timestamp;
+	params->timestamp = p_sfft->adjusted_timestamp;
+	params->reset_delay = report->reset_delay;
+
+	params->max_mag = p_sfft->fft_peak_mag;
+
+	spectral_mode = target_if_get_spectral_mode(params->hw_detector_id,
+						    &spectral->rparams);
+	vdev = target_if_spectral_get_vdev(spectral, spectral_mode);
+	if (!vdev) {
+		spectral_debug("First vdev is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+	vdev_rxchainmask = wlan_vdev_mlme_get_rxchainmask(vdev);
+	if (vdev_rxchainmask == 0) {
+		spectral_err("Vdev rxchainmask is zero.");
+		return QDF_STATUS_E_FAILURE;
+	}
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_SPECTRAL_ID);
+
+	chn_idx_lowest_enabled =
+		target_if_spectral_get_lowest_chn_idx(vdev_rxchainmask);
+	if (chn_idx_lowest_enabled >= DBR_MAX_CHAINS) {
+		spectral_err("Invalid chain index, detector id = %u",
+			     params->hw_detector_id);
+		return QDF_STATUS_E_FAILURE;
+	}
+	params->noise_floor = report->noisefloor[chn_idx_lowest_enabled];
+	params->agc_total_gain = sscan_fields->sscan_agc_total_gain;
+	params->gainchange = sscan_fields->sscan_gainchange;
+	params->blanking_status = sscan_fields->blanking_status;
+	params->pri80ind = sscan_fields->sscan_pri80;
+
+	params->bin_pwr_data = p_sfft->bin_pwr_data;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+int
+target_if_consume_spectral_report_gen3(
+	 struct target_if_spectral *spectral,
+	 struct spectral_report *report)
+{
+	/*
+	 * XXX : The classifier do not use all the members of the SAMP
+	 *       message data format.
+	 *       The classifier only depends upon the following parameters
+	 *
+	 *          1. Frequency
+	 *          2. Spectral RSSI
+	 *          3. Bin Power Count
+	 *          4. Bin Power values
+	 *          5. Spectral Timestamp
+	 *          6. MAC Address
+	 *
+	 *       This function processes the Spectral summary and FFT reports
+	 *       and passes the processed information
+	 *       target_if_spectral_fill_samp_msg()
+	 *       to prepare fully formatted Spectral SAMP message
+	 *
+	 *       XXX : Need to verify
+	 *          1. Order of FFT bin values
+	 *
+	 */
+	struct target_if_samp_msg_params params = {0};
+	struct spectral_search_fft_info_gen3 search_fft_info;
+	struct spectral_search_fft_info_gen3 *p_sfft = &search_fft_info;
+	struct target_if_spectral_ops *p_sops;
+	struct spectral_phyerr_fft_report_gen3 *p_fft_report;
+	uint8_t *data;
+	struct sscan_report_fields_gen3 sscan_report_fields = {0};
+	QDF_STATUS ret;
+	enum spectral_scan_mode spectral_mode = SPECTRAL_SCAN_MODE_INVALID;
+	bool finite_scan = false;
+	bool is_scan_complete = false;
+	int det = 0;
+	struct sscan_detector_list *det_list;
+	struct spectral_data_stats *spectral_dp_stats;
+	bool print_fail_msg = true;
+
+	if (!spectral) {
+		spectral_err_rl("Spectral LMAC object is null");
+		print_fail_msg = false;
+		goto fail;
+	}
+
+	qdf_spin_lock_bh(&spectral->spectral_lock);
+	spectral_dp_stats = &spectral->data_stats;
+	spectral_dp_stats->consume_spectral_calls++;
+
+	if (!report) {
+		spectral_err_rl("Spectral report is null");
+		print_fail_msg = false;
+		goto fail_unlock;
+	}
+
+	p_sops = GET_TARGET_IF_SPECTRAL_OPS(spectral);
+	data = report->data;
+
+	/* Apply byte-swap on the headers */
+	if (p_sops->byte_swap_headers) {
+		ret = p_sops->byte_swap_headers(spectral, data);
+		if (QDF_IS_STATUS_ERROR(ret)) {
+			spectral_err_rl("Byte-swap on Spectral headers failed");
+			goto fail_unlock;
+		}
+	}
+
+	/* Validate and Process Spectral scan summary report */
+	ret = target_if_consume_sscan_summary_report_gen3(&data,
+							  &sscan_report_fields,
+							  spectral);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		spectral_err_rl("Failed to process Spectral summary report");
+		goto fail_unlock;
+	}
+
+	spectral_mode = target_if_get_spectral_mode(
+					sscan_report_fields.sscan_detector_id,
+					&spectral->rparams);
+	if (spectral_mode >= SPECTRAL_SCAN_MODE_MAX) {
+		spectral_err_rl("No valid Spectral mode for detector id %u",
+				sscan_report_fields.sscan_detector_id);
+		goto fail_unlock;
+	}
+
+	/* Drop the sample if Spectral is not active for the current mode */
+	if (!p_sops->is_spectral_active(spectral, spectral_mode)) {
+		spectral_info_rl("Spectral scan is not active");
+		print_fail_msg = false;
+		goto fail_unlock;
+	}
+
+	ret = target_if_spectral_is_scan_complete(spectral, spectral_mode,
+						  &is_scan_complete);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		spectral_err_rl("Failed to check scan is completed");
+		goto fail_unlock;
+	}
+
+	/* Drop the sample if Spectral is already completed */
+	if (is_scan_complete) {
+		spectral_info_rl("Spectral scan is already done!");
+		print_fail_msg = false;
+		goto fail_unlock;
+	}
+
+	/* Validate and Process the search FFT report */
+	ret = target_if_process_sfft_report_gen3(
+					data, p_sfft,
+					spectral,
+					sscan_report_fields.sscan_detector_id,
+					report->reset_delay);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		spectral_err_rl("Failed to process search FFT report");
+		goto fail_unlock;
+	}
+
+	qdf_spin_lock_bh(&spectral->detector_list_lock);
+	det_list = &spectral->detector_list[spectral_mode]
+			[spectral->report_info[spectral_mode].sscan_bw];
+	for (det = 0; det < det_list->num_detectors; det++) {
+		if (p_sfft->fft_detector_id == det_list->detectors[det])
+			break;
+		if (det == det_list->num_detectors - 1) {
+			qdf_spin_unlock_bh(&spectral->detector_list_lock);
+			spectral_info("Incorrect det id %d for given scan mode and channel width",
+				      p_sfft->fft_detector_id);
+			print_fail_msg = false;
+			goto fail_unlock;
+		}
+	}
+	qdf_spin_unlock_bh(&spectral->detector_list_lock);
+
+	ret = target_if_update_session_info_from_report_ctx(
+						spectral,
+						p_sfft->fft_bin_size,
+						report->cfreq1, report->cfreq2,
+						spectral_mode);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		spectral_err_rl("Failed to update per-session info");
+		goto fail_unlock;
+	}
+
+	qdf_spin_lock_bh(&spectral->session_report_info_lock);
+	/* Check FFT report are in order for 160 MHz and 80p80 */
+	if (is_ch_width_160_or_80p80(
+	    spectral->report_info[spectral_mode].sscan_bw) &&
+	    spectral->rparams.fragmentation_160[spectral_mode]) {
+		ret = target_if_160mhz_delivery_state_change(
+				spectral, spectral_mode,
+				p_sfft->fft_detector_id);
+		if (ret != QDF_STATUS_SUCCESS) {
+			qdf_spin_unlock_bh(
+					&spectral->session_report_info_lock);
+			goto fail_unlock;
+		}
+	}
+	qdf_spin_unlock_bh(&spectral->session_report_info_lock);
+
+	p_fft_report = (struct spectral_phyerr_fft_report_gen3 *)data;
+	if (spectral_debug_level & (DEBUG_SPECTRAL2 | DEBUG_SPECTRAL4))
+		target_if_dump_fft_report_gen3(spectral, spectral_mode,
+					       p_fft_report, p_sfft);
+
+	target_if_spectral_check_buffer_poisoning(spectral, report,
+						  p_sfft->fft_bin_count,
+						  spectral_mode);
+
+	/* Populate SAMP params */
+	ret = target_if_spectral_populate_samp_params_gen3(
+							spectral, p_sfft,
+							&sscan_report_fields,
+							report, &params);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		spectral_err_rl("Failed to populate SAMP params");
+		goto fail_unlock;
+	}
+
+	/* Fill SAMP message */
+	ret = target_if_spectral_fill_samp_msg(spectral, &params);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		spectral_err_rl("Failed to fill the SAMP msg");
+		goto fail_unlock;
+	}
+
+	ret = target_if_spectral_is_finite_scan(spectral, spectral_mode,
+						&finite_scan);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		spectral_err_rl("Failed to check scan is finite");
+		goto fail_unlock;
+	}
+
+	if (finite_scan) {
+		ret = target_if_spectral_finite_scan_update(spectral,
+							    spectral_mode);
+		if (QDF_IS_STATUS_ERROR(ret)) {
+			spectral_err_rl("Failed to update scan count");
+			goto fail_unlock;
+		}
+	}
+	qdf_spin_unlock_bh(&spectral->spectral_lock);
+
+	return 0;
+fail_unlock:
+	qdf_spin_unlock_bh(&spectral->spectral_lock);
+fail:
+	if (print_fail_msg)
+		spectral_err_rl("Error while processing Spectral report");
+
+	if (spectral_mode != SPECTRAL_SCAN_MODE_INVALID)
+		reset_160mhz_delivery_state_machine(spectral, spectral_mode);
+	return -EPERM;
+}
+
+#else
 int
 target_if_consume_spectral_report_gen3(
 	 struct target_if_spectral *spectral,
@@ -1855,10 +3760,21 @@ target_if_consume_spectral_report_gen3(
 	uint8_t vdev_rxchainmask;
 	struct sscan_report_fields_gen3 sscan_report_fields = {0};
 	enum spectral_detector_id detector_id;
+	uint8_t dtr_id;
 	QDF_STATUS ret;
 	enum spectral_scan_mode spectral_mode = SPECTRAL_SCAN_MODE_INVALID;
 	uint8_t *temp;
 	bool finite_scan = false;
+	uint32_t tstamp;
+
+	/* Apply byte-swap on the headers */
+	if (p_sops->byte_swap_headers) {
+		ret = p_sops->byte_swap_headers(spectral, data);
+		if (QDF_IS_STATUS_ERROR(ret)) {
+			spectral_err_rl("Byte-swap on Spectral headers failed");
+			goto fail;
+		}
+	}
 
 	/* Process Spectral scan summary report */
 	if (target_if_verify_sig_and_tag_gen3(
@@ -1868,7 +3784,12 @@ target_if_consume_spectral_report_gen3(
 		goto fail;
 	}
 
-	detector_id = target_if_get_detector_id_sscan_summary_report_gen3(data);
+	ret = target_if_get_detector_id_sscan_summary_report_gen3(data,
+								  &dtr_id);
+	if (QDF_IS_STATUS_ERROR(ret))
+		goto fail;
+
+	detector_id = dtr_id;
 	if (detector_id >= spectral->rparams.num_spectral_detectors) {
 		spectral->diag_stats.spectral_invalid_detector_id++;
 		spectral_err("Invalid detector id %u, expected is 0/1/2",
@@ -1885,8 +3806,10 @@ target_if_consume_spectral_report_gen3(
 	}
 
 	/* Drop the sample if Spectral is not active for the current mode */
-	if (!p_sops->is_spectral_active(spectral, spectral_mode))
-		return -EINVAL;
+	if (!p_sops->is_spectral_active(spectral, spectral_mode)) {
+		spectral_info_rl("Spectral scan is not active");
+		goto fail_no_print;
+	}
 
 	ret = target_if_spectral_is_finite_scan(spectral, spectral_mode,
 						&finite_scan);
@@ -1908,12 +3831,12 @@ target_if_consume_spectral_report_gen3(
 						    &spectral->rparams);
 	/* Advance buf pointer to the search fft report */
 	data += sizeof(struct spectral_sscan_summary_report_gen3);
-	data += spectral->rparams.ssumaary_padding_bytes;
+	data += spectral->rparams.ssummary_padding_bytes;
 	params.vhtop_ch_freq_seg1 = report->cfreq1;
 	params.vhtop_ch_freq_seg2 = report->cfreq2;
 
 	if (is_primaryseg_expected(spectral, spectral_mode)) {
-		/* RSSI is in 1/2 dBm steps, Covert it to dBm scale */
+		/* RSSI is in 1/2 dBm steps, Convert it to dBm scale */
 		rssi = (sscan_report_fields.inband_pwr_db) >> 1;
 		params.agc_total_gain =
 			sscan_report_fields.sscan_agc_total_gain;
@@ -1929,7 +3852,10 @@ target_if_consume_spectral_report_gen3(
 			goto fail;
 		}
 		p_fft_report = (struct spectral_phyerr_fft_report_gen3 *)data;
-		fft_hdr_length = p_fft_report->fft_hdr_length * 4;
+		fft_hdr_length = get_bitfield(
+				p_fft_report->fft_hdr_lts,
+				SPECTRAL_REPORT_LTS_HDR_LENGTH_SIZE_GEN3,
+				SPECTRAL_REPORT_LTS_HDR_LENGTH_POS_GEN3) * 4;
 		if (fft_hdr_length < 16) {
 			spectral_err("Wrong TLV length %u, detector id = %d",
 				     fft_hdr_length, detector_id);
@@ -1938,7 +3864,8 @@ target_if_consume_spectral_report_gen3(
 
 		report_len = (fft_hdr_length + 8);
 
-		target_if_process_sfft_report_gen3(p_fft_report, p_sfft);
+		target_if_process_sfft_report_gen3(p_fft_report, p_sfft,
+						   &spectral->rparams);
 		/* It is expected to have same detector id for
 		 * summary and fft report
 		 */
@@ -1966,10 +3893,14 @@ target_if_consume_spectral_report_gen3(
 				last_fft_timestamp[spectral_mode];
 		params.reset_delay = report->reset_delay;
 		params.raw_timestamp = p_sfft->timestamp;
-		params.tstamp = target_if_spectral_get_adjusted_timestamp(
+		ret = target_if_spectral_get_adjusted_timestamp(
 					&spectral->timestamp_war,
 					p_sfft->timestamp, report->reset_delay,
-					spectral_mode);
+					spectral_mode, &tstamp);
+		if (QDF_IS_STATUS_ERROR(ret))
+			goto fail;
+
+		params.tstamp = tstamp;
 		params.timestamp_war_offset = spectral->timestamp_war.
 				timestamp_war_offset[spectral_mode];
 		params.target_reset_count = spectral->timestamp_war.
@@ -1986,10 +3917,6 @@ target_if_consume_spectral_report_gen3(
 				goto fail;
 		}
 
-		if (spectral_debug_level & (DEBUG_SPECTRAL2 | DEBUG_SPECTRAL4))
-			target_if_dump_fft_report_gen3(spectral, spectral_mode,
-						       p_fft_report, p_sfft);
-
 		params.rssi         = rssi;
 
 		vdev = target_if_spectral_get_vdev(spectral, spectral_mode);
@@ -2000,7 +3927,10 @@ target_if_consume_spectral_report_gen3(
 			return -EPERM;
 		}
 		vdev_rxchainmask = wlan_vdev_mlme_get_rxchainmask(vdev);
-		QDF_ASSERT(vdev_rxchainmask != 0);
+		if (vdev_rxchainmask == 0) {
+			spectral_err("Vdev rxchainmask is zero.");
+			goto fail;
+		}
 		wlan_objmgr_vdev_release_ref(vdev, WLAN_SPECTRAL_ID);
 
 		chn_idx_lowest_enabled =
@@ -2028,10 +3958,15 @@ target_if_consume_spectral_report_gen3(
 			struct wlan_objmgr_psoc *psoc;
 			struct spectral_fft_bin_markers_160_165mhz *marker;
 
-			qdf_assert_always(spectral->pdev_obj);
+			if (!spectral->pdev_obj) {
+				spectral_err("pdev is null");
+				goto fail;
+			}
 			psoc = wlan_pdev_get_psoc(spectral->pdev_obj);
-			qdf_assert_always(psoc);
-
+			if (!psoc) {
+				spectral_err("psoc is null");
+				goto fail;
+			}
 			params.agc_total_gain_sec80 =
 				sscan_report_fields.sscan_agc_total_gain;
 			params.gainchange_sec80 =
@@ -2045,7 +3980,10 @@ target_if_consume_spectral_report_gen3(
 			params.datalen_sec80 = fft_hdr_length * 2;
 
 			marker = &spectral->rparams.marker[spectral_mode];
-			qdf_assert_always(marker->is_valid);
+			if (!marker->is_valid) {
+				/* update stats */
+				goto fail_no_print;
+			}
 			params.bin_pwr_data = temp +
 				marker->start_pri80 * fft_bin_size;
 			params.pwr_count = marker->num_pri80;
@@ -2065,10 +4003,30 @@ target_if_consume_spectral_report_gen3(
 			params.datalen = (fft_hdr_length * 4);
 		}
 
+		/* Apply byte-swap on the FFT bins.
+		 * NOTE: Until this point, bytes of the FFT bins could be in
+		 *       reverse order on a big-endian machine. If the consumers
+		 *       of FFT bins expects bytes in the correct order,
+		 *       they should use them only after this point.
+		 */
+		if (p_sops->byte_swap_fft_bins) {
+			ret = p_sops->byte_swap_fft_bins(
+						&spectral->rparams,
+						temp, fft_bin_count);
+			if (QDF_IS_STATUS_ERROR(ret)) {
+				spectral_err_rl("Byte-swap on the FFT bins failed");
+				goto fail;
+			}
+		}
+
+		if (spectral_debug_level & (DEBUG_SPECTRAL2 | DEBUG_SPECTRAL4))
+			target_if_dump_fft_report_gen3(spectral, spectral_mode,
+						       p_fft_report, p_sfft);
+
 		target_if_spectral_verify_ts(spectral, report->data,
 					     params.tstamp);
 	} else if (is_secondaryseg_expected(spectral, spectral_mode)) {
-		/* RSSI is in 1/2 dBm steps, Covert it to dBm scale */
+		/* RSSI is in 1/2 dBm steps, Convert it to dBm scale */
 		rssi = (sscan_report_fields.inband_pwr_db) >> 1;
 		params.agc_total_gain_sec80 =
 			sscan_report_fields.sscan_agc_total_gain;
@@ -2084,7 +4042,10 @@ target_if_consume_spectral_report_gen3(
 			goto fail;
 		}
 		p_fft_report = (struct spectral_phyerr_fft_report_gen3 *)data;
-		fft_hdr_length = p_fft_report->fft_hdr_length * 4;
+		fft_hdr_length = get_bitfield(
+				p_fft_report->fft_hdr_lts,
+				SPECTRAL_REPORT_LTS_HDR_LENGTH_SIZE_GEN3,
+				SPECTRAL_REPORT_LTS_HDR_LENGTH_POS_GEN3) * 4;
 		if (fft_hdr_length < 16) {
 			spectral_err("Wrong TLV length %u, detector id = %u",
 				     fft_hdr_length, detector_id);
@@ -2093,7 +4054,8 @@ target_if_consume_spectral_report_gen3(
 
 		report_len     = (fft_hdr_length + 8);
 
-		target_if_process_sfft_report_gen3(p_fft_report, p_sfft);
+		target_if_process_sfft_report_gen3(p_fft_report, p_sfft,
+						   &spectral->rparams);
 		/* It is expected to have same detector id for
 		 * summary and fft report
 		 */
@@ -2129,10 +4091,6 @@ target_if_consume_spectral_report_gen3(
 				goto fail;
 		}
 
-		if (spectral_debug_level & (DEBUG_SPECTRAL2 | DEBUG_SPECTRAL4))
-			target_if_dump_fft_report_gen3(spectral, spectral_mode,
-						       p_fft_report, p_sfft);
-
 		params.rssi_sec80 = rssi;
 
 		vdev = target_if_spectral_get_vdev(spectral, spectral_mode);
@@ -2143,7 +4101,10 @@ target_if_consume_spectral_report_gen3(
 			return -EPERM;
 		}
 		vdev_rxchainmask = wlan_vdev_mlme_get_rxchainmask(vdev);
-		QDF_ASSERT(vdev_rxchainmask != 0);
+		if (vdev_rxchainmask == 0) {
+			spectral_err("Vdev rxchainmask is zero.");
+			goto fail;
+		}
 		wlan_objmgr_vdev_release_ref(vdev, WLAN_SPECTRAL_ID);
 
 		chn_idx_lowest_enabled =
@@ -2165,6 +4126,28 @@ target_if_consume_spectral_report_gen3(
 		params.bin_pwr_data_sec80   =
 			(uint8_t *)((uint8_t *)p_fft_report +
 			 SPECTRAL_FFT_BINS_POS);
+
+		/* Apply byte-swap on the FFT bins.
+		 * NOTE: Until this point, bytes of the FFT bins could be in
+		 *       reverse order on a big-endian machine. If the consumers
+		 *       of FFT bins expects bytes in the correct order,
+		 *       they should use them only after this point.
+		 */
+		if (p_sops->byte_swap_fft_bins) {
+			ret = p_sops->byte_swap_fft_bins(
+					&spectral->rparams,
+					params.bin_pwr_data_sec80,
+					fft_bin_count);
+			if (QDF_IS_STATUS_ERROR(ret)) {
+				spectral_err_rl("Byte-swap on the FFT bins failed");
+				goto fail;
+			}
+		}
+
+		if (spectral_debug_level & (DEBUG_SPECTRAL2 | DEBUG_SPECTRAL4))
+			target_if_dump_fft_report_gen3(spectral, spectral_mode,
+						       p_fft_report, p_sfft);
+
 	} else {
 		spectral_err("Spectral state machine in undefined state");
 		goto fail;
@@ -2182,10 +4165,12 @@ target_if_consume_spectral_report_gen3(
 	return 0;
  fail:
 	spectral_err_rl("Error while processing Spectral report");
+fail_no_print:
 	if (spectral_mode != SPECTRAL_SCAN_MODE_INVALID)
 		reset_160mhz_delivery_state_machine(spectral, spectral_mode);
 	return -EPERM;
 }
+#endif /* OPTIMIZED_SAMP_MESSAGE */
 
 int target_if_spectral_process_report_gen3(
 	struct wlan_objmgr_pdev *pdev,
@@ -2194,13 +4179,18 @@ int target_if_spectral_process_report_gen3(
 	int ret = 0;
 	struct direct_buf_rx_data *payload = buf;
 	struct target_if_spectral *spectral;
-	struct spectral_report report;
+	struct spectral_report report = {0};
+	int samp_msg_index;
+	struct spectral_data_stats *spectral_dp_stats;
 
 	spectral = get_target_if_spectral_handle_from_pdev(pdev);
 	if (!spectral) {
 		spectral_err("Spectral target object is null");
 		return -EINVAL;
 	}
+
+	spectral_dp_stats = &spectral->data_stats;
+	spectral_dp_stats->spectral_rx_events++;
 
 	report.data = payload->vaddr;
 	if (payload->meta_data_valid) {
@@ -2223,9 +4213,13 @@ int target_if_spectral_process_report_gen3(
 					   1024);
 	}
 
+	samp_msg_index = spectral->spectral_sent_msg;
+
 	ret = target_if_consume_spectral_report_gen3(spectral, &report);
 
-	if (spectral_debug_level & DEBUG_SPECTRAL4)
+	/* Reset debug level when SAMP msg is sent successfully or on error */
+	if ((spectral_debug_level & DEBUG_SPECTRAL4) &&
+	    (ret != 0 || spectral->spectral_sent_msg == samp_msg_index + 1))
 		spectral_debug_level = DEBUG_SPECTRAL;
 
 	return ret;

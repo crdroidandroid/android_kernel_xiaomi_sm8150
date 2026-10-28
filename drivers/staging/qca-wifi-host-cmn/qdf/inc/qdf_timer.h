@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2014-2016, 2018-2019, 2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2014-2016, 2018-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -88,11 +89,11 @@ static inline void qdf_timer_start_on(qdf_timer_t *timer, int msec, int cpu)
  *
  * If QDF timer multiplier is set, the timeout value may get scaled.
  *
- * Return: none
+ * Return: true if @timer is already active, false if @timer was not active
  */
-static inline void qdf_timer_mod(qdf_timer_t *timer, int msec)
+static inline bool qdf_timer_mod(qdf_timer_t *timer, int msec)
 {
-	__qdf_timer_mod(timer, msec);
+	return __qdf_timer_mod(timer, msec);
 }
 
 /**
@@ -135,6 +136,32 @@ static inline bool qdf_timer_sync_cancel(qdf_timer_t *timer)
 static inline void qdf_timer_free(qdf_timer_t *timer)
 {
 	__qdf_timer_free(timer);
+}
+
+/**
+ * qdf_timer_delete() - Deactivate a timer
+ * @timer: timer to be deactivated
+ *
+ * The function only deactivates a pending timer.
+ *
+ * Return: 0 if timer is not pending, 1 if timer is not pending and deactivated
+ */
+static inline int qdf_timer_delete(struct timer_list *timer)
+{
+	return	__qdf_timer_delete(timer);
+}
+
+/**
+ * qdf_timer_delete_sync() - Deactivate a timer and wait for handler to finish
+ * @timer: timer to be deactivated
+ *
+ * The function deactivates timer and waits for any running handler to complete.
+ *
+ * Return: 0 if timer is not pending, 1 if timer is not pending and deactivated
+ */
+static inline int qdf_timer_delete_sync(struct timer_list *timer)
+{
+	return	__qdf_timer_delete_sync(timer);
 }
 
 #endif /* _QDF_TIMER_H */

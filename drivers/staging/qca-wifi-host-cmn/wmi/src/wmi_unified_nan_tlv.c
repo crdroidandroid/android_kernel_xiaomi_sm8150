@@ -1,6 +1,6 @@
-
 /*
  * Copyright (c) 2013-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -23,16 +23,45 @@
 #include <nan_public_structs.h>
 #include <wmi_unified_nan_api.h>
 #include <wlan_nan_msg_common_v2.h>
+#include <wlan_nan_msg.h>
+
+/**
+ * wmi_nan_get_tlv_type() - get TLV type from NAN DE event
+ * @ptlv: pointer to TLV header
+ *
+ * Return: 16 bit TLV type
+ */
+static inline uint16_t wmi_nan_get_tlv_type(uint8_t *ptlv)
+{
+	return (uint16_t)((*ptlv & 0xFF) | ((*(ptlv + 1) & 0xFF) << 8));
+}
+
+/**
+ * wmi_nan_get_tlv_len() - get TLV length from NAN DE event
+ * @ptlv: pointer to TLV header
+ *
+ * Return: 16 bit TLV length
+ */
+static inline uint16_t wmi_nan_get_tlv_len(uint8_t *ptlv)
+{
+	return (uint16_t)((*(ptlv + 2) & 0xFF) | ((*(ptlv + 3) & 0xFF) << 8));
+}
 
 static QDF_STATUS
 extract_nan_event_rsp_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 			  struct nan_event_params *evt_params,
-			  uint8_t **msg_buf)
+			  uint8_t **msg_buf, uint32_t nan_config)
 {
 	WMI_NAN_EVENTID_param_tlvs *event;
 	wmi_nan_event_hdr *nan_rsp_event_hdr;
 	nan_msg_header_t *nan_msg_hdr;
 	wmi_nan_event_info *nan_evt_info;
+	uint8_t *ptlv;
+	tNanEventIndMsg *nan_evt_msg;
+	uint16_t tlv_type;
+	uint16_t tlv_len;
+	tpNanCapabilitiesRspMsg capabilities_rsp_msg;
+	tpNanCapabilitiesRspParams capabilities_rsp;
 
 	/*
 	 * This is how received evt looks like
@@ -73,6 +102,12 @@ extract_nan_event_rsp_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 			 nan_rsp_event_hdr->data_len);
 		return QDF_STATUS_E_INVAL;
 	}
+
+	if (!event->data) {
+		wmi_err("event data is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
 	nan_msg_hdr = (nan_msg_header_t *)event->data;
 
 	switch (nan_msg_hdr->msg_id) {
@@ -96,16 +131,68 @@ extract_nan_event_rsp_tlv(wmi_unified_t wmi_handle, void *evt_buf,
 		evt_params->is_nan_enable_success = (nan_evt_info->status == 0);
 		evt_params->vdev_id = nan_evt_info->vdev_id;
 		break;
+	case NAN_MSG_ID_DISABLE_RSP:
+		evt_params->evt_type = nan_event_id_disable_rsp;
+		break;
 	case NAN_MSG_ID_DISABLE_IND:
 		evt_params->evt_type = nan_event_id_disable_ind;
 		break;
 	case NAN_MSG_ID_ERROR_RSP:
 		evt_params->evt_type = nan_event_id_error_rsp;
 		break;
+	case NAN_MSG_ID_DE_EVENT_IND:
+		evt_params->evt_type = nan_event_id_de_ind;
+		nan_evt_msg = (tNanEventIndMsg *)event->data;
+		ptlv = (uint8_t *)nan_evt_msg + sizeof(nan_msg_header_t);
+		if (!ptlv) {
+			wmi_err("DE event TLV is null");
+			return QDF_STATUS_E_NULL_VALUE;
+		}
+
+		tlv_type = wmi_nan_get_tlv_type(ptlv);
+		tlv_len = wmi_nan_get_tlv_len(ptlv);
+
+		if (tlv_len < QDF_MAC_ADDR_SIZE) {
+			wmi_err("TLV len %d is less than MAC addr size",
+				tlv_len);
+			return QDF_STATUS_E_INVAL;
+		}
+
+		if (evt_params->buf_len <
+		    sizeof(nan_msg_header_t) + WMI_TLV_HDR_SIZE + tlv_len) {
+			wmi_err("buf len %d is invalid", evt_params->buf_len);
+			return QDF_STATUS_E_INVAL;
+		}
+
+		switch (tlv_type) {
+		case NAN_TLV_TYPE_SELF_STA_MAC_ADDR:
+			ptlv += WMI_TLV_HDR_SIZE;
+			qdf_mem_copy(evt_params->nan_mac_addr.bytes, ptlv,
+				     QDF_MAC_ADDR_SIZE);
+			break;
+		default:
+			wmi_debug("not parsed tlv_type %d", tlv_type);
+			evt_params->evt_type = nan_event_id_generic_rsp;
+			break;
+		}
+		break;
+	case NAN_MSG_ID_CAPABILITIES_RSP:
+		evt_params->evt_type = nan_event_id_generic_rsp;
+		capabilities_rsp_msg = (tNanCapabilitiesRspMsg *)event->data;
+		capabilities_rsp = &capabilities_rsp_msg->capabilitiesRspParams;
+		wmi_debug("NAN pairing support: %d", nan_config);
+		if (!(nan_config & NAN_PARING_BIT)) {
+			capabilities_rsp->nanPairingSupported = 0;
+			wmi_err("NAN pairing support disabled");
+		}
+		break;
 	default:
 		evt_params->evt_type = nan_event_id_generic_rsp;
 		break;
 	}
+
+	wmi_debug("msg_id %d, evt_type %d", nan_msg_hdr->msg_id,
+		  evt_params->evt_type);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -115,7 +202,7 @@ extract_nan_event_rsp_tlv(wmi_unified_t wmi_handle, void *evt_buf,
  * @wmi_handle: wmi handle
  * @nan_msg: request data which will be non-null
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static QDF_STATUS send_nan_disable_req_cmd_tlv(wmi_unified_t wmi_handle,
 					       struct nan_disable_req *nan_msg)
@@ -228,7 +315,7 @@ static QDF_STATUS send_nan_disable_req_cmd_tlv(wmi_unified_t wmi_handle,
  * @wmi_handle: wmi handle
  * @nan_msg: request data which will be non-null
  *
- * Return: CDF status
+ * Return: QDF status
  */
 static QDF_STATUS send_nan_req_cmd_tlv(wmi_unified_t wmi_handle,
 				       struct nan_msg_params *nan_msg)
@@ -366,7 +453,7 @@ static QDF_STATUS nan_ndp_initiator_req_tlv(wmi_unified_t wmi_handle,
 	wmi_ndp_transport_ip_param *tcp_ip_param;
 
 	/*
-	 * WMI command expects 4 byte alligned len:
+	 * WMI command expects 4 byte aligned len:
 	 * round up ndp_cfg_len and ndp_app_info_len to 4 bytes
 	 */
 	ndp_cfg_len = qdf_roundup(ndp_req->ndp_config.ndp_cfg_len, 4);
@@ -406,6 +493,8 @@ static QDF_STATUS nan_ndp_initiator_req_tlv(wmi_unified_t wmi_handle,
 	cmd->nan_csid = ndp_req->ncs_sk_type;
 	cmd->nan_passphrase_len = ndp_req->passphrase.passphrase_len;
 	cmd->nan_servicename_len = ndp_req->service_name.service_name_len;
+	cmd->nan_csid_cap = ndp_req->ndp_add_params.csid_cap;
+	cmd->nan_gtk_required = ndp_req->ndp_add_params.gtk;
 
 	ch_tlv = (wmi_channel *)&cmd[1];
 	WMITLV_SET_HDR(ch_tlv, WMITLV_TAG_STRUC_wmi_channel,
@@ -462,6 +551,9 @@ static QDF_STATUS nan_ndp_initiator_req_tlv(wmi_unified_t wmi_handle,
 		 cmd->ndp_cfg_len, cmd->ndp_app_info_len, cmd->nan_pmk_len,
 		 cmd->nan_passphrase_len, cmd->nan_servicename_len);
 
+	wmi_debug("ndp_csid_cap %d, ndp_gtk_required %d", cmd->nan_csid_cap,
+		  cmd->nan_gtk_required);
+
 	wmi_mtrace(WMI_NDP_INITIATOR_REQ_CMDID, cmd->vdev_id, 0);
 	status = wmi_unified_cmd_send(wmi_handle, buf, len,
 				      WMI_NDP_INITIATOR_REQ_CMDID);
@@ -493,7 +585,7 @@ static QDF_STATUS nan_ndp_responder_req_tlv(wmi_unified_t wmi_handle,
 		 req->ndp_info.ndp_app_info_len);
 
 	/*
-	 * WMI command expects 4 byte alligned len:
+	 * WMI command expects 4 byte aligned len:
 	 * round up ndp_cfg_len and ndp_app_info_len to 4 bytes
 	 */
 	ndp_cfg_len = qdf_roundup(req->ndp_config.ndp_cfg_len, 4);
@@ -530,6 +622,8 @@ static QDF_STATUS nan_ndp_responder_req_tlv(wmi_unified_t wmi_handle,
 	cmd->nan_csid = req->ncs_sk_type;
 	cmd->nan_passphrase_len = req->passphrase.passphrase_len;
 	cmd->nan_servicename_len = req->service_name.service_name_len;
+	cmd->nan_csid_cap = req->ndp_add_params.csid_cap;
+	cmd->nan_gtk_required = req->ndp_add_params.gtk;
 
 	tlv_ptr = (uint8_t *)&cmd[1];
 	WMITLV_SET_HDR(tlv_ptr, WMITLV_TAG_ARRAY_BYTE, ndp_cfg_len);
@@ -584,6 +678,9 @@ static QDF_STATUS nan_ndp_responder_req_tlv(wmi_unified_t wmi_handle,
 		 cmd->nan_pmk_len, cmd->nan_passphrase_len,
 		 cmd->nan_servicename_len);
 
+	wmi_debug("ndp_csid_cap %d, ndp_gtk_required %d", cmd->nan_csid_cap,
+		  cmd->nan_gtk_required);
+
 	wmi_mtrace(WMI_NDP_RESPONDER_REQ_CMDID, cmd->vdev_id, 0);
 	status = wmi_unified_cmd_send(wmi_handle, buf, len,
 				      WMI_NDP_RESPONDER_REQ_CMDID);
@@ -606,7 +703,7 @@ static QDF_STATUS nan_ndp_end_req_tlv(wmi_unified_t wmi_handle,
 
 	/* len of tlv following fixed param  */
 	ndp_end_req_len = sizeof(wmi_ndp_end_req) * req->num_ndp_instances;
-	/* above comes out to 4 byte alligned already, no need of padding */
+	/* above comes out to 4 byte aligned already, no need of padding */
 	len = sizeof(*cmd) + ndp_end_req_len + WMI_TLV_HDR_SIZE;
 	buf = wmi_buf_alloc(wmi_handle, len);
 	if (!buf) {
@@ -632,6 +729,16 @@ static QDF_STATUS nan_ndp_end_req_tlv(wmi_unified_t wmi_handle,
 			       (sizeof(*ndp_end_req_lst) - WMI_TLV_HDR_SIZE));
 
 		ndp_end_req_lst[i].ndp_instance_id = req->ndp_ids[i];
+
+		/*
+		 * vdev_id is added in NDP END TLV to facilitate fw to give it
+		 * back in the NDP END indication.
+		 */
+		if (req->vdev) {
+			ndp_end_req_lst[i].vdev_id =
+						wlan_vdev_get_id(req->vdev);
+			ndp_end_req_lst[i].vdev_id_valid = 1;
+		}
 	}
 
 	wmi_mtrace(WMI_NDP_END_REQ_CMDID, NO_SESSION, 0);
@@ -642,6 +749,54 @@ static QDF_STATUS nan_ndp_end_req_tlv(wmi_unified_t wmi_handle,
 		wmi_buf_free(buf);
 	}
 
+	return status;
+}
+
+static QDF_STATUS
+nan_ndp_update_config_tlv(wmi_unified_t wmi_handle,
+			  struct nan_datapath_update_config *req)
+{
+	uint16_t len;
+	wmi_buf_t buf;
+	QDF_STATUS status;
+	wmi_ndp_set_latency_tput_fixed_param *cmd;
+	uint32_t vdev_id = 0;
+
+	vdev_id = wlan_vdev_get_id(req->vdev);
+	wmi_debug("vdev_id: %d, ndp_instance_id: %d, latency_ms: %d, tput_mbps: %d",
+		  vdev_id,
+		  req->ndp_instance_id,
+		  req->latency_ms,
+		  req->tput_mbps);
+
+	/* allocated memory for fixed params as well as variable size data  */
+	len = sizeof(*cmd);
+
+	buf = wmi_buf_alloc(wmi_handle, len);
+	if (!buf)
+		return QDF_STATUS_E_NOMEM;
+
+	cmd = (wmi_ndp_set_latency_tput_fixed_param *)wmi_buf_data(buf);
+	WMITLV_SET_HDR(&cmd->tlv_header,
+		       WMITLV_TAG_STRUC_wmi_ndp_set_latency_tput_fixed_param,
+		       WMITLV_GET_STRUCT_TLVLEN(
+			       wmi_ndp_set_latency_tput_fixed_param));
+	cmd->vdev_id = vdev_id;
+	cmd->ndp_instance_id = req->ndp_instance_id;
+	cmd->latency_ms = req->latency_ms;
+	cmd->tput_mbps = req->tput_mbps;
+
+	wmi_debug("latency_ms: %d, tput_mbps: %d",
+		  cmd->latency_ms, cmd->tput_mbps);
+
+	wmi_mtrace(WMI_NDP_SET_LATENCY_TPUT_CMDID, cmd->vdev_id, 0);
+	status = wmi_unified_cmd_send(wmi_handle, buf, len,
+				      WMI_NDP_SET_LATENCY_TPUT_CMDID);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		wmi_err("WMI_NDP_SET_LATENCY_TPUT_CMDID failed, ret: %d",
+			status);
+		wmi_buf_free(buf);
+	}
 	return status;
 }
 
@@ -750,6 +905,13 @@ static QDF_STATUS extract_ndp_ind_tlv(wmi_unified_t wmi_handle,
 		return QDF_STATUS_E_INVAL;
 	}
 
+	if (fixed_params->service_id_len > event->num_service_id) {
+		wmi_err("FW msg service id len %d more than TLV hdr %d",
+			fixed_params->service_id_len,
+			event->num_service_id);
+		return QDF_STATUS_E_INVAL;
+	}
+
 	if (fixed_params->ndp_cfg_len >
 		(WMI_SVC_MSG_MAX_SIZE - sizeof(*fixed_params))) {
 		wmi_err("excess wmi buffer: ndp_cfg_len %d",
@@ -775,6 +937,15 @@ static QDF_STATUS extract_ndp_ind_tlv(wmi_unified_t wmi_handle,
 		return QDF_STATUS_E_INVAL;
 	}
 
+	total_array_len += fixed_params->nan_scid_len;
+
+	if (fixed_params->service_id_len >
+	    (WMI_SVC_MSG_MAX_SIZE - total_array_len)) {
+		wmi_err("excess wmi buffer: service_cfg_len %d",
+			fixed_params->service_id_len);
+		return QDF_STATUS_E_INVAL;
+	}
+
 	rsp->vdev =
 		wlan_objmgr_get_vdev_by_id_from_psoc(wmi_handle->soc->wmi_psoc,
 						     fixed_params->vdev_id,
@@ -787,13 +958,15 @@ static QDF_STATUS extract_ndp_ind_tlv(wmi_unified_t wmi_handle,
 	rsp->ndp_instance_id = fixed_params->ndp_instance_id;
 	rsp->role = fixed_params->self_ndp_role;
 	rsp->policy = fixed_params->accept_policy;
+	rsp->ndp_add_params.csid_cap = fixed_params->nan_csid_cap;
+	rsp->ndp_add_params.gtk = fixed_params->nan_gtk_required;
 
 	WMI_MAC_ADDR_TO_CHAR_ARRAY(&fixed_params->peer_ndi_mac_addr,
 				rsp->peer_mac_addr.bytes);
 	WMI_MAC_ADDR_TO_CHAR_ARRAY(&fixed_params->peer_discovery_mac_addr,
 				rsp->peer_discovery_mac_addr.bytes);
 
-	wmi_debug("WMI_NDP_INDICATION_EVENTID(0x%X) received. vdev %d service_instance %d, ndp_instance %d, role %d, policy %d csid: %d, scid_len: %d, peer_addr: "QDF_MAC_ADDR_FMT", peer_disc_addr: "QDF_MAC_ADDR_FMT" ndp_cfg - %d bytes ndp_app_info - %d bytes",
+	wmi_debug("WMI_NDP_INDICATION_EVENTID(0x%X) received. vdev %d service_instance %d, ndp_instance %d, role %d, policy %d csid: %d, scid_len: %d, peer_addr: "QDF_MAC_ADDR_FMT", peer_disc_addr: "QDF_MAC_ADDR_FMT" ndp_cfg - %d bytes ndp_app_info - %d bytes ndp_csid_caps %d, ndp_gtk_required %d",
 		 WMI_NDP_INDICATION_EVENTID, fixed_params->vdev_id,
 		 fixed_params->service_instance_id,
 		 fixed_params->ndp_instance_id, fixed_params->self_ndp_role,
@@ -802,7 +975,8 @@ static QDF_STATUS extract_ndp_ind_tlv(wmi_unified_t wmi_handle,
 		 QDF_MAC_ADDR_REF(rsp->peer_mac_addr.bytes),
 		 QDF_MAC_ADDR_REF(rsp->peer_discovery_mac_addr.bytes),
 		 fixed_params->ndp_cfg_len,
-		 fixed_params->ndp_app_info_len);
+		 fixed_params->ndp_app_info_len, rsp->ndp_add_params.csid_cap,
+		 rsp->ndp_add_params.gtk);
 
 	rsp->ncs_sk_type = fixed_params->nan_csid;
 	if (event->ndp_cfg) {
@@ -840,6 +1014,18 @@ static QDF_STATUS extract_ndp_ind_tlv(wmi_unified_t wmi_handle,
 	}
 	wmi_debug("IPv6 addr present: %d, addr: %pI6",
 		 rsp->is_ipv6_addr_present, rsp->ipv6_addr);
+
+	rsp->is_service_id_present = false;
+	if (fixed_params->service_id_len && event->service_id) {
+		if (fixed_params->service_id_len < NDP_SERVICE_ID_LEN) {
+			wmi_err("Invalid service id length %d",
+				event->num_service_id);
+			return QDF_STATUS_E_INVAL;
+		}
+		rsp->is_service_id_present = true;
+		qdf_mem_copy(rsp->service_id, event->service_id,
+			     NDP_SERVICE_ID_LEN);
+	}
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -946,6 +1132,7 @@ static QDF_STATUS extract_ndp_confirm_tlv(wmi_unified_t wmi_handle,
 		rsp->ch[i].freq = event->ndp_channel_list[i].mhz;
 		rsp->ch[i].nss = event->nss_list[i];
 		ch_mode = WMI_GET_CHANNEL_MODE(&event->ndp_channel_list[i]);
+		rsp->ch[i].phymode = ch_mode;
 		rsp->ch[i].ch_width = wmi_get_ch_width_from_phy_mode(wmi_handle,
 								     ch_mode);
 		if (ndi_dbs) {
@@ -1173,6 +1360,7 @@ static QDF_STATUS extract_ndp_sch_update_tlv(wmi_unified_t wmi_handle,
 		ind->ch[i].freq = event->ndl_channel_list[i].mhz;
 		ind->ch[i].nss = event->nss_list[i];
 		ch_mode = WMI_GET_CHANNEL_MODE(&event->ndl_channel_list[i]);
+		ind->ch[i].phymode = ch_mode;
 		ind->ch[i].ch_width = wmi_get_ch_width_from_phy_mode(wmi_handle,
 								     ch_mode);
 		if (ndi_dbs) {
@@ -1205,6 +1393,7 @@ void wmi_nan_attach_tlv(wmi_unified_t wmi_handle)
 	ops->send_ndp_initiator_req_cmd = nan_ndp_initiator_req_tlv;
 	ops->send_ndp_responder_req_cmd = nan_ndp_responder_req_tlv;
 	ops->send_ndp_end_req_cmd = nan_ndp_end_req_tlv;
+	ops->send_ndp_update_config_cmd = nan_ndp_update_config_tlv;
 	ops->extract_ndp_initiator_rsp = extract_ndp_initiator_rsp_tlv;
 	ops->extract_ndp_ind = extract_ndp_ind_tlv;
 	ops->extract_nan_msg = extract_nan_msg_tlv,

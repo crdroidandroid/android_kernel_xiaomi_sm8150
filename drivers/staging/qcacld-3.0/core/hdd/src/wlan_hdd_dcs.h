@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -25,6 +26,8 @@
 #define WLAN_HDD_DCS_H
 
 #include <wlan_hdd_main.h>
+#include "wlan_dcs_ucfg_api.h"
+#include "wlan_ll_sap_public_structs.h"
 
 #ifdef DCS_INTERFERENCE_DETECTION
 /**
@@ -47,9 +50,9 @@ void hdd_dcs_register_cb(struct hdd_context *hdd_ctx);
  *
  * Return: None
  */
-void hdd_dcs_hostapd_set_chan(struct hdd_context *hdd_ctx,
-			      uint8_t vdev_id,
-			      qdf_freq_t dcs_ch_freq);
+QDF_STATUS hdd_dcs_hostapd_set_chan(struct hdd_context *hdd_ctx,
+				    uint8_t vdev_id,
+				    qdf_freq_t dcs_ch_freq);
 
 /**
  * hdd_dcs_chan_select_complete() - dcs triggered channel select
@@ -73,15 +76,50 @@ void hdd_dcs_chan_select_complete(struct hdd_adapter *adapter);
  * Return: None
  */
 void hdd_dcs_clear(struct hdd_adapter *adapter);
+
+/*
+ * hdd_dcs_trigger_csa_for_ll_lt_sap() - trigger csa for ll lt sap
+ * @psoc: psoc object
+ * @hdd_ctx: hdd context
+ * @vdev_id: vdev id
+ * @src: CSA source
+ *
+ * Return: None
+ */
+void hdd_dcs_trigger_csa_for_ll_lt_sap(struct wlan_objmgr_psoc *psoc,
+				       struct hdd_context *hdd_ctx,
+				       uint8_t vdev_id,
+				       enum ll_sap_csa_source src);
+
+#ifdef WLAN_FEATURE_VDEV_DCS
+/**
+ * hdd_send_dcs_cmd() - Send dcs command to firmware
+ * @psoc: pointer to psoc
+ * @mac_id: mac_id
+ * @vdev_id: vdev_id
+ *
+ * Return: None
+ */
+void hdd_send_dcs_cmd(struct wlan_objmgr_psoc *psoc,
+		      uint32_t mac_id, uint8_t vdev_id);
+#else
+static inline
+void hdd_send_dcs_cmd(struct wlan_objmgr_psoc *psoc,
+		      uint32_t mac_id, uint8_t vdev_id)
+{
+	ucfg_wlan_dcs_cmd(psoc, mac_id, true);
+}
+#endif
 #else
 static inline void hdd_dcs_register_cb(struct hdd_context *hdd_ctx)
 {
 }
 
-static inline void hdd_dcs_hostapd_set_chan(struct hdd_context *hdd_ctx,
-					    uint8_t vdev_id,
-					    qdf_freq_t dcs_ch_freq)
+static inline QDF_STATUS hdd_dcs_hostapd_set_chan(struct hdd_context *hdd_ctx,
+						  uint8_t vdev_id,
+						  qdf_freq_t dcs_ch_freq)
 {
+	return QDF_STATUS_SUCCESS;
 }
 
 static inline void hdd_dcs_chan_select_complete(struct hdd_adapter *adapter)
@@ -91,6 +129,20 @@ static inline void hdd_dcs_chan_select_complete(struct hdd_adapter *adapter)
 static inline void hdd_dcs_clear(struct hdd_adapter *adapter)
 {
 }
-#endif
 
+static inline
+void hdd_send_dcs_cmd(struct wlan_objmgr_psoc *psoc,
+		      uint32_t mac_id, uint8_t vdev_id)
+{
+}
+
+static inline
+void hdd_dcs_trigger_csa_for_ll_lt_sap(struct wlan_objmgr_psoc *psoc,
+				       struct hdd_context *hdd_ctx,
+				       uint8_t vdev_id,
+				       enum ll_sap_csa_source src)
+{
+}
+
+#endif
 #endif /* end #if !defined(WLAN_HDD_DCS_H) */

@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2017-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -81,6 +82,7 @@ int hdd_objmgr_release_and_destroy_psoc(struct hdd_context *hdd_ctx);
 /**
  * hdd_objmgr_update_tgt_max_vdev_psoc() - Update target max vdev number
  * @hdd_ctx: Hdd context
+ * @max_vdev: Max number of supported vdevs
  *
  * This API update target max vdev number to psoc object
  *
@@ -110,32 +112,6 @@ int hdd_objmgr_create_and_store_pdev(struct hdd_context *hdd_ctx);
 int hdd_objmgr_release_and_destroy_pdev(struct hdd_context *hdd_ctx);
 
 /**
- * hdd_objmgr_get_vdev() - Get reference of vdev from adapter
- * @adapter: hdd adapter
- *
- * This API gets vdev object reference from hdd adapter
- *
- * Return: pointer to vdev object for success, NULL for failure
- */
-#define hdd_objmgr_get_vdev(adapter) \
-	__hdd_objmgr_get_vdev(adapter, __func__)
-struct wlan_objmgr_vdev *__hdd_objmgr_get_vdev(struct hdd_adapter *adapter,
-					       const char *func);
-
-/**
- * hdd_objmgr_put_vdev() - Release reference of vdev object
- * @vdev: pointer to vdev object
- *
- * This API releases vdev object reference which was acquired using
- * hdd_objmgr_get_vdev().
- *
- * Return: void
- */
-#define hdd_objmgr_put_vdev(vdev) \
-	__hdd_objmgr_put_vdev(vdev, __func__)
-void __hdd_objmgr_put_vdev(struct wlan_objmgr_vdev *vdev, const char *func);
-
-/**
  * hdd_objmgr_set_peer_mlme_auth_state() - set the peer mlme auth state
  * @vdev: vdev pointer
  * @is_authenticated: Peer mlme auth state true/false
@@ -159,4 +135,54 @@ int hdd_objmgr_set_peer_mlme_auth_state(struct wlan_objmgr_vdev *vdev,
 int hdd_objmgr_set_peer_mlme_state(struct wlan_objmgr_vdev *vdev,
 				   enum wlan_peer_state peer_state);
 
+/**
+ * hdd_objmgr_get_vdev_by_user() - Get reference of vdev from adapter
+ *  with user id
+ * @link_info: Pointer of link_info in HDD adapter
+ * @dbgid: reference count dbg id
+ *
+ * Return: pointer to vdev object for success, NULL for failure
+ */
+#ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define hdd_objmgr_get_vdev_by_user(link_info, dbgid) \
+	__hdd_objmgr_get_vdev_by_user(link_info, dbgid, __func__, __LINE__)
+struct wlan_objmgr_vdev *
+__hdd_objmgr_get_vdev_by_user(struct wlan_hdd_link_info *link_info,
+			      wlan_objmgr_ref_dbgid id,
+			      const char *func,
+			      int line);
+#else
+#define hdd_objmgr_get_vdev_by_user(link_info, dbgid) \
+	__hdd_objmgr_get_vdev_by_user(link_info, dbgid, __func__)
+struct wlan_objmgr_vdev *
+__hdd_objmgr_get_vdev_by_user(struct wlan_hdd_link_info *link_info,
+			      wlan_objmgr_ref_dbgid id,
+			      const char *func);
+#endif
+
+/**
+ * hdd_objmgr_put_vdev_by_user() - Release reference of vdev object with
+ *  user id
+ * @vdev: pointer to vdev object
+ * @dbgid: reference count dbg id
+ *
+ * This API releases vdev object reference which was acquired using
+ * hdd_objmgr_get_vdev_by_user().
+ *
+ * Return: void
+ */
+#ifdef WLAN_OBJMGR_REF_ID_TRACE
+#define hdd_objmgr_put_vdev_by_user(vdev, dbgid) \
+	__hdd_objmgr_put_vdev_by_user(vdev, dbgid, __func__, __LINE__)
+void
+__hdd_objmgr_put_vdev_by_user(struct wlan_objmgr_vdev *vdev,
+			      wlan_objmgr_ref_dbgid id, const char *func,
+			      int line);
+#else
+#define hdd_objmgr_put_vdev_by_user(vdev, dbgid) \
+	__hdd_objmgr_put_vdev_by_user(vdev, dbgid, __func__)
+void
+__hdd_objmgr_put_vdev_by_user(struct wlan_objmgr_vdev *vdev,
+			      wlan_objmgr_ref_dbgid id, const char *func);
+#endif
 #endif /* end #if !defined(WLAN_HDD_OBJECT_MANAGER_H) */

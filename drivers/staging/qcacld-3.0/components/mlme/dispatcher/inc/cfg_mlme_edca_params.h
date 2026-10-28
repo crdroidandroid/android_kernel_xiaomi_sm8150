@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2011-2019 The Linux Foundation. All rights reserved.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2011-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -515,7 +515,7 @@
  * Cwmin value for QCA_WLAN_AC_VO. CWVomin = 2^gEdcaVoCwmin -1
  *
  * Related: If gEnableEdcaParams is set to 1, params gEdcaVoCwmin etc
- * are aplicable
+ * are applicable
  *
  * Supported Feature: STA
  *
@@ -542,7 +542,7 @@
  * Cwmax value for QCA_WLAN_AC_VO. CWVomax = 2^gEdcaVoCwmax -1
  *
  * Related: If gEnableEdcaParams is set to 1, params gEdcaVoCwmin
- * etc are aplicable
+ * etc are applicable
  *
  * Supported Feature: STA
  *
@@ -568,7 +568,7 @@
  * This ini is used to set default Aifs value for QCA_WLAN_AC_VO
  *
  * Related: If gEnableEdcaParams is set to 1, params gEdcaVoCwmin
- * etc are aplicable
+ * etc are applicable
  *
  * Supported Feature: STA
  *
@@ -595,7 +595,7 @@
  * Cwmin value for QCA_WLAN_AC_VI. CWVimin = 2^gEdcaViCwmin -1
  *
  * Related: If gEnableEdcaParams is set to 1, params gEdcaVoCwmin
- * etc are aplicable
+ * etc are applicable
  *
  * Supported Feature: STA
  *
@@ -622,7 +622,7 @@
  * Cwmax value for QCA_WLAN_AC_VI. CWVimax = 2^gEdcaViCwmax -1
  *
  * Related: If gEnableEdcaParams is set to 1, params gEdcaVoCwmin
- * etc are aplicable
+ * etc are applicable
  *
  * Supported Feature: STA
  *
@@ -648,7 +648,7 @@
  * This ini is used to set default Aifs value for QCA_WLAN_AC_VI
  *
  * Related: If gEnableEdcaParams is set to 1, params gEdcaVoCwmin
- * etc are aplicable
+ * etc are applicable
  *
  * Supported Feature: STA
  *
@@ -675,7 +675,7 @@
  * Cwmin value for QCA_WLAN_AC_BK. CWBkmin = 2^gEdcaBkCwmin -1
  *
  * Related: If gEnableEdcaParams is set to 1, params gEdcaVoCwmin
- * etc are aplicable
+ * etc are applicable
  *
  * Supported Feature: STA
  *
@@ -701,7 +701,7 @@
  * Cwmax value for QCA_WLAN_AC_BK. CWBkmax = 2^gEdcaBkCwmax -1
  *
  * Related: If gEnableEdcaParams is set to 1, params gEdcaVoCwmin
- * etc are aplicable
+ * etc are applicable
  *
  * Supported Feature: STA
  *
@@ -727,7 +727,7 @@
  * This ini is used to set default Aifs value for QCA_WLAN_AC_BK
  *
  * Related: If gEnableEdcaParams is set to 1, params gEdcaVoCwmin
- * etc are aplicable
+ * etc are applicable
  *
  * Supported Feature: STA
  *
@@ -754,7 +754,7 @@
  * Cwmin value for QCA_WLAN_AC_BE. CWBemin = 2^gEdcaBeCwmin
  *
  * Related: If gEnableEdcaParams is set to 1, params gEdcaVoCwmin
- * etc are aplicable
+ * etc are applicable
  *
  * Supported Feature: STA
  *
@@ -781,7 +781,7 @@
  * Cwmax value for QCA_WLAN_AC_BE. CWBemax = 2^gEdcaBeCwmax -1
  *
  * Related: If gEnableEdcaParams is set to 1, params gEdcaVoCwmin
- * etc are aplicable
+ * etc are applicable
  *
  * Supported Feature: STA
  *
@@ -808,7 +808,7 @@
  * This ini is used to set default Aifs value for QCA_WLAN_AC_BE
  *
  * Related: If gEnableEdcaParams is set to 1, params gEdcaVoCwmin
- * etc are aplicable
+ * etc are applicable
  *
  * Supported Feature: STA
  *
@@ -823,6 +823,35 @@
 		3, \
 		CFG_VALUE_OR_DEFAULT, \
 		"default Aifs value for QCA_WLAN_AC_BE")
+
+/*
+ * <ini>
+ * edca_param_type - Edca param type
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This ini is used to configure edca or pifs param for low latency SAP.
+ * If edca_param_type is set to 0 then host configures edca param and
+ * send it to firmware via WMI cmd and earbud via OTA frame. If it set to
+ * to 1 then host configures pifs param and send it to firmware via WMI
+ * cmd and earbud via OTA frame.
+ *
+ * Related: None
+ *
+ * Supported Feature: STA
+ *
+ * Usage: Internal/External
+ *
+ * </ini>
+ */
+#define CFG_EDCA_PIFS_PARAM_TYPE CFG_INI_UINT( \
+		"edca_param_type", \
+		0, \
+		1, \
+		0, \
+		CFG_VALUE_OR_DEFAULT, \
+		"Edca param type")
 
 #define CFG_EDCA_PARAMS_ALL \
 	CFG(CFG_EDCA_ANI_ACBK_LOCAL) \
@@ -862,6 +891,7 @@
 	CFG(CFG_EDCA_BE_CWMIN) \
 	CFG(CFG_EDCA_BE_CWMAX) \
 	CFG(CFG_ENABLE_WMM_TXOP) \
-	CFG(CFG_EDCA_BE_AIFS)
+	CFG(CFG_EDCA_BE_AIFS) \
+	CFG(CFG_EDCA_PIFS_PARAM_TYPE)
 
 #endif  /* __CFG_MLME_EDCA__PARAM_H */

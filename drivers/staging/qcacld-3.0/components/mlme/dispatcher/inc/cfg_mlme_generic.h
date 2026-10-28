@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -24,18 +24,15 @@
 #ifndef __CFG_MLME_GENERIC_H
 #define __CFG_MLME_GENERIC_H
 
-#ifdef WLAN_FEATURE_11W
 #define CFG_PMF_SA_QUERY_MAX_RETRIES_TYPE	CFG_INI_UINT
 #define CFG_PMF_SA_QUERY_RETRY_INTERVAL_TYPE	CFG_INI_UINT
-#else
-#define CFG_PMF_SA_QUERY_MAX_RETRIES_TYPE	CFG_UINT
-#define CFG_PMF_SA_QUERY_RETRY_INTERVAL_TYPE	CFG_UINT
-#endif /*WLAN_FEATURE_11W*/
 
 /**
  * enum monitor_mode_concurrency - Monitor mode concurrency
  * @MONITOR_MODE_CONC_NO_SUPPORT: No concurrency supported with monitor mode
  * @MONITOR_MODE_CONC_STA_SCAN_MON: STA + monitor mode concurrency is supported
+ * @MONITOR_MODE_CONC_AFTER_LAST: last value in enum
+ * @MONITOR_MODE_CONC_MAX: max value supported
  */
 enum monitor_mode_concurrency {
 	MONITOR_MODE_CONC_NO_SUPPORT,
@@ -43,6 +40,158 @@ enum monitor_mode_concurrency {
 	MONITOR_MODE_CONC_AFTER_LAST,
 	MONITOR_MODE_CONC_MAX = MONITOR_MODE_CONC_AFTER_LAST - 1,
 };
+
+/**
+ * enum wlan_wds_mode - wds mode
+ * @WLAN_WDS_MODE_DISABLED: WDS is disabled
+ * @WLAN_WDS_MODE_REPEATER: WDS repeater mode
+ * @WLAN_WDS_MODE_LAST: last value in enum
+ * @WLAN_WDS_MODE_MAX: max value supported
+ * This is used for 'type' values in wds_mode
+ */
+enum wlan_wds_mode {
+	WLAN_WDS_MODE_DISABLED  =  0,
+	WLAN_WDS_MODE_REPEATER  =  1,
+	/* keep this last */
+	WLAN_WDS_MODE_LAST,
+	WLAN_WDS_MODE_MAX = WLAN_WDS_MODE_LAST - 1,
+};
+
+/**
+ * enum wlan_eht_mode - EHT mode of operation
+ * @WLAN_EHT_MODE_DISABLED: EHT is disabled
+ * @WLAN_EHT_MODE_SLO: Single-link operation mode
+ * @WLAN_EHT_MODE_MLSR: Multi-link Single-Radio mode
+ * @WLAN_EHT_MODE_MLMR: Multi-link Multi-Radio mode
+ * @WLAN_EHT_MODE_EMLSR: Enhanced Multi-link Single-Radio mode
+ * @WLAN_EHT_MODE_LAST: last value in enum
+ * @WLAN_EHT_MODE_MAX: max value supported
+ *
+ * This is used for 'type' values in eht_mode
+ */
+enum wlan_eht_mode {
+	WLAN_EHT_MODE_DISABLED  = 0,
+	WLAN_EHT_MODE_SLO       = 1,
+	WLAN_EHT_MODE_MLSR      = 2,
+	WLAN_EHT_MODE_MLMR      = 3,
+	WLAN_EHT_MODE_EMLSR     = 4,
+	/* keep this last */
+	WLAN_EHT_MODE_LAST,
+	WLAN_EHT_MODE_MAX = WLAN_EHT_MODE_LAST - 1,
+};
+
+/**
+ * enum wlan_emlsr_action_mode - EMLSR action mode
+ * @WLAN_EMLSR_MODE_DISABLED: EMLSR is disabled
+ * @WLAN_EMLSR_MODE_ENTER: Enter EMLSR operation mode
+ * @WLAN_EMLSR_MODE_EXIT: Exit EMLSR operation mode
+ * @WLAN_EMLSR_MODE_LAST: last value in enum
+ * @WLAN_EMLSR_MODE_MAX: max value supported
+ *
+ * This is used for 'type' values in emlsr_mode
+ */
+enum wlan_emlsr_action_mode {
+	WLAN_EMLSR_MODE_DISABLED = 0,
+	WLAN_EMLSR_MODE_ENTER    = 1,
+	WLAN_EMLSR_MODE_EXIT     = 2,
+	/* keep this last */
+	WLAN_EMLSR_MODE_LAST,
+	WLAN_EMLSR_MODE_MAX = WLAN_EMLSR_MODE_LAST - 1,
+};
+
+/**
+ * enum wlan_t2lm_negotiation_support - TID-to-link mapping negotiation support
+ * @WLAN_T2LM_DISABLE: T2LM support is disabled
+ * @WLAN_T2LM_SAME_LINK_SET: Mapping of all TIDs to the same link set, both DL
+ * and UL
+ * @WLAN_T2LM_RESERVED: This value is Reserved
+ * @WLAN_T2LM_SAME_DIFF_LINK_SET: Mapping of each TID to the same or different
+ * link set
+ * @WLAN_T2LM_SUPPORT_LAST: last value in enum
+ * @WLAN_T2LM_SUPPORT_MAX: max value supported
+ *
+ * This is used for 'type' values in T2LM support
+ */
+enum wlan_t2lm_negotiation_support {
+	WLAN_T2LM_DISABLE            = 0,
+	WLAN_T2LM_SAME_LINK_SET      = 1,
+	WLAN_T2LM_RESERVED           = 2,
+	WLAN_T2LM_SAME_DIFF_LINK_SET = 3,
+	/* keep this last */
+	WLAN_T2LM_SUPPORT_LAST,
+	WLAN_T2LM_SUPPORT_MAX = WLAN_T2LM_SUPPORT_LAST - 1,
+};
+
+/**
+ * enum debug_packet_log_type - Debug packet log type
+ * @DEBUG_PKTLOG_TYPE_NONE: Debug packet log is disabled
+ * @DEBUG_PKTLOG_TYPE_MGMT: Management frames logging is enabled.
+ * @DEBUG_PKTLOG_TYPE_EAPOL: EAPOL packets logging is enabled.
+ * @DEBUG_PKTLOG_TYPE_DHCP: DHCP packets logging is enabled.
+ * @DEBUG_PKTLOG_TYPE_ACTION: Action frames logging is enabled.
+ * @DEBUG_PKTLOG_TYPE_ARP: ARP packets logging is enabled.
+ */
+enum debug_packet_log_type {
+	DEBUG_PKTLOG_TYPE_NONE   = 0x0,
+	DEBUG_PKTLOG_TYPE_MGMT   = 0x1,
+	DEBUG_PKTLOG_TYPE_EAPOL  = 0x2,
+	DEBUG_PKTLOG_TYPE_DHCP   = 0x4,
+	DEBUG_PKTLOG_TYPE_ACTION = 0x8,
+	DEBUG_PKTLOG_TYPE_ARP    = 0x10,
+};
+
+/**
+ * enum t2lm_negotiation_support: t2lm negotiation supported
+ * @T2LM_NEGOTIATION_DISABLED: T2LM is disabled
+ * @T2LM_NEGOTIATION_ALL_TIDS_TO_SUBSET_OF_LINKS: supports the mapping
+ * of all TIDs to the same link set both DL and UL.
+ * @T2LM_NEGOTIATION_RESERVED:
+ * this mapping value is reserved.
+ * @T2LM_NEGOTIATION_DISJOINT_MAPPING: supports the mapping of
+ * each TID to the same or different link set.
+ * @T2LM_NEGOTIATION_LAST: last value in enum
+ * @T2LM_NEGOTIATION_MAX: max value supported
+ */
+enum t2lm_negotiation_support {
+	T2LM_NEGOTIATION_DISABLED = 0,
+	T2LM_NEGOTIATION_ALL_TIDS_TO_SUBSET_OF_LINKS = 1,
+	T2LM_NEGOTIATION_RESERVED = 2,
+	T2LM_NEGOTIATION_DISJOINT_MAPPING  = 3,
+	T2LM_NEGOTIATION_LAST,
+	/* keep this last */
+	T2LM_NEGOTIATION_MAX = T2LM_NEGOTIATION_LAST - 1,
+};
+
+/**
+ * enum wlan_epcs_capability - EPCS capability
+ * @WLAN_EPCS_CAP_DISABLED: EPCS capability disable
+ * @WLAN_EPCS_CAP_ENABLE: EPCS capability enable
+ * @WLAN_EPCS_CAP_LAST: last value in enum
+ * @WLAN_EPCS_CAP_MAX: max value supported
+ */
+enum wlan_epcs_capability {
+	WLAN_EPCS_CAP_DISABLED  =  0,
+	WLAN_EPCS_CAP_ENABLE  =  1,
+	/* keep this last */
+	WLAN_EPCS_CAP_LAST,
+	WLAN_EPCS_CAP_MAX = WLAN_EPCS_CAP_LAST - 1,
+};
+
+/**
+ * enum wlan_epcs_frame - EPCS frame type
+ * @WLAN_EPCS_FRAME_TEARDOWN: EPCS teardown frame
+ * @WLAN_EPCS_FRAME_REQUEST: EPCS request frame
+ * @WLAN_EPCS_FRAME_LAST: last value in enum
+ * @WLAN_EPCS_FRAME_MAX: max value supported
+ */
+enum wlan_epcs_frame {
+	WLAN_EPCS_FRAME_TEARDOWN  =  0,
+	WLAN_EPCS_FRAME_REQUEST  =  1,
+	/* keep this last */
+	WLAN_EPCS_FRAME_LAST,
+	WLAN_EPCS_FRAME_MAX = WLAN_EPCS_FRAME_LAST - 1,
+};
+
 /*
  * pmfSaQueryMaxRetries - Control PMF SA query retries for SAP
  * @Min: 0
@@ -85,12 +234,39 @@ enum monitor_mode_concurrency {
 		CFG_VALUE_OR_DEFAULT, \
 		"PMF SA query retry interval for SAP")
 
+#ifdef WLAN_FEATURE_11BE
+/*
+ * oem_eht_mlo_crypto_bitmap - OEM control to allow various EHT connection
+ * options using bitmap based on following ENUM (Name of ENUM to be added)
+ * @Min: 0x0
+ * @Max: 0xFFFFFFFF
+ * @Default: 0x3000f - To allow APs of MLO/non-MLO WPA2 PMF/non-PMF cap,
+ * MLO/non-MLO WPA3-SAE w/o H2E cap
+ *
+ * This INI is used to control the driver candidate selection and EHT
+ * connection choice based on OEM configuration. The bitmap follows the
+ * implementation from wlan_crypto_oem_eht_mlo_config enum
+ */
+#define CFG_OEM_EHT_MLO_CRYPTO_BITMAP CFG_INI_UINT( \
+		"oem_eht_mlo_crypto_bitmap", \
+		0x0, \
+		0xFFFFFFFF, \
+		0x3000f, \
+		CFG_VALUE_OR_DEFAULT, \
+		"OEM control to allow/disallow crypto to EHT configuration")
+
+#define CFG_OEM_EHT_MLO_CRYPTO_BITMAP_SUPPORTED \
+			CFG(CFG_OEM_EHT_MLO_CRYPTO_BITMAP)
+#else
+#define CFG_OEM_EHT_MLO_CRYPTO_BITMAP_SUPPORTED
+#endif
+
 /*
  * <ini>
  * enable_rtt_mac_randomization - Enable/Disable rtt mac randomization
  * @Min: 0
  * @Max: 1
- * @Default: 0
+ * @Default: 1
  *
  * Usage: External
  *
@@ -98,7 +274,7 @@ enum monitor_mode_concurrency {
  */
 #define CFG_ENABLE_RTT_MAC_RANDOMIZATION CFG_INI_BOOL( \
 	"enable_rtt_mac_randomization", \
-	0, \
+	1, \
 	"Enable RTT MAC randomization")
 
 #define CFG_RTT3_ENABLE CFG_BOOL( \
@@ -154,9 +330,11 @@ enum monitor_mode_concurrency {
  * rf_test_mode_enabled - Enable rf test mode support
  * @Min: 0
  * @Max: 1
- * @Default: 1
+ * @Default: 0
  *
  * This cfg is used to set rf test mode support flag
+ * by default 6 G Hz security check will be enabled
+ * with rf test mode as disabled.
  *
  * Related: None
  *
@@ -164,8 +342,38 @@ enum monitor_mode_concurrency {
  */
 #define CFG_RF_TEST_MODE_SUPP_ENABLED CFG_BOOL( \
 		"rf_test_mode_enabled", \
-		1, \
+		0, \
 		"rf test mode Enable Flag")
+
+/*
+ * rf_mode_force_pwr_type - Force 6 GHz power type for RF mode enabled case
+ * @Min: -1
+ * @Max: 2
+ * @Default: -1
+ *
+ * This cfg is used to set force power type for RF mode enabled case
+ * as below.
+ *
+ * rf_mode_force_pwr_type -> Force power type
+ * -1 -> Use AP and STA intersected power type
+ *  0 -> Force LPI power
+ *  1 -> Force SP power
+ *  2 -> Force VLP power
+ *
+ *  For rf_mode_force_pwr_type 1 and 2 if STA doesn't support SP and VLP
+ *  power respectively for connection frequency try to force LPI power.
+ *
+ *  Related: None
+ *
+ *  Supported Feature: STA
+ */
+#define CFG_RF_MODE_FORCE_PWR_TYPE CFG_INT( \
+		"rf_mode_force_pwr_type", \
+		-1, \
+		2, \
+		-1, \
+		CFG_VALUE_OR_DEFAULT, \
+		"rf test mode force power type")
 
 #ifdef CONFIG_BAND_6GHZ
 /*
@@ -188,6 +396,55 @@ enum monitor_mode_concurrency {
 #define CFG_6GHZ_STD_CONN_POLICY	CFG(CFG_6GHZ_STANDARD_CONNECTION_POLICY)
 #else
 #define CFG_6GHZ_STD_CONN_POLICY
+#endif
+
+#ifdef CONFIG_BAND_6GHZ
+/*
+ * relaxed_lpi_conn_policy - Enable relaxed LPI connection policy
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This ini is used to set relaxed LPI connection policy where STA can connect
+ * in LPI with a 6 GHz AP which didn't advertise 6 GHz power info or invalid
+ * power type.
+ *
+ * Related: None
+ *
+ * Supported feature: STA
+ */
+#define CFG_RELAXED_LPI_CONNECTION_POLICY CFG_INI_BOOL( \
+		"relaxed_lpi_conn_policy", \
+		0, \
+		"Relaxed LPI connection policy")
+#define CFG_RELAXED_LPI_CONN_POLICY CFG(CFG_RELAXED_LPI_CONNECTION_POLICY)
+#else
+#define CFG_RELAXED_LPI_CONN_POLICY
+#endif
+
+#ifdef WLAN_FEATURE_11BE_MLO
+/*
+ * sap_emlsr_mode_enable - Enable sap eMLSR mode support
+ * @Min: 0
+ * @Max: 1
+ * @Default: 1
+ *
+ * This cfg is used to enable sap eMLSR mode
+ * If 0 - MLMR mode
+ * If 1 - eMLSR mode (Default mode)
+ *
+ * Related: None
+ *
+ * Supported Feature: SAP
+ */
+#define CFG_SAP_EMLSR_MODE_ENABLE CFG_INI_BOOL( \
+		"sap_emlsr_mode_enable", \
+		1, \
+		"SAP eMLSR mode enable flag")
+#define CFG_SAP_EMLSR_MODE_ENABLED	CFG(CFG_SAP_EMLSR_MODE_ENABLE)
+
+#else
+#define CFG_SAP_EMLSR_MODE_ENABLED
 #endif
 
 /*
@@ -242,7 +499,7 @@ enum monitor_mode_concurrency {
  *
  * </ini>
  */
-#if defined(QCA_WIFI_NAPIER_EMULATION) || defined(QCA_WIFI_QCA6290)
+#if defined(QCA_WIFI_EMULATION) || defined(QCA_WIFI_QCA6290)
 #define CFG_PREVENT_LINK_DOWN CFG_INI_BOOL( \
 	"gPreventLinkDown", \
 	1, \
@@ -252,7 +509,7 @@ enum monitor_mode_concurrency {
 	"gPreventLinkDown", \
 	0, \
 	"Prevent Bus Link Down")
-#endif /* QCA_WIFI_NAPIER_EMULATION */
+#endif /* QCA_WIFI_EMULATION */
 
 /*
  * <ini>
@@ -336,7 +593,7 @@ enum monitor_mode_concurrency {
  * @Default: 0 (disabled)
  *
  * This INI item is used to control subsystem restart(SSR) test framework
- * Set it's value to 1 to enable APPS trigerred SSR testing
+ * Set it's value to 1 to enable APPS triggered SSR testing
  *
  * Related: None
  *
@@ -357,7 +614,7 @@ enum monitor_mode_concurrency {
  * gEnableLpassSupport - Enable/disable LPASS Support
  * @Min: 0 (disabled)
  * @Max: 1 (enabled)
- * @Default: 0 (disabled)
+ * @Default: 1 (disabled) if WLAN_FEATURE_LPSS is defined, 0 otherwise
  *
  * Related: None
  *
@@ -370,7 +627,7 @@ enum monitor_mode_concurrency {
 #ifdef WLAN_FEATURE_LPSS
 #define CFG_ENABLE_LPASS_SUPPORT CFG_INI_BOOL( \
 	"gEnableLpassSupport", \
-	0, \
+	1, \
 	"Enable LPASS Support")
 #else
 #define CFG_ENABLE_LPASS_SUPPORT CFG_BOOL( \
@@ -590,15 +847,16 @@ enum monitor_mode_concurrency {
  * gEnableDebugLog - Enable/Disable the Connection related logs
  * @Min: 0
  * @Max: 0xFF
- * @Default: 0x0F
+ * @Default: 0x01
  *
  * This ini is used to enable/disable the connection related logs
- * 0x1 - Enable mgmt pkt logs (excpet probe req/rsp, beacons).
- * 0x2 - Enable EAPOL pkt logs.
- * 0x4 - Enable DHCP pkt logs.
- * 0x8 - Enable mgmt action frames logs.
- * 0x0 - Disable all the above connection related logs.
- * The default value of 0x0F will enable all the above logs
+ * 0x1  - Enable mgmt pkt logs (except probe req/rsp, beacons).
+ * 0x2  - Enable EAPOL pkt logs.
+ * 0x4  - Enable DHCP pkt logs.
+ * 0x8  - Enable mgmt action frames logs.
+ * 0x10 - Enable ARP pkt logs.
+ * 0x0  - Disable all the above connection related logs.
+ * The default value of 0x01 will enable all the mgmt logs
  *
  * Related: None
  *
@@ -610,7 +868,7 @@ enum monitor_mode_concurrency {
  */
 #define CFG_ENABLE_DEBUG_PACKET_LOG CFG_INI_UINT( \
 				"gEnableDebugLog", \
-				0, 0xFF, 0x0F, \
+				0, 0xFF, 0x01, \
 				CFG_VALUE_OR_DEFAULT, \
 				"Enable debug log")
 
@@ -636,29 +894,6 @@ enum monitor_mode_concurrency {
 			"enable_beacon_reception_stats", \
 			0, \
 			"Enable disable beacon reception stats")
-
-/*
- * <ini>
- * gRemoveTimeStampSyncCmd - Enable/Disable to remove time stamp sync cmd
- * @Min: 0
- * @Max: 1
- * @Default: 0
- *
- * This ini is used to enable/disable the removal of time stamp sync cmd.
- * If we disable this periodic time sync update to firmware then roaming
- * timestamp updates to kmsg will have invalid timestamp as firmware will
- * use this timestamp to capture when roaming has happened with respect
- * to host timestamp.
- *
- *
- * Usage: External
- *
- * </ini>
- */
-#define CFG_REMOVE_TIME_STAMP_SYNC_CMD CFG_INI_BOOL( \
-	"gRemoveTimeStampSyncCmd", \
-	0, \
-	"Enable to remove time stamp sync cmd")
 
 /*
  * <ini>
@@ -716,6 +951,26 @@ enum monitor_mode_concurrency {
 
 /*
  * <ini>
+ * enable_he_mcs0_for_mgmt_6ghz- if disabled FW will use 6Mbps 11A rate
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * If this ini is disabled firmware will use 6Mbps 11A rate
+ *
+ * Supported Feature: STA/SAP
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_ENABLE_HE_MCS0_MGMT_6GHZ CFG_INI_BOOL( \
+	"enable_he_mcs0_for_mgmt_6ghz", \
+	0, \
+	"MCS0 rate for 6ghz mgmt frames")
+
+/*
+ * <ini>
  * bmiss_skip_full_scan - To decide whether firmware does channel map based
  * partial scan or partial scan followed by full scan in case no candidate is
  * found in partial scan.
@@ -743,11 +998,15 @@ enum monitor_mode_concurrency {
  * <ini>
  * gEnableRingBuffer - Enable Ring Buffer for Bug Report
  * @Min: 0
- * @Max: 1
- * @Default: 1
+ * @Max: 2
+ * @Default: 2
  *
- * This ini is used to enable Ring Buffer
+ * This ini is used to enable/disable/set Ring Buffer verbose level.
  *
+ * 0 : Completely disable logging in ring buffers for cnss_diag.
+ * 1 : Enable Complete logging in ring buffers.
+ * 2 : Only enable logging in cnss_diag if
+ *     wifi_verbose_log_level > WLAN_LOG_LEVEL_NORMAL
  * Related: None
  *
  * Supported Feature: STA/SAP
@@ -756,9 +1015,10 @@ enum monitor_mode_concurrency {
  *
  * </ini>
  */
-#define CFG_ENABLE_RING_BUFFER CFG_INI_BOOL( \
+#define CFG_ENABLE_RING_BUFFER CFG_INI_UINT( \
 		"gEnableRingBuffer", \
-		1, \
+		0, 2, 2, \
+		CFG_VALUE_OR_DEFAULT, \
 		"To Enable Ring Buffer")
 
 /*
@@ -877,6 +1137,40 @@ enum monitor_mode_concurrency {
 	CFG_VALUE_OR_DEFAULT, \
 	"Monitor mode concurrency supported")
 
+#ifdef FEATURE_WDS
+/*
+ * <ini>
+ *
+ * wds_mode - wds mode supported
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * Related: None
+ *
+ * wds mode supported
+ * 0 - wds mode disabled
+ * 1 - wds repeater mode
+ *
+ * Supported Feature: General
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_WDS_MODE CFG_INI_UINT( \
+	"wds_mode", \
+	WLAN_WDS_MODE_DISABLED, \
+	WLAN_WDS_MODE_MAX, \
+	WLAN_WDS_MODE_DISABLED, \
+	CFG_VALUE_OR_DEFAULT, \
+	"wds mode supported")
+
+#define CFG_WDS_MODE_ALL CFG(CFG_WDS_MODE)
+#else
+#define CFG_WDS_MODE_ALL
+#endif
+
 /*
  * <ini>
  * tx_retry_multiplier - TX retry multiplier
@@ -936,10 +1230,207 @@ enum monitor_mode_concurrency {
 		"", \
 		"Set mgmt action frame hw tx retry count")
 
+#if defined(WLAN_FEATURE_SR)
+/*
+ * <ini>
+ * sr_enable_modes - Modes for which SR(Spatial Reuse) feature can be enabled
+ * @Min: 0x00
+ * @Max: 0xf
+ * @Default: 0x1
+ *
+ * This ini is used to check for which mode SR feature is enabled
+ *
+ * Bit 0: Enable/Disable SR feature for STA
+ * Bit 1: Enable/Disable SR feature for SAP
+ * Bit 2: Enable/Disable SR feature for P2P CLI
+ * Bit 3: Enable/Disable SR feature for P2P GO
+ *
+ * Related: None
+ *
+ * Supported Feature: STA/SAP
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_SR_ENABLE_MODES CFG_INI_UINT( \
+		"sr_enable_modes",\
+		0x0,\
+		0xf,\
+		0x1,\
+		CFG_VALUE_OR_DEFAULT, \
+		"To decide for which mode SR feature is enabled")
+#define CFG_SR_ENABLE_MODES_ALL CFG(CFG_SR_ENABLE_MODES)
+#else
+#define CFG_SR_ENABLE_MODES_ALL
+#endif
+
+#ifdef WLAN_FEATURE_11BE_MLO
+/*
+ * t2lm_negotiation_support - T2LM negotiation support by STA
+ * @Min: 0
+ * @Max: 3
+ * @Default: 1
+ *
+ * This cfg is used to define t2lm negotiation supported value by STA
+ * If 0 - t2lm negotiation is not supported
+ * If 1 - supports the mapping of all TIDs to the same link set both DL and UL.
+ * If 2 - reserved
+ * If 3 - supports the mapping of each TID to the same or different link set.
+ *
+ * Related: None
+ *
+ * Supported Feature: STA
+ */
+#define CFG_T2LM_NEGOTIATION_SUPPORT CFG_INI_UINT( \
+					"t2lm_negotiation_supported", \
+					T2LM_NEGOTIATION_DISABLED, \
+					T2LM_NEGOTIATION_DISJOINT_MAPPING, \
+					T2LM_NEGOTIATION_ALL_TIDS_TO_SUBSET_OF_LINKS, \
+					CFG_VALUE_OR_DEFAULT, \
+					"T2LM negotiation supported value")
+
+#define CFG_T2LM_NEGOTIATION_SUPPORTED CFG(CFG_T2LM_NEGOTIATION_SUPPORT)
+
+/*
+ * link_recfg_support - Enable Link Reconfig support
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This cfg is used to enable Link Reconfiguration support
+ *
+ *
+ * Supported Feature: STA
+ *
+ */
+#define CFG_LINK_RECFG_SUPPORT CFG_INI_BOOL( \
+		"link_recfg_support", \
+		0, \
+		"Enable/Disable Link Reconfiguration support")
+
+#define CFG_LINK_RECFG_SUPPORTED CFG(CFG_LINK_RECFG_SUPPORT)
+
+#else
+#define CFG_T2LM_NEGOTIATION_SUPPORTED
+#define CFG_LINK_RECFG_SUPPORTED
+#endif
+
+/*
+ * <ini>
+ *
+ * enable_reduce_pwr_scan - Enable/Disable reduced power scan mode
+ * @Min: 0 Disable
+ * @Max: 1 Enable
+ * @Default: 1
+ *
+ * Related: None
+ *
+ *
+ * </ini>
+ */
+#define CFG_REDUCE_PWR_SCAN_MODE CFG_INI_BOOL( \
+	"enable_reduce_pwr_scan", \
+	1, \
+	"Reduce power scan mode")
+
+/*
+ * <ini>
+ * gEdcaTxopLimit - EDCA TXOP limit in milliseconds
+ * @Min: 0
+ * @Max: 16
+ * @Default: 0
+ *
+ * This ini is used to set the TXOP limit in firmware. The value is
+ * specified in milliseconds. This will be set to zero if feature is disabled.
+ *
+ * Related: None
+ *
+ * Supported Feature: General
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_EDCA_TXOP_LIMIT \
+CFG_INI_UINT("gEdcaTxopLimit", 0, 16, 0, \
+	     CFG_VALUE_OR_DEFAULT, "TXOP limit in milliseconds")
+
+/*
+ * <ini>
+ * sap_perf_tuning_enable - Send SAP performance tuning params to
+ * firmware on vdev up.
+ * @Min: false
+ * @Max: true
+ * @Default: false
+
+ * This ini is used to monitor SAP performance tuning feature.
+ * 0 - Disable SAP tuning performance feature.
+ * 1 - Enable SAP tuning performance feature.
+ *
+ * When Vdev is up, this ini will be sent to firmware based on service
+ * capability. This ini is used to check for whether SAP tuning
+ * feature is enabled or not.
+ *
+ * Supported Feature: SAP
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_SAP_PERF_TUNING_ENABLE \
+CFG_INI_BOOL("sap_perf_tuning_enable", false, \
+	     "Send SAP noise monitoring parameters on vdev up")
+
+/*
+ * <ini>
+ * sap_perf_data_threshold - data_threshold in Kbps corresponds to the total
+ * TX/RX bytes.
+ * Options.
+ * @Min: 0
+ * @Max: 102400
+ * @Default: 1024
+ *
+ * This ini is used to set the total data_threshold in Kbps corresponds to
+ * the total TX/RX bytes.
+ *
+ * Supported Feature: SAP
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+
+#define CFG_SAP_PERF_DATA_THRESHOLD \
+CFG_INI_UINT("sap_perf_data_threshold", 0, 102400, 1024, \
+	     CFG_VALUE_OR_DEFAULT, "Set TX/RX bytes threshold value")
+/*
+ * <ini>
+ * sap_traffic_monitoring_time_s - Duration of traffic monitoring in unit of
+ * seconds.
+ * Options.
+ * @Min: 0
+ * @Max: 100
+ * @Default: 1
+ *
+ * This ini is used to set the duration of traffic monitoring in unit of sec.
+ *
+ * Supported Feature: SAP
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+
+#define CFG_SAP_TRAFFIC_MONITORING_TIME_S \
+CFG_INI_UINT("sap_traffic_monitoring_time_s", 0, 100, 1, \
+	     CFG_VALUE_OR_DEFAULT, "Set duration for traffic monitoring")
+
 #define CFG_GENERIC_ALL \
 	CFG(CFG_ENABLE_DEBUG_PACKET_LOG) \
 	CFG(CFG_PMF_SA_QUERY_MAX_RETRIES) \
 	CFG(CFG_PMF_SA_QUERY_RETRY_INTERVAL) \
+	CFG_OEM_EHT_MLO_CRYPTO_BITMAP_SUPPORTED \
 	CFG(CFG_ENABLE_RTT_MAC_RANDOMIZATION) \
 	CFG(CFG_RTT3_ENABLE) \
 	CFG(CFG_11H_SUPPORT_ENABLED) \
@@ -962,16 +1453,28 @@ enum monitor_mode_concurrency {
 	CFG(CFG_DROPPED_PKT_DISCONNECT_THRESHOLD) \
 	CFG(CFG_ITO_REPEAT_COUNT) \
 	CFG(CFG_ENABLE_BEACON_RECEPTION_STATS) \
-	CFG(CFG_REMOVE_TIME_STAMP_SYNC_CMD) \
 	CFG(CFG_MGMT_RETRY_MAX) \
-	CFG(CFG_RF_TEST_MODE_SUPP_ENABLED) \
+	CFG(CFG_ENABLE_HE_MCS0_MGMT_6GHZ) \
 	CFG(CFG_BMISS_SKIP_FULL_SCAN) \
 	CFG(CFG_ENABLE_RING_BUFFER) \
 	CFG(CFG_DFS_CHAN_AGEOUT_TIME) \
 	CFG(CFG_SAE_CONNECION_RETRIES) \
 	CFG(CFG_WLS_6GHZ_CAPABLE) \
-	CFG(CFG_MONITOR_MODE_CONCURRENCY)\
+	CFG(CFG_MONITOR_MODE_CONCURRENCY) \
+	CFG(CFG_RF_TEST_MODE_SUPP_ENABLED) \
+	CFG(CFG_RF_MODE_FORCE_PWR_TYPE) \
+	CFG_WDS_MODE_ALL \
 	CFG(CFG_TX_RETRY_MULTIPLIER) \
 	CFG(CFG_MGMT_FRAME_HW_TX_RETRY_COUNT) \
-	CFG_6GHZ_STD_CONN_POLICY
+	CFG_6GHZ_STD_CONN_POLICY \
+	CFG_SAP_EMLSR_MODE_ENABLED \
+	CFG_SR_ENABLE_MODES_ALL \
+	CFG_T2LM_NEGOTIATION_SUPPORTED \
+	CFG_LINK_RECFG_SUPPORTED \
+	CFG_RELAXED_LPI_CONN_POLICY \
+	CFG(CFG_REDUCE_PWR_SCAN_MODE) \
+	CFG(CFG_EDCA_TXOP_LIMIT) \
+	CFG(CFG_SAP_PERF_TUNING_ENABLE) \
+	CFG(CFG_SAP_PERF_DATA_THRESHOLD) \
+	CFG(CFG_SAP_TRAFFIC_MONITORING_TIME_S)
 #endif /* __CFG_MLME_GENERIC_H */

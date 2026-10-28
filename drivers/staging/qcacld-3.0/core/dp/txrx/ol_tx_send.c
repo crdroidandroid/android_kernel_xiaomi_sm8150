@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2011-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2011-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -54,6 +55,7 @@
 #include <pktlog_ac_fmt.h>
 #include <cdp_txrx_handle.h>
 #include <wlan_pkt_capture_ucfg_api.h>
+#include <wlan_dp_txrx.h>
 #ifdef TX_CREDIT_RECLAIM_SUPPORT
 
 #define OL_TX_CREDIT_RECLAIM(pdev)					\
@@ -209,7 +211,9 @@ ol_tx_send(struct ol_txrx_pdev_t *pdev,
 				QDF_TRACE_DEFAULT_PDEV_ID,
 				qdf_nbuf_data_addr(msdu),
 				sizeof(qdf_nbuf_data(msdu)), tx_desc->id,
-				vdev_id));
+				vdev_id, 0,
+				tx_desc->vdev->qdf_opmode
+				));
 	failed = htt_tx_send_std(pdev->htt_pdev, msdu, id);
 	if (qdf_unlikely(failed)) {
 		ol_tx_target_credit_incr_int(pdev, msdu_credit_consumed);
@@ -265,7 +269,7 @@ ol_tx_send_nonstd(struct ol_txrx_pdev_t *pdev,
 
 static inline bool
 ol_tx_download_done_base(struct ol_txrx_pdev_t *pdev,
-			 A_STATUS status, qdf_nbuf_t msdu, uint16_t msdu_id)
+			 QDF_STATUS status, qdf_nbuf_t msdu, uint16_t msdu_id)
 {
 	struct ol_tx_desc_t *tx_desc;
 	bool is_frame_freed = false;
@@ -283,11 +287,12 @@ ol_tx_download_done_base(struct ol_txrx_pdev_t *pdev,
 			pdev->tx_mgmt_cb.download_cb;
 		if (download_cb) {
 			download_cb(pdev->tx_mgmt_cb.ctxt,
-				    tx_desc->netbuf, status != A_OK);
+				    tx_desc->netbuf,
+				    status != QDF_STATUS_SUCCESS);
 		}
 	}
 
-	if (status != A_OK) {
+	if (status != QDF_STATUS_SUCCESS) {
 		ol_tx_target_credit_incr(pdev, msdu);
 		ol_tx_desc_frame_free_nonstd(pdev, tx_desc,
 					     1 /* download err */);
@@ -310,7 +315,7 @@ ol_tx_download_done_base(struct ol_txrx_pdev_t *pdev,
 
 void
 ol_tx_download_done_ll(void *pdev,
-		       A_STATUS status, qdf_nbuf_t msdu, uint16_t msdu_id)
+		       QDF_STATUS status, qdf_nbuf_t msdu, uint16_t msdu_id)
 {
 	ol_tx_download_done_base((struct ol_txrx_pdev_t *)pdev, status, msdu,
 				 msdu_id);
@@ -318,7 +323,7 @@ ol_tx_download_done_ll(void *pdev,
 
 void
 ol_tx_download_done_hl_retain(void *txrx_pdev,
-			      A_STATUS status,
+			      QDF_STATUS status,
 			      qdf_nbuf_t msdu, uint16_t msdu_id)
 {
 	struct ol_txrx_pdev_t *pdev = txrx_pdev;
@@ -328,22 +333,27 @@ ol_tx_download_done_hl_retain(void *txrx_pdev,
 
 void
 ol_tx_download_done_hl_free(void *txrx_pdev,
-			    A_STATUS status, qdf_nbuf_t msdu, uint16_t msdu_id)
+			    QDF_STATUS status,
+			    qdf_nbuf_t msdu, uint16_t msdu_id)
 {
 	struct ol_txrx_pdev_t *pdev = txrx_pdev;
 	struct ol_tx_desc_t *tx_desc;
 	bool is_frame_freed;
 	uint8_t dp_status;
+	enum QDF_OPMODE opmode = QDF_MAX_NO_OF_MODE;
 
 	tx_desc = ol_tx_desc_find(pdev, msdu_id);
 	qdf_assert(tx_desc);
 	dp_status = qdf_dp_get_status_from_a_status(status);
+	if (qdf_likely(tx_desc->vdev))
+		opmode = tx_desc->vdev->qdf_opmode;
 	DPTRACE(qdf_dp_trace_ptr(msdu,
 				 QDF_DP_TRACE_FREE_PACKET_PTR_RECORD,
 				 QDF_TRACE_DEFAULT_PDEV_ID,
 				 qdf_nbuf_data_addr(msdu),
 				 sizeof(qdf_nbuf_data(msdu)), tx_desc->id,
-				 dp_status));
+				 dp_status, 0, opmode
+				 ));
 
 	is_frame_freed = ol_tx_download_done_base(pdev, status, msdu, msdu_id);
 
@@ -358,7 +368,8 @@ ol_tx_download_done_hl_free(void *txrx_pdev,
 	if ((tx_desc->pkt_type != OL_TX_FRM_NO_FREE) &&
 	    (tx_desc->pkt_type < OL_TXRX_MGMT_TYPE_BASE)) {
 		qdf_atomic_add(1, &pdev->tx_queue.rsrc_cnt);
-		ol_tx_desc_frame_free_nonstd(pdev, tx_desc, status != A_OK);
+		ol_tx_desc_frame_free_nonstd(pdev, tx_desc,
+					     status != QDF_STATUS_SUCCESS);
 	}
 }
 
@@ -431,7 +442,7 @@ int ol_tx_deduct_one_credit(struct ol_txrx_pdev_t *pdev)
 				   _lcl_freelist, _tx_desc_last)	\
 	do {								\
 		qdf_atomic_init(&(_tx_desc)->ref_cnt);			\
-		/* restore orginal hdr offset */			\
+		/* restore original hdr offset */			\
 		OL_TX_RESTORE_HDR((_tx_desc), (_netbuf));		\
 		qdf_nbuf_unmap((_pdev)->osdev, (_netbuf), QDF_DMA_TO_DEVICE); \
 		qdf_nbuf_free((_netbuf));				\
@@ -447,7 +458,7 @@ int ol_tx_deduct_one_credit(struct ol_txrx_pdev_t *pdev)
 #define ol_tx_msdu_complete_single(_pdev, _tx_desc, _netbuf,\
 				   _lcl_freelist, _tx_desc_last)	\
 	do {								\
-		/* restore orginal hdr offset */			\
+		/* restore original hdr offset */			\
 		OL_TX_RESTORE_HDR((_tx_desc), (_netbuf));		\
 		qdf_nbuf_unmap((_pdev)->osdev, (_netbuf), QDF_DMA_TO_DEVICE); \
 		qdf_nbuf_free((_netbuf));				\
@@ -707,7 +718,7 @@ ol_tx_pkt_capture_tx_completion_process(
 		ip_len = tso_seg->seg.tso_flags.ip_len;
 		ip_len = qdf_cpu_to_be16(ip_len);
 
-		for (frag_cnt = 0; frag_cnt < num_frags; frag_cnt++) {
+		for (frag_cnt = 0; frag_cnt <= num_frags; frag_cnt++) {
 			qdf_mem_copy(qdf_nbuf_data(netbuf) + frag_len,
 				     tso_seg->seg.tso_frags[frag_cnt].vaddr,
 				     tso_seg->seg.tso_frags[frag_cnt].length);
@@ -750,7 +761,7 @@ ol_tx_pkt_capture_tx_completion_process(
 }
 #endif /* WLAN_FEATURE_PKT_CAPTURE */
 
-#ifdef WLAN_FEATURE_TSF_PLUS
+#ifdef WLAN_FEATURE_TSF_PLUS_SOCK_TS
 static inline struct htt_tx_compl_ind_append_tx_tstamp *ol_tx_get_txtstamps(
 		u_int32_t *msg_word_header, u_int32_t **msg_word_payload,
 		int num_msdus)
@@ -828,13 +839,14 @@ struct htt_tx_compl_ind_append_tx_tsf64 *ol_tx_get_txtstamp64s(
 }
 
 static inline void ol_tx_timestamp(ol_txrx_pdev_handle pdev,
+				   enum htt_tx_status status,
 				   qdf_nbuf_t netbuf, u_int64_t ts)
 {
 	if (!netbuf)
 		return;
 
 	if (pdev->ol_tx_timestamp_cb)
-		pdev->ol_tx_timestamp_cb(netbuf, ts);
+		pdev->ol_tx_timestamp_cb(status, netbuf, ts);
 }
 #else
 static inline struct htt_tx_compl_ind_append_tx_tstamp *ol_tx_get_txtstamps(
@@ -853,10 +865,11 @@ struct htt_tx_compl_ind_append_tx_tsf64 *ol_tx_get_txtstamp64s(
 }
 
 static inline void ol_tx_timestamp(ol_txrx_pdev_handle pdev,
+				   enum htt_tx_status status,
 				   qdf_nbuf_t netbuf, u_int64_t ts)
 {
 }
-#endif
+#endif /* WLAN_FEATURE_TSF_PLUS_SOCK_TS */
 
 static void ol_tx_update_ack_count(struct ol_tx_desc_t *tx_desc,
 				   enum htt_tx_status status)
@@ -944,7 +957,7 @@ static void ol_tx_update_connectivity_stats(struct ol_tx_desc_t *tx_desc,
 	stats_rx = tx_desc->vdev->stats_rx;
 	ol_tx_flow_pool_unlock(tx_desc);
 
-	pkt_type_bitmap = cds_get_connectivity_stats_pkt_bitmap(osif_dev);
+	pkt_type_bitmap = wlan_dp_intf_get_pkt_type_bitmap_value(osif_dev);
 
 	if (pkt_type_bitmap) {
 		if (status != htt_tx_status_download_fail)
@@ -955,6 +968,53 @@ static void ol_tx_update_connectivity_stats(struct ol_tx_desc_t *tx_desc,
 				 PKT_TYPE_TX_ACK_CNT, &pkt_type);
 	}
 }
+
+#ifdef CONNECTIVITY_PKTLOG
+static inline enum qdf_dp_tx_rx_status
+htt_qdf_status_map(enum htt_tx_status status)
+{
+	switch (status) {
+	case HTT_TX_COMPL_IND_STAT_OK:
+		return QDF_TX_RX_STATUS_OK;
+	case HTT_TX_COMPL_IND_STAT_DISCARD:
+		return QDF_TX_RX_STATUS_FW_DISCARD;
+	case HTT_TX_COMPL_IND_STAT_NO_ACK:
+		return QDF_TX_RX_STATUS_NO_ACK;
+	case HTT_TX_COMPL_IND_STAT_DROP:
+		return QDF_TX_RX_STATUS_DROP;
+	case HTT_HOST_ONLY_STATUS_CODE_START:
+		return QDF_TX_RX_STATUS_DROP;
+	default:
+		return QDF_TX_RX_STATUS_DROP;
+	}
+}
+
+static inline void
+ol_tx_send_pktlog(struct ol_txrx_soc_t *soc, ol_txrx_pdev_handle pdev,
+		  struct ol_tx_desc_t *tx_desc, qdf_nbuf_t netbuf,
+		  enum htt_tx_status status, enum qdf_pkt_type pkt_type)
+{
+	ol_txrx_pktdump_cb packetdump_cb;
+	enum qdf_dp_tx_rx_status tx_status;
+
+	if (tx_desc->pkt_type != OL_TX_FRM_TSO) {
+		packetdump_cb = pdev->ol_tx_packetdump_cb;
+		if (packetdump_cb) {
+			tx_status = htt_qdf_status_map(status);
+			packetdump_cb((void *)soc, pdev->id,
+				      tx_desc->vdev_id,
+				      netbuf, tx_status, pkt_type);
+		}
+	}
+}
+#else
+static inline void
+ol_tx_send_pktlog(struct ol_txrx_soc_t *soc, ol_txrx_pdev_handle pdev,
+		  struct ol_tx_desc_t *tx_desc, qdf_nbuf_t netbuf,
+		  enum htt_tx_status status, enum qdf_pkt_type pkt_type)
+{
+}
+#endif
 
 /**
  * WARNING: ol_tx_inspect_handler()'s behavior is similar to that of
@@ -972,9 +1032,6 @@ ol_tx_completion_handler(ol_txrx_pdev_handle pdev,
 	struct ol_tx_desc_t *tx_desc;
 	uint32_t byte_cnt = 0;
 	qdf_nbuf_t netbuf;
-#if !defined(REMOVE_PKT_LOG)
-	ol_txrx_pktdump_cb packetdump_cb;
-#endif
 	struct ol_txrx_soc_t *soc = cds_get_context(QDF_MODULE_ID_SOC);
 	uint32_t is_tx_desc_freed = 0;
 	struct htt_tx_compl_ind_append_tx_tstamp *txtstamp_list = NULL;
@@ -991,13 +1048,16 @@ ol_tx_completion_handler(ol_txrx_pdev_handle pdev,
 	uint64_t tx_tsf64;
 	uint8_t tid;
 	uint8_t dp_status;
+	enum QDF_OPMODE opmode = QDF_MAX_NO_OF_MODE;
 
 	TAILQ_INIT(&tx_descs);
 
 	tid = HTT_TX_COMPL_IND_TID_GET(*msg_word);
 
 	ol_tx_delay_compute(pdev, status, desc_ids, num_msdus);
-	if (status == htt_tx_status_ok) {
+	if (status == htt_tx_status_ok ||
+	    status == htt_tx_status_discard ||
+	    status == htt_tx_status_no_ack) {
 		txtstamp_list = ol_tx_get_txtstamps(
 			msg_word_header, &msg_word_payload, num_msdus);
 		if (pdev->enable_tx_compl_tsf64)
@@ -1031,9 +1091,9 @@ ol_tx_completion_handler(ol_txrx_pdev_handle pdev,
 			(u_int64_t)txtstamp64_list[i].tx_tsf64_high << 32 |
 			txtstamp64_list[i].tx_tsf64_low;
 
-			ol_tx_timestamp(pdev, netbuf, tx_tsf64);
+			ol_tx_timestamp(pdev, status,  netbuf, tx_tsf64);
 		} else if (txtstamp_list)
-			ol_tx_timestamp(pdev, netbuf,
+			ol_tx_timestamp(pdev, status, netbuf,
 					(u_int64_t)txtstamp_list->timestamp[i]
 					);
 
@@ -1056,23 +1116,19 @@ ol_tx_completion_handler(ol_txrx_pdev_handle pdev,
 						status);
 		ol_tx_update_ack_count(tx_desc, status);
 
-#if !defined(REMOVE_PKT_LOG)
-		if (tx_desc->pkt_type != OL_TX_FRM_TSO) {
-			packetdump_cb = pdev->ol_tx_packetdump_cb;
-			if (packetdump_cb)
-				packetdump_cb((void *)soc, pdev->id,
-					      tx_desc->vdev_id,
-					      netbuf, status, TX_DATA_PKT);
-		}
-#endif
-		dp_status = qdf_dp_get_status_from_htt(status);
+		ol_tx_send_pktlog(soc, pdev, tx_desc, netbuf, status,
+				  QDF_TX_DATA_PKT);
 
+		dp_status = ol_tx_comp_hw_to_qdf_status(status);
+		if (qdf_likely(tx_desc->vdev))
+			opmode = tx_desc->vdev->qdf_opmode;
 		DPTRACE(qdf_dp_trace_ptr(netbuf,
 			QDF_DP_TRACE_FREE_PACKET_PTR_RECORD,
 			QDF_TRACE_DEFAULT_PDEV_ID,
 			qdf_nbuf_data_addr(netbuf),
-			sizeof(qdf_nbuf_data(netbuf)), tx_desc->id, dp_status));
-		htc_pm_runtime_put(pdev->htt_pdev->htc_pdev);
+			sizeof(qdf_nbuf_data(netbuf)), tx_desc->id, status,
+			dp_status, opmode));
+
 		/*
 		 * If credits are reported through credit_update_ind then do not
 		 * update group credits on tx_complete_ind.
@@ -1299,10 +1355,7 @@ ol_tx_single_completion_handler(ol_txrx_pdev_handle pdev,
 {
 	struct ol_tx_desc_t *tx_desc;
 	qdf_nbuf_t netbuf;
-#if !defined(REMOVE_PKT_LOG)
-	ol_txrx_pktdump_cb packetdump_cb;
 	void *soc = cds_get_context(QDF_MODULE_ID_SOC);
-#endif
 
 	tx_desc = ol_tx_desc_find_check(pdev, tx_desc_id);
 	if (!tx_desc) {
@@ -1317,12 +1370,7 @@ ol_tx_single_completion_handler(ol_txrx_pdev_handle pdev,
 	/* Do one shot statistics */
 	TXRX_STATS_UPDATE_TX_STATS(pdev, status, 1, qdf_nbuf_len(netbuf));
 
-#if !defined(REMOVE_PKT_LOG)
-	packetdump_cb = pdev->ol_tx_packetdump_cb;
-	if (packetdump_cb)
-		packetdump_cb(soc, pdev->id, tx_desc->vdev_id,
-			      netbuf, status, TX_MGMT_PKT);
-#endif
+	ol_tx_send_pktlog(soc, pdev, tx_desc, netbuf, status, QDF_TX_MGMT_PKT);
 
 	if (OL_TX_DESC_NO_REFS(tx_desc)) {
 		ol_tx_desc_frame_free_nonstd(pdev, tx_desc,
@@ -1791,16 +1839,14 @@ ol_tx_delay_compute(struct ol_txrx_pdev_t *pdev,
 
 #endif /* QCA_COMPUTE_TX_DELAY */
 
-#ifdef WLAN_FEATURE_TSF_PLUS
+#ifdef WLAN_FEATURE_TSF_PLUS_SOCK_TS
 void ol_register_timestamp_callback(tp_ol_timestamp_cb ol_tx_timestamp_cb)
 {
 	struct ol_txrx_soc_t *soc = cds_get_context(QDF_MODULE_ID_SOC);
 	ol_txrx_pdev_handle pdev;
 
-	if (qdf_unlikely(!soc)) {
-		ol_txrx_err("soc is NULL");
+	if (qdf_unlikely(!soc))
 		return;
-	}
 
 	pdev = ol_txrx_get_pdev_from_pdev_id(soc, OL_TXRX_PDEV_ID);
 	if (!pdev) {

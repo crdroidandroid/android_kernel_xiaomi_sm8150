@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  *
  * Permission to use, copy, modify, and/or distribute this software for
@@ -33,19 +33,8 @@
 #define REG_DSRC_END_FREQ   channel_map[MAX_DSRC_CHANNEL].center_freq
 #endif
 
-#define REG_ETSI13_SRD_START_FREQ 5745
-#define REG_ETSI13_SRD_END_FREQ   5865
-
-#ifdef CONFIG_CHAN_NUM_API
-#define REG_IS_CHANNEL_VALID_5G_SBS(curchan, newchan)	\
-	((curchan) > (newchan) ?				\
-	 REG_CH_TO_FREQ(reg_get_chan_enum(curchan))	\
-	 - REG_CH_TO_FREQ(reg_get_chan_enum(newchan))	\
-	 > REG_SBS_SEPARATION_THRESHOLD :		\
-	 REG_CH_TO_FREQ(reg_get_chan_enum(newchan))	\
-	 - REG_CH_TO_FREQ(reg_get_chan_enum(curchan))	\
-	 > REG_SBS_SEPARATION_THRESHOLD)
-#endif /* CONFIG_LEGACY_REG_API */
+#define REG_ETSI_SRD_START_FREQ 5745
+#define REG_ETSI_SRD_END_FREQ   5865
 
 /**
  * reg_is_world_ctry_code() - Check if the given country code is WORLD regdomain
@@ -55,44 +44,11 @@
  */
 bool reg_is_world_ctry_code(uint16_t ctry_code);
 
-#if defined(CONFIG_REG_CLIENT) && defined(CONFIG_CHAN_NUM_API)
-/**
- * reg_chan_has_dfs_attribute() - check channel has dfs attribue or not
- * @ch: channel number.
- *
- * This API get chan initial dfs attribue flag from regdomain
- *
- * Return: true if chan is dfs, otherwise false
- */
-bool reg_chan_has_dfs_attribute(struct wlan_objmgr_pdev *pdev, uint8_t ch);
-
-/**
- * reg_is_passive_or_disable_ch() - Check if the given channel is passive or
- * disabled.
- * @pdev: Pointer to physical dev
- * @chan: Channel number
- *
- * Return: true if channel is passive or disabled, else false.
- */
-bool reg_is_passive_or_disable_ch(struct wlan_objmgr_pdev *pdev, uint8_t chan);
-#else
-static inline bool
-reg_chan_has_dfs_attribute(struct wlan_objmgr_pdev *pdev, uint8_t ch)
-{
-	return false;
-}
-
-static inline bool
-reg_is_passive_or_disable_ch(struct wlan_objmgr_pdev *pdev, uint8_t chan)
-{
-	return false;
-}
-#endif /* defined(CONFIG_REG_CLIENT) && defined(CONFIG_CHAN_NUM_API) */
-
 #if defined(CONFIG_REG_CLIENT) && defined(CONFIG_CHAN_FREQ_API)
 /**
  * reg_chan_has_dfs_attribute_for_freq() - check channel frequency has dfs
- * attribue or not
+ * attribute or not
+ * @pdev: Pointer to physical dev
  * @freq: channel frequency.
  *
  * This API gets initial dfs attribute flag of the channel frequency from
@@ -102,16 +58,20 @@ reg_is_passive_or_disable_ch(struct wlan_objmgr_pdev *pdev, uint8_t chan)
  */
 bool reg_chan_has_dfs_attribute_for_freq(struct wlan_objmgr_pdev *pdev,
 					 qdf_freq_t freq);
+
 /**
- * reg_is_passive_or_disable_for_freq() - Check if the given channel is
+ * reg_is_passive_or_disable_for_pwrmode() - Check if the given channel is
  * passive or disabled.
  * @pdev: Pointer to physical dev
- * @chan: Channel frequency
+ * @freq: Channel frequency
+ * @in_6g_pwr_mode: Input 6GHz power mode
  *
  * Return: true if channel frequency is passive or disabled, else false.
  */
-bool reg_is_passive_or_disable_for_freq(struct wlan_objmgr_pdev *pdev,
-					qdf_freq_t freq);
+bool reg_is_passive_or_disable_for_pwrmode(
+				struct wlan_objmgr_pdev *pdev,
+				qdf_freq_t freq,
+				enum supported_6g_pwr_types in_6g_pwr_mode);
 #else
 static inline bool
 reg_chan_has_dfs_attribute_for_freq(struct wlan_objmgr_pdev *pdev,
@@ -121,8 +81,10 @@ reg_chan_has_dfs_attribute_for_freq(struct wlan_objmgr_pdev *pdev,
 }
 
 static inline bool
-reg_is_passive_or_disable_for_freq(struct wlan_objmgr_pdev *pdev,
-				   qdf_freq_t freq)
+reg_is_passive_or_disable_for_pwrmode(
+				struct wlan_objmgr_pdev *pdev,
+				qdf_freq_t freq,
+				enum supported_6g_pwr_types in_6g_pwr_mode)
 {
 	return false;
 }
@@ -177,6 +139,27 @@ QDF_STATUS reg_cache_channel_freq_state(struct wlan_objmgr_pdev *pdev,
 
 #ifdef CONFIG_REG_CLIENT
 /**
+ * reg_get_keep_6ghz_sta_cli_connection() - Get keep 6ghz sta cli
+ *                                               connection flag
+ * @pdev: The physical pdev to get keep_6ghz_sta_cli_connection
+ *
+ * Return: Return true if keep_6ghz_sta_cli_connection set else return false
+ */
+bool reg_get_keep_6ghz_sta_cli_connection(struct wlan_objmgr_pdev *pdev);
+
+/**
+ * reg_set_keep_6ghz_sta_cli_connection() - Set keep 6ghz sta cli connection
+ *                                          flag
+ * @pdev: The physical pdev to get keep_6ghz_sta_cli_connection
+ * @keep_6ghz_sta_cli_connection: Parameter to set
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS reg_set_keep_6ghz_sta_cli_connection(
+					struct wlan_objmgr_pdev *pdev,
+					bool keep_6ghz_sta_cli_connection);
+
+/**
  * reg_set_band() - Sets the band information for the PDEV
  * @pdev: The physical dev to set the band for
  * @band_bitmap: The set band parameters to configure for the physical device
@@ -196,7 +179,8 @@ QDF_STATUS reg_get_band(struct wlan_objmgr_pdev *pdev, uint32_t *band_bitmap);
 
 /**
  * reg_set_fcc_constraint() - Apply fcc constraints on channels 12/13
- * @pdev: The physical dev to set the band for
+ * @pdev: The physical dev to set
+ * @fcc_constraint: true to set FCC constraint
  *
  * This function reduces the transmit power on channels 12 and 13, to comply
  * with FCC regulations in the USA.
@@ -217,6 +201,40 @@ QDF_STATUS reg_set_fcc_constraint(struct wlan_objmgr_pdev *pdev,
 bool reg_get_fcc_constraint(struct wlan_objmgr_pdev *pdev, uint32_t freq);
 
 /**
+ * reg_get_country_max_allowed_bw() - get max allowed bw as per all reg rules
+ * of client
+ * @pdev: physical dev to get
+ *
+ * Return: max allowed channel width for current country code
+ */
+uint32_t reg_get_country_max_allowed_bw(struct wlan_objmgr_pdev *pdev);
+
+/**
+ * reg_is_fcc_constraint_set() - Check if FCC constraint set
+ * @pdev: physical dev to get
+ *
+ * Return: True if FCC constraint is set, else false.
+ */
+bool reg_is_fcc_constraint_set(struct wlan_objmgr_pdev *pdev);
+
+/**
+ * reg_is_6ghz_band_set - Check if 6 GHz band set
+ * @pdev: Pointer to pdev
+ *
+ * Return: True if 6 GHz band set else return flase
+ */
+bool reg_is_6ghz_band_set(struct wlan_objmgr_pdev *pdev);
+
+/**
+ * reg_is_user_country_set_allowed() - Checks whether user country is allowed
+ * to set
+ * @psoc: psoc ptr
+ *
+ * Return: bool
+ */
+bool reg_is_user_country_set_allowed(struct wlan_objmgr_psoc *psoc);
+
+/**
  * reg_read_current_country() - Get the current regulatory country
  * @psoc: The physical SoC to get current country from
  * @country_code: the buffer to populate the country code into
@@ -229,7 +247,7 @@ QDF_STATUS reg_read_current_country(struct wlan_objmgr_psoc *psoc,
 /**
  * reg_set_default_country() - Set the default regulatory country
  * @psoc: The physical SoC to set default country for
- * @req: The country information to configure
+ * @country: The country code to configure
  *
  * Return: QDF_STATUS
  */
@@ -259,14 +277,6 @@ bool reg_is_us_alpha2(uint8_t *alpha2);
  * Return: true or false
  */
 bool reg_is_etsi_alpha2(uint8_t *alpha2);
-
-/**
- * reg_ctry_support_vlp - Does country code supports VLP
- * @alpha2: country code pointer
- *
- * Return: true or false
- */
-bool reg_ctry_support_vlp(uint8_t *alpha2);
 
 /**
  * reg_set_country() - Set the current regulatory country
@@ -302,7 +312,7 @@ QDF_STATUS reg_get_domain_from_country_code(v_REGDOMAIN_t *reg_domain_ptr,
  * reg_get_best_6g_power_type() - Return best power type for 6 GHz connection
  * @psoc: pointer to psoc
  * @pdev: pointer to pdev
- * @pwr_type_6g: ptr to 6G power type
+ * @pwr_type_6g: pointer to 6G power type
  * @ap_pwr_type: AP's power type as advertised in HE ops IE
  * @chan_freq: Connection channel frequency
  *
@@ -322,10 +332,37 @@ reg_get_best_6g_power_type(struct wlan_objmgr_psoc *psoc,
 			   enum reg_6g_ap_type *pwr_type_6g,
 			   enum reg_6g_ap_type ap_pwr_type,
 			   uint32_t chan_freq);
+
+/**
+ * reg_get_best_6g_power_type_for_bw() - Return best power type for 6 GHz
+ * connection considering bandwidth
+ * @psoc: pointer to psoc
+ * @pdev: pointer to pdev
+ * @best_pwr_type_6g: pointer to best 6G power type
+ * @ap_pwr_type: AP's power type as advertised in HE ops IE
+ * @chan_freq: Connection channel frequency
+ * @cen320_freq: Center frequency for 320 MHz channel
+ * @chwidth: Channel width
+ *
+ * This function computes best power type for 6 GHz connection considering
+ * the channel bandwidth and center frequency using API
+ * reg_get_best_6g_power_type. And Validate the output best power
+ * type, if not supported by bonded channel, then downgrade to VLP.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+reg_get_best_6g_power_type_for_bw(struct wlan_objmgr_psoc *psoc,
+				  struct wlan_objmgr_pdev *pdev,
+				  enum reg_6g_ap_type *best_pwr_type_6g,
+				  enum reg_6g_ap_type ap_pwr_type,
+				  uint32_t chan_freq,
+				  qdf_freq_t cen320_freq,
+				  enum phy_ch_width chwidth);
 #endif
 
 /**
- * reg_set_config_vars () - set configration variables
+ * reg_set_config_vars() - set configuration variables
  * @psoc: psoc ptr
  * @config_vars: configuration struct
  *
@@ -333,14 +370,6 @@ reg_get_best_6g_power_type(struct wlan_objmgr_psoc *psoc,
  */
 QDF_STATUS reg_set_config_vars(struct wlan_objmgr_psoc *psoc,
 			       struct reg_config_vars config_vars);
-
-/**
- * reg_is_regdb_offloaded() - is regdb offloaded
- * @psoc: Pointer to psoc object
- *
- * Return: true if regdb is offloaded, else false
- */
-bool reg_is_regdb_offloaded(struct wlan_objmgr_psoc *psoc);
 
 /**
  * reg_program_mas_chan_list() - Program the master channel list
@@ -352,16 +381,6 @@ bool reg_is_regdb_offloaded(struct wlan_objmgr_psoc *psoc);
 void reg_program_mas_chan_list(struct wlan_objmgr_psoc *psoc,
 			       struct regulatory_channel *reg_channels,
 			       uint8_t *alpha2, enum dfs_reg dfs_region);
-
-/**
- * reg_get_regd_rules() - provides the reg domain rules info
- * @pdev: pdev pointer
- * @reg_rules: regulatory rules
- *
- * Return: QDF_STATUS
- */
-QDF_STATUS reg_get_regd_rules(struct wlan_objmgr_pdev *pdev,
-			      struct reg_rule_info *reg_rules);
 
 /**
  * reg_get_cc_and_src() - Get country string and country source
@@ -413,41 +432,6 @@ QDF_STATUS reg_set_curr_country(
 bool reg_ignore_default_country(struct wlan_regulatory_psoc_priv_obj *soc_reg,
 				struct cur_regulatory_info *regulat_info);
 
-#ifdef CONFIG_BAND_6GHZ
-/**
- * reg_decide_6g_ap_pwr_type() - Decide which power mode AP should operate in
- *
- * @pdev: pdev ptr
- *
- * Return: AP power type
- */
-enum reg_6g_ap_type reg_decide_6g_ap_pwr_type(struct wlan_objmgr_pdev *pdev);
-
-/**
- * reg_set_ap_pwr_and_update_chan_list() - Set the AP power mode and recompute
- * the current channel list
- *
- * @pdev: pdev ptr
- * @ap_pwr_type: the AP power type to update to
- *
- * Return: QDF_STATUS
- */
-QDF_STATUS reg_set_ap_pwr_and_update_chan_list(struct wlan_objmgr_pdev *pdev,
-					       enum reg_6g_ap_type ap_pwr_type);
-#else
-static inline enum reg_6g_ap_type
-reg_decide_6g_ap_pwr_type(struct wlan_objmgr_pdev *pdev)
-{
-	return REG_CURRENT_MAX_AP_TYPE;
-}
-
-static inline
-QDF_STATUS reg_set_ap_pwr_and_update_chan_list(struct wlan_objmgr_pdev *pdev,
-					       enum reg_6g_ap_type ap_pwr_type)
-{
-	return QDF_STATUS_E_NOSUPPORT;
-}
-#endif /* CONFIG_BAND_6GHZ */
 #else
 static inline QDF_STATUS reg_read_current_country(struct wlan_objmgr_psoc *psoc,
 						  uint8_t *country_code)
@@ -456,11 +440,6 @@ static inline QDF_STATUS reg_read_current_country(struct wlan_objmgr_psoc *psoc,
 }
 
 static inline bool reg_is_world_alpha2(uint8_t *alpha2)
-{
-	return false;
-}
-
-static inline bool reg_ctry_support_vlp(uint8_t *alpha2)
 {
 	return false;
 }
@@ -499,22 +478,11 @@ static inline QDF_STATUS reg_set_config_vars(struct wlan_objmgr_psoc *psoc,
 	return QDF_STATUS_SUCCESS;
 }
 
-static inline bool reg_is_regdb_offloaded(struct wlan_objmgr_psoc *psoc)
-{
-	return false;
-}
-
 static inline void reg_program_mas_chan_list(
 	struct wlan_objmgr_psoc *psoc,
 	struct regulatory_channel *reg_channels,
 	uint8_t *alpha2, enum dfs_reg dfs_region)
 {
-}
-
-static inline QDF_STATUS reg_get_regd_rules(struct wlan_objmgr_pdev *pdev,
-					    struct reg_rule_info *reg_rules)
-{
-	return QDF_STATUS_SUCCESS;
 }
 
 static inline enum country_src reg_get_cc_and_src(struct wlan_objmgr_psoc *psoc,
@@ -556,25 +524,42 @@ bool reg_get_fcc_constraint(struct wlan_objmgr_pdev *pdev, uint32_t freq)
 	return false;
 }
 
-static inline enum reg_6g_ap_type
-reg_decide_6g_ap_pwr_type(struct wlan_objmgr_pdev *pdev)
+static inline
+bool reg_is_6ghz_band_set(struct wlan_objmgr_pdev *pdev)
 {
-	return REG_CURRENT_MAX_AP_TYPE;
+	return true;
 }
 
 static inline
-QDF_STATUS reg_set_ap_pwr_and_update_chan_list(struct wlan_objmgr_pdev *pdev,
-					       enum reg_6g_ap_type ap_pwr_type)
+bool reg_is_user_country_set_allowed(struct wlan_objmgr_psoc *psoc)
 {
-	return QDF_STATUS_E_NOSUPPORT;
+	return true;
+}
+
+static inline
+uint32_t reg_get_country_max_allowed_bw(struct wlan_objmgr_pdev *pdev)
+{
+	return 0;
+}
+
+static inline
+bool reg_get_keep_6ghz_sta_cli_connection(struct wlan_objmgr_pdev *pdev)
+{
+	return false;
+}
+
+static inline
+QDF_STATUS reg_set_keep_6ghz_sta_cli_connection(struct wlan_objmgr_pdev *pdev,
+					bool keep_6ghz_sta_cli_connection)
+{
+	return QDF_STATUS_SUCCESS;
 }
 #endif /* CONFIG_REG_CLIENT */
 
 #if defined(WLAN_FEATURE_DSRC) && defined(CONFIG_REG_CLIENT)
 /**
- * reg_is_dsrc_freq () - Checks the channel frequency is DSRC or not
+ * reg_is_dsrc_freq() - Checks the channel frequency is DSRC or not
  * @freq: Channel center frequency
- * @pdev: pdev ptr
  *
  * Return: true or false
  */
@@ -582,30 +567,13 @@ QDF_STATUS reg_set_ap_pwr_and_update_chan_list(struct wlan_objmgr_pdev *pdev,
 bool reg_is_dsrc_freq(qdf_freq_t freq);
 #endif /* CONFIG_CHAN_FREQ_API*/
 
-#ifdef CONFIG_CHAN_NUM_API
-/**
- * reg_is_dsrc_chan () - Checks the channel for DSRC or not
- * @chan: channel
- * @pdev: pdev ptr
- *
- * Return: true or false
- */
-bool reg_is_dsrc_chan(struct wlan_objmgr_pdev *pdev, uint8_t chan);
-#endif /* CONFIG_CHAN_NUM_API */
-
-static inline bool reg_is_etsi13_srd_chan(struct wlan_objmgr_pdev *pdev,
-					  uint8_t chan)
-{
-	return false;
-}
-
-static inline bool reg_is_etsi13_regdmn(struct wlan_objmgr_pdev *pdev)
+static inline bool reg_is_etsi_regdmn(struct wlan_objmgr_pdev *pdev)
 {
 	return false;
 }
 
 /**
- * reg_is_etsi13_srd_chan_for_freq() - Checks the channel for ETSI13 srd ch
+ * reg_is_etsi_srd_chan_for_freq() - Checks the channel for ETSI13 srd ch
  * frequency or not
  * @freq: Channel center frequency
  * @pdev: pdev ptr
@@ -613,96 +581,150 @@ static inline bool reg_is_etsi13_regdmn(struct wlan_objmgr_pdev *pdev)
  * Return: true or false
  */
 static inline bool
-reg_is_etsi13_srd_chan_for_freq(struct wlan_objmgr_pdev *pdev, uint16_t freq)
+reg_is_etsi_srd_chan_for_freq(struct wlan_objmgr_pdev *pdev, uint16_t freq)
 {
 	return false;
 }
 
 static inline bool
-reg_is_etsi13_srd_chan_allowed_master_mode(struct wlan_objmgr_pdev *pdev)
+reg_is_etsi_srd_chan_allowed_master_mode(struct wlan_objmgr_pdev *pdev)
 {
 	return true;
 }
 #elif defined(CONFIG_REG_CLIENT)
-static inline bool reg_is_dsrc_chan(struct wlan_objmgr_pdev *pdev,
-				    uint8_t chan)
-{
-	return false;
-}
-
 static inline bool reg_is_dsrc_freq(qdf_freq_t freq)
 {
 	return false;
 }
 
 #ifdef CONFIG_CHAN_FREQ_API
-bool reg_is_etsi13_srd_chan_for_freq(struct wlan_objmgr_pdev
-				     *pdev, uint16_t freq);
+bool reg_is_etsi_srd_chan_for_freq(struct wlan_objmgr_pdev
+				   *pdev, uint16_t freq);
 #endif /*CONFIG_CHAN_FREQ_API */
 
 /**
- * reg_is_etsi13_regdmn () - Checks if the current reg domain is ETSI13 or not
+ * reg_is_etsi_regdmn() - Check if the current reg domain is
+ * ETSI13/ETSI18/ETSI20 or not
  * @pdev: pdev ptr
  *
  * Return: true or false
  */
-bool reg_is_etsi13_regdmn(struct wlan_objmgr_pdev *pdev);
-
-#ifdef CONFIG_CHAN_NUM_API
-/**
- * reg_is_etsi13_srd_chan () - Checks the channel for ETSI13 srd ch or not
- * @chan: channel
- * @pdev: pdev ptr
- *
- * Return: true or false
- */
-bool reg_is_etsi13_srd_chan(struct wlan_objmgr_pdev *pdev, uint8_t chan);
-#endif /* CONFIG_CHAN_NUM_API */
+bool reg_is_etsi_regdmn(struct wlan_objmgr_pdev *pdev);
 
 /**
- * reg_is_etsi13_srd_chan_allowed_master_mode() - Checks if regdmn is ETSI13
+ * reg_is_etsi_srd_chan_allowed_master_mode() - Checks if regdmn is ETSI13
  * and SRD channels are allowed in master mode or not.
  *
  * @pdev: pdev ptr
  *
  * Return: true or false
  */
-bool reg_is_etsi13_srd_chan_allowed_master_mode(struct wlan_objmgr_pdev *pdev);
+bool reg_is_etsi_srd_chan_allowed_master_mode(struct wlan_objmgr_pdev *pdev);
 #else
-static inline bool reg_is_dsrc_chan(struct wlan_objmgr_pdev *pdev,
-				    uint8_t chan)
-{
-	return false;
-}
-
 static inline bool reg_is_dsrc_freq(qdf_freq_t freq)
 {
 	return false;
 }
 
 static inline
-bool reg_is_etsi13_srd_chan_for_freq(struct wlan_objmgr_pdev *pdev,
-				     uint16_t freq)
+bool reg_is_etsi_srd_chan_for_freq(struct wlan_objmgr_pdev *pdev,
+				   uint16_t freq)
 {
 	return false;
 }
 
-static inline bool reg_is_etsi13_regdmn(struct wlan_objmgr_pdev *pdev)
+static inline bool reg_is_etsi_regdmn(struct wlan_objmgr_pdev *pdev)
 {
 	return false;
 }
 
 static inline bool
-reg_is_etsi13_srd_chan_allowed_master_mode(struct wlan_objmgr_pdev *pdev)
+reg_is_etsi_srd_chan_allowed_master_mode(struct wlan_objmgr_pdev *pdev)
 {
 	return false;
 }
 
-static inline bool reg_is_etsi13_srd_chan(struct wlan_objmgr_pdev *pdev,
-					  uint8_t chan)
-{
-	return false;
-}
 #endif
 
+#if defined(CONFIG_REG_CLIENT) && defined(CONFIG_BAND_6GHZ)
+/**
+ * reg_get_6ghz_cli_pwr_type_per_ap_pwr_type() - Find client power type
+ *                                               corresponding to AP power type
+ * @pdev: Pointer to pdev
+ * @ap_pwr_type: 6 GHz AP power type
+ * @cli_pwr_type: To be filled 6 GHz client power type pointer
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+reg_get_6ghz_cli_pwr_type_per_ap_pwr_type(
+				struct wlan_objmgr_pdev *pdev,
+				enum reg_6g_ap_type ap_pwr_type,
+				enum supported_6g_pwr_types *cli_pwr_type);
+
+/**
+ * reg_update_max_bw_6ghz_chan() - Update maximum bandwidth for each 6 GHz
+ * channel amongst all supported power types.
+ * @pdev: pointer to pdev
+ * @chan_list: current channel list
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS
+reg_update_max_bw_6ghz_chan(struct wlan_objmgr_pdev *pdev,
+			    struct regulatory_channel *chan_list);
+
+/**
+ * reg_check_if_6g_pwr_type_supp_for_chan() - Check if 6 GHz power type is
+ *                                            supported for the channel
+ * @pdev: Pointer to pdev
+ * @pwr_type: 6 GHz power type
+ * @chan_idx: Connection channel index
+ *
+ * Return: Return QDF_STATUS_SUCCESS if 6 GHz power type supported for
+ *         the given channel, else return QDF_STATUS_E_FAILURE.
+ */
+QDF_STATUS
+reg_check_if_6g_pwr_type_supp_for_chan(struct wlan_objmgr_pdev *pdev,
+				       enum reg_6g_ap_type pwr_type,
+				       enum channel_enum chan_idx);
+#else
+static inline QDF_STATUS
+reg_update_max_bw_6ghz_chan(struct wlan_objmgr_pdev *pdev,
+			    struct regulatory_channel *chan_list)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+#endif /* defined(CONFIG_REG_CLIENT) && defined(CONFIG_BAND_6GHZ) */
+
+/**
+ * reg_disable_unii_1_2a_for_current_cc() - Check if disable of UNII 1 and
+ * 2A applicable to current country
+ *
+ * @pdev: Pointer to pdev
+ *
+ * Return: True if current country is CA else false
+ */
+bool reg_disable_unii_1_2a_for_current_cc(struct wlan_objmgr_pdev *pdev);
+
+/**
+ * reg_set_disable_unii_1_2a() - apply disable unii 1 and 2A
+ * @pdev: The physical pdev to reduce tx power for
+ * @disable_unii_1_2a: true to disable UNII 1/2A band, false to enable
+ *
+ * This function sets disable_unii_1_2a flag to enable/disable
+ * UNII 1/2A band.
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS reg_set_disable_unii_1_2a(struct wlan_objmgr_pdev *pdev,
+				     bool disable_unii_1_2a);
+
+/**
+ * reg_get_disable_unii_1_2a() - Get disable unii 1 and 2A
+ * @pdev: The physical pdev to reduce tx power for
+ *
+ * Return: disable_unii_1_2a
+ */
+bool reg_get_disable_unii_1_2a(struct wlan_objmgr_pdev *pdev);
 #endif

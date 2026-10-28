@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2023, 2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -23,7 +23,7 @@
 
 #include <wlan_mgmt_txrx_utils_api.h>
 #include <wlan_scan_public_structs.h>
-#include <wlan_scan_ucfg_api.h>
+#include <wlan_scan_api.h>
 #include <wlan_objmgr_psoc_obj.h>
 #include <wlan_objmgr_global_obj.h>
 #include <wlan_objmgr_pdev_obj.h>
@@ -36,6 +36,7 @@
 #include "wlan_p2p_roc.h"
 #include "wlan_p2p_main.h"
 #include "wlan_p2p_off_chan_tx.h"
+#include "wlan_mlme_api.h"
 
 /**
  * p2p_mgmt_rx_ops() - register or unregister rx callback
@@ -84,7 +85,10 @@ static QDF_STATUS p2p_scan_start(struct p2p_roc_context *roc_ctx)
 	struct p2p_soc_priv_obj *p2p_soc_obj = roc_ctx->p2p_soc_obj;
 	uint32_t go_num;
 	uint8_t ndp_num = 0, nan_disc_enabled_num = 0;
+	struct wlan_objmgr_pdev *pdev;
 	bool is_dbs;
+	enum QDF_OPMODE opmode;
+	struct qdf_mac_addr mac_addr = {0};
 
 	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(
 			p2p_soc_obj->soc, roc_ctx->vdev_id,
@@ -94,13 +98,15 @@ static QDF_STATUS p2p_scan_start(struct p2p_roc_context *roc_ctx)
 		return QDF_STATUS_E_INVAL;
 	}
 
+	opmode = wlan_vdev_mlme_get_opmode(vdev);
+
 	req = qdf_mem_malloc(sizeof(*req));
 	if (!req) {
 		status = QDF_STATUS_E_NOMEM;
 		goto fail;
 	}
 
-	ucfg_scan_init_default_params(vdev, req);
+	wlan_scan_init_default_params(vdev, req);
 
 	if (!roc_ctx->duration) {
 		roc_ctx->duration = P2P_ROC_DEFAULT_DURATION;
@@ -108,7 +114,8 @@ static QDF_STATUS p2p_scan_start(struct p2p_roc_context *roc_ctx)
 			  P2P_ROC_DEFAULT_DURATION);
 	}
 
-	roc_ctx->scan_id = ucfg_scan_get_scan_id(p2p_soc_obj->soc);
+	pdev = wlan_vdev_get_pdev(vdev);
+	roc_ctx->scan_id = wlan_scan_get_scan_id(p2p_soc_obj->soc);
 	req->vdev = vdev;
 	req->scan_req.scan_id = roc_ctx->scan_id;
 	req->scan_req.scan_type = SCAN_TYPE_P2P_LISTEN;
@@ -121,6 +128,26 @@ static QDF_STATUS p2p_scan_start(struct p2p_roc_context *roc_ctx)
 	req->scan_req.num_bssid = 1;
 	qdf_set_macaddr_broadcast(&req->scan_req.bssid_list[0]);
 
+	if (roc_ctx->opmode == QDF_P2P_DEVICE_MODE &&
+	    p2p_is_sta_vdev_usage_allowed_for_p2p_dev(p2p_soc_obj->soc)) {
+		/* Fill same mac addr in scan_random.mac_addr which is received
+		 * from supplicant if roc type is OFF_CHANNEL_TX. Otherwise,
+		 * fill p2p interface mac address.
+		 */
+		if (roc_ctx->roc_type == OFF_CHANNEL_TX) {
+			qdf_mem_copy(req->scan_req.scan_random.mac_addr,
+				     roc_ctx->tx_mgmt_mac_addr.bytes,
+				     QDF_MAC_ADDR_SIZE);
+		} else {
+			wlan_mlme_get_p2p_device_mac_addr(req->vdev, &mac_addr);
+			qdf_mem_copy(req->scan_req.scan_random.mac_addr,
+				     &mac_addr,
+				     QDF_MAC_ADDR_SIZE);
+		}
+		req->scan_req.scan_random.randomize = true;
+		req->scan_req.scan_ctrl_flags_ext |= SCAN_FLAG_EXT_P2P_SCAN;
+	}
+
 	if (req->scan_req.dwell_time_passive < P2P_MAX_ROC_DURATION) {
 		go_num = policy_mgr_mode_specific_connection_count(
 				p2p_soc_obj->soc, PM_P2P_GO_MODE, NULL);
@@ -130,41 +157,47 @@ static QDF_STATUS p2p_scan_start(struct p2p_roc_context *roc_ctx)
 		policy_mgr_mode_specific_num_active_sessions(p2p_soc_obj->soc,
 							     QDF_NAN_DISC_MODE,
 							     &nan_disc_enabled_num);
-
 		p2p_debug("present go number:%d, NDP number:%d, NAN number:%d",
 			  go_num, ndp_num, nan_disc_enabled_num);
 
 		is_dbs = policy_mgr_is_hw_dbs_capable(p2p_soc_obj->soc);
-
-		if (go_num)
-		/* Add fixed 300ms extra ROC time instead of multiplying the
-		 * ROC duration by const value as this causes the ROC to be
-		 * upto 1.5 secs if GO is present. Firmware will advertize NOA
-		 * of 1.5 secs and if supplicant cancels ROC after 200 or 300ms
-		 * then firmware cannot cancel NOA. So when supplicant sends
-		 * next ROC it will be delayed as firmware already is running
-		 * previous NOA. This causes p2p find issues if GO is present.
-		 * So add fixed duration of 300ms and also cap max ROC to 600ms
-		 * when GO is present
-		 */
-			req->scan_req.dwell_time_passive +=
+		/* Modify the ROC duration only for P2P modes */
+		if (opmode == QDF_P2P_DEVICE_MODE ||
+		    opmode == QDF_P2P_CLIENT_MODE ||
+		    opmode == QDF_P2P_GO_MODE ||
+		    (roc_ctx->opmode == QDF_P2P_DEVICE_MODE &&
+		     p2p_is_sta_vdev_usage_allowed_for_p2p_dev(
+							p2p_soc_obj->soc))) {
+			if (go_num)
+			/* Check any P2P GO is already present or not. If it's
+			 * present then add fixed ROC timer value by 300ms
+			 * instead of multiplying with const value which may
+			 * lead ROC timer to become 1.5sec. So, in this case fw
+			 * will advertize NOA for 1.5 secs and if supplicant
+			 * wants to cancel the ROC after 200 or 300ms then fw
+			 * can not cancel NOA as ROC is already set to 1.5sec.
+			 * And if supplicant sends the next ROC then it might
+			 * delay as firmware is already running the presvious
+			 * NOA. This may cause the P2P find issue because P2P GO
+			 * is already present.
+			 * To fix this, add fixed 300ms duration to ROC and
+			 * later check if max limit reaches to 600ms then set
+			 * max ROC duartion as 600ms only.
+			 */
+				req->scan_req.dwell_time_passive +=
 					P2P_ROC_DURATION_MULTI_GO_PRESENT;
-		else
-			req->scan_req.dwell_time_passive *=
+			else
+				req->scan_req.dwell_time_passive *=
 					P2P_ROC_DURATION_MULTI_GO_ABSENT;
-		if (go_num && req->scan_req.dwell_time_passive >
-			   P2P_MAX_ROC_DURATION_GO_PRESENT) {
-			req->scan_req.dwell_time_passive =
-					P2P_MAX_ROC_DURATION_GO_PRESENT;
-		} else if (req->scan_req.dwell_time_passive >
-			   P2P_MAX_ROC_DURATION) {
-			req->scan_req.dwell_time_passive = P2P_MAX_ROC_DURATION;
 		}
-
 		/* this is to protect too huge value if some customers
 		 * give a higher value from supplicant
 		 */
-		if (ndp_num) {
+		if (go_num && req->scan_req.dwell_time_passive >
+		    P2P_MAX_ROC_DURATION_GO_PRESENT) {
+			req->scan_req.dwell_time_passive =
+					P2P_MAX_ROC_DURATION_GO_PRESENT;
+		} else if (ndp_num) {
 			if (is_dbs && req->scan_req.dwell_time_passive >
 			    P2P_MAX_ROC_DURATION_DBS_NDP_PRESENT)
 				req->scan_req.dwell_time_passive =
@@ -182,12 +215,15 @@ static QDF_STATUS p2p_scan_start(struct p2p_roc_context *roc_ctx)
 				 P2P_MAX_ROC_DURATION_NON_DBS_NAN_PRESENT)
 				req->scan_req.dwell_time_passive =
 					P2P_MAX_ROC_DURATION_NON_DBS_NAN_PRESENT;
+		} else if (req->scan_req.dwell_time_passive >
+			 P2P_MAX_ROC_DURATION) {
+			req->scan_req.dwell_time_passive = P2P_MAX_ROC_DURATION;
 		}
 	}
 	p2p_debug("FW requested roc duration is:%d",
 		  req->scan_req.dwell_time_passive);
 
-	status = ucfg_scan_start(req);
+	status = wlan_scan_start(req);
 
 	p2p_debug("start scan, scan req id:%d, scan id:%d, status:%d",
 		p2p_soc_obj->scan_req_id, roc_ctx->scan_id, status);
@@ -198,14 +234,15 @@ fail:
 }
 
 /**
- * p2p_scan_abort() - Abort scan
+ * p2p_roc_abort() - Abort roc
  * @roc_ctx: remain on channel request
  *
- * This function trigger an abort scan request to scan component.
+ * This function triggers an abort scan request to scan component to abort the
+ * ROC request which is running through roc_ctx.
  *
  * Return: QDF_STATUS_SUCCESS - in case of success
  */
-static QDF_STATUS p2p_scan_abort(struct p2p_roc_context *roc_ctx)
+static QDF_STATUS p2p_roc_abort(struct p2p_roc_context *roc_ctx)
 {
 	QDF_STATUS status;
 	struct scan_cancel_request *req;
@@ -238,7 +275,7 @@ static QDF_STATUS p2p_scan_abort(struct p2p_roc_context *roc_ctx)
 	qdf_mtrace(QDF_MODULE_ID_P2P, QDF_MODULE_ID_SCAN,
 		   req->cancel_req.req_type,
 		   req->vdev->vdev_objmgr.vdev_id, req->cancel_req.scan_id);
-	status = ucfg_scan_cancel(req);
+	status = wlan_scan_cancel(req);
 
 	p2p_debug("abort scan, scan req id:%d, scan id:%d, status:%d",
 		p2p_soc_obj->scan_req_id, roc_ctx->scan_id, status);
@@ -280,9 +317,11 @@ static QDF_STATUS p2p_send_roc_event(
 	p2p_evt.cookie = (uint64_t)roc_ctx->id;
 	p2p_evt.chan_freq = roc_ctx->chan_freq;
 	p2p_evt.duration = roc_ctx->duration;
+	p2p_evt.opmode = roc_ctx->opmode;
+	p2p_evt.flag = roc_ctx->flag;
 
-	p2p_debug("roc_event: %d, cookie:%llx", p2p_evt.roc_event,
-		  p2p_evt.cookie);
+	p2p_debug("roc_event: %d, cookie:%llx flag:%d", p2p_evt.roc_event,
+		  p2p_evt.cookie, p2p_evt.flag);
 
 	start_param->event_cb(start_param->event_cb_data, &p2p_evt);
 
@@ -316,6 +355,8 @@ static QDF_STATUS p2p_destroy_roc_ctx(struct p2p_roc_context *roc_ctx,
 		p2p_send_roc_event(roc_ctx, ROC_EVENT_COMPLETED);
 	}
 
+	p2p_cancel_tx_frame_by_roc(p2p_soc_obj, (uintptr_t)roc_ctx);
+
 	if (in_roc_queue) {
 		status = qdf_list_remove_node(&p2p_soc_obj->roc_q,
 				(qdf_list_node_t *)roc_ctx);
@@ -334,7 +375,7 @@ static QDF_STATUS p2p_destroy_roc_ctx(struct p2p_roc_context *roc_ctx,
  * @roc_ctx: remain on channel request
  *
  * This function stop roc timer, abort scan and unregister mgmt rx
- * callbak.
+ * callback.
  *
  * Return: QDF_STATUS_SUCCESS - in case of success
  */
@@ -352,7 +393,7 @@ static QDF_STATUS p2p_execute_cancel_roc_req(
 	if (status != QDF_STATUS_SUCCESS)
 		p2p_err("Failed to stop roc timer, roc %pK", roc_ctx);
 
-	status = p2p_scan_abort(roc_ctx);
+	status = p2p_roc_abort(roc_ctx);
 	if (status != QDF_STATUS_SUCCESS) {
 		p2p_err("Failed to abort scan, status:%d, destroy roc %pK",
 			status, roc_ctx);
@@ -412,7 +453,7 @@ static void p2p_roc_timeout(void *pdata)
  * @roc_ctx: remain on channel request
  *
  * This function init roc timer, start scan and register mgmt rx
- * callbak.
+ * callback.
  *
  * Return: QDF_STATUS_SUCCESS - in case of success
  */
@@ -744,9 +785,9 @@ QDF_STATUS p2p_restart_roc_timer(struct p2p_roc_context *roc_ctx)
 	return status;
 }
 
-QDF_STATUS p2p_cleanup_roc_sync(
-	struct p2p_soc_priv_obj *p2p_soc_obj,
-	struct wlan_objmgr_vdev *vdev)
+QDF_STATUS p2p_cleanup_roc(struct p2p_soc_priv_obj *p2p_soc_obj,
+			   struct wlan_objmgr_vdev *vdev,
+			   bool sync)
 {
 	struct scheduler_msg msg = {0};
 	struct p2p_cleanup_param *param;
@@ -758,7 +799,8 @@ QDF_STATUS p2p_cleanup_roc_sync(
 		return QDF_STATUS_E_FAILURE;
 	}
 
-	p2p_debug("p2p_soc_obj:%pK, vdev:%pK", p2p_soc_obj, vdev);
+	p2p_debug("p2p_soc_obj:%pK, vdev:%pK, sync:%d", p2p_soc_obj, vdev,
+		  sync);
 	param = qdf_mem_malloc(sizeof(*param));
 	if (!param)
 		return QDF_STATUS_E_NOMEM;
@@ -780,6 +822,9 @@ QDF_STATUS p2p_cleanup_roc_sync(
 		qdf_mem_free(param);
 		return status;
 	}
+
+	if (!sync)
+		return status;
 
 	status = qdf_wait_single_event(
 			&p2p_soc_obj->cleanup_roc_done,
@@ -927,9 +972,10 @@ QDF_STATUS p2p_process_cancel_roc_req(
 		return QDF_STATUS_E_INVAL;
 	}
 
-	p2p_debug("roc ctx:%pK vdev_id:%d, scan_id:%d, roc_type:%d, roc_state:%d",
-		curr_roc_ctx, curr_roc_ctx->vdev_id, curr_roc_ctx->scan_id,
-		curr_roc_ctx->roc_type, curr_roc_ctx->roc_state);
+	p2p_debug("roc ctx:%pK vdev_id:%d, scan_id:%d, roc_type:%d, roc_state:%d opmode:%d",
+		  curr_roc_ctx, curr_roc_ctx->vdev_id, curr_roc_ctx->scan_id,
+		  curr_roc_ctx->roc_type, curr_roc_ctx->roc_state,
+		  curr_roc_ctx->opmode);
 
 	if (curr_roc_ctx->roc_state == ROC_STATE_IDLE) {
 		status = p2p_destroy_roc_ctx(curr_roc_ctx, true, true);
@@ -951,7 +997,8 @@ void p2p_scan_event_cb(struct wlan_objmgr_vdev *vdev,
 	struct p2p_soc_priv_obj *p2p_soc_obj;
 	struct p2p_roc_context *curr_roc_ctx;
 
-	p2p_debug("soc:%pK, scan event:%d", arg, event->type);
+	p2p_debug("soc:%pK, scan event:%d flag:%d", arg, event->type,
+		  event->flag);
 
 	p2p_soc_obj = (struct p2p_soc_priv_obj *)arg;
 	if (!p2p_soc_obj) {
@@ -963,6 +1010,22 @@ void p2p_scan_event_cb(struct wlan_objmgr_vdev *vdev,
 	if (!curr_roc_ctx) {
 		p2p_err("Failed to find valid P2P roc context");
 		return;
+	}
+
+	/**
+	 * When cancel roc cmd comes, driver will trigger stop scan internally
+	 * and sends the scan event to upper layer. By this time, firmware will
+	 * not send this event to driver. So, to redirect the event to p2p
+	 * interface, set the flag manually whenever stop scan gets trigger
+	 * by driver as part of cancel roc cmd.
+	 */
+	if (!(event->flag & P2P_SCAN_IN_STA_VDEV_FLAG) &&
+	    curr_roc_ctx->opmode == QDF_P2P_DEVICE_MODE) {
+		curr_roc_ctx->flag = 0;
+		curr_roc_ctx->flag = P2P_SCAN_IN_STA_VDEV_FLAG |
+					curr_roc_ctx->flag;
+	} else {
+		curr_roc_ctx->flag = event->flag;
 	}
 
 	qdf_mtrace(QDF_MODULE_ID_SCAN, QDF_MODULE_ID_P2P, event->type,

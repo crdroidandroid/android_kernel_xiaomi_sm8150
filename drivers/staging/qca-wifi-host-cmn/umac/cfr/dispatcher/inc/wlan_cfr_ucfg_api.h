@@ -1,5 +1,7 @@
 /*
- * Copyright (c) 2019-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2019-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -24,7 +26,30 @@
 #include <wlan_cfr_public_structs.h>
 #include <wlan_cfr_utils_api.h>
 
-#define MAX_CFR_PRD        (10*60*1000)        /* 10 minutes */
+#ifdef WLAN_CFR_ENABLE
+/**
+ * ucfg_cfr_send_stop() - function to start cfr capture for connected client
+ * @vdev: pointer to vdev object
+ * @reason: reason
+ *
+ * Return: status of start capture.
+ */
+void ucfg_cfr_send_stop(struct wlan_objmgr_vdev *vdev, uint32_t reason);
+#else
+static inline void
+ucfg_cfr_send_stop(struct wlan_objmgr_vdev *vdev, uint32_t reason)
+{
+}
+#endif
+
+/**
+ * ucfg_cfr_is_ini_disabled() - Check if CFR is disabled for a given pdev
+ * via the cfr_disable INI bitmap.
+ * @pdev: pointer to pdev object
+ *
+ * Return: true if CFR is disabled for this pdev, false otherwise.
+ */
+bool ucfg_cfr_is_ini_disabled(struct wlan_objmgr_pdev *pdev);
 
 /**
  * ucfg_cfr_start_capture() - function to start cfr capture for connected client
@@ -63,7 +88,7 @@ int ucfg_cfr_stop_capture(struct wlan_objmgr_pdev *pdev,
  *					unassociated clients
  * @pdev: pointer to pdev object
  * @unassoc_mac: mac address of un-associated client
- * @cfr_params: config params to cfr capture
+ * @params: config params to cfr capture
  *
  * Return: status of start capture.
  */
@@ -73,7 +98,7 @@ int ucfg_cfr_start_capture_probe_req(struct wlan_objmgr_pdev *pdev,
 
 /**
  * ucfg_cfr_stop_capture_probe_req() - function to stop cfr capture for
- *				       unassociated cleints
+ *				       unassociated clients
  * @pdev: pointer to pdev object
  * @unassoc_mac: mac address of un-associated client
  *
@@ -109,7 +134,7 @@ int ucfg_cfr_get_timer(struct wlan_objmgr_pdev *pdev);
 
 /**
  * ucfg_cfr_stop_indication() - User space API to write cfr stop string
- * @vdev - pointer to vdev object
+ * @vdev: pointer to vdev object
  *
  * Write stop string and indicate to up layer.
  *
@@ -167,6 +192,16 @@ QDF_STATUS ucfg_cfr_set_rcc_mode(struct wlan_objmgr_vdev *vdev,
  * Return: if the rcc is enabled or not
  */
 bool ucfg_cfr_get_rcc_enabled(struct wlan_objmgr_vdev *vdev);
+
+/**
+ * ucfg_cfr_set_capture_agc() - function to configure agc gain fixed or not
+ * @vdev: pointer to vdev object
+ * @params: user config
+ *
+ * Return: status
+ */
+QDF_STATUS ucfg_cfr_set_capture_agc(struct wlan_objmgr_vdev *vdev,
+				    struct cfr_wlanconfig_param *params);
 
 /**
  * ucfg_cfr_set_tara_config() - function to configure TA/RA address and mask
@@ -308,6 +343,18 @@ ucfg_cfr_set_freeze_tlv_delay_cnt(struct wlan_objmgr_vdev *vdev,
 QDF_STATUS ucfg_cfr_committed_rcc_config(struct wlan_objmgr_vdev *vdev);
 
 /**
+ * ucfg_cfr_get_peer_info() - function to get peer info
+ * @vdev: pointer to vdev object
+ * @peer_bw: peer bw
+ * @bss_freq: bss_freq
+ *
+ * Return: status
+ */
+QDF_STATUS ucfg_cfr_get_peer_info(struct wlan_objmgr_vdev *vdev,
+				  enum phy_ch_width *peer_bw,
+				  uint32_t *bss_freq);
+
+/**
  * ucfg_cfr_get_cfg() - function to display user config
  * @vdev: pointer to vdev object
  *
@@ -338,6 +385,14 @@ QDF_STATUS ucfg_cfr_rcc_clr_dbg_counters(struct wlan_objmgr_vdev *vdev);
  * Return: status
  */
 QDF_STATUS ucfg_cfr_rcc_dump_lut(struct wlan_objmgr_vdev *vdev);
+
+/**
+ * ucfg_cfr_stop_report_interval_timer() - stop report interval timer
+ * @vdev: pointer to vdev object
+ *
+ * Return: status
+ */
+QDF_STATUS ucfg_cfr_stop_report_interval_timer(struct wlan_objmgr_vdev *vdev);
 
 /**
  * ucfg_cfr_subscribe_ppdu_desc() - User space interface to

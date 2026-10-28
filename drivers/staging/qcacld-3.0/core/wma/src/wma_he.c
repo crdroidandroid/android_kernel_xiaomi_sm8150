@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2017-2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -323,12 +323,12 @@ static void wma_convert_he_cap(tDot11fIEhe_cap *he_cap, uint32_t *mac_cap,
 	rx_mcs_160 = (supp_mcs & 0xFFFF0000) >> 16;
 	tx_mcs_160 = (supp_mcs & 0xFFFF0000) >> 16;
 	/* if FW indicated it is using 1x1 disable upper NSS-MCS sets */
-	if (nss == NSS_1x1_MODE) {
-		rx_mcs_le_80 |= HE_MCS_INV_MSK_4_NSS(1);
-		tx_mcs_le_80 |= HE_MCS_INV_MSK_4_NSS(1);
-		rx_mcs_160 |= HE_MCS_INV_MSK_4_NSS(1);
-		tx_mcs_160 |= HE_MCS_INV_MSK_4_NSS(1);
-	}
+
+	rx_mcs_le_80 |= HE_DISABLE_MCS_OVER_NSS(nss);
+	tx_mcs_le_80 |= HE_DISABLE_MCS_OVER_NSS(nss);
+	rx_mcs_160 |= HE_DISABLE_MCS_OVER_NSS(nss);
+	tx_mcs_160 |= HE_DISABLE_MCS_OVER_NSS(nss);
+
 	he_cap->rx_he_mcs_map_lt_80 = rx_mcs_le_80;
 	he_cap->tx_he_mcs_map_lt_80 = tx_mcs_le_80;
 	*((uint16_t *)he_cap->tx_he_mcs_map_160) = rx_mcs_160;
@@ -514,20 +514,33 @@ static void wma_derive_ext_he_cap(tDot11fIEhe_cap *he_cap,
 	/* take intersection for MCS map */
 	mcs_1 = he_cap->rx_he_mcs_map_lt_80;
 	mcs_2 = new_cap->rx_he_mcs_map_lt_80;
-	he_cap->rx_he_mcs_map_lt_80 = HE_INTERSECT_MCS(mcs_1, mcs_2);
+	he_cap->rx_he_mcs_map_lt_80 = HE_INTERSECT_MCS_MAX_ENAB(mcs_1, mcs_2);
 	mcs_1 = he_cap->tx_he_mcs_map_lt_80;
 	mcs_2 = new_cap->tx_he_mcs_map_lt_80;
-	he_cap->tx_he_mcs_map_lt_80 = HE_INTERSECT_MCS(mcs_1, mcs_2);
+	he_cap->tx_he_mcs_map_lt_80 = HE_INTERSECT_MCS_MAX_ENAB(mcs_1, mcs_2);
 	if (is_5g_cap) {
 		he_cap->rx_pream_puncturing =
 					QDF_MIN(he_cap->rx_pream_puncturing,
 						new_cap->rx_pream_puncturing);
+		mcs_1 = *((uint16_t *)he_cap->rx_he_mcs_map_160);
+		mcs_2 = *((uint16_t *)new_cap->rx_he_mcs_map_160);
 		*((uint16_t *)he_cap->rx_he_mcs_map_160) =
-			*((uint16_t *)new_cap->rx_he_mcs_map_160);
+			HE_INTERSECT_MCS_MAX_ENAB(mcs_1, mcs_2);
+
+		mcs_1 = *((uint16_t *)he_cap->tx_he_mcs_map_160);
+		mcs_2 = *((uint16_t *)new_cap->tx_he_mcs_map_160);
 		*((uint16_t *)he_cap->tx_he_mcs_map_160) =
-			*((uint16_t *)new_cap->tx_he_mcs_map_160);
+			HE_INTERSECT_MCS_MAX_ENAB(mcs_1, mcs_2);
+
+		mcs_1 = *((uint16_t *)he_cap->rx_he_mcs_map_80_80);
+		mcs_2 = *((uint16_t *)new_cap->rx_he_mcs_map_80_80);
 		*((uint16_t *)he_cap->rx_he_mcs_map_80_80) =
-			*((uint16_t *)new_cap->rx_he_mcs_map_80_80);
+			HE_INTERSECT_MCS_MAX_ENAB(mcs_1, mcs_2);
+
+		mcs_1 = *((uint16_t *)he_cap->tx_he_mcs_map_80_80);
+		mcs_2 = *((uint16_t *)new_cap->tx_he_mcs_map_80_80);
+		*((uint16_t *)he_cap->tx_he_mcs_map_80_80) =
+			HE_INTERSECT_MCS_MAX_ENAB(mcs_1, mcs_2);
 		*((uint16_t *)he_cap->tx_he_mcs_map_80_80) =
 			*((uint16_t *)new_cap->tx_he_mcs_map_80_80);
 	}
@@ -538,61 +551,39 @@ void wma_print_he_cap(tDot11fIEhe_cap *he_cap)
 	uint8_t chan_width;
 	struct ppet_hdr *hdr;
 
-	if (!he_cap->present) {
+	if (!he_cap->present)
 		return;
-	}
-
-	wma_debug("HE Capabilities:");
 
 	/* HE MAC capabilities */
-	wma_nofl_debug("\tHTC-HE conrol: 0x%01x", he_cap->htc_he);
-	wma_nofl_debug("\tTWT Requestor support: 0x%01x", he_cap->twt_request);
-	wma_nofl_debug("\tTWT Responder support: 0x%01x", he_cap->twt_responder);
-	wma_nofl_debug("\tFragmentation support: 0x%02x", he_cap->fragmentation);
-	wma_nofl_debug("\tMax no.of frag MSDUs: 0x%03x",
-		      he_cap->max_num_frag_msdu_amsdu_exp);
-	wma_nofl_debug("\tMin. frag size: 0x%02x", he_cap->min_frag_size);
-	wma_nofl_debug("\tTrigger MAC pad duration: 0x%02x",
-		      he_cap->trigger_frm_mac_pad);
-	wma_nofl_debug("\tMulti-TID aggr RX support: 0x%03x",
-		      he_cap->multi_tid_aggr_rx_supp);
-	wma_nofl_debug("\tLink adaptation: 0x%02x", he_cap->he_link_adaptation);
-	wma_nofl_debug("\tAll ACK support: 0x%01x", he_cap->all_ack);
-	wma_nofl_debug("\tTriggered resp. scheduling: 0x%01x",
-		      he_cap->trigd_rsp_sched);
-	wma_nofl_debug("\tA-Buff status report: 0x%01x", he_cap->a_bsr);
-	wma_nofl_debug("\tBroadcast TWT support: 0x%01x", he_cap->broadcast_twt);
-	wma_nofl_debug("\t32bit BA bitmap support: 0x%01x", he_cap->ba_32bit_bitmap);
-	wma_nofl_debug("\tMU Cascading support: 0x%01x", he_cap->mu_cascade);
-	wma_nofl_debug("\tACK enabled Multi-TID: 0x%01x",
-		      he_cap->ack_enabled_multitid);
-	wma_nofl_debug("\tOMI A-Control support: 0x%01x", he_cap->omi_a_ctrl);
-	wma_nofl_debug("\tOFDMA RA support: 0x%01x", he_cap->ofdma_ra);
-	wma_nofl_debug("\tMax A-MPDU Length: 0x%02x", he_cap->max_ampdu_len_exp_ext);
-	wma_nofl_debug("\tA-MSDU Fragmentation: 0x%01x", he_cap->amsdu_frag);
-	wma_nofl_debug("\tFlex. TWT sched support: 0x%01x", he_cap->flex_twt_sched);
-	wma_nofl_debug("\tRx Ctrl frame to MBSS: 0x%01x", he_cap->rx_ctrl_frame);
-	wma_nofl_debug("\tBSRP A-MPDU Aggregation: 0x%01x", he_cap->bsrp_ampdu_aggr);
-	wma_nofl_debug("\tQuite Time Period support: 0x%01x", he_cap->qtp);
-	wma_nofl_debug("\tA-BQR support: 0x%01x", he_cap->a_bqr);
-	wma_nofl_debug("\tSR Responder: 0x%01x", he_cap->spatial_reuse_param_rspder);
-	wma_nofl_debug("\tndp feedback supp: 0x%01x", he_cap->ndp_feedback_supp);
-	wma_nofl_debug("\tops supp: 0x%01x", he_cap->ops_supp);
-	wma_nofl_debug("\tamsdu in ampdu: 0x%01x", he_cap->amsdu_in_ampdu);
-	wma_nofl_debug("\tMulti-TID aggr Tx support: 0x%03x",
-		      he_cap->multi_tid_aggr_tx_supp);
-	wma_nofl_debug("\tHE sub ch sel tx supp: 0x%01x",
-		      he_cap->he_sub_ch_sel_tx_supp);
-	wma_nofl_debug("\tUL 2x996 tone RU supp: 0x%01x",
-		      he_cap->ul_2x996_tone_ru_supp);
-	wma_nofl_debug("\tOM ctrl UL MU data dis rx supp: 0x%01x",
-		      he_cap->om_ctrl_ul_mu_data_dis_rx);
-	wma_nofl_debug("\tHE dynamic SMPS supp: 0x%01x",
-		      he_cap->he_dynamic_smps);
-	wma_nofl_debug("\tPunctured sounding supp: 0x%01x",
-		      he_cap->punctured_sounding_supp);
-	wma_nofl_debug("\tHT VHT Trigger frame Rx supp: 0x%01x",
-		      he_cap->ht_vht_trg_frm_rx_supp);
+	wma_debug("HE Cap: HTC-HE 0x%01x, TWT: Reqstor 0x%01x Respder 0x%01x, Frag 0x%02x, Max MSDUs 0x%03x, Min frag 0x%02x, Trigg MAC pad duration 0x%02x",
+		  he_cap->htc_he, he_cap->twt_request, he_cap->twt_responder,
+		  he_cap->fragmentation, he_cap->max_num_frag_msdu_amsdu_exp,
+		  he_cap->min_frag_size, he_cap->trigger_frm_mac_pad);
+
+	wma_nofl_debug(" Multi-TID aggr RX 0x%03x, Link adapt 0x%02x, All ACK 0x%01x, Trigg resp sched 0x%01x, A-Buff status rpt 0x%01x, BC TWT 0x%01x, 32bit BA 0x%01x",
+		       he_cap->multi_tid_aggr_rx_supp,
+		       he_cap->he_link_adaptation, he_cap->all_ack,
+		       he_cap->trigd_rsp_sched, he_cap->a_bsr,
+		       he_cap->broadcast_twt, he_cap->ba_32bit_bitmap);
+
+	wma_nofl_debug(" MU Cascading 0x%01x, ACK enabled Multi-TID 0x%01x, OMI A-Cntrl 0x%01x, OFDMA RA 0x%01x, Max A-MPDU 0x%02x, A-MSDU Frag 0x%01x, Flex TWT sched 0x%01x",
+		       he_cap->mu_cascade, he_cap->ack_enabled_multitid,
+		       he_cap->omi_a_ctrl, he_cap->ofdma_ra,
+		       he_cap->max_ampdu_len_exp_ext, he_cap->amsdu_frag,
+		       he_cap->flex_twt_sched);
+
+	wma_nofl_debug(" Rx Ctrl frame MBSS 0x%01x, BSRP A-MPDU Aggr 0x%01x, Quite Time Period 0x%01x, A-BQR 0x%01x, SR Respder 0x%01x, ndp FB 0x%01x, ops supp 0x%01x",
+		       he_cap->rx_ctrl_frame, he_cap->bsrp_ampdu_aggr,
+		       he_cap->qtp, he_cap->a_bqr,
+		       he_cap->spatial_reuse_param_rspder,
+		       he_cap->ndp_feedback_supp, he_cap->ops_supp);
+
+	wma_nofl_debug(" Amsdu in ampdu 0x%01x, Multi-TID aggr 0x%03x, sub ch sel tx 0x%01x, UL 2x996tone RU 0x%01x, OM ctrl ULMU dis rx 0x%01x, DSMPS 0x%01x",
+		       he_cap->amsdu_in_ampdu, he_cap->multi_tid_aggr_tx_supp,
+		       he_cap->he_sub_ch_sel_tx_supp,
+		       he_cap->ul_2x996_tone_ru_supp,
+		       he_cap->om_ctrl_ul_mu_data_dis_rx,
+		       he_cap->he_dynamic_smps);
 
 	/* HE PHY capabilities */
 	chan_width = HE_CH_WIDTH_COMBINE(he_cap->chan_width_0,
@@ -600,101 +591,73 @@ void wma_print_he_cap(tDot11fIEhe_cap *he_cap)
 				he_cap->chan_width_3, he_cap->chan_width_4,
 				he_cap->chan_width_5, he_cap->chan_width_6);
 
-	wma_nofl_debug("\tChannel width support: 0x%07x", chan_width);
-	wma_nofl_debug("\tPreamble puncturing Rx: 0x%04x",
-		      he_cap->rx_pream_puncturing);
-	wma_nofl_debug("\tClass of device: 0x%01x", he_cap->device_class);
-	wma_nofl_debug("\tLDPC coding support: 0x%01x", he_cap->ldpc_coding);
-	wma_nofl_debug("\tLTF and GI for HE PPDUs: 0x%02x",
-		      he_cap->he_1x_ltf_800_gi_ppdu);
-	wma_nofl_debug("\tMidamble Tx Rx MAX NSTS: 0x%02x",
-		      he_cap->midamble_tx_rx_max_nsts);
-	wma_nofl_debug("\tLTF and GI for NDP: 0x%02x", he_cap->he_4x_ltf_3200_gi_ndp);
-	wma_nofl_debug("\tTB PPDU STBC Tx support <= 80M: 0x%01x",
-		      he_cap->tb_ppdu_tx_stbc_lt_80mhz);
-	wma_nofl_debug("\tSTBC Rx support <= 80M: 0x%01x", he_cap->rx_stbc_lt_80mhz);
-	wma_nofl_debug("\tDoppler support: 0x%02x", he_cap->doppler);
-	wma_nofl_debug("\tUL MU: 0x%02x", he_cap->ul_mu);
-	wma_nofl_debug("\tDCM encoding Tx: 0x%03x", he_cap->dcm_enc_tx);
-	wma_nofl_debug("\tDCM encoding Rx: 0x%03x", he_cap->dcm_enc_rx);
-	wma_nofl_debug("\tHE MU PPDU payload support: 0x%01x", he_cap->ul_he_mu);
-	wma_nofl_debug("\tSU Beamformer: 0x%01x", he_cap->su_beamformer);
-	wma_nofl_debug("\tSU Beamformee: 0x%01x", he_cap->su_beamformee);
-	wma_nofl_debug("\tMU Beamformer: 0x%01x", he_cap->mu_beamformer);
-	wma_nofl_debug("\tBeamformee STS for <= 80Mhz: 0x%03x",
-		      he_cap->bfee_sts_lt_80);
-	wma_nofl_debug("\tBeamformee STS for > 80Mhz: 0x%03x",
-		      he_cap->bfee_sts_gt_80);
-	wma_nofl_debug("\tNo. of sounding dim <= 80Mhz: 0x%03x",
-		      he_cap->num_sounding_lt_80);
-	wma_nofl_debug("\tNo. of sounding dim > 80Mhz: 0x%03x",
-		      he_cap->num_sounding_gt_80);
-	wma_nofl_debug("\tNg=16 for SU feedback support: 0x%01x",
-		      he_cap->su_feedback_tone16);
-	wma_nofl_debug("\tNg=16 for MU feedback support: 0x%01x",
-		      he_cap->mu_feedback_tone16);
-	wma_nofl_debug("\tCodebook size for SU: 0x%01x", he_cap->codebook_su);
-	wma_nofl_debug("\tCodebook size for MU: 0x%01x ", he_cap->codebook_mu);
-	wma_nofl_debug("\tBeamforming trigger w/ Trigger: 0x%01x",
-		      he_cap->beamforming_feedback);
-	wma_nofl_debug("\tHE ER SU PPDU payload: 0x%01x", he_cap->he_er_su_ppdu);
-	wma_nofl_debug("\tDL MUMIMO on partial BW: 0x%01x",
-		      he_cap->dl_mu_mimo_part_bw);
-	wma_nofl_debug("\tPPET present: 0x%01x", he_cap->ppet_present);
-	wma_nofl_debug("\tSRP based SR-support: 0x%01x", he_cap->srp);
-	wma_nofl_debug("\tPower boost factor: 0x%01x", he_cap->power_boost);
-	wma_nofl_debug("\t4x HE LTF support: 0x%01x", he_cap->he_ltf_800_gi_4x);
+	wma_nofl_debug(" Punctured sounding 0x%01x, HTVHT Trigg frame Rx 0x%01x, Chan width 0x%07x, Preamble punct Rx 0x%04x, device class 0x%01x, LDPC 0x%01x",
+		       he_cap->punctured_sounding_supp,
+		       he_cap->ht_vht_trg_frm_rx_supp, chan_width,
+		       he_cap->rx_pream_puncturing, he_cap->device_class,
+		       he_cap->ldpc_coding);
 
-	wma_nofl_debug("\tMax NC: 0x%01x", he_cap->max_nc);
-	wma_nofl_debug("\tTB PPDU stbc Tx gt 80mhz: 0x%01x",
-		      he_cap->tb_ppdu_tx_stbc_gt_80mhz);
-	wma_nofl_debug("\tstbc Rx gt 80mhz: 0x%01x", he_cap->rx_stbc_gt_80mhz);
-	wma_nofl_debug("\ter_he_ltf_800_gi_4x: 0x%01x", he_cap->er_he_ltf_800_gi_4x);
-	wma_nofl_debug("\the_ppdu_20_in_40Mhz_2G: 0x%01x",
-		      he_cap->he_ppdu_20_in_40Mhz_2G);
-	wma_nofl_debug("\the_ppdu_20_in_160_80p80Mhz: 0x%01x",
-		      he_cap->he_ppdu_20_in_160_80p80Mhz);
-	wma_nofl_debug("\the_ppdu_80_in_160_80p80Mhz: 0x%01x",
-		      he_cap->he_ppdu_80_in_160_80p80Mhz);
-	wma_nofl_debug("\ter_1x_he_ltf_gi: 0x%01x",
-		      he_cap->er_1x_he_ltf_gi);
-	wma_nofl_debug("\tmidamble_tx_rx_1x_he_ltf: 0x%01x",
-		      he_cap->midamble_tx_rx_1x_he_ltf);
-	wma_nofl_debug("\tDCM max BW: 0x%02x",
-		      he_cap->dcm_max_bw);
-	wma_nofl_debug("\tlonger_than_16_he_sigb_ofdm_sym: 0x%01x",
-		      he_cap->longer_than_16_he_sigb_ofdm_sym);
-	wma_nofl_debug("\tnon_trig_cqi_feedback: 0x%01x",
-		      he_cap->non_trig_cqi_feedback);
-	wma_nofl_debug("\ttx_1024_qam_lt_242_tone_ru: 0x%01x",
-		      he_cap->tx_1024_qam_lt_242_tone_ru);
-	wma_nofl_debug("\trx_1024_qam_lt_242_tone_ru: 0x%01x",
-		      he_cap->rx_1024_qam_lt_242_tone_ru);
-	wma_nofl_debug("\trx_full_bw_su_he_mu_compress_sigb: 0x%01x",
-		      he_cap->rx_full_bw_su_he_mu_compress_sigb);
-	wma_nofl_debug("\trx_full_bw_su_he_mu_non_cmpr_sigb: 0x%01x",
-		      he_cap->rx_full_bw_su_he_mu_non_cmpr_sigb);
-	wma_nofl_debug("\tRx MCS MAP for BW <= 80 MHz: 0x%x",
-		      he_cap->rx_he_mcs_map_lt_80);
-	wma_nofl_debug("\tTx MCS MAP for BW <= 80 MHz: 0x%x",
-		      he_cap->tx_he_mcs_map_lt_80);
-	wma_nofl_debug("\tRx MCS MAP for BW = 160 MHz: 0x%x",
-		      *((uint16_t *)he_cap->rx_he_mcs_map_160));
-	wma_nofl_debug("\tTx MCS MAP for BW = 160 MHz: 0x%x",
-		      *((uint16_t *)he_cap->tx_he_mcs_map_160));
-	wma_nofl_debug("\tRx MCS MAP for BW = 80 + 80 MHz: 0x%x",
-		      *((uint16_t *)he_cap->rx_he_mcs_map_80_80));
-	wma_nofl_debug("\tTx MCS MAP for BW = 80 + 80 MHz: 0x%x",
-		      *((uint16_t *)he_cap->tx_he_mcs_map_80_80));
+	wma_nofl_debug(" LTF and GI for HE PPDUs 0x%02x, Midamble Tx Rx MAX NSTS 0x%02x, LTF and GI for NDP 0x%02x, TB PPDU STBC Tx support LE 80MHz 0x%01x",
+		       he_cap->he_1x_ltf_800_gi_ppdu,
+		       he_cap->midamble_tx_rx_max_nsts,
+		       he_cap->he_4x_ltf_3200_gi_ndp,
+		       he_cap->tb_ppdu_tx_stbc_lt_80mhz);
 
-	hdr = (struct ppet_hdr *)&he_cap->ppet.ppe_threshold.ppe_th[0];
+	wma_nofl_debug(" STBC Rx support LE 80Mhz 0x%01x, Doppler 0x%02x, UL MU: 0x%02x, DCM encoding: Tx 0x%03x Rx 0x%03x, HE MU PPDU payload 0x%01x",
+		       he_cap->rx_stbc_lt_80mhz, he_cap->doppler, he_cap->ul_mu,
+		       he_cap->dcm_enc_tx, he_cap->dcm_enc_rx,
+		       he_cap->ul_he_mu);
+
+	wma_nofl_debug(" SU: Bfer 0x%01x Bfee 0x%01x, MU Bfer 0x%01x, Bfee STS:  LE 80Mhz 0x%03x GT 80Mhz 0x%03x, No. of sounding dim: LE 80Mhz 0x%03x GT 80Mhz 0x%03x",
+		       he_cap->su_beamformer, he_cap->su_beamformee,
+		       he_cap->mu_beamformer, he_cap->bfee_sts_lt_80,
+		       he_cap->bfee_sts_gt_80, he_cap->num_sounding_lt_80,
+		       he_cap->num_sounding_gt_80);
+
+	wma_nofl_debug(" Ng=16 FB: SU 0x%01x MU 0x%01x, Codebook size: SU 0x%01x MU 0x%01x, Bfing trigger w/ Trigger 0x%01x, ER SU PPDU payload 0x%01x",
+		       he_cap->su_feedback_tone16, he_cap->mu_feedback_tone16,
+		       he_cap->codebook_su, he_cap->codebook_mu,
+		       he_cap->beamforming_feedback, he_cap->he_er_su_ppdu);
+
+	wma_nofl_debug(" DL MUMIMO on partial BW: 0x%01x, PPET 0x%01x, SRP 0x%01x, Power boost 0x%01x, 4x HE LTF 0x%01x, Max NC 0x%01x, TB PPDU stbc Tx GT 80Mhz 0x%01x",
+		       he_cap->dl_mu_mimo_part_bw, he_cap->ppet_present,
+		       he_cap->srp, he_cap->power_boost,
+		       he_cap->he_ltf_800_gi_4x, he_cap->max_nc,
+		       he_cap->tb_ppdu_tx_stbc_gt_80mhz);
+
+	wma_nofl_debug(" STBC Rx GT 80Mhz 0x%01x, er ltf 800 gt 4x 0x%01x, ppdu 20: 40Mhz 2G 0x%01x 160_80p80Mhz 0x%01x, ppdu 80 160_80p80Mhz 0x%01x",
+		       he_cap->rx_stbc_gt_80mhz,
+		       he_cap->er_he_ltf_800_gi_4x,
+		       he_cap->he_ppdu_20_in_40Mhz_2G,
+		       he_cap->he_ppdu_20_in_160_80p80Mhz,
+		       he_cap->he_ppdu_80_in_160_80p80Mhz);
+
+	wma_nofl_debug(" ER 1X LTF GI 0x%01x, midamble tx/rx 1x LTF 0x%01x, DCM max BW 0x%02x, LT 16 sigb ofdm sym 0x%01x, non-trig cqi fb 0x%01x",
+		       he_cap->er_1x_he_ltf_gi,
+		       he_cap->midamble_tx_rx_1x_he_ltf, he_cap->dcm_max_bw,
+		       he_cap->longer_than_16_he_sigb_ofdm_sym,
+		       he_cap->non_trig_cqi_feedback);
+
+	wma_nofl_debug(" 1024 QAM LT 242 tone ru: Tx 0x%01x RX 0x%01x, RX full BW SU MU SIGB: Compress 0x%01x non compress 0x%01x",
+		       he_cap->tx_1024_qam_lt_242_tone_ru,
+		       he_cap->rx_1024_qam_lt_242_tone_ru,
+		       he_cap->rx_full_bw_su_he_mu_compress_sigb,
+		       he_cap->rx_full_bw_su_he_mu_non_cmpr_sigb);
+
 	/* HE PPET */
-	wma_nofl_debug("\tNSS: %d", hdr->nss + 1);
-	wma_nofl_debug("\tRU Index mask: 0x%04x", hdr->ru_idx_mask);
-	wma_nofl_debug("\tnum_ppet: %d", he_cap->ppet.ppe_threshold.num_ppe_th);
+	hdr = (struct ppet_hdr *)&he_cap->ppet.ppe_threshold.ppe_th[0];
+	wma_nofl_debug(" RX MCS: LE 80MHz 0x%x 160MHz 0x%x 80+80MHz 0x%x, TX MCS: LE 80MHz 0x%x 160MHz 0x%x 80+80MHz 0x%x, NSS %d, RU index 0x%04x, num ppet %d",
+		       he_cap->rx_he_mcs_map_lt_80,
+		       *((uint16_t *)he_cap->rx_he_mcs_map_160),
+		       *((uint16_t *)he_cap->rx_he_mcs_map_80_80),
+		       he_cap->tx_he_mcs_map_lt_80,
+		       *((uint16_t *)he_cap->tx_he_mcs_map_160),
+		       *((uint16_t *)he_cap->tx_he_mcs_map_80_80),
+		       hdr->nss + 1, hdr->ru_idx_mask,
+		       he_cap->ppet.ppe_threshold.num_ppe_th);
 	QDF_TRACE_HEX_DUMP(QDF_MODULE_ID_WMA, QDF_TRACE_LEVEL_DEBUG,
-		he_cap->ppet.ppe_threshold.ppe_th,
-		he_cap->ppet.ppe_threshold.num_ppe_th);
+			   he_cap->ppet.ppe_threshold.ppe_th,
+			   he_cap->ppet.ppe_threshold.num_ppe_th);
 }
 
 void wma_print_he_ppet(void *he_ppet)
@@ -751,149 +714,102 @@ void wma_print_he_ppet(void *he_ppet)
 
 void wma_print_he_phy_cap(uint32_t *phy_cap)
 {
-	wma_debug("HE PHY Capabilities:");
+	wma_debug("HE PHY Caps: Chan width 0x%07x, Preamble punct Rx 0x%04x, dev class 0x%01x, LDPC 0x%01x, LTF and GI: HE PPDUs 0x%02x NDP 0x%02x",
+		  WMI_HECAP_PHY_CBW_GET(phy_cap),
+		  WMI_HECAP_PHY_PREAMBLEPUNCRX_GET(phy_cap),
+		  WMI_HECAP_PHY_COD_GET(phy_cap),
+		  WMI_HECAP_PHY_LDPC_GET(phy_cap),
+		  WMI_HECAP_PHY_LTFGIFORHE_GET(phy_cap),
+		  WMI_HECAP_PHY_LTFGIFORNDP_GET(phy_cap));
 
-	wma_nofl_debug("\tChannel width support: 0x%07x",
-		      WMI_HECAP_PHY_CBW_GET(phy_cap));
-	wma_nofl_debug("\tPreamble puncturing Rx: 0x%04x",
-		      WMI_HECAP_PHY_PREAMBLEPUNCRX_GET(phy_cap));
-	wma_nofl_debug("\tClass of device: 0x%01x", WMI_HECAP_PHY_COD_GET(phy_cap));
-	wma_nofl_debug("\tLDPC coding support: 0x%01x",
-		      WMI_HECAP_PHY_LDPC_GET(phy_cap));
-	wma_nofl_debug("\tLTF and GI for HE PPDUs: 0x%02x",
-		      WMI_HECAP_PHY_LTFGIFORHE_GET(phy_cap));
-	wma_nofl_debug("\tLTF and GI for NDP: 0x%02x",
-		      WMI_HECAP_PHY_LTFGIFORNDP_GET(phy_cap));
-	wma_nofl_debug("\tSTBC Tx & Rx support (BW <= 80Mhz): 0x%02x",
-		      (WMI_HECAP_PHY_RXSTBC_GET(phy_cap) << 1) |
-		       WMI_HECAP_PHY_TXSTBC_GET(phy_cap));
-	wma_nofl_debug("\tDoppler support: 0x%02x",
-		      (WMI_HECAP_PHY_RXDOPPLER_GET(phy_cap) << 1) |
-		       WMI_HECAP_PHY_TXDOPPLER(phy_cap));
-	wma_nofl_debug("\tUL MU (Full BW): 0x%01x",
-		      WMI_HECAP_PHY_UL_MU_MIMO_GET(phy_cap));
-	wma_nofl_debug("\tUL MU (Partial BW): 0x%01x",
-		      WMI_HECAP_PHY_ULMUMIMOOFDMA_GET(phy_cap));
-	wma_nofl_debug("\tDCM encoding Tx: 0x%03x", WMI_HECAP_PHY_DCMTX_GET(phy_cap));
-	wma_nofl_debug("\tDCM encoding Rx: 0x%03x", WMI_HECAP_PHY_DCMRX_GET(phy_cap));
-	wma_nofl_debug("\tHE MU PPDU payload support: 0x%01x",
-		      WMI_HECAP_PHY_ULHEMU_GET(phy_cap));
-	wma_nofl_debug("\tSU Beamformer: 0x%01x", WMI_HECAP_PHY_SUBFMR_GET(phy_cap));
-	wma_nofl_debug("\tSU Beamformee: 0x%01x", WMI_HECAP_PHY_SUBFME_GET(phy_cap));
-	wma_nofl_debug("\tMU Beamformer: 0x%01x", WMI_HECAP_PHY_MUBFMR_GET(phy_cap));
-	wma_nofl_debug("\tBeamformee STS for <= 80Mhz: 0x%03x",
-		      WMI_HECAP_PHY_BFMESTSLT80MHZ_GET(phy_cap));
-	wma_nofl_debug("\tNSTS total for <= 80Mhz: 0x%03x",
-		      WMI_HECAP_PHY_NSTSLT80MHZ_GET(phy_cap));
-	wma_nofl_debug("\tBeamformee STS for > 80Mhz: 0x%03x",
-		      WMI_HECAP_PHY_BFMESTSGT80MHZ_GET(phy_cap));
-	wma_nofl_debug("\tNSTS total for > 80Mhz: 0x%03x",
-		      WMI_HECAP_PHY_NSTSGT80MHZ_GET(phy_cap));
-	wma_nofl_debug("\tNo. of sounding dim <= 80Mhz: 0x%03x",
-		      WMI_HECAP_PHY_NUMSOUNDLT80MHZ_GET(phy_cap));
-	wma_nofl_debug("\tNo. of sounding dim > 80Mhz: 0x%03x",
-		      WMI_HECAP_PHY_NUMSOUNDGT80MHZ_GET(phy_cap));
-	wma_nofl_debug("\tNg=16 for SU feedback support: 0x%01x",
-		      WMI_HECAP_PHY_NG16SUFEEDBACKLT80_GET(phy_cap));
-	wma_nofl_debug("\tNg=16 for MU feedback support: 0x%01x",
-		      WMI_HECAP_PHY_NG16MUFEEDBACKGT80_GET(phy_cap));
-	wma_nofl_debug("\tCodebook size for SU: 0x%01x",
-		      WMI_HECAP_PHY_CODBK42SU_GET(phy_cap));
-	wma_nofl_debug("\tCodebook size for MU: 0x%01x ",
-		      WMI_HECAP_PHY_CODBK75MU_GET(phy_cap));
-	wma_nofl_debug("\tBeamforming trigger w/ Trigger: 0x%01x",
-		      WMI_HECAP_PHY_BFFEEDBACKTRIG_GET(phy_cap));
-	wma_nofl_debug("\tHE ER SU PPDU payload: 0x%01x",
-		      WMI_HECAP_PHY_HEERSU_GET(phy_cap));
-	wma_nofl_debug("\tDL MUMIMO on partial BW: 0x%01x",
-		      WMI_HECAP_PHY_DLMUMIMOPARTIALBW_GET(phy_cap));
-	wma_nofl_debug("\tPPET present: 0x%01x",
-		       WMI_HECAP_PHY_PETHRESPRESENT_GET(phy_cap));
-	wma_nofl_debug("\tSRP based SR-support: 0x%01x",
-		      WMI_HECAP_PHY_SRPSPRESENT_GET(phy_cap));
-	wma_nofl_debug("\tPower boost factor: 0x%01x",
-		      WMI_HECAP_PHY_PWRBOOSTAR_GET(phy_cap));
-	wma_nofl_debug("\t4x HE LTF support: 0x%01x",
-		      WMI_HECAP_PHY_4XLTFAND800NSECSGI_GET(phy_cap));
-	wma_nofl_debug("\tMax Nc supported: 0x%03x",
-		      WMI_HECAP_PHY_MAXNC_GET(phy_cap));
-	wma_nofl_debug("\tSTBC Tx & Rx support (BW > 80Mhz): 0x%02x",
-		      (WMI_HECAP_PHY_STBCRXGT80_GET(phy_cap) << 1) |
-		       WMI_HECAP_PHY_STBCTXGT80_GET(phy_cap));
-	wma_nofl_debug("\tER 4x HE LTF support: 0x%01x",
+	wma_nofl_debug(" STBC Tx & Rx support LE 80Mhz 0x%02x, Doppler 0x%02x, UL MU: Full BW 0x%01x Partial BW 0x%01x, DCM encoding: TX 0x%03x RX 0x%03x",
+		       (WMI_HECAP_PHY_RXSTBC_GET(phy_cap) << 1) |
+		       WMI_HECAP_PHY_TXSTBC_GET(phy_cap),
+		       (WMI_HECAP_PHY_RXDOPPLER_GET(phy_cap) << 1) |
+		       WMI_HECAP_PHY_TXDOPPLER(phy_cap),
+		       WMI_HECAP_PHY_UL_MU_MIMO_GET(phy_cap),
+		       WMI_HECAP_PHY_ULMUMIMOOFDMA_GET(phy_cap),
+		       WMI_HECAP_PHY_DCMTX_GET(phy_cap),
+		       WMI_HECAP_PHY_DCMRX_GET(phy_cap));
+
+	wma_nofl_debug(" HE MU PPDU payload 0x%01x, SU: Bfer 0x%01x Bfee 0x%01x, MU Bfer 0x%01x, Bfee STS: LE 80Mhz 0x%03x GT 80Mhz 0x%03x",
+		       WMI_HECAP_PHY_ULHEMU_GET(phy_cap),
+		       WMI_HECAP_PHY_SUBFMR_GET(phy_cap),
+		       WMI_HECAP_PHY_SUBFME_GET(phy_cap),
+		       WMI_HECAP_PHY_MUBFMR_GET(phy_cap),
+		       WMI_HECAP_PHY_BFMESTSLT80MHZ_GET(phy_cap),
+		       WMI_HECAP_PHY_BFMESTSGT80MHZ_GET(phy_cap));
+
+	wma_nofl_debug(" NSTS: LE 80Mhz 0x%03x GT 80Mhz 0x%03x, No of Sounding dim: LE 80Mhz 0x%03x GT 80Mhz 0x%03x, Ng=16 FB: SU 0x%01x MU 0x%01x",
+		       WMI_HECAP_PHY_NSTSLT80MHZ_GET(phy_cap),
+		       WMI_HECAP_PHY_NSTSGT80MHZ_GET(phy_cap),
+		       WMI_HECAP_PHY_NUMSOUNDLT80MHZ_GET(phy_cap),
+		       WMI_HECAP_PHY_NUMSOUNDGT80MHZ_GET(phy_cap),
+		       WMI_HECAP_PHY_NG16SUFEEDBACKLT80_GET(phy_cap),
+		       WMI_HECAP_PHY_NG16MUFEEDBACKGT80_GET(phy_cap));
+
+	wma_nofl_debug(" Codebook size: SU 0x%01x MU 0x%01x, Beamforming trigger w/ Trigger 0x%01x, HE ER SU PPDU 0x%01x, DL MUMIMO on partial BW 0x%01x",
+		       WMI_HECAP_PHY_CODBK42SU_GET(phy_cap),
+		       WMI_HECAP_PHY_CODBK75MU_GET(phy_cap),
+		       WMI_HECAP_PHY_BFFEEDBACKTRIG_GET(phy_cap),
+		       WMI_HECAP_PHY_HEERSU_GET(phy_cap),
+		       WMI_HECAP_PHY_DLMUMIMOPARTIALBW_GET(phy_cap));
+	wma_nofl_debug(" PPET 0x%01x, SRP based SR 0x%01x, Power boost 0x%01x, 4x HE LTF 0x%01x, Max Nc 0x%03x, STBC Tx/Rx GT 80Mhz 0x%02x, ER 4x HE LTF 0x%01x",
+		       WMI_HECAP_PHY_PETHRESPRESENT_GET(phy_cap),
+		       WMI_HECAP_PHY_SRPSPRESENT_GET(phy_cap),
+		       WMI_HECAP_PHY_PWRBOOSTAR_GET(phy_cap),
+		       WMI_HECAP_PHY_4XLTFAND800NSECSGI_GET(phy_cap),
+		       WMI_HECAP_PHY_MAXNC_GET(phy_cap),
+		       (WMI_HECAP_PHY_STBCRXGT80_GET(phy_cap) << 1) |
+		       WMI_HECAP_PHY_STBCTXGT80_GET(phy_cap),
 		       WMI_HECAP_PHY_ERSU4X800NSECGI_GET(phy_cap));
 }
 
 void wma_print_he_mac_cap_w1(uint32_t mac_cap)
 {
-	wma_debug("HE MAC Capabilities:");
+	wma_debug("HE MAC Caps: HTC-HE control 0x%01x, TWT Requestor 0x%01x, TWT Responder 0x%01x, Fragmentation 0x%02x, Max no.of MSDUs 0x%03x, Min. frag 0x%02x",
+		  WMI_HECAP_MAC_HECTRL_GET(mac_cap),
+		  WMI_HECAP_MAC_TWTREQ_GET(mac_cap),
+		  WMI_HECAP_MAC_TWTRSP_GET(mac_cap),
+		  WMI_HECAP_MAC_HEFRAG_GET(mac_cap),
+		  WMI_HECAP_MAC_MAXFRAGMSDU_GET(mac_cap),
+		  WMI_HECAP_MAC_MINFRAGSZ_GET(mac_cap));
 
-	wma_nofl_debug("\tHTC-HE conrol: 0x%01x", WMI_HECAP_MAC_HECTRL_GET(mac_cap));
-	wma_nofl_debug("\tTWT Requestor support: 0x%01x",
-		      WMI_HECAP_MAC_TWTREQ_GET(mac_cap));
-	wma_nofl_debug("\tTWT Responder support: 0x%01x",
-		      WMI_HECAP_MAC_TWTRSP_GET(mac_cap));
-	wma_nofl_debug("\tFragmentation support: 0x%02x",
-		      WMI_HECAP_MAC_HEFRAG_GET(mac_cap));
-	wma_nofl_debug("\tMax no.of frag MSDUs: 0x%03x",
-		      WMI_HECAP_MAC_MAXFRAGMSDU_GET(mac_cap));
-	wma_nofl_debug("\tMin. frag size: 0x%02x",
-		      WMI_HECAP_MAC_MINFRAGSZ_GET(mac_cap));
-	wma_nofl_debug("\tTrigger MAC pad duration: 0x%02x",
-		      WMI_HECAP_MAC_TRIGPADDUR_GET(mac_cap));
-	wma_nofl_debug("\tMulti-TID aggr Rx support: 0x%03x",
-		       WMI_HECAP_MAC_MTID_RX_GET(mac_cap));
-	wma_nofl_debug("\tLink adaptation: 0x%02x",
-		      WMI_HECAP_MAC_HELINK_ADPT_GET(mac_cap));
-	wma_nofl_debug("\tAll ACK support: 0x%01x",
-		      WMI_HECAP_MAC_AACK_GET(mac_cap));
-	wma_nofl_debug("\tUL MU resp. scheduling: 0x%01x",
-		      WMI_HECAP_MAC_TRS_GET(mac_cap));
-	wma_nofl_debug("\tA-Buff status report: 0x%01x",
-		      WMI_HECAP_MAC_BSR_GET(mac_cap));
-	wma_nofl_debug("\tBroadcast TWT support: 0x%01x",
-		      WMI_HECAP_MAC_BCSTTWT_GET(mac_cap));
-	wma_nofl_debug("\t32bit BA bitmap support: 0x%01x",
-		      WMI_HECAP_MAC_32BITBA_GET(mac_cap));
-	wma_nofl_debug("\tMU Cascading support: 0x%01x",
-		      WMI_HECAP_MAC_MUCASCADE_GET(mac_cap));
-	wma_nofl_debug("\tACK enabled Multi-TID: 0x%01x",
-		      WMI_HECAP_MAC_ACKMTIDAMPDU_GET(mac_cap));
-	wma_nofl_debug("\tOMI A-Control support: 0x%01x",
-		      WMI_HECAP_MAC_OMI_GET(mac_cap));
-	wma_nofl_debug("\tOFDMA RA support: 0x%01x",
-		      WMI_HECAP_MAC_OFDMARA_GET(mac_cap));
-	wma_nofl_debug("\tMax A-MPDU Length: 0x%02x",
-		      WMI_HECAP_MAC_MAXAMPDULEN_EXP_GET(mac_cap));
-	wma_nofl_debug("\tA-MSDU Fragmentation: 0x%01x",
-		      WMI_HECAP_MAC_AMSDUFRAG_GET(mac_cap));
-	wma_nofl_debug("\tFlex. TWT sched support: 0x%01x",
-		      WMI_HECAP_MAC_FLEXTWT_GET(mac_cap));
-	wma_nofl_debug("\tRx Ctrl frame to MBSS: 0x%01x",
-		      WMI_HECAP_MAC_MBSS_GET(mac_cap));
+	wma_nofl_debug(" Trigger MAC pad dur 0x%02x, Multi-TID aggr Rx 0x%03x, Link adaptation 0x%02x, All ACK 0x%01x, UL MU resp sched 0x%01x, A-Buff status 0x%01x",
+		       WMI_HECAP_MAC_TRIGPADDUR_GET(mac_cap),
+		       WMI_HECAP_MAC_MTID_RX_GET(mac_cap),
+		       WMI_HECAP_MAC_HELINK_ADPT_GET(mac_cap),
+		       WMI_HECAP_MAC_AACK_GET(mac_cap),
+		       WMI_HECAP_MAC_TRS_GET(mac_cap),
+		       WMI_HECAP_MAC_BSR_GET(mac_cap));
+	wma_nofl_debug(" BC TWT 0x%01x, 32bit BA 0x%01x, MU Cascading 0x%01x, ACK enabled Multi-TID 0x%01x, OMI A-Control 0x%01x, OFDMA RA 0x%01x, Max A-MPDU 0x%02x",
+		       WMI_HECAP_MAC_BCSTTWT_GET(mac_cap),
+		       WMI_HECAP_MAC_32BITBA_GET(mac_cap),
+		       WMI_HECAP_MAC_MUCASCADE_GET(mac_cap),
+		       WMI_HECAP_MAC_ACKMTIDAMPDU_GET(mac_cap),
+		       WMI_HECAP_MAC_OMI_GET(mac_cap),
+		       WMI_HECAP_MAC_OFDMARA_GET(mac_cap),
+		       WMI_HECAP_MAC_MAXAMPDULEN_EXP_GET(mac_cap));
+	wma_nofl_debug(" A-MSDU Fragmentation: 0x%01x, Flex. TWT sched 0x%01x, Rx Ctrl frame to MBSS: 0x%01x",
+		       WMI_HECAP_MAC_AMSDUFRAG_GET(mac_cap),
+		       WMI_HECAP_MAC_FLEXTWT_GET(mac_cap),
+		       WMI_HECAP_MAC_MBSS_GET(mac_cap));
 }
 
 void wma_print_he_mac_cap_w2(uint32_t mac_cap)
 {
-	wma_nofl_debug("\tBSRP A-MPDU Aggregation: 0x%01x",
-		      WMI_HECAP_MAC_BSRPAMPDU_GET(mac_cap));
-	wma_nofl_debug("\tQuite Time Period support: 0x%01x",
-		      WMI_HECAP_MAC_QTP_GET(mac_cap));
-	wma_nofl_debug("\tA-BQR support: 0x%01x", WMI_HECAP_MAC_ABQR_GET(mac_cap));
-	wma_nofl_debug("\tSR Responder support: 0x%01x",
-		      WMI_HECAP_MAC_SRPRESP_GET(mac_cap));
-	wma_nofl_debug("\tNDP Feedback Support: 0x%01x",
-		      WMI_HECAP_MAC_NDPFDBKRPT_GET(mac_cap));
-	wma_nofl_debug("\tOPS Support: 0x%01x",
-		      WMI_HECAP_MAC_OPS_GET(mac_cap));
-	wma_nofl_debug("\tMulti-TID aggr Tx support: 0x%03x",
-		      WMI_HECAP_MAC_MTID_TX_GET(mac_cap));
-	wma_nofl_debug("\tSub Ch selective Tx support: 0x%01x",
-		      WMI_HECAP_MAC_SUBCHANSELTX_GET(mac_cap));
-	wma_nofl_debug("\tUL 2x996 tone RU: 0x%01x",
-		      WMI_HECAP_MAC_UL2X996RU_GET(mac_cap));
-	wma_nofl_debug("\tOM ctrl UL MU data disable Rx: 0x%01x",
-		      WMI_HECAP_MAC_OMCULMUDDIS_GET(mac_cap));
+	wma_nofl_debug(" BSRP A-MPDU Aggregation 0x%01x, Quite Time Period 0x%01x, A-BQR 0x%01x, SR Responder 0x%01x, NDP Feedback 0x%01x, OPS 0x%01x",
+		       WMI_HECAP_MAC_BSRPAMPDU_GET(mac_cap),
+		       WMI_HECAP_MAC_QTP_GET(mac_cap),
+		       WMI_HECAP_MAC_ABQR_GET(mac_cap),
+		       WMI_HECAP_MAC_SRPRESP_GET(mac_cap),
+		       WMI_HECAP_MAC_NDPFDBKRPT_GET(mac_cap),
+		       WMI_HECAP_MAC_OPS_GET(mac_cap));
+	wma_nofl_debug(" Multi-TID aggr Tx 0x%03x, Sub Ch selective Tx 0x%01x, UL 2x996 tone RU 0x%01x, OM ctrl UL MU data disable Rx: 0x%01x",
+		       WMI_HECAP_MAC_MTID_TX_GET(mac_cap),
+		       WMI_HECAP_MAC_SUBCHANSELTX_GET(mac_cap),
+		       WMI_HECAP_MAC_UL2X996RU_GET(mac_cap),
+		       WMI_HECAP_MAC_OMCULMUDDIS_GET(mac_cap));
 }
 
 void wma_update_target_ext_he_cap(struct target_psoc_info *tgt_hdl,
@@ -990,6 +906,10 @@ void wma_update_target_ext_he_cap(struct target_psoc_info *tgt_hdl,
 
 	qdf_mem_copy(he_cap, &tmp_he_cap, sizeof(*he_cap));
 	wma_print_he_cap(he_cap);
+	wma_debug("5 GHz HE caps:");
+	wma_print_he_cap(&tgt_cfg->he_cap_5g);
+	wma_debug("2.4 GHz HE caps:");
+	wma_print_he_cap(&tgt_cfg->he_cap_2g);
 }
 
 void wma_he_update_tgt_services(struct wmi_unified *wmi_handle,
@@ -1006,13 +926,11 @@ void wma_he_update_tgt_services(struct wmi_unified *wmi_handle,
 
 void wma_print_he_op(tDot11fIEhe_op *he_ops)
 {
-	wma_debug("bss_color %0x def_pe_dur %0x twt_req %0x txop_rts_thre %0x vht_oper %0x",
-		 he_ops->bss_color, he_ops->default_pe,
-		 he_ops->twt_required, he_ops->txop_rts_threshold,
-		 he_ops->vht_oper_present);
-	wma_debug("\tpart_bss_color: %0x, MBSSID AP: %0x, BSS color dis %0x",
-		 he_ops->partial_bss_col, he_ops->co_located_bss,
-		 he_ops->bss_col_disabled);
+	wma_debug("bss_color %0x def_pe_dur %0x twt_req %0x txop_rts_thre %0x vht_oper %0x part_bss_color %0x, MBSSID AP %0x BSS color dis %0x",
+		  he_ops->bss_color, he_ops->default_pe,
+		  he_ops->twt_required, he_ops->txop_rts_threshold,
+		  he_ops->vht_oper_present, he_ops->partial_bss_col,
+		  he_ops->co_located_bss, he_ops->bss_col_disabled);
 }
 
 /**
@@ -1103,25 +1021,29 @@ static void wma_parse_he_ppet(int8_t *rcvd_ppet,
 				ppet = ppet1 | ppet2;
 				ppet_r[i] |= (ppet << (j - 1) * HE_PPET_SIZE);
 			}
-			wma_debug("nss:%d ru:%d ppet_r:%0x", i, j / 2,
-				 ppet_r[i]);
+			wma_nofl_debug(" nss:%d ru:%d ppet_r:%0x", i, j / 2,
+				       ppet_r[i]);
 		}
 	}
 }
 
 void wma_populate_peer_he_cap(struct peer_assoc_params *peer,
-			      tpAddStaParams params)
+			      tpAddStaParams params,
+			      struct wlan_objmgr_pdev *pdev)
 {
 	tDot11fIEhe_cap *he_cap = &params->he_config;
 	tDot11fIEhe_op *he_op = &params->he_op;
 	uint32_t *phy_cap = peer->peer_he_cap_phyinfo;
 	uint32_t mac_cap[PSOC_HOST_MAX_MAC_SIZE] = {0}, he_ops = 0;
 	uint8_t temp, i, chan_width;
+	enum phy_ch_width max_ch_width;
+	uint32_t freq;
 
-	if (params->he_capable)
-		peer->he_flag = 1;
-	else
+	if (!params->he_capable)
 		return;
+
+	peer->he_flag = 1;
+	peer->qos_flag = 1;
 
 	/* HE MAC capabilities */
 	WMI_HECAP_MAC_HECTRL_SET(mac_cap[0], he_cap->htc_he);
@@ -1271,7 +1193,14 @@ void wma_populate_peer_he_cap(struct peer_assoc_params *peer,
 			 WMA_MCS_12_13_MAP_L80) & WMA_MCS_12_13_PEER_RATE_MAP;
 	}
 
-	if (params->ch_width > CH_WIDTH_80MHZ) {
+	freq = wlan_get_operation_chan_freq_vdev_id(
+			pdev,
+			peer->vdev_id);
+	max_ch_width = wlan_mlme_get_max_curr_bw(pdev, freq, params->ch_width);
+	if (params->ch_width > CH_WIDTH_80MHZ ||
+	    IS_TDLS_PEER(params->staType) ||
+	    (params->ch_width == CH_WIDTH_80MHZ &&
+	     max_ch_width >= CH_WIDTH_160MHZ)) {
 		peer->peer_he_mcs_count = WMI_HOST_MAX_HE_RATE_SET;
 		peer->peer_he_rx_mcs_set[1] |=
 			params->supportedRates.rx_he_mcs_map_160;
@@ -1308,8 +1237,15 @@ void wma_populate_peer_he_cap(struct peer_assoc_params *peer,
 
 #define HE2x2MCSMASK 0xc
 
-	peer->peer_nss = ((params->supportedRates.rx_he_mcs_map_lt_80 &
-			 HE2x2MCSMASK) == HE2x2MCSMASK) ? 1 : 2;
+	peer->peer_nss = NSS_1x1_MODE;
+	for (i = WLAN_MAX_VDEV_NSS; i >= NSS_2x2_MODE; i--) {
+		if (HE_MCS_IS_NSS_ENABLED(params->supportedRates.rx_he_mcs_map_lt_80,
+					  i)) {
+			peer->peer_nss = i;
+			break;
+		}
+	}
+
 	for (i = 0; i < peer->peer_he_mcs_count; i++)
 		wma_debug("[HE - MCS Map: %d] rx_mcs: 0x%x, tx_mcs: 0x%x", i,
 			peer->peer_he_rx_mcs_set[i],
@@ -1327,7 +1263,7 @@ void wma_populate_peer_he_cap(struct peer_assoc_params *peer,
 	wma_parse_he_ppet(he_cap->ppet.ppe_threshold.ppe_th, &peer->peer_ppet);
 
 	wma_print_he_cap(he_cap);
-	wma_debug("Peer HE Capabilities:");
+	wma_debug("Peer HE Caps:");
 	wma_print_he_phy_cap(phy_cap);
 	wma_print_he_mac_cap_w1(mac_cap[0]);
 	wma_print_he_mac_cap_w2(mac_cap[1]);
@@ -1351,7 +1287,6 @@ void wma_populate_peer_he_cap(struct peer_assoc_params *peer,
 			 HE_6G_TX_ANT_PATTERN_BIT_POS);
 		wma_debug("HE 6GHz band caps: %0x", peer->peer_he_caps_6ghz);
 	} else {
-		wma_debug("HE 6GHz band caps not present");
 		peer->peer_he_caps_6ghz = 0;
 	}
 }
@@ -1374,7 +1309,7 @@ void wma_vdev_set_he_bss_params(tp_wma_handle wma, uint8_t vdev_id,
 	if (!he_info->he_ops)
 		return;
 	ret = wma_vdev_set_param(wma->wmi_handle, vdev_id,
-			WMI_VDEV_PARAM_HEOPS_0_31, he_info->he_ops);
+			wmi_vdev_param_set_heop, he_info->he_ops);
 
 	if (QDF_IS_STATUS_ERROR(ret))
 		wma_err("Failed to set HE OPs");
@@ -1387,7 +1322,7 @@ void wma_vdev_set_he_config(tp_wma_handle wma, uint8_t vdev_id,
 	int8_t pd_min, pd_max, sec_ch_ed, tx_pwr;
 
 	ret = wma_vdev_set_param(wma->wmi_handle, vdev_id,
-				 WMI_VDEV_PARAM_OBSSPD, add_bss->he_sta_obsspd);
+				 wmi_vdev_param_obsspd, add_bss->he_sta_obsspd);
 	if (QDF_IS_STATUS_ERROR(ret))
 		wma_err("Failed to set HE Config");
 	pd_min = add_bss->he_sta_obsspd & 0xff,
@@ -1395,7 +1330,7 @@ void wma_vdev_set_he_config(tp_wma_handle wma, uint8_t vdev_id,
 	sec_ch_ed = (add_bss->he_sta_obsspd & 0xff0000) >> 16,
 	tx_pwr = (add_bss->he_sta_obsspd & 0xff000000) >> 24;
 	wma_debug("HE_STA_OBSSPD: PD_MIN: %d PD_MAX: %d SEC_CH_ED: %d TX_PWR: %d",
-		 pd_min, pd_max, sec_ch_ed, tx_pwr);
+		  pd_min, pd_max, sec_ch_ed, tx_pwr);
 }
 
 QDF_STATUS wma_update_he_ops_ie(tp_wma_handle wma, uint8_t vdev_id,
@@ -1404,10 +1339,8 @@ QDF_STATUS wma_update_he_ops_ie(tp_wma_handle wma, uint8_t vdev_id,
 	QDF_STATUS ret;
 	uint32_t dword_he_op = 0;
 
-	if (!wma) {
-		wma_err("wrong wma_handle....");
+	if (wma_validate_handle(wma))
 		return QDF_STATUS_E_FAILURE;
-	}
 
 	WMI_HEOPS_COLOR_SET(dword_he_op, he_op->bss_color);
 	WMI_HEOPS_DEFPE_SET(dword_he_op, he_op->default_pe);
@@ -1418,7 +1351,7 @@ QDF_STATUS wma_update_he_ops_ie(tp_wma_handle wma, uint8_t vdev_id,
 
 	wma_debug("vdev_id: %d HE_OPs: 0x%x", vdev_id, dword_he_op);
 	ret = wma_vdev_set_param(wma->wmi_handle, vdev_id,
-			WMI_VDEV_PARAM_HEOPS_0_31, dword_he_op);
+			wmi_vdev_param_set_heop, dword_he_op);
 
 	if (QDF_IS_STATUS_ERROR(ret))
 		wma_err("Failed to set HE OPs");
@@ -1441,10 +1374,8 @@ void wma_set_he_txbf_params(uint8_t vdev_id, bool su_bfer,
 	QDF_STATUS status;
 	tp_wma_handle wma = cds_get_context(QDF_MODULE_ID_WMA);
 
-	if (!wma) {
-		wma_err("Invalid WMA handle");
+	if (!wma)
 		return;
-	}
 
 	hemu_mode = DOT11AX_HEMU_MODE;
 	hemu_mode |= ((su_bfer << HE_SUBFER) | (su_bfee << HE_SUBFEE) |
@@ -1466,7 +1397,7 @@ void wma_set_he_txbf_params(uint8_t vdev_id, bool su_bfer,
 	 *  6  | UL MUMIMO
 	 */
 	status = wma_vdev_set_param(wma->wmi_handle, vdev_id,
-				    WMI_VDEV_PARAM_SET_HEMU_MODE, hemu_mode);
+				    wmi_vdev_param_set_hemu_mode, hemu_mode);
 	wma_debug("set HEMU_MODE (hemu_mode = 0x%x)", hemu_mode);
 
 	if (QDF_IS_STATUS_ERROR(status))
@@ -1478,10 +1409,8 @@ QDF_STATUS wma_get_he_capabilities(struct he_capability *he_cap)
 	tp_wma_handle wma_handle;
 
 	wma_handle = cds_get_context(QDF_MODULE_ID_WMA);
-	if (!wma_handle) {
-		wma_err("Invalid WMA handle");
+	if (!wma_handle)
 		return QDF_STATUS_E_FAILURE;
-	}
 
 	qdf_mem_copy(he_cap->phy_cap,
 		     &wma_handle->he_cap.phy_cap,
@@ -1498,14 +1427,15 @@ QDF_STATUS wma_get_he_capabilities(struct he_capability *he_cap)
 	return QDF_STATUS_SUCCESS;
 }
 
-void wma_set_he_vdev_param(struct wma_txrx_node *intr, WMI_VDEV_PARAM param_id,
+void wma_set_he_vdev_param(struct wma_txrx_node *intr,
+			   wmi_conv_vdev_param_id param_id,
 			   uint32_t value)
 {
 	switch (param_id) {
-	case WMI_VDEV_PARAM_HE_DCM:
+	case wmi_vdev_param_he_dcm_enable:
 		intr->config.dcm = value;
 		break;
-	case WMI_VDEV_PARAM_HE_RANGE_EXT:
+	case wmi_vdev_param_he_range_ext:
 		intr->config.range_ext = value;
 		break;
 	default:
@@ -1515,16 +1445,72 @@ void wma_set_he_vdev_param(struct wma_txrx_node *intr, WMI_VDEV_PARAM param_id,
 }
 
 uint32_t wma_get_he_vdev_param(struct wma_txrx_node *intr,
-			       WMI_VDEV_PARAM param_id)
+			       wmi_conv_vdev_param_id param_id)
 {
 	switch (param_id) {
-	case WMI_VDEV_PARAM_HE_DCM:
+	case wmi_vdev_param_he_dcm_enable:
 		return intr->config.dcm;
-	case WMI_VDEV_PARAM_HE_RANGE_EXT:
+	case wmi_vdev_param_he_range_ext:
 		return intr->config.range_ext;
 	default:
 		wma_err("Unhandled HE vdev param: %0x", param_id);
 		break;
 	}
 	return 0;
+}
+
+QDF_STATUS wma_get_hemu_mode(uint32_t *hemumode, struct mac_context *mac)
+{
+	if (!hemumode || !mac)
+		return QDF_STATUS_E_FAILURE;
+
+	*hemumode = DOT11AX_HEMU_MODE;
+	*hemumode |= ((mac->mlme_cfg->he_caps.dot11_he_cap.su_beamformer << HE_SUBFER) |
+		      (mac->mlme_cfg->he_caps.dot11_he_cap.su_beamformee << HE_SUBFEE) |
+		      (mac->mlme_cfg->he_caps.dot11_he_cap.mu_beamformer << HE_MUBFER) |
+		      (mac->mlme_cfg->he_caps.dot11_he_cap.su_beamformee << HE_MUBFEE));
+	/*
+	 * Enable / disable trigger access for a AP vdev's peers.
+	 * For a STA mode vdev this will enable/disable triggered
+	 * access and enable/disable Multi User mode of operation.
+	 * A value of 0 in a given bit disables corresponding mode.
+	 * bit | hemu mode
+	 * ---------------
+	 *  0  | HE SUBFEE
+	 *  1  | HE SUBFER
+	 *  2  | HE MUBFEE
+	 *  3  | HE MUBFER
+	 *  4  | DL OFDMA, for AP its DL Tx OFDMA for Sta its Rx OFDMA
+	 *  5  | UL OFDMA, for AP its Tx OFDMA trigger for Sta its
+	 *                Rx OFDMA trigger receive & UL response
+	 *  6  | UL MUMIMO
+	 */
+	return QDF_STATUS_SUCCESS;
+}
+
+void wma_prevent_suspend_on_obss_color_collision(struct wlan_objmgr_vdev *vdev)
+{
+	struct mlme_legacy_priv *mlme_priv;
+
+	mlme_priv = wlan_vdev_mlme_get_ext_hdl(vdev);
+	if (!mlme_priv)
+		return;
+
+	qdf_wake_lock_timeout_acquire(&mlme_priv->bss_color_change_wakelock,
+				      MAX_WAKELOCK_FOR_BSS_COLOR_CHANGE);
+	qdf_runtime_pm_prevent_suspend(
+			&mlme_priv->bss_color_change_runtime_lock);
+}
+
+void wma_allow_suspend_after_obss_color_change(struct wlan_objmgr_vdev *vdev)
+{
+	struct mlme_legacy_priv *mlme_priv;
+
+	mlme_priv = wlan_vdev_mlme_get_ext_hdl(vdev);
+	if (!mlme_priv)
+		return;
+
+	qdf_runtime_pm_allow_suspend(
+			&mlme_priv->bss_color_change_runtime_lock);
+	qdf_wake_lock_release(&mlme_priv->bss_color_change_wakelock, 0);
 }

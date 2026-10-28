@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -24,27 +25,35 @@
 #define __CFG_MLME_FE_WLM_H
 
 /*
- * |31  18|  17  |  16    |15        8|7    2|    1     |     0     |
- * +------+------+--------+-----------+------+----------+-----------+
- * | RSVD | HBB  | PM-QOS |  RSVD     | RSVD | REO Ring | RX Thread |
- * +------+------+--------+-----------+------+----------+-----------+
- * |       common         |  TX Path  |        RX Path              |
+ * Flag definition of 32-bit host latency flags
+ *
+ * |31  18|  17  |  16    |15  9 |   8  |7    3|   2  |       1      |     0     |
+ * +------+------+--------+------+------+------+------+--------------+-----------+
+ * | RSVD | HBB  | PM-QOS | RSVD | SWLM | RSVD | FISA | Route to LSR | RX Thread |
+ * +------+------+--------+-------------+------+------+--------------+-----------+
+ * |       common         |  TX Path    |                 RX Path                |
  *
  * bit 0-7: Rx path related optimization
  * bit 0: disable rx_thread for vdev
- * bit 1: Reduce REO ring timer threshold to 32us(applicable for all REO ring)
- * bit 2-7: Reserved
+ * bit 1: Route vdev traffic to latency sensitive reo
+ * bit 2: disable rx_fisa for vdev
+ * bit 3-7: Reserved
  * bit 8-15: Tx path related optimization
- * bit 8-15: Reserved
+ * bit 8: disable SWLM
+ * bit 9-15: Reserved
  * bit 16-31: common changes
  * bit 16: Request for pm_qos vote
  * bit 17: Request for high ddr bus bandwidth
  */
 
 #define WLM_HOST_RX_THREAD_FLAG         (1 << 0)
-#define WLM_HOST_REO_RING_FLAG          (1 << 1)
+#define WLM_HOST_ROUTE_TO_LSR_FLAG      (1 << 1)
+#define WLM_HOST_RX_FISA_FLAG           (1 << 2)
+#define WLM_HOST_TX_DISABLE_SWLM        (1 << 8)
 #define WLM_HOST_PM_QOS_FLAG            (1 << 16)
 #define WLM_HOST_HBB_FLAG               (1 << 17)
+
+#define CFG_MAX_LATENCY_FLAGS "0xFFFFFFFFFFFFFFFF"
 
 /*
  * <ini>
@@ -87,10 +96,10 @@
  *
  * @min: 0
  * @max: 3
- * @defalut: 0
+ * @default: 0
  *
  * 0 - normal
- * 1 - moderate
+ * 1 - xr
  * 2 - low
  * 3 - ultralow
  *
@@ -103,12 +112,35 @@
 				       CFG_VALUE_OR_DEFAULT, \
 				       "WLM latency level")
 
+#ifdef MULTI_CLIENT_LL_SUPPORT
+/*
+ * <ini>
+ * wlm_multi_client_ll - Ini to configure multi client latency feature
+ *
+ * @min: 0
+ * @max: 1
+ * @default: 1
+ *
+ * 0 - disable
+ * 1 - enable
+ *
+ * </ini>
+ */
+#define CFG_WLM_MULTI_CLIENT_LL_SUPPORT CFG_INI_BOOL("wlm_multi_client_ll", \
+						  1, \
+						  "wlm multi client ll feature")
+
+#define WLM_MULTI_CLIENT_LL_CFG CFG(CFG_WLM_MULTI_CLIENT_LL_SUPPORT)
+#else
+#define WLM_MULTI_CLIENT_LL_CFG
+#endif
+
 /*
  * <ini>
  * wlm_latency_flags_normal - WLM flags setting for normal level
  *
  * @min: 0x0
- * @max: 0xffffffff
+ * @max: 0xffffffffffffffff
  * @default: 0x0
  *
  * |31  12|  11  |  10  |9    8|7    6|5    4|3    2|  1  |  0  |
@@ -135,24 +167,44 @@
  * bit 8-9: Reserve for roaming
  * bit 10: Disable css power collapse if setting
  * bit 11: Disable sys sleep if setting
- * bit 12-31: Reserve for future useage
+ * bit 12-31: Reserve for future usage
+ *
+ * |63  50|  49  |  48    |47 41 | 40  |39  35|  34  |      33      |    32     |
+ * +------+------+--------+------+-----+------+------+--------------+-----------+
+ * | RSVD | HBB  | PM-QOS | RSVD |SWLM | RSVD | FISA | Route to LSR | RX Thread |
+ * +------+------+--------+------------+------+------+--------------+-----------+
+ * |       common         |  TX Path   |                RX Path                 |
+ *
+ * bit 39-32: Rx path related optimization
+ * bit 32: disable rx_thread for vdev
+ * bit 33: Route vdev traffic to latency sensitive reo
+ * bit 34: disable rx_fisa for vdev
+ * bit 35-39: Reserved
+ * bit 40-47: Tx path related optimization
+ * bit 40: disable SWLM
+ * bit 41-47: Reserved
+ * bit 48-63: common changes
+ * bit 48: Request for pm_qos vote
+ * bit 49: Request for high ddr bus bandwidth
  *
  * </ini>
  */
-#define CFG_LATENCY_FLAGS_NORMAL CFG_INI_UINT("wlm_latency_flags_normal", \
-					      0, \
-					      0xffffffff, \
-					      0, \
-					      CFG_VALUE_OR_DEFAULT, \
-					      "WLM flag setting for normal lvl")
+#define CFG_DEFAULT_NORMAL_FLAGS "0x0"
+#define CFG_LATENCY_FLAGS_NORMAL \
+		CFG_INI_STRING("wlm_latency_flags_normal",\
+			       0, \
+			       sizeof(CFG_MAX_LATENCY_FLAGS) - 1,\
+			       CFG_DEFAULT_NORMAL_FLAGS, \
+			       "WLM flags for normal level")
+
 
 /*
  * <ini>
- * wlm_latency_flags_moderate - WLM flags setting for moderate level
+ * wlm_latency_flags_xr - WLM flags setting for XR level
  *
  * @min: 0x0
- * @max: 0xffffffff
- * @default: 0x8
+ * @max: 0xffffffffffffffff
+ * @default: 0x3000100000083
  *
  * |31  12|  11  |  10  |9    8|7    6|5    4|3    2|  1  |  0  |
  * +------+------+------+------+------+------+------+-----+-----+
@@ -178,23 +230,44 @@
  * bit 8-9: Reserve for roaming
  * bit 10: Disable css power collapse if setting
  * bit 11: Disable sys sleep if setting
- * bit 12-31: Reserve for future useage
+ * bit 12-31: Reserve for future usage
+ *
+ * |63  50|  49  |  48    |47 41 | 40  |39  35|  34  |      33      |    32     |
+ * +------+------+--------+------+-----+------+------+--------------+-----------+
+ * | RSVD | HBB  | PM-QOS | RSVD |SWLM | RSVD | FISA | Route to LSR | RX Thread |
+ * +------+------+--------+------------+------+------+--------------+-----------+
+ * |       common         |  TX Path   |                RX Path                 |
+ *
+ *
+ * bit 39-32: Rx path related optimization
+ * bit 32: disable rx_thread for vdev
+ * bit 33: Route vdev traffic to latency sensitive reo
+ * bit 34: disable rx_fisa for vdev
+ * bit 35-39: Reserved
+ * bit 40-47: Tx path related optimization
+ * bit 40: disable SWLM
+ * bit 41-47: Reserved
+ * bit 48-63: common changes
+ * bit 48: Request for pm_qos vote
+ * bit 49: Request for high ddr bus bandwidth
  *
  * </ini>
  */
-#define CFG_LATENCY_FLAGS_MOD CFG_INI_UINT("wlm_latency_flags_moderate", \
-					   0, \
-					   0xffffffff, \
-					   0x8, \
-					   CFG_VALUE_OR_DEFAULT, \
-					   "WLM flag setting for moderate lvl")
+#define CFG_DEFAULT_XR_FLAGS "0x3000100000083"
+#define CFG_LATENCY_FLAGS_XR \
+		CFG_INI_STRING("wlm_latency_flags_xr",\
+			       0, \
+			       sizeof(CFG_MAX_LATENCY_FLAGS) - 1,\
+			       CFG_DEFAULT_XR_FLAGS, \
+			       "WLM flags for XR level")
+
 
 /*
  * <ini>
  * wlm_latency_flags_low - WLM flags setting for low level
  *
  * @min: 0x0
- * @max: 0xffffffff
+ * @max: 0xffffffffffffffff
  * @default: 0xa
  *
  * |31  12|  11  |  10  |9    8|7    6|5    4|3    2|  1  |  0  |
@@ -218,33 +291,55 @@
  *     (0  1 ): Disallow all roaming
  *     (1  0 ): Allow roaming when final bmissed
  *     (1  1 ): Reserve
- * bit 8-9: Reserve for roaming
+ * bit 8: Final bmiss roam will be triggered when all active links
+ *        are final bmiss reported.
+ * bit 9-11 of flags is used for powersave operation
+ * bit 9: Disable BMPS if bit is set
  * bit 10: Disable css power collapse if setting
  * bit 11: Disable sys sleep if setting
- * bit 12-31: Reserve for future useage
+ * bit 12-31: Reserve for future usage
+ *
+ * |63  50|  49  |  48    |47 41 | 40  |39  35|  34  |      33      |    32     |
+ * +------+------+--------+------+-----+------+------+--------------+-----------+
+ * | RSVD | HBB  | PM-QOS | RSVD |SWLM | RSVD | FISA | Route to LSR | RX Thread |
+ * +------+------+--------+------------+------+------+--------------+-----------+
+ * |       common         |  TX Path   |                RX Path                 |
+ *
+ * bit 39-32: Rx path related optimization
+ * bit 32: disable rx_thread for vdev
+ * bit 33: Route vdev traffic to latency sensitive reo
+ * bit 34: disable rx_fisa for vdev
+ * bit 35-39: Reserved
+ * bit 40-47: Tx path related optimization
+ * bit 40: disable SWLM
+ * bit 41-47: Reserved
+ * bit 48-63: common changes
+ * bit 48: Request for pm_qos vote
+ * bit 49: Request for high ddr bus bandwidth
  *
  * </ini>
  */
-#define CFG_LATENCY_FLAGS_LOW CFG_INI_UINT("wlm_latency_flags_low", \
-					   0, \
-					   0xffffffff, \
-					   0xa, \
-					   CFG_VALUE_OR_DEFAULT, \
-					   "WLM flags setting for low level")
+#define CFG_DEFAULT_LOW_FLAGS "0xa"
+#define CFG_LATENCY_FLAGS_LOW \
+		CFG_INI_STRING("wlm_latency_flags_low",\
+			       0, \
+			       sizeof(CFG_MAX_LATENCY_FLAGS) - 1,\
+			       CFG_DEFAULT_LOW_FLAGS, \
+			       "WLM flags for low level")
 
 /*
  * <ini>
  * wlm_latency_flags_ultralow - WLM flags setting for ultralow level
  *
  * @min: 0x0
- * @max: 0xffffffff
+ * @max: 0xffffffffffffffff
  * @default: 0xc83
  *
- * |31  12|  11  |  10  |9    8|7    6|5    4|3    2|  1  |  0  |
- * +------+------+------+------+------+------+------+-----+-----+
- * | RSVD | SSLP | CSLP | RSVD | Roam | RSVD | DWLT | DFS | SUP |
- * +------+-------------+-------------+-------------------------+
- * |  WAL |      PS     |     Roam    |         Scan            |
+ * |31  25|  24  |23  12|  11  |  10  |9    8|7    6|5    4|3    2|  1  |  0  |
+ * +------+------+------+------+------+------+------+------+------+-----+-----+
+ * | RSVD | MLMR | RSVD | SSLP | CSLP | RSVD | Roam | RSVD | DWLT | DFS | SUP |
+ * +------+------+------+-------------+-------------+-------------------------+
+ * |  WAL |  PS  |  WAL |      PS     |     Roam    |         Scan            |
  *
  * bit 0: Avoid scan request from HLOS if setting
  * bit 1: Skip DFS channel SCAN if setting
@@ -261,185 +356,52 @@
  *     (0  1 ): Disallow all roaming
  *     (1  0 ): Allow roaming when final bmissed
  *     (1  1 ): Reserve
- * bit 8-9: Reserve for roaming
+ * bit 8: Final bmiss roam will be triggered when all active links
+ *        are final bmiss reported.
+ * bit 9-11 of flags is used for powersave operation
+ * bit 9: Disable BMPS if bit is set
  * bit 10: Disable css power collapse if setting
  * bit 11: Disable sys sleep if setting
- * bit 12-31: Reserve for future useage
+ * bit 12-23: Reserve for future usage
+ * bit 24: Disable MLMR mode
+ * bit 25-31: Reserved for future use
+ *
+ * |63  50|  49  |  48    |47 41 | 40  |39  35|  34  |      33      |    32     |
+ * +------+------+--------+------+-----+------+------+--------------+-----------+
+ * | RSVD | HBB  | PM-QOS | RSVD |SWLM | RSVD | FISA | Route to LSR | RX Thread |
+ * +------+------+--------+------------+------+------+--------------+-----------+
+ * |       common         |  TX Path   |                RX Path                 |
+ *
+ * bit 39-32: Rx path related optimization
+ * bit 32: disable rx_thread for vdev
+ * bit 33: Route vdev traffic to latency sensitive reo
+ * bit 34: disable rx_fisa for vdev
+ * bit 35-39: Reserved
+ * bit 40-47: Tx path related optimization
+ * bit 40: disable SWLM
+ * bit 41-47: Reserved
+ * bit 48-63: common changes
+ * bit 48: Request for pm_qos vote
+ * bit 49: Request for high ddr bus bandwidth
  *
  * </ini>
  */
-#define CFG_LATENCY_FLAGS_ULTLOW CFG_INI_UINT("wlm_latency_flags_ultralow",\
-					      0, \
-					      0xffffffff, \
-					      0xc83, \
-					      CFG_VALUE_OR_DEFAULT, \
-					      "WLM flags for ultralow level")
-
-/*
- * <ini>
- * wlm_latency_host_flags_normal - WLM Host flags setting for normal level
- *
- * @min: 0x0
- * @max: 0xffffffff
- * @default: 0x0
- *
- * This ini decides which host latency features gets enabled
- * in normal latency mode.
- *
- * Usage: External
- *
- * |31  18|  17  |  16    |15        8|7    2|    1     |     0     |
- * +------+------+--------+-----------+------+----------+-----------+
- * | RSVD | HBB  | PM-QOS |  RSVD     | RSVD | REO Ring | RX Thread |
- * +------+------+--------+-----------+------+----------+-----------+
- * |       common         |  TX Path  |        RX Path              |
- *
- * bit 0-7: Rx path related optimization
- * bit 0: disable rx_thread for vdev
- * bit 1: Reduce REO ring timer threshold to 32us(applicable for all REO ring)
- * bit 2-7: Reserved
- * bit 8-15: Tx path related optimization
- * bit 8-15: Reserved
- * bit 16-31: common changes
- * bit 16: Request for pm_qos vote
- * bit 17: Request for high ddr bus bandwidth
- *
- * </ini>
- */
-#define CFG_LATENCY_HOST_FLAGS_NORMAL \
-		CFG_INI_UINT("wlm_latency_host_flags_normal",\
-			     0, \
-			     0xffffffff, \
-			     0, \
-			     CFG_VALUE_OR_DEFAULT, \
-			     "WLM Host flags for normal level")
-
-/*
- * <ini>
- * wlm_latency_host_flags_moderate - WLM Host flags setting for moderate level
- *
- * @min: 0x0
- * @max: 0xffffffff
- * @default: 0x0
- *
- * This ini decides which host latency features gets enabled
- * in moderate latency mode.
- *
- * Usage: External
- *
- * |31  18|  17  |  16    |15        8|7    2|    1     |     0     |
- * +------+------+--------+-----------+------+----------+-----------+
- * | RSVD | HBB  | PM-QOS |  RSVD     | RSVD | REO Ring | RX Thread |
- * +------+------+--------+-----------+------+----------+-----------+
- * |       common         |  TX Path  |        RX Path              |
- *
- * bit 0-7: Rx path related optimization
- * bit 0: disable rx_thread for vdev
- * bit 1: Reduce REO ring timer threshold to 32us(applicable for all REO ring)
- * bit 2-7: Reserved
- * bit 8-15: Tx path related optimization
- * bit 8-15: Reserved
- * bit 16-31: common changes
- * bit 16: Request for pm_qos vote
- * bit 17: Request for high ddr bus bandwidth
- *
- * </ini>
- */
-#define CFG_LATENCY_HOST_FLAGS_MOD \
-		CFG_INI_UINT("wlm_latency_host_flags_moderate",\
-			     0, \
-			     0xffffffff, \
-			     0, \
-			     CFG_VALUE_OR_DEFAULT, \
-			     "WLM Host flags for moderate level")
-/*
- * <ini>
- * wlm_latency_host_flags_low - WLM Host flags setting for low level
- *
- * @min: 0x0
- * @max: 0xffffffff
- * @default: 0x0
- *
- * This ini decides which host latency features gets enabled
- * in low latency mode.
- *
- * Usage: External
- *
- * |31  18|  17  |  16    |15        8|7    2|    1     |     0     |
- * +------+------+--------+-----------+------+----------+-----------+
- * | RSVD | HBB  | PM-QOS |  RSVD     | RSVD | REO Ring | RX Thread |
- * +------+------+--------+-----------+------+----------+-----------+
- * |       common         |  TX Path  |        RX Path              |
- *
- * bit 0-7: Rx path related optimization
- * bit 0: disable rx_thread for vdev
- * bit 1: Reduce REO ring timer threshold to 32us(applicable for all REO ring)
- * bit 2-7: Reserved
- * bit 8-15: Tx path related optimization
- * bit 8-15: Reserved
- * bit 16-31: common changes
- * bit 16: Request for pm_qos vote
- * bit 17: Request for high ddr bus bandwidth
- *
- * </ini>
- */
-#define CFG_LATENCY_HOST_FLAGS_LOW CFG_INI_UINT("wlm_latency_host_flags_low",\
-						0, \
-						0xffffffff, \
-						0, \
-						CFG_VALUE_OR_DEFAULT, \
-						"WLM Host flags for low level")
-
-/*
- * <ini>
- * wlm_latency_host_flags_ultralow - WLM Host flags setting for ultralow level
- *
- * @min: 0x0
- * @max: 0xffffffff
- * @default: 0x0
- *
- * This ini decides which host latency features gets enabled
- * in ultra low latency mode.
- *
- * Usage: External
- *
- * |31  18|  17  |  16    |15        8|7    2|    1     |     0     |
- * +------+------+--------+-----------+------+----------+-----------+
- * | RSVD | HBB  | PM-QOS |  RSVD     | RSVD | REO Ring | RX Thread |
- * +------+------+--------+-----------+------+----------+-----------+
- * |       common         |  TX Path  |        RX Path              |
- *
- * bit 0-7: Rx path related optimization
- * bit 0: disable rx_thread for vdev
- * bit 1: Reduce REO ring timer threshold to 32us(applicable for all REO ring)
- * bit 2-7: Reserved
- * bit 8-15: Tx path related optimization
- * bit 8-15: Reserved
- * bit 16-31: common changes
- * bit 16: Request for pm_qos vote
- * bit 17: Request for high ddr bus bandwidth
- *
- * </ini>
- */
-#define CFG_LATENCY_HOST_FLAGS_ULTLOW \
-		CFG_INI_UINT("wlm_latency_host_flags_ultralow",\
-			     0, \
-			     0xffffffff, \
-			     0, \
-			     CFG_VALUE_OR_DEFAULT, \
-			     "WLM Host flags for ultralow level")
+#define CFG_DEFAULT_ULTLOW_FLAGS "0x180D83"
+#define CFG_LATENCY_FLAGS_ULTLOW \
+		CFG_INI_STRING("wlm_latency_flags_ultralow",\
+			       0, \
+			       sizeof(CFG_MAX_LATENCY_FLAGS) - 1,\
+			       CFG_DEFAULT_ULTLOW_FLAGS, \
+			       "WLM flags for ultralow level")
 
 #define CFG_FE_WLM_ALL \
 	CFG(CFG_LATENCY_ENABLE) \
 	CFG(CFG_LATENCY_RESET) \
 	CFG(CFG_LATENCY_LEVEL) \
+	WLM_MULTI_CLIENT_LL_CFG \
 	CFG(CFG_LATENCY_FLAGS_NORMAL) \
-	CFG(CFG_LATENCY_FLAGS_MOD) \
+	CFG(CFG_LATENCY_FLAGS_XR) \
 	CFG(CFG_LATENCY_FLAGS_LOW) \
-	CFG(CFG_LATENCY_FLAGS_ULTLOW) \
-	CFG(CFG_LATENCY_HOST_FLAGS_NORMAL) \
-	CFG(CFG_LATENCY_HOST_FLAGS_MOD) \
-	CFG(CFG_LATENCY_HOST_FLAGS_LOW) \
-	CFG(CFG_LATENCY_HOST_FLAGS_ULTLOW)
+	CFG(CFG_LATENCY_FLAGS_ULTLOW)
 
 #endif /* __CFG_MLME_FE_WLM_H */

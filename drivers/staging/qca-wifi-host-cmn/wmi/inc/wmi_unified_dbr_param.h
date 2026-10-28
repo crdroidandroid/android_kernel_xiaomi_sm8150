@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2016-2018, 2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -76,8 +77,12 @@
  * struct direct_buf_rx_rsp: direct buffer rx response structure
  *
  * @pdev_id: Index of the pdev for which response is received
- * @mod_mod: Index of the module for which respone is received
+ * @mod_id: Index of the module for which respone is received
  * @num_buf_release_entry: Number of buffers released through event
+ * @num_meta_data_entry: Number of meta data released
+ * @num_cv_meta_data_entry: Number of cv meta data released
+ * @num_cqi_meta_data_entry: Number of cqi meta data released
+ * @num_wifi_radar_meta_data_entry: Number of wifi radar meta data released
  * @dbr_entries: Pointer to direct buffer rx entry struct
  */
 struct direct_buf_rx_rsp {
@@ -85,6 +90,9 @@ struct direct_buf_rx_rsp {
 	uint32_t mod_id;
 	uint32_t num_buf_release_entry;
 	uint32_t num_meta_data_entry;
+	uint32_t num_cv_meta_data_entry;
+	uint32_t num_cqi_meta_data_entry;
+	uint32_t num_wifi_radar_meta_data_entry;
 	struct direct_buf_rx_entry *dbr_entries;
 };
 
@@ -101,6 +109,8 @@ struct direct_buf_rx_rsp {
  * @tail_idx_paddr_hi: Higher 32bits of tail idx register address
  * @buf_size: Size of the buffer for each pointer in the ring
  * @num_elems: Number of pointers allocated and part of the source ring
+ * @event_timeout_ms:
+ * @num_resp_per_event:
  */
 struct direct_buf_rx_cfg_req {
 	uint32_t pdev_id;
@@ -135,10 +145,81 @@ struct direct_buf_rx_metadata {
 };
 
 /**
+ * struct direct_buf_rx_cv_metadata: direct buffer metadata for TxBF CV upload
+ *
+ * @is_valid: Set cv metadata is valid,
+ *            false if sw_peer_id is invalid or FCS error
+ * @fb_type: Feedback type, 0 for SU 1 for MU
+ * @asnr_len: Average SNR length
+ * @asnr_offset: Average SNR offset
+ * @dsnr_len: Delta SNR length
+ * @dsnr_offset: Delta SNR offset
+ * @peer_mac: Peer macaddr
+ * @fb_params: Feedback params, [1:0] Nc [3:2] nss_num
+ */
+struct direct_buf_rx_cv_metadata {
+	uint32_t is_valid;
+	uint32_t fb_type;
+	uint16_t asnr_len;
+	uint16_t asnr_offset;
+	uint16_t dsnr_len;
+	uint16_t dsnr_offset;
+	struct qdf_mac_addr peer_mac;
+	uint32_t fb_params;
+};
+
+/*
+ * In CQI data buffer, each user CQI data will be stored
+ * in a fixed offset of 64 locations from each other,
+ * and each location corresponds to 64-bit length.
+ */
+#define CQI_USER_DATA_LENGTH      (64 * 8)
+#define CQI_USER_DATA_OFFSET(idx) ((idx) * CQI_USER_DATA_LENGTH)
+#define MAX_NUM_CQI_USERS         3
+/*
+ * struct direct_buf_rx_cqi_per_user_info: Per user CQI data
+ *
+ * @asnr_len: Average SNR length
+ * @asnr_offset: Average SNR offset
+ * @fb_params: Feedback params, [1:0] Nc
+ * @peer_mac: Peer macaddr
+ */
+struct direct_buf_rx_cqi_per_user_info {
+	uint16_t asnr_len;
+	uint16_t asnr_offset;
+	uint32_t fb_params;
+	struct qdf_mac_addr peer_mac;
+};
+
+/**
+ * struct direct_buf_rx_cqi_metadata: direct buffer metadata for CQI upload
+ *
+ * @num_users: Number of user info in a metadta buffer
+ * @is_valid: Set cqi metadata is valid,
+ *            false if sw_peer_id is invalid or FCS error
+ * @fb_type: Feedback type, 0 for SU 1 for MU 2 for CQI
+ * @fb_params: Feedback params
+ *	[0] is_valid0
+ *	[1] is_valid1
+ *	[2] is_valid2
+ *	[4:3] Nc0
+ *	[5:4] Nc1
+ *	[6:5] Nc2
+ * @user_info: Per user CQI info
+ */
+struct direct_buf_rx_cqi_metadata {
+	uint8_t num_users;
+	uint32_t is_valid;
+	uint32_t fb_type;
+	uint32_t fb_params;
+	struct direct_buf_rx_cqi_per_user_info user_info[MAX_NUM_CQI_USERS];
+};
+
+/**
  * struct direct_buf_rx_entry: direct buffer rx release entry structure
  *
- * @addr_lo: LSB 32-bits of the buffer
- * @addr_hi: MSB 32-bits of the buffer
+ * @paddr_lo: LSB 32-bits of the buffer
+ * @paddr_hi: MSB 32-bits of the buffer
  * @len: Length of the buffer
  */
 struct direct_buf_rx_entry {
@@ -147,4 +228,31 @@ struct direct_buf_rx_entry {
 	uint32_t len;
 };
 
+/**
+ * struct direct_buf_rx_wifi_radar_metadata: direct buffer meta data for wifi
+ *	radar feature
+ *
+ * @timestamp_us: timestamp at the time of the capture
+ * @phy_mode: phy mode WLAN_PHY_MODE of the channel defined in wlan_defs.h
+ * @chan_mhz: frequency (in MHz) of the primary 20 MHz channel
+ * @band_center_freq1: Center frequency 1 in MHz
+ * @band_center_freq2: Center frequency 2 in MH
+ * @tx_chain_mask: tx chain mask
+ * @rx_chain_mask: rx chain mask
+ * @num_ltf_tx: number of LTFs sent for capture
+ * @num_skip_ltf_rx: number of LTFs skipped in rx
+ * @num_ltf_accumulation: number of LTFs used for accumulation
+ */
+struct direct_buf_rx_wifi_radar_metadata {
+	uint32_t timestamp_us;
+	uint32_t phy_mode;
+	uint32_t chan_mhz;
+	uint32_t band_center_freq1;
+	uint32_t band_center_freq2;
+	uint32_t tx_chain_mask;
+	uint32_t rx_chain_mask;
+	uint32_t num_ltf_tx;
+	uint32_t num_skip_ltf_rx;
+	uint32_t num_ltf_accumulation;
+};
 #endif /* _WMI_UNIFIED_DBR_PARAM_H_ */

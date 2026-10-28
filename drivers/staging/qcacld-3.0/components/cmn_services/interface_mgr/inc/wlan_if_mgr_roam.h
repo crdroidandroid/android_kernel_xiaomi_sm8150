@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2023, 2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -55,7 +56,7 @@ struct bssid_search_arg {
 };
 
 /**
- * allow_mcc_go_diff_bi_definition - Defines the config values for allowing
+ * enum allow_mcc_go_diff_bi_definition - Defines the config values for allowing
  * different beacon intervals between P2P-G0 and STA
  * @ALLOW_MCC_GO_DIFF_BI_WFA_CERT: GO Beacon interval is not changed.
  *	MCC GO doesn't work well in optimized way. In worst scenario, it may
@@ -112,6 +113,18 @@ struct beacon_interval_arg {
 QDF_STATUS if_mgr_enable_roaming(struct wlan_objmgr_pdev *pdev,
 				 struct wlan_objmgr_vdev *vdev,
 				 enum wlan_cm_rso_control_requestor requestor);
+
+/**
+ * if_mgr_is_assoc_link_of_vdev() - to check given vdev id is for assoc link
+ * @pdev: pdev object
+ * @vdev: vdev object
+ * @cur_vdev_id: vdev id to check assoc link
+ *
+ * Return: true/false
+ */
+bool if_mgr_is_assoc_link_of_vdev(struct wlan_objmgr_pdev *pdev,
+				  struct wlan_objmgr_vdev *vdev,
+				  uint8_t cur_vdev_id);
 
 /**
  * if_mgr_disable_roaming() - interface manager disable roaming

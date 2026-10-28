@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2015-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -25,6 +25,7 @@
 #include <qdf_util.h>           /* qdf_unlikely */
 #include "dp_types.h"
 #include "dp_tx_desc.h"
+#include "dp_peer.h"
 
 #include <cdp_txrx_handle.h>
 #include "dp_internal.h"
@@ -37,8 +38,8 @@
 /**
  * dp_tx_initialize_threshold() - Threshold of flow Pool initialization
  * @pool: flow_pool
- * @stop_threshold: stop threshold of certian AC
- * @start_threshold: start threshold of certian AC
+ * @stop_threshold: stop threshold of certain AC
+ * @start_threshold: start threshold of certain AC
  * @flow_pool_size: flow pool size
  *
  * Return: none
@@ -55,19 +56,19 @@ dp_tx_initialize_threshold(struct dp_tx_desc_pool_s *pool,
 	pool->stop_th[DP_TH_BE_BK] = (stop_threshold
 					* flow_pool_size) / 100;
 
-	/* Update VI threshold based on BE_BK threashold */
+	/* Update VI threshold based on BE_BK threshold */
 	pool->start_th[DP_TH_VI] = (pool->start_th[DP_TH_BE_BK]
 					* FL_TH_VI_PERCENTAGE) / 100;
 	pool->stop_th[DP_TH_VI] = (pool->stop_th[DP_TH_BE_BK]
 					* FL_TH_VI_PERCENTAGE) / 100;
 
-	/* Update VO threshold based on BE_BK threashold */
+	/* Update VO threshold based on BE_BK threshold */
 	pool->start_th[DP_TH_VO] = (pool->start_th[DP_TH_BE_BK]
 					* FL_TH_VO_PERCENTAGE) / 100;
 	pool->stop_th[DP_TH_VO] = (pool->stop_th[DP_TH_BE_BK]
 					* FL_TH_VO_PERCENTAGE) / 100;
 
-	/* Update High Priority threshold based on BE_BK threashold */
+	/* Update High Priority threshold based on BE_BK threshold */
 	pool->start_th[DP_TH_HI] = (pool->start_th[DP_TH_BE_BK]
 					* FL_TH_HI_PERCENTAGE) / 100;
 	pool->stop_th[DP_TH_HI] = (pool->stop_th[DP_TH_BE_BK]
@@ -110,7 +111,7 @@ dp_tx_flow_pool_dump_threshold(struct dp_tx_desc_pool_s *pool)
 			  "Level %d :: Start threshold %d :: Stop threshold %d",
 			  i, pool->start_th[i], pool->stop_th[i]);
 		QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_ERROR,
-			  "Level %d :: Maximun pause time %lu ms",
+			  "Level %d :: Maximum pause time %lu ms",
 			  i, pool->max_pause_time[i]);
 		QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_ERROR,
 			  "Level %d :: Latest pause timestamp %lu",
@@ -119,7 +120,7 @@ dp_tx_flow_pool_dump_threshold(struct dp_tx_desc_pool_s *pool)
 }
 
 /**
- * dp_tx_flow_ctrl_reset_subqueues() - Reset subqueues to orginal state
+ * dp_tx_flow_ctrl_reset_subqueues() - Reset subqueues to original state
  * @soc: dp soc
  * @pool: flow pool
  * @pool_status: flow pool status
@@ -136,30 +137,215 @@ dp_tx_flow_ctrl_reset_subqueues(struct dp_soc *soc,
 		soc->pause_cb(pool->flow_pool_id,
 			      WLAN_NETIF_PRIORITY_QUEUE_ON,
 			      WLAN_DATA_FLOW_CTRL_PRI);
-		/* fallthrough */
+		fallthrough;
 
 	case FLOW_POOL_VO_PAUSED:
 		soc->pause_cb(pool->flow_pool_id,
 			      WLAN_NETIF_VO_QUEUE_ON,
 			      WLAN_DATA_FLOW_CTRL_VO);
-		/* fallthrough */
+		fallthrough;
 
 	case FLOW_POOL_VI_PAUSED:
 		soc->pause_cb(pool->flow_pool_id,
 			      WLAN_NETIF_VI_QUEUE_ON,
 			      WLAN_DATA_FLOW_CTRL_VI);
-		/* fallthrough */
+		fallthrough;
 
 	case FLOW_POOL_BE_BK_PAUSED:
 		soc->pause_cb(pool->flow_pool_id,
 			      WLAN_NETIF_BE_BK_QUEUE_ON,
 			      WLAN_DATA_FLOW_CTRL_BE_BK);
-		/* fallthrough */
+		fallthrough;
 	default:
 		break;
 	}
 }
 
+#ifdef NDP_TX_BW_FLOW_CTRL
+static
+void dp_tx_ndp_init_bw_thresholds(struct dp_tx_desc_pool_s *pool)
+{
+	uint8_t i;
+
+	qdf_mem_zero(pool->num_peers_bw, sizeof(pool->num_peers_bw));
+	qdf_mem_zero(pool->prev_desc_dist, sizeof(pool->prev_desc_dist));
+	qdf_mem_zero(pool->curr_desc_dist, sizeof(pool->curr_desc_dist));
+	qdf_mem_zero(pool->avail_desc_per_bw, sizeof(pool->avail_desc_per_bw));
+
+	for (i = 0; i < CDP_PEER_BW_MAX; i++) {
+		pool->stop_th_be_per_bw[i] = NDP_TX_INVALID_BW_SUBQ_THRESH;
+		pool->start_th_be_per_bw[i] = NDP_TX_INVALID_BW_SUBQ_THRESH;
+	}
+
+	pool->bw_queue_pause_bitmap = 0;
+}
+
+static void
+dp_tx_ndp_update_weighted_bw_thresh(struct dp_tx_desc_pool_s *pool)
+{
+	uint16_t cumulative_bw_weight = 0;
+	uint16_t tx_desc_per_unit_weight;
+	uint16_t tx_desc_stop_th_per_unit_weight;
+	uint16_t tx_desc_start_th_per_unit_weight;
+	uint8_t highest_valid_peer_bw;
+	uint8_t i;
+
+	qdf_mem_copy(pool->prev_desc_dist, pool->curr_desc_dist,
+		     sizeof(pool->curr_desc_dist));
+	qdf_mem_zero(pool->curr_desc_dist, sizeof(pool->curr_desc_dist));
+	qdf_mem_zero(pool->stop_th_be_per_bw,
+		     sizeof(pool->stop_th_be_per_bw));
+	qdf_mem_zero(pool->start_th_be_per_bw,
+		     sizeof(pool->start_th_be_per_bw));
+
+	for (i = 0; i < CDP_PEER_BW_MAX; i++) {
+		if (pool->num_peers_bw[i]) {
+			cumulative_bw_weight += BIT(i);
+			highest_valid_peer_bw = i;
+		}
+	}
+
+	if (!cumulative_bw_weight) {
+		/*
+		 * On disconnection of all NDP peers, adjust the available be or
+		 * bk descriptor distribution - the count is not set to zero at
+		 * runtime as there could be outstanding tx completions. This is
+		 * to address potential issues due to frequent NDP peer
+		 * connections and disconnections.
+		 */
+		for (i = 0; i < CDP_PEER_BW_MAX; i++) {
+			pool->avail_desc_per_bw[i] += (pool->curr_desc_dist[i] -
+						       pool->prev_desc_dist[i]);
+			pool->stop_th_be_per_bw[i] =
+					NDP_TX_INVALID_BW_SUBQ_THRESH;
+			pool->start_th_be_per_bw[i] =
+					NDP_TX_INVALID_BW_SUBQ_THRESH;
+		}
+		return;
+	}
+
+	tx_desc_per_unit_weight = pool->pool_size / cumulative_bw_weight;
+	tx_desc_stop_th_per_unit_weight = pool->stop_th[DP_TH_BE_BK] /
+					   cumulative_bw_weight;
+	tx_desc_start_th_per_unit_weight = pool->start_th[DP_TH_BE_BK] /
+					   cumulative_bw_weight;
+
+	pool->curr_desc_dist[highest_valid_peer_bw] =
+			(pool->pool_size % cumulative_bw_weight);
+	pool->stop_th_be_per_bw[highest_valid_peer_bw] =
+			(pool->stop_th[DP_TH_BE_BK] % cumulative_bw_weight);
+	pool->start_th_be_per_bw[highest_valid_peer_bw] =
+			(pool->start_th[DP_TH_BE_BK] % cumulative_bw_weight);
+
+	/*
+	 * Adjust the per BW tx descriptors using curr and prev descriptor
+	 * distribution and add the difference to the available count. The
+	 * available count can go negative if there are tx completions pending
+	 * at this point.
+	 */
+	for (i = 0; i < CDP_PEER_BW_MAX; i++) {
+		if (pool->num_peers_bw[i]) {
+			pool->curr_desc_dist[i] +=
+					(tx_desc_per_unit_weight << i);
+			pool->stop_th_be_per_bw[i] +=
+					(tx_desc_stop_th_per_unit_weight << i);
+			pool->start_th_be_per_bw[i] +=
+					(tx_desc_start_th_per_unit_weight << i);
+		} else {
+			pool->stop_th_be_per_bw[i] =
+					NDP_TX_INVALID_BW_SUBQ_THRESH;
+			pool->start_th_be_per_bw[i] =
+					NDP_TX_INVALID_BW_SUBQ_THRESH;
+		}
+
+		pool->avail_desc_per_bw[i] +=
+			(pool->curr_desc_dist[i] - pool->prev_desc_dist[i]);
+		dp_info("Adjusted BE/BK tx descriptors for BW-%u: %u stop_thresh:%u start thresh:%u",
+			i, pool->curr_desc_dist[i],
+			pool->stop_th_be_per_bw[i],
+			pool->start_th_be_per_bw[i]);
+	}
+}
+
+void dp_tx_ndp_update_bw_thresholds(struct dp_txrx_peer *peer,
+				    enum cdp_peer_bw old_bw,
+				    enum cdp_peer_bw new_bw)
+{
+	struct dp_vdev *vdev = peer->vdev;
+	struct dp_tx_desc_pool_s *pool;
+	bool update_bw_thresh = false;
+
+	if (!vdev)
+		return;
+
+	dp_info("Update bandwidth based tx desc thresholds for NDP old_bw:%u new_bw:%u",
+		old_bw, new_bw);
+
+	pool = vdev->pool;
+	if (!pool) {
+		dp_info("Pool not attached yet to vdev");
+		return;
+	}
+
+	qdf_spin_lock_bh(&pool->flow_pool_lock);
+	if ((old_bw >= CDP_PEER_BW_MAX && new_bw >= CDP_PEER_BW_MAX) ||
+	    (old_bw == new_bw)) {
+		qdf_spin_unlock_bh(&pool->flow_pool_lock);
+		return;
+	}
+
+	/*
+	 * Three possible scenarios where bw thresholds update is required:
+	 * (BW values expected for each scenario)
+	 * 1) NDP peer join - CDP_PEER_BW_MAX and CDP_PEER_BW_*
+	 * 2) NDP peer teardown - CDP_PEER_BW_* and CDP_PEER_BW_MAX
+	 * 3) NDP peer schedule update - CDP_PEER_BW_* and CDP_PEER_BW_*
+	 */
+	if (old_bw < CDP_PEER_BW_MAX && !(--pool->num_peers_bw[old_bw]))
+		update_bw_thresh = true;
+
+	/* Update bw thresholds only for the first peer for that bw */
+	if (new_bw < CDP_PEER_BW_MAX && !(pool->num_peers_bw[new_bw]++))
+		update_bw_thresh = true;
+
+	if (update_bw_thresh)
+		dp_tx_ndp_update_weighted_bw_thresh(pool);
+
+	qdf_spin_unlock_bh(&pool->flow_pool_lock);
+}
+
+static
+void __dp_tx_ndp_set_peer_bw_thresh(struct dp_soc *soc, struct dp_peer *peer,
+				    void *arg)
+{
+	struct qdf_mac_addr bcast_addr = QDF_MAC_ADDR_BCAST_INIT;
+
+	if (peer->bss_peer ||
+	    !qdf_mem_cmp(peer->mac_addr.raw, bcast_addr.bytes,
+			 QDF_MAC_ADDR_SIZE))
+		return;
+
+	dp_tx_ndp_update_bw_thresholds(peer->txrx_peer, CDP_PEER_BW_MAX,
+				       peer->txrx_peer->bw);
+}
+
+static inline
+void dp_tx_ndp_set_peer_bw_thresh(struct dp_vdev *vdev)
+{
+	dp_vdev_iterate_peer(vdev, __dp_tx_ndp_set_peer_bw_thresh, NULL,
+			     DP_MOD_ID_CDP);
+}
+#else
+static inline
+void dp_tx_ndp_init_bw_thresholds(struct dp_tx_desc_pool_s *pool)
+{
+}
+
+static inline
+void dp_tx_ndp_set_peer_bw_thresh(struct dp_vdev *vdev)
+{
+}
+#endif
 #else
 static inline void
 dp_tx_initialize_threshold(struct dp_tx_desc_pool_s *pool,
@@ -204,13 +390,6 @@ dp_tx_flow_ctrl_reset_subqueues(struct dp_soc *soc,
 
 #endif
 
-/**
- * dp_tx_dump_flow_pool_info() - dump global_pool and flow_pool info
- *
- * @ctx: Handle to struct dp_soc.
- *
- * Return: none
- */
 void dp_tx_dump_flow_pool_info(struct cdp_soc_t *soc_hdl)
 {
 	struct dp_soc *soc = cdp_soc_t_to_dp_soc(soc_hdl);
@@ -283,8 +462,6 @@ void dp_tx_dump_flow_pool_info_compact(struct dp_soc *soc)
 
 	for (i = 0; i < MAX_TXDESC_POOLS; i++) {
 		pool = &soc->tx_desc[i];
-		if (pool->status > FLOW_POOL_INVALID)
-			continue;
 		bytes_written += qdf_snprintf(&comb_log_str[bytes_written],
 				      (bytes_written >= comb_log_str_size) ? 0 :
 				      comb_log_str_size - bytes_written,
@@ -327,7 +504,7 @@ void dp_tx_clear_flow_pool_stats(struct dp_soc *soc)
  * Return: flow_pool pointer / NULL for error
  */
 struct dp_tx_desc_pool_s *dp_tx_create_flow_pool(struct dp_soc *soc,
-	uint8_t flow_pool_id, uint16_t flow_pool_size)
+	uint8_t flow_pool_id, uint32_t flow_pool_size)
 {
 	struct dp_tx_desc_pool_s *pool;
 	uint32_t stop_threshold;
@@ -347,14 +524,18 @@ struct dp_tx_desc_pool_s *dp_tx_create_flow_pool(struct dp_soc *soc,
 		return pool;
 	}
 
-	if (dp_tx_desc_pool_alloc(soc, flow_pool_id, flow_pool_size)) {
+	if (dp_tx_desc_pool_alloc(soc, flow_pool_id, flow_pool_size, false)) {
 		qdf_spin_unlock_bh(&pool->flow_pool_lock);
+		dp_err("dp_tx_desc_pool_alloc failed flow_pool_id: %d",
+			flow_pool_id);
 		return NULL;
 	}
 
-	if (dp_tx_desc_pool_init(soc, flow_pool_id, flow_pool_size)) {
-		dp_tx_desc_pool_free(soc, flow_pool_id);
+	if (dp_tx_desc_pool_init(soc, flow_pool_id, flow_pool_size, false)) {
+		dp_tx_desc_pool_free(soc, flow_pool_id, false);
 		qdf_spin_unlock_bh(&pool->flow_pool_lock);
+		dp_err("dp_tx_desc_pool_init failed flow_pool_id: %d",
+			flow_pool_id);
 		return NULL;
 	}
 
@@ -373,6 +554,55 @@ struct dp_tx_desc_pool_s *dp_tx_create_flow_pool(struct dp_soc *soc,
 	qdf_spin_unlock_bh(&pool->flow_pool_lock);
 
 	return pool;
+}
+
+/**
+ * dp_is_tx_flow_pool_delete_allowed() - Can flow pool be deleted
+ * @soc: Handle to struct dp_soc
+ * @vdev_id: vdev_id corresponding to flow pool
+ *
+ * Check if it is OK to go ahead delete the flow pool. One of the case is
+ * MLO where it is not OK to delete the flow pool when link switch happens.
+ *
+ * Return: 0 for success or error
+ */
+static bool dp_is_tx_flow_pool_delete_allowed(struct dp_soc *soc,
+					      uint8_t vdev_id)
+{
+	struct dp_peer *peer;
+	struct dp_peer *tmp_peer;
+	struct dp_vdev *vdev = NULL;
+	bool is_allow = true;
+
+	vdev = dp_vdev_get_ref_by_id(soc, vdev_id, DP_MOD_ID_MISC);
+
+	/* only check for sta mode */
+	if (!vdev || vdev->opmode != wlan_op_mode_sta)
+		goto comp_ret;
+
+	/*
+	 * Only if current vdev is belong to MLO connection and connected,
+	 * then it's not allowed to delete current pool, for legacy
+	 * connection, allowed always.
+	 */
+	qdf_spin_lock_bh(&vdev->peer_list_lock);
+	TAILQ_FOREACH_SAFE(peer, &vdev->peer_list,
+			   peer_list_elem,
+			   tmp_peer) {
+		if (dp_peer_get_ref(soc, peer, DP_MOD_ID_CONFIG) ==
+					QDF_STATUS_SUCCESS) {
+			if (peer->valid && !peer->sta_self_peer)
+				is_allow = false;
+			dp_peer_unref_delete(peer, DP_MOD_ID_CONFIG);
+		}
+	}
+	qdf_spin_unlock_bh(&vdev->peer_list_lock);
+
+comp_ret:
+	if (vdev)
+		dp_vdev_unref_delete(soc, vdev, DP_MOD_ID_MISC);
+
+	return is_allow;
 }
 
 /**
@@ -400,13 +630,20 @@ int dp_tx_delete_flow_pool(struct dp_soc *soc, struct dp_tx_desc_pool_s *pool,
 		return ENOMEM;
 	}
 
-	dp_info("pool create_cnt=%d, avail_desc=%d, size=%d, status=%d",
-		pool->pool_create_cnt, pool->avail_desc,
+	dp_info("pool_id %d create_cnt=%d, avail_desc=%d, size=%d, status=%d",
+		pool->flow_pool_id, pool->pool_create_cnt, pool->avail_desc,
 		pool->pool_size, pool->status);
+
+	if (!dp_is_tx_flow_pool_delete_allowed(soc, pool->flow_pool_id)) {
+		dp_info("skip pool id %d delete as it's not allowed",
+			pool->flow_pool_id);
+		return -EAGAIN;
+	}
+
 	qdf_spin_lock_bh(&pool->flow_pool_lock);
 	if (!pool->pool_create_cnt) {
 		qdf_spin_unlock_bh(&pool->flow_pool_lock);
-		dp_err("flow pool either not created or alread deleted");
+		dp_err("flow pool either not created or already deleted");
 		return -ENOENT;
 	}
 	pool->pool_create_cnt--;
@@ -436,11 +673,231 @@ int dp_tx_delete_flow_pool(struct dp_soc *soc, struct dp_tx_desc_pool_s *pool,
 	}
 
 	/* We have all the descriptors for the pool, we can delete the pool */
-	dp_tx_desc_pool_deinit(soc, pool->flow_pool_id);
-	dp_tx_desc_pool_free(soc, pool->flow_pool_id);
+	dp_tx_desc_pool_deinit(soc, pool->flow_pool_id, false);
+	dp_tx_desc_pool_free(soc, pool->flow_pool_id, false);
 	qdf_spin_unlock_bh(&pool->flow_pool_lock);
 	return 0;
 }
+
+#ifdef DP_FEATURE_TX_PAGE_POOL
+#define DP_TX_PAGE_POOL_SIZE (10 * 1024)
+
+static void
+dp_tx_page_pool_deinit(struct dp_soc *soc, struct dp_tx_page_pool *tx_pp)
+{
+	struct dp_tx_pp_params *pp_params = &tx_pp->tx_pool;
+
+	if (!tx_pp->page_pool_init)
+		return;
+
+	qdf_spin_lock_bh(&tx_pp->pp_lock);
+	if (pp_params->pp && soc->cdp_soc.ol_ops->dp_put_page_pool) {
+		soc->cdp_soc.ol_ops->dp_put_page_pool(pp_params->pp,
+						      QDF_DP_PAGE_POOL_TX);
+		pp_params->pp = NULL;
+		pp_params->pool_size = 0;
+		pp_params->pp_size = 0;
+	}
+	qdf_spin_unlock_bh(&tx_pp->pp_lock);
+
+	tx_pp->page_pool_init = false;
+	qdf_spinlock_destroy(&tx_pp->pp_lock);
+}
+
+static QDF_STATUS dp_tx_page_pool_init(struct dp_soc *soc,
+				       struct dp_tx_page_pool *tx_pp,
+				       uint32_t pool_size)
+{
+	struct dp_tx_pp_params *pp_params = &tx_pp->tx_pool;
+	struct dp_page_pool_t *pool_t = NULL;
+
+	memset(tx_pp, 0, sizeof(*tx_pp));
+
+	if (soc->cdp_soc.ol_ops->dp_get_page_pool)
+		pool_t =
+		soc->cdp_soc.ol_ops->dp_get_page_pool(QDF_DP_PAGE_POOL_TX,
+						      pool_size,
+						      NULL);
+	if (pool_t && pool_t->pp) {
+		pp_params->pp = pool_t->pp;
+		pp_params->pool_size = pool_t->pool_size;
+		pp_params->pp_size = pool_t->pp_size;
+	} else {
+		dp_err("failed to get tx page pool");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	dp_info("Tx pp init success pool_size %d pp_size %lu",
+		pool_t->pool_size,  pool_t->pp_size);
+
+	qdf_spinlock_create(&tx_pp->pp_lock);
+	qdf_atomic_init(&tx_pp->ref_cnt);
+	tx_pp->page_pool_init = true;
+	soc->osdev->no_dma_map = true;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+#ifdef WLAN_FEATURE_11BE_MLO
+/**
+ * dp_tx_page_pool_mlo_vdev_attach() - Attach TX page pool for MLO STA
+ * @soc: DP SoC reference
+ * @vdev: vdev: DP vdev reference
+ *
+ * This function attaches TX page pool for the MLO station, all VDEVs
+ * belonging to the MLO station will share single TX page pool.
+ */
+static bool
+dp_tx_page_pool_mlo_vdev_attach(struct dp_soc *soc, struct dp_vdev *vdev)
+{
+	struct dp_tx_page_pool *tx_pp;
+	struct dp_vdev *iter_vdev;
+	int i;
+
+	if (vdev->opmode != wlan_op_mode_sta)
+		return false;
+
+	if (qdf_is_macaddr_zero((struct qdf_mac_addr *)vdev->mld_mac_addr.raw))
+		return false;
+
+	qdf_spin_lock_bh(&soc->vdev_map_lock);
+	for (i = 0; i < MAX_VDEV_CNT; i++) {
+		if (!soc->vdev_id_map[i])
+			continue;
+
+		iter_vdev = soc->vdev_id_map[i];
+		if (dp_vdev_get_ref(soc, iter_vdev, DP_MOD_ID_CDP) !=
+				    QDF_STATUS_SUCCESS) {
+			dp_info("Unable to get vdev ref");
+			continue;
+		}
+
+		if (qdf_is_macaddr_equal((struct qdf_mac_addr *)iter_vdev->mld_mac_addr.raw,
+					 (struct qdf_mac_addr *)vdev->mld_mac_addr.raw)) {
+			tx_pp = soc->tx_pp[i];
+			dp_vdev_unref_delete(soc, iter_vdev, DP_MOD_ID_CDP);
+			break;
+		}
+		dp_vdev_unref_delete(soc, iter_vdev, DP_MOD_ID_CDP);
+	}
+	qdf_spin_unlock_bh(&soc->vdev_map_lock);
+
+	if (i == MAX_VDEV_CNT || !(tx_pp && tx_pp->page_pool_init))
+		return false;
+
+	soc->tx_pp[vdev->vdev_id] = tx_pp;
+	qdf_atomic_inc(&tx_pp->ref_cnt);
+
+	return true;
+}
+#else
+static inline bool
+dp_tx_page_pool_mlo_vdev_attach(struct dp_soc *soc, struct dp_vdev *vdev)
+{
+	return false;
+}
+#endif /* WLAN_FEATURE_11BE_MLO */
+
+/**
+ * dp_tx_page_pool_vdev_attach() - Attach TX page pool to the VDEV
+ * @pdev: Handle to struct dp_pdev
+ * @vdev_id: flow_id /vdev_id
+ * @pool_size: size of the pool
+ *
+ * This function attaches TX page pool to the DP VDEV.
+ */
+static void dp_tx_page_pool_vdev_attach(struct dp_pdev *pdev, uint8_t vdev_id,
+					uint32_t pool_size)
+{
+	struct dp_soc *soc = pdev->soc;
+	struct dp_tx_page_pool *tx_pp;
+	struct dp_vdev *vdev;
+
+	if (!wlan_cfg_get_dp_tx_page_pool_enabled(soc->wlan_cfg_ctx)) {
+		dp_info("Tx page pool disabled from INI");
+		return;
+	}
+
+	pool_size = DP_TX_PAGE_POOL_SIZE;
+
+	vdev = dp_vdev_get_ref_by_id(soc, vdev_id, DP_MOD_ID_CDP);
+	if (!vdev) {
+		QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_ERROR,
+			  "%s: invalid vdev_id %d", __func__, vdev_id);
+		return;
+	}
+
+	qdf_spin_lock_bh(&soc->tx_pp_lock);
+	if (soc->tx_pp[vdev_id]) {
+		dp_err("Not expected to have tx_pp attached for a new vdev");
+		qdf_assert_always(0);
+		goto unref_vdev;
+	}
+
+	if (dp_tx_page_pool_mlo_vdev_attach(soc, vdev))
+		goto unref_vdev;
+
+	tx_pp = qdf_mem_malloc(sizeof(*tx_pp));
+	if (!tx_pp) {
+		dp_err("Failed to allocated memory for tx page pool");
+		goto unref_vdev;
+	}
+
+	dp_tx_page_pool_init(soc, tx_pp, pool_size);
+	if (!tx_pp->page_pool_init) {
+		dp_err("Unable to init tx page pool for vdev %d", vdev_id);
+		qdf_mem_free(tx_pp);
+		goto unref_vdev;
+	}
+
+	soc->tx_pp[vdev_id] = tx_pp;
+	qdf_atomic_inc(&tx_pp->ref_cnt);
+
+unref_vdev:
+	qdf_spin_unlock_bh(&soc->tx_pp_lock);
+	dp_vdev_unref_delete(soc, vdev, DP_MOD_ID_CDP);
+}
+
+/**
+ * dp_tx_page_pool_vdev_detach() - Detach TX page pool to the VDEV
+ * @pdev: Handle to struct dp_pdev
+ * @vdev_id: flow_id /vdev_id
+ *
+ * This function detaches TX page pool to the DP VDEV.
+ */
+static void dp_tx_page_pool_vdev_detach(struct dp_pdev *pdev, uint8_t vdev_id)
+{
+	struct dp_soc *soc = pdev->soc;
+	struct dp_tx_page_pool *tx_pp = soc->tx_pp[vdev_id];
+
+	if (!wlan_cfg_get_dp_tx_page_pool_enabled(soc->wlan_cfg_ctx))
+		return;
+
+	qdf_spin_lock_bh(&soc->tx_pp_lock);
+	if (!tx_pp || !tx_pp->page_pool_init)
+		goto out_unlock;
+
+	if (!qdf_atomic_dec_and_test(&tx_pp->ref_cnt))
+		goto out_unlock;
+
+	dp_tx_page_pool_deinit(soc, tx_pp);
+	qdf_mem_free(tx_pp);
+out_unlock:
+	soc->tx_pp[vdev_id] = NULL;
+	qdf_spin_unlock_bh(&soc->tx_pp_lock);
+}
+#else /* !DP_FEATURE_TX_PAGE_POOL */
+static inline void
+dp_tx_page_pool_vdev_attach(struct dp_pdev *pdev, uint8_t vdev_id,
+			    uint32_t pool_size)
+{
+}
+
+static inline void
+dp_tx_page_pool_vdev_detach(struct dp_pdev *pdev, uint8_t vdev_id)
+{
+}
+#endif /* DP_FEATURE_TX_PAGE_POOL */
 
 /**
  * dp_tx_flow_pool_vdev_map() - Map flow_pool with vdev
@@ -455,6 +912,7 @@ static void dp_tx_flow_pool_vdev_map(struct dp_pdev *pdev,
 {
 	struct dp_vdev *vdev;
 	struct dp_soc *soc = pdev->soc;
+	bool is_ndp_bw_flow_ctrl;
 
 	vdev = dp_vdev_get_ref_by_id(soc, vdev_id, DP_MOD_ID_CDP);
 	if (!vdev) {
@@ -464,11 +922,33 @@ static void dp_tx_flow_pool_vdev_map(struct dp_pdev *pdev,
 		return;
 	}
 
+	is_ndp_bw_flow_ctrl =
+			(vdev->opmode == wlan_op_mode_ndi &&
+			 wlan_cfg_get_ndp_bw_flow_ctrl_cfg(soc->wlan_cfg_ctx));
+
 	vdev->pool = pool;
 	qdf_spin_lock_bh(&pool->flow_pool_lock);
 	pool->pool_owner_ctx = soc;
 	pool->flow_pool_id = vdev_id;
+	if (is_ndp_bw_flow_ctrl) {
+		dp_tx_flow_pool_set_vdev_opmode(pool, vdev->opmode);
+		dp_tx_ndp_init_bw_thresholds(pool);
+	}
 	qdf_spin_unlock_bh(&pool->flow_pool_lock);
+
+	/*
+	 * Tx flow pool is mapped on the first NDP peer connection and any
+	 * set_bw that happened for the peer would not update the descriptor
+	 * distribution so iterate through the peers for NDI vdev and update
+	 * the peer count and thresholds in tx desc pool.
+	 */
+	if (is_ndp_bw_flow_ctrl)
+		dp_tx_ndp_set_peer_bw_thresh(vdev);
+
+	/* need do pool refcnt++ for itself after created */
+	soc->arch_ops.dp_mlo_tx_pool_map(soc, vdev->vdev_id,
+					 DP_MOD_ID_MLO_DEV);
+
 	dp_vdev_unref_delete(soc, vdev, DP_MOD_ID_CDP);
 }
 
@@ -512,7 +992,7 @@ static void dp_tx_flow_pool_vdev_unmap(struct dp_pdev *pdev,
  * Return: none
  */
 QDF_STATUS dp_tx_flow_pool_map_handler(struct dp_pdev *pdev, uint8_t flow_id,
-	uint8_t flow_type, uint8_t flow_pool_id, uint16_t flow_pool_size)
+	uint8_t flow_type, uint8_t flow_pool_id, uint32_t flow_pool_size)
 {
 	struct dp_soc *soc = pdev->soc;
 	struct dp_tx_desc_pool_s *pool;
@@ -528,6 +1008,13 @@ QDF_STATUS dp_tx_flow_pool_map_handler(struct dp_pdev *pdev, uint8_t flow_id,
 	}
 	soc->pool_stats.pool_map_count++;
 
+	/*
+	 * check if need reuse other's tx desc pool ?
+	 * return true if reuse, otherwise create new.
+	 */
+	if (soc->arch_ops.dp_mlo_tx_pool_map(soc, flow_id, DP_MOD_ID_MLO_DEV))
+		return QDF_STATUS_SUCCESS;
+
 	pool = dp_tx_create_flow_pool(soc, flow_pool_id,
 			flow_pool_size);
 	if (!pool) {
@@ -540,6 +1027,7 @@ QDF_STATUS dp_tx_flow_pool_map_handler(struct dp_pdev *pdev, uint8_t flow_id,
 
 	case FLOW_TYPE_VDEV:
 		dp_tx_flow_pool_vdev_map(pdev, pool, flow_id);
+		dp_tx_page_pool_vdev_attach(pdev, flow_id, flow_pool_size);
 		break;
 	default:
 		dp_err("flow type %d not supported", type);
@@ -567,29 +1055,44 @@ void dp_tx_flow_pool_unmap_handler(struct dp_pdev *pdev, uint8_t flow_id,
 	struct dp_soc *soc = pdev->soc;
 	struct dp_tx_desc_pool_s *pool;
 	enum htt_flow_type type = flow_type;
+	uint8_t new_flow_id = MAX_TXDESC_POOLS;
 
-	QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_DEBUG,
-		  "%s: flow_id %d flow_type %d flow_pool_id %d",
-		  __func__, flow_id, flow_type, flow_pool_id);
+	dp_info("flow_id %d flow_type %d flow_pool_id %d", flow_id, flow_type,
+		flow_pool_id);
 
 	if (qdf_unlikely(!pdev)) {
-		QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_ERROR,
-			"%s: pdev is NULL", __func__);
+		dp_err("pdev is NULL");
 		return;
 	}
 	soc->pool_stats.pool_unmap_count++;
+	/*
+	 * check if reuse other's tx desc pool ?
+	 * return true if reuse and set to null, otherwise free later.
+	 */
+
+	if (soc->arch_ops.dp_mlo_tx_pool_unmap(soc, flow_id,
+					       &new_flow_id,
+					       DP_MOD_ID_MLO_DEV))
+		return;
+
+	if (new_flow_id < MAX_TXDESC_POOLS) {
+		flow_pool_id = new_flow_id;
+		flow_id = new_flow_id;
+	}
 
 	pool = &soc->tx_desc[flow_pool_id];
-	if (!pool) {
-		QDF_TRACE(QDF_MODULE_ID_DP, QDF_TRACE_LEVEL_ERROR,
-		   "%s: flow_pool not available flow_pool_id %d",
-		   __func__, type);
+	dp_info("pool status: %d", pool->status);
+
+	if (pool->status == FLOW_POOL_INACTIVE) {
+		dp_err("flow pool id: %d is inactive, ignore unmap",
+			flow_pool_id);
 		return;
 	}
 
 	switch (type) {
 
 	case FLOW_TYPE_VDEV:
+		dp_tx_page_pool_vdev_detach(pdev, flow_id);
 		dp_tx_flow_pool_vdev_unmap(pdev, pool, flow_id);
 		break;
 	default:
@@ -605,7 +1108,7 @@ void dp_tx_flow_pool_unmap_handler(struct dp_pdev *pdev, uint8_t flow_id,
 
 /**
  * dp_tx_flow_control_init() - Initialize tx flow control
- * @tx_desc_pool: Handle to flow_pool
+ * @soc: Handle to struct dp_soc
  *
  * Return: none
  */
@@ -616,7 +1119,7 @@ void dp_tx_flow_control_init(struct dp_soc *soc)
 
 /**
  * dp_tx_desc_pool_dealloc() - De-allocate tx desc pool
- * @tx_desc_pool: Handle to flow_pool
+ * @soc: Handle to struct dp_soc
  *
  * Return: none
  */
@@ -630,14 +1133,14 @@ static inline void dp_tx_desc_pool_dealloc(struct dp_soc *soc)
 		if (!tx_desc_pool->desc_pages.num_pages)
 			continue;
 
-		dp_tx_desc_pool_deinit(soc, i);
-		dp_tx_desc_pool_free(soc, i);
+		dp_tx_desc_pool_deinit(soc, i, false);
+		dp_tx_desc_pool_free(soc, i, false);
 	}
 }
 
 /**
  * dp_tx_flow_control_deinit() - Deregister fw based tx flow control
- * @tx_desc_pool: Handle to flow_pool
+ * @soc: Handle to struct dp_soc
  *
  * Return: none
  */
@@ -650,7 +1153,7 @@ void dp_tx_flow_control_deinit(struct dp_soc *soc)
 
 /**
  * dp_txrx_register_pause_cb() - Register pause callback
- * @ctx: Handle to struct dp_soc
+ * @handle: Handle to struct dp_soc
  * @pause_cb: Tx pause_cb
  *
  * Return: none
@@ -676,7 +1179,8 @@ QDF_STATUS dp_tx_flow_pool_map(struct cdp_soc_t *handle, uint8_t pdev_id,
 	struct dp_soc *soc = cdp_soc_t_to_dp_soc(handle);
 	struct dp_pdev *pdev =
 		dp_get_pdev_from_soc_pdev_id_wifi3(soc, pdev_id);
-	int tx_ring_size = wlan_cfg_get_num_tx_desc(soc->wlan_cfg_ctx);
+	int tx_ring_size = wlan_cfg_get_num_tx_desc(soc->wlan_cfg_ctx,
+						    DP_TXDESC_POOL_ANY);
 
 	if (!pdev) {
 		dp_err("pdev is NULL");

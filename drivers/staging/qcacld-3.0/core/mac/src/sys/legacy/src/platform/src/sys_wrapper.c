@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2012-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -45,7 +46,7 @@
    11/20/08    sho    Renamed this to VosWrapper.c; remove all dependencies on
 			WM platform and allow this to work on all VOSS enabled
 			platform
-   06/24/08    tbh    Modified the file to remove the dependecy on HDD files as
+   06/24/08    tbh    Modified the file to remove the dependency on HDD files as
 			part of Gen6 bring up process.
    10/29/02 Neelay Das Created file.
 
@@ -296,7 +297,8 @@ uint32_t tx_timer_create_intern_debug(void *pMacGlobal,
 #endif /* Store the timer name, for Debug build only */
 
 	status =
-		qdf_mc_timer_init_debug(&timer_ptr->qdf_timer, QDF_TIMER_TYPE_SW,
+		qdf_mc_timer_init_debug(&timer_ptr->qdf_timer,
+					QDF_TIMER_TYPE_WAKE_APPS,
 					tx_main_timer_func, (void *) timer_ptr,
 					fileName, lineNum);
 	if (QDF_STATUS_SUCCESS != status) {
@@ -355,7 +357,8 @@ uint32_t tx_timer_create_intern(void *pMacGlobal, TX_TIMER *timer_ptr,
 	strscpy(timer_ptr->timerName, name_ptr, sizeof(timer_ptr->timerName));
 #endif /* Store the timer name, for Debug build only */
 
-	status = qdf_mc_timer_init(&timer_ptr->qdf_timer, QDF_TIMER_TYPE_SW,
+	status = qdf_mc_timer_init(&timer_ptr->qdf_timer,
+				   QDF_TIMER_TYPE_WAKE_APPS,
 				   tx_main_timer_func, (void *) timer_ptr);
 	if (QDF_STATUS_SUCCESS != status) {
 		QDF_TRACE(QDF_MODULE_ID_SYS, QDF_TRACE_LEVEL_ERROR,

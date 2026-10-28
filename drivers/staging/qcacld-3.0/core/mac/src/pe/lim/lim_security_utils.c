@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2013-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2013-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -38,6 +39,7 @@
 #include "lim_security_utils.h"
 #include "lim_ft_defs.h"
 #include "lim_session.h"
+#include <lim_assoc_utils.h>
 
 #define LIM_SEED_LENGTH 16
 /*
@@ -92,8 +94,9 @@ lim_is_auth_algo_supported(struct mac_context *mac, tAniAuthType authType,
 	} else {
 
 		if (LIM_IS_AP_ROLE(pe_session)) {
-			if ((pe_session->authType == eSIR_SHARED_KEY)
-			    || (pe_session->authType == eSIR_AUTO_SWITCH))
+			if (pe_session->authType == eSIR_SHARED_KEY ||
+			    pe_session->authType == SIR_FILS_SK_WITHOUT_PFS ||
+			    pe_session->authType == eSIR_AUTO_SWITCH)
 				algoEnable = true;
 			else
 				algoEnable = false;
@@ -205,6 +208,26 @@ struct tLimPreAuthNode *lim_search_pre_auth_list(struct mac_context *mac,
 	return pTempNode;
 } /*** end lim_search_pre_auth_list() ***/
 
+#ifdef WLAN_FEATURE_11BE_MLO
+struct tLimPreAuthNode *
+lim_search_pre_auth_list_by_mld_addr(struct mac_context *mac,
+				     tSirMacAddr mldaddr)
+{
+	struct tLimPreAuthNode *pTempNode = mac->lim.pLimPreAuthList;
+
+	while (pTempNode) {
+		if (!qdf_mem_cmp((uint8_t *)mldaddr,
+				 (uint8_t *)&pTempNode->peer_mld,
+				 sizeof(tSirMacAddr)))
+			break;
+
+		pTempNode = pTempNode->next;
+	}
+
+	return pTempNode;
+}
+#endif
+
 /**
  * lim_delete_open_auth_pre_auth_node() - delete any stale preauth nodes
  * @mac_ctx: Pointer to Global MAC structure
@@ -288,7 +311,7 @@ void lim_add_pre_auth_node(struct mac_context *mac, struct tLimPreAuthNode *pAut
  * lim_release_pre_auth_node
  *
  ***FUNCTION:
- * This function is called to realease the acquired
+ * This function is called to release the acquired
  * pre auth node from list.
  *
  ***LOGIC:
@@ -311,8 +334,7 @@ void lim_release_pre_auth_node(struct mac_context *mac,
 		tpSirAssocReq assoc =
 			 (tpSirAssocReq)pAuthNode->assoc_req.assoc_req;
 
-		if (assoc->assocReqFrameLength)
-			qdf_mem_free(assoc->assocReqFrame);
+		lim_free_assoc_req_frm_buf(assoc);
 		qdf_mem_free(assoc);
 		pAuthNode->assoc_req.assoc_req = NULL;
 		pAuthNode->assoc_req.present = false;
@@ -381,9 +403,9 @@ void lim_delete_pre_auth_node(struct mac_context *mac, tSirMacAddr macAddr)
 
 			pPrevNode->next = pTempNode->next;
 
-			pe_debug("subsequent node to delete, Release data entry: %pK id %d peer",
-				       pTempNode, pTempNode->authNodeIdx);
-			       lim_print_mac_addr(mac, macAddr, LOG1);
+			pe_debug("subsequent node to delete, Release data entry: %pK id %d peer "QDF_MAC_ADDR_FMT,
+				 pTempNode, pTempNode->authNodeIdx,
+				 QDF_MAC_ADDR_REF(macAddr));
 			lim_release_pre_auth_node(mac, pTempNode);
 
 			return;
@@ -393,8 +415,8 @@ void lim_delete_pre_auth_node(struct mac_context *mac, tSirMacAddr macAddr)
 		pTempNode = pTempNode->next;
 	}
 
-	pe_err("peer not found in pre-auth list, addr= ");
-	lim_print_mac_addr(mac, macAddr, LOGE);
+	pe_err("peer not found in pre-auth list, addr= "QDF_MAC_ADDR_FMT,
+	       QDF_MAC_ADDR_REF(macAddr));
 
 } /*** end lim_delete_pre_auth_node() ***/
 
@@ -740,24 +762,22 @@ lim_decrypt_auth_frame(struct mac_context *mac, uint8_t *pKey, uint8_t *pEncrBod
 	return QDF_STATUS_SUCCESS;
 } /****** end lim_decrypt_auth_frame() ******/
 
-/**
- * lim_post_sme_set_keys_cnf
- *
- * A utility API to send MLM_SETKEYS_CNF to SME
- */
-void lim_post_sme_set_keys_cnf(struct mac_context *mac,
-			       tLimMlmSetKeysReq *pMlmSetKeysReq,
-			       tLimMlmSetKeysCnf *mlmSetKeysCnf)
+#ifdef AUTO_PLATFORM
+void
+lim_del_stale_auth_node_assoc_req_timeout(struct mac_context *mac_ctx,
+					  struct tLimPreAuthNode *auth_node)
 {
-	/* Prepare and Send LIM_MLM_SETKEYS_CNF */
-	qdf_copy_macaddr(&mlmSetKeysCnf->peer_macaddr,
-			 &pMlmSetKeysReq->peer_macaddr);
+	uint32_t assoc_req_timeout;
+	struct wlan_mlme_cfg *cfg = mac_ctx->mlme_cfg;
 
-	/* Free up buffer allocated for mlmSetKeysReq */
-	qdf_mem_zero(pMlmSetKeysReq, sizeof(tLimMlmSetKeysReq));
-	qdf_mem_free(pMlmSetKeysReq);
-	mac->lim.gpLimMlmSetKeysReq = NULL;
+	assoc_req_timeout = SYS_MS_TO_TICKS(cfg->timeouts.assoc_req_timeout);
 
-	lim_post_sme_message(mac,
-			     LIM_MLM_SETKEYS_CNF, (uint32_t *) mlmSetKeysCnf);
+	if (qdf_mc_timer_get_system_ticks() >
+	    (assoc_req_timeout + auth_node->timestamp) ||
+	    qdf_mc_timer_get_system_ticks() < auth_node->timestamp) {
+		pe_debug("delete stale auth node "QDF_MAC_ADDR_FMT,
+			 QDF_MAC_ADDR_REF(auth_node->peerMacAddr));
+		lim_delete_pre_auth_node(mac_ctx, auth_node->peerMacAddr);
+	}
 }
+#endif

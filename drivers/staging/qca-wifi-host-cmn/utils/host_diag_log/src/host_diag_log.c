@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2014-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2014-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -170,8 +171,8 @@ void host_diag_log_wlock(uint32_t reason, const char *wake_lock_name,
 	wlan_diag_event.timeout = timeout;
 	wlan_diag_event.name_len = strlen(wake_lock_name);
 	strscpy(&wlan_diag_event.name[0],
-			wake_lock_name,
-			wlan_diag_event.name_len+1);
+		wake_lock_name,
+		wlan_diag_event.name_len + 1);
 
 	WLAN_HOST_DIAG_EVENT_REPORT(&wlan_diag_event, EVENT_WLAN_WAKE_LOCK);
 }
@@ -196,6 +197,7 @@ void host_diag_event_report_payload(uint16_t event_Id, uint16_t length,
 	uint8_t *pBuf;
 	event_report_t *pEvent_report;
 	uint16_t total_len;
+	int ret;
 
 	if (cds_is_load_or_unload_in_progress())
 		return;
@@ -226,8 +228,9 @@ void host_diag_event_report_payload(uint16_t event_Id, uint16_t length,
 
 		memcpy(pBuf, pPayload, length);
 
-		if (ptt_sock_send_msg_to_app
-			    (wmsg, 0, ANI_NL_MSG_PUMAC, INVALID_PID) < 0) {
+		ret = ptt_sock_send_msg_to_app
+			    (wmsg, 0, ANI_NL_MSG_PUMAC, INVALID_PID);
+		if ((ret < 0) && (ret != -ESRCH)) {
 			QDF_TRACE(QDF_MODULE_ID_HDD, QDF_TRACE_LEVEL_WARN,
 				  "Ptt Socket error sending message to the app!!");
 			qdf_mem_free((void *)wmsg);
@@ -385,6 +388,21 @@ void host_log_acs_best_chan(uint16_t chan, uint16_t weight)
 
 	WLAN_HOST_DIAG_EVENT_REPORT(&acs_best_chan,
 				    EVENT_WLAN_ACS_BEST_CHANNEL);
+}
+
+void host_log_device_status(uint16_t status_code)
+{
+	WLAN_HOST_DIAG_EVENT_DEF(driver_status,
+				 host_event_wlan_bringup_status_payload_type);
+
+	driver_status.wlan_status = status_code;
+
+	/* driver version not used yet, fill properly if need later */
+	qdf_mem_zero(driver_status.driver_version,
+		     sizeof(driver_status.driver_version));
+
+	WLAN_HOST_DIAG_EVENT_REPORT(&driver_status,
+				    EVENT_WLAN_BRINGUP_STATUS);
 }
 
 #endif

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2012-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -20,6 +21,16 @@
 #define WLAN_PMO_COMMON_CFG_H__
 
 #include "wlan_pmo_common_public_struct.h"
+
+#ifdef CONNECTION_ROAMING_CFG
+# define CONDTIMSKIPPING_NUMBER_MIN 0
+# define CONDTIMSKIPPING_NUMBER_MAX 10
+# define CONDTIMSKIPPING_NUMBER_DEFAULT 5
+#else
+# define CONDTIMSKIPPING_NUMBER_MIN 0
+# define CONDTIMSKIPPING_NUMBER_MAX 10
+# define CONDTIMSKIPPING_NUMBER_DEFAULT 0
+#endif
 
 /*
  * <ini>
@@ -157,15 +168,89 @@
 
 /*
  * <ini>
- * gEnableModulatedDTIM - Enable/Disable modulated DTIM feature
+ * gEnableTelescopicDTIM - Enable Telescopic DTIM
  * @Min: 0
- * @Max: 5
+ * @Max: 9
+ * @Default: 0
+ *
+ * This ini is used to enable/disable Telescopic DTIM.
+ *
+ * 0 - Disable Telescopic DTIM
+ * 1 to 9 - Telescopic DTIM is enabled, LI (in unit of BI) selected by Telescopic
+ *          DTIM will not exceed the value.
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_PMO_ENABLE_TELESCOPIC_DTIM CFG_INI_UINT( \
+	"gEnableTelescopicDTIM", \
+	0, \
+	9, \
+	0, \
+	CFG_VALUE_OR_DEFAULT, \
+	"Enable Telescopic DTIM")
+
+/*
+ * <ini>
+ * gMinTelesDTIMLevel - Configure minimum DTIM level of Telescopic DTIM
+ * @Min: 0
+ * @Max: 3
+ * @Default: 1
+ *
+ * The value of this INI is used to set minimum allowed DTIM level
+ * used by Telescopic DTIM.
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_PMO_MIN_TELESDTIM_LVL CFG_INI_UINT( \
+	"gMinTelesDTIMLevel", \
+	0, \
+	3, \
+	1, \
+	CFG_VALUE_OR_DEFAULT, \
+	"minimum Telescopic DTIM level")
+
+
+/*
+ * <ini>
+ * gEnableModulatedDTIM/ConDTIMSkipping_Number - Enable/Disable modulated DTIM
+ * feature
+ * @Min: 0
+ * @Max: 10
  * @Default: 0
  *
  * This ini is used to enable/disable modulated DTIM feature.
  *
  * 0 - Disable modulated DTIM.
- * 1 to 5 - The maximum No. of modulated DTIM period used for calculating the
+ * 1 to 10 - The maximum No. of modulated DTIM period used for calculating the
+ * target listen interval.
+ *
+ * The target listen interval will be updated to firmware when host driver is
+ * setting the suspend DTIM parameters.
+ *
+ * This configuration will be ignored when dynamic DTIM is enabled(by
+ * gEnableDynamicDTIM).
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+
+/*
+ * <ini>
+ * gEnableModulatedDTIM/ConDTIMSkipping_Number - Enable/Disable modulated DTIM
+ * feature
+ * @Min: 0
+ * @Max: 10
+ * @Default: 0
+ *
+ * This ini is used to enable/disable modulated DTIM feature.
+ *
+ * 0 - Disable modulated DTIM.
+ * 1 to 10 - The maximum No. of modulated DTIM period used for calculating the
  * target listen interval.
  *
  * The target listen interval will be updated to firmware when host driver is
@@ -179,10 +264,10 @@
  * </ini>
  */
 #define CFG_PMO_ENABLE_MODULATED_DTIM CFG_INI_UINT( \
-	"gEnableModulatedDTIM", \
-	0, \
-	5, \
-	0, \
+	"gEnableModulatedDTIM ConDTIMSkipping_Number", \
+	CONDTIMSKIPPING_NUMBER_MIN, \
+	CONDTIMSKIPPING_NUMBER_MAX, \
+	CONDTIMSKIPPING_NUMBER_DEFAULT, \
 	CFG_VALUE_OR_DEFAULT, \
 	"Enable/disable modulated DTIM feature")
 
@@ -213,13 +298,14 @@
  * <ini>
  * gOptimizedPowerManagement - Optimized Power Management
  * @Min: 0
- * @Max: 1
+ * @Max: 2
  * @Default: 1
  *
  * This ini is used to set Optimized Power Management configuration:
  * Current values of gOptimizedPowerManagement:
  * 0 -> Disable optimized power management
  * 1 -> Enable optimized power management
+ * 2 -> User Defined
  *
  * Related: None
  *
@@ -232,10 +318,40 @@
 #define CFG_PMO_POWERSAVE_MODE CFG_INI_UINT( \
 	"gOptimizedPowerManagement", \
 	0, \
-	1, \
+	2, \
 	1, \
 	CFG_VALUE_OR_DEFAULT, \
 	"Optimized Power Management")
+
+/*
+ * <ini>
+ * enable_teles_dtim_only_on_system_suspend - enable telescopic DTIM
+ * only on system suspend display off case
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This ini is used to set telescopic DTIM configuration:
+ * Current values of enable_teles_dtim_only_on_system_suspend:
+ * 0 -> Telescopic DTIM will run when below conditions met:
+ *      - system suspend or run time PM.
+ *      - 'gEnableTelescopicDTIM' is greater than 0
+ * 1 -> Telescopic DTIM will run when below conditions met:
+ *      - system suspend
+ *      - 'gEnableTelescopicDTIM' is greater than 0
+ *
+ * Related: None
+ *
+ * Supported Feature: Telescopic DTIM
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_PMO_TELES_DTIM_ONLY_ON_SYS_SUSPEND CFG_INI_BOOL( \
+	"enable_teles_dtim_only_on_system_suspend", \
+	0, \
+	"Telescopic DTIM only on System suspend wow")
 
 /*
  * <ini>
@@ -319,7 +435,7 @@
  * 0 - Disable both magic pattern match and pattern byte match.
  * 1 - Enable magic pattern match on all interfaces.
  * 2 - Enable pattern byte match on all interfaces.
- * 3 - Enable both magic patter and pattern byte match on all interfaces.
+ * 3 - Enable both magic pattern and pattern byte match on all interfaces.
  *
  * Related: None
  *
@@ -333,6 +449,32 @@
 					0, 3, 3, \
 					CFG_VALUE_OR_DEFAULT, \
 					"Enable WoW Support")
+
+/*
+ * <ini>
+ * gSuspendMode - Suspend mode configuration
+ * @Min: 0
+ * @Max: 3
+ * @Default: 2
+ *
+ * This ini is used to set suspend mode. Configurations are as follows:
+ * 0 - Does not support suspend.
+ * 1 - Legency suspend mode, PDEV suspend.
+ * 2 - WOW suspend mode.
+ * 3 - Shutdown wlan while suspend.
+ *
+ * Related: None
+ *
+ * Supported Feature: Power Save
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_PMO_SUSPEND_MODE CFG_INI_UINT("gSuspendMode", \
+					  0, 3, 2, \
+					  CFG_VALUE_OR_DEFAULT, \
+					  "Suspend mode")
 
 /*
  * <ini>
@@ -409,7 +551,8 @@
  * @Max: 255
  * @Default: 50
  *
- * This ini is used to set data inactivity timeout in wow mode.
+ * This ini is used to set data inactivity timeout in wow mode and
+ * the value is honored in firmware when User defined OPM is set
  *
  * Supported Feature: inactivity timeout in wow mode
  *
@@ -424,6 +567,29 @@
 		50, \
 		CFG_VALUE_OR_DEFAULT, \
 		"Data activity timeout in wow mode")
+/*
+ * <ini>
+ * g_wow_spec_wake_interval - OPM Speculative wake interval in wow mode.
+ * @Min: 0
+ * @Max: 255
+ * @Default: 0
+ *
+ * This ini is used to set OPM speculative wake interval in wow mode and
+ * the value is honored in firmware when User defined OPM is set
+ *
+ * Supported Feature: OPM Speculative wake interval in wow mode
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_PMO_WOW_SPEC_WAKE_INTERVAL CFG_INI_UINT( \
+		"g_wow_spec_wake_interval", \
+		0, \
+		255, \
+		0, \
+		CFG_VALUE_OR_DEFAULT, \
+		"Speculative wake interval in wow mode")
 /*
  * <ini>
  * gRArateLimitInterval - RA rate limit interval
@@ -450,7 +616,7 @@
  * platform system suspend for SAP with one or more clients connected
  * @Min: 0
  * @Max: 1
- * @Default: 0
+ * @Default: 1
  *
  * This ini is used to PCIe bus suspend as part of platform system suspend for
  * SAP with one or more clients connected
@@ -459,7 +625,8 @@
  * connected
  * 1: PCIe Bus suspend is supported in SAP mode with one or more clients
  * connected
- * Related: None
+ * Related: SAP clients connected bus suspend(D3 WoW) is only supported
+ *          when IPA is disabled
  *
  * Supported Feature: Power Save
  *
@@ -469,7 +636,7 @@
  */
 #define CFG_ENABLE_BUS_SUSPEND_IN_SAP_MODE CFG_INI_BOOL( \
 		"enable_bus_suspend_in_sap_mode", \
-		0, \
+		1, \
 		"This ini is used to enable bus suspend in SAP mode")
 
 /*
@@ -478,7 +645,7 @@
  * platform system suspend for P2PGO with one or more clients connected
  * @Min: 0
  * @Max: 1
- * @Default: 0
+ * @Default: 1
  *
  * This ini is used to PCIe bus suspend as part of platform system suspend for
  * P2PGO with one or more clients connected
@@ -487,7 +654,8 @@
  * connected
  * 1: PCIe Bus suspend is supported in P2PGO mode with one or more clients
  * connected
- * Related: None
+ * Related: P2P GO clients connected bus suspend(D3 WoW) is only supported
+ *          when IPA is disabled
  *
  * Supported Feature: Power Save
  *
@@ -497,7 +665,7 @@
  */
 #define CFG_ENABLE_BUS_SUSPEND_IN_GO_MODE CFG_INI_BOOL( \
 		"enable_bus_suspend_in_go_mode", \
-		0, \
+		1, \
 		"This ini is used to enable bus suspend in P2PGO mode")
 
 /*
@@ -505,7 +673,7 @@
  * igmp_version_support - Configure igmp version
  * @Min: 0x00000000
  * @Max: 0x7
- * @Default: 0x0000000
+ * @Default: 0x7
  *
  * This ini is used to configure version while offloading igmp
  *
@@ -521,6 +689,213 @@
 		CFG_VALUE_OR_DEFAULT, \
 		"configure igmp offload support version")
 
+/*
+ * <ini>
+ * disconnect_sap_tdls_in_wow - disconnect sap tdls in wow
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * Due to the limitation on third party platform, add ini to take
+ * special care of the below wow case to avoid fw crash.
+ * The sap/p2p_go shall kick out all the connected sta/p2p_gc and
+ * then go to suspend considering d0wow/d3wow is not supported.
+ * Teardown tdls link proactively since auto sleep mechanism not
+ * supported.
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_DISCONNECT_SAP_TDLS_IN_WOW CFG_INI_BOOL( \
+		"disconnect_sap_tdls_in_wow", \
+		0, \
+		"disconnect sap tdls in wow")
+
+/*
+ * <ini>
+ * action_on_page_fault - Host action on page fault wakeup event
+ * @Min: PMO_PF_HOST_ACTION_NO_OP
+ * @Max: PMO_PF_HOST_ACTION_MAX - 1
+ * @Default: PMO_PF_HOST_ACTION_NO_OP
+ *
+ * This INI is used to determine host behavior on WOW_REASON_PAGE_FAULT wakeup
+ * event.
+ * For ex: If action is to trigger SSR, min_pagefault_wakeups_for_action = 30,
+ * interval_for_pagefault_wakeup_counts = 180000 (3 mins) and
+ * ssr_frequency_on_pagefault = 3600000 (1hr), in this case host will trigger
+ * the SSR if it receives 30 wakeups because of pagefaults in 3 mins, host will
+ * trigger SSR only once in 1 hr. Once the SSR is triggered, host will not
+ * trigger next SSR for next 1 hr even if it receives 30 wakeups from fw because
+ * of pagefaults. This 1 hr time is getting monitored from last SSR.
+ *
+ * </ini>
+ */
+#define CFG_HOST_ACTION_ON_PAGEFAULT CFG_INI_UINT( \
+		"action_on_page_fault", \
+		PMO_PF_HOST_ACTION_NO_OP, \
+		PMO_PF_HOST_ACTION_MAX - 1, \
+		PMO_PF_HOST_ACTION_NO_OP, \
+		CFG_VALUE_OR_DEFAULT, \
+		"Host action on FW pagefault event")
+
+/*
+ * <ini>
+ * min_pagefault_wakeups_for_action - Min number of pagefaults wakeups to
+ * initiate host action.
+ * @Min: 2
+ * @Max: 255
+ * @Default: 30
+ *
+ * This ini is used to get the count of max pagefault wakeups to reach before
+ * host takes action.
+ * If the count is reached within the wakeup time interval host will either
+ * trigger SSR (within the limits of SSR trigger freq) or may notify APPS or
+ * ignore if no action is set.
+ * For ex: If SSR on pagefault = 1, min_pagefault_wakeups_for_action = 30,
+ * interval_for_pagefault_wakeup_counts = 180000 (3 mins) and
+ * ssr_frequency_on_pagefault = 3600000 (1hr), in this case host will trigger
+ * the SSR if it receives 30 wakeups because of pagefaults in 3 mins, host will
+ * trigger SSR only once in 1 hr. Once the SSR is triggered, host will not
+ * trigger next SSR for next 1 hr even if it receives 30 wakeups from fw because
+ * of pagefaults. This 1 hr time is getting monitored from last SSR.
+ */
+#define CFG_MIN_PAGEFAULT_WAKEUPS_FOR_ACTION CFG_INI_UINT( \
+		"min_pagefault_wakeups_for_action", \
+		2, \
+		255, \
+		30, \
+		CFG_VALUE_OR_DEFAULT, \
+		"Max number of pagefaults wakeups to trigger SSR")
+
+/*
+ * <ini>
+ * interval_for_pagefault_wakeup_counts - Time in ms in which
+ * min_pagefault_wakeups_for_action needs to be monitored
+ * @Min: 60000 (1min)
+ * @Max: 18000000 (5hrs)
+ * @Default: 180000 (3 mins)
+ *
+ * This ini define time in ms in which min_pagefault_wakeups_for_host action
+ * needs to be monitored. If in interval_for_pagefault_wakeup_counts ms,
+ * min_pagefault_wakeups_for_action is reached host will trigger the action.
+ * SSR is triggered only once in ssr_frequency_on_pagefault interval.
+ * For ex: If SSR on pagefault = 1, min_pagefault_wakeups_for_action = 30,
+ * interval_for_pagefault_wakeup_counts = 180000 (3 mins) and
+ * ssr_frequency_on_pagefault = 3600000 (1hr), in this case host will trigger
+ * the SSR if it receives 30 wakeups because of pagefaults in 3 mins, host will
+ * trigger SSR only once in 1 hr. Once the SSR is triggered, host will not
+ * trigger next SSR for next 1 hr even if it receives 30 wakeups from fw because
+ * of pagefaults. This 1 hr time is getting monitored from last SSR.
+ */
+#define CFG_INTERVAL_FOR_PAGEFAULT_WAKEUP_COUNT CFG_INI_UINT( \
+	"interval_for_pagefault_wakeup_counts", \
+	60000, \
+	18000000, \
+	180000, \
+	CFG_VALUE_OR_DEFAULT, \
+	"Interval in which min_pagefault_wakeups_for_ssr needs to be monitored")
+
+/*
+ * <ini>
+ * ssr_frequency_on_pagefault - Time in ms in which host needs to trigger the
+ * next SSR
+ * @Min: 60000
+ * @Max: 7200000
+ * @Default: 3600000 (1 hr)
+ *
+ * This ini define time in ms in which next SSR needs to be triggered if
+ * min_pagefault_wakeups_for_action is reached in
+ * interval_for_pagefault_wakeup_counts time.
+ * INIs max_pagefault_wakeups_for_ssr, interval_for_pagefault_wakeup_counts and
+ * ssr_frequency_on_pagefault needs to be considered together.
+ * For ex: If enable_ssr_on_page_fault = 1, min_pagefault_wakeups_for_ssr = 30,
+ * interval_for_pagefault_wakeup_counts = 180000 (3 mins) and
+ * ssr_frequency_on_pagefault = 3600000 (1hr), in this case host will trigger
+ * the SSR if it receives 30 wakeups because of pagefaults in 3 mins, host will
+ * trigger SSR only once in 1 hr. Once the SSR is triggered, host will not
+ * trigger next SSR for next 1 hr even if it receives 30 wakeups from fw because
+ * of pagefaults. This 1 hr time is getting monitored from last SSR.
+ */
+#define CFG_SSR_FREQUENCY_ON_PAGEFAULT CFG_INI_UINT( \
+	"ssr_frequency_on_pagefault", \
+	60000, \
+	7200000, \
+	3600000, \
+	CFG_VALUE_OR_DEFAULT, \
+	"Interval in which min_pagefault_wakeups_for_ssr needs to be monitored")
+
+/*
+ * <ini>
+ * gEnableIcmpOffload - Enable/disable ICMP offload
+ * @Min: 0
+ * @Max: 1
+ * @Default: 0
+ *
+ * This ini is used to enable/disable firmware's capability of sending ICMP
+ * response to clients.
+ *
+ * Supported Feature: STA
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_ENABLE_ICMP_OFFLOAD CFG_INI_BOOL( \
+	"gEnableIcmpOffload", \
+	0, \
+	"enable/disable ICMP offload")
+
+/*
+ * <ini>
+ * gWowWakeupEventMask - WoW wake up source event configuration (32bits)
+ * @Min: 0
+ * @Max: 0xFFFFFFFF
+ * @Default: 0xFFFFFFFF
+ *
+ * This ini is used to configure WoW wake up sources. Bit defined in
+ * WOW_WAKE_EVENT_TYPE in wmi_unified.h. Bit set means wakeup source enabled
+ * bit clear means wake up source disabled
+ * This ini cover lower 32 bits
+ *
+ * Supported Feature: STA WoW
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_WOW_WAKEUP_EVENT_MASK CFG_INI_UINT( \
+	"gWowWakeupEventMask", \
+	0, \
+	0xFFFFFFFF, \
+	0xFFFFFFFF, \
+	CFG_VALUE_OR_DEFAULT, "WoW Wakeup Event Mask Lower 32bits")
+
+/*
+ * <ini>
+ * gWowWakeupEventMaskH32 - WoW wake up source event configuration (32bits)
+ * @Min: 0
+ * @Max: 0xFFFFFFFF
+ * @Default: 0xFFFFFFFF
+ *
+ * This ini is used to configure WoW wake up sources. Bit defined in
+ * WOW_WAKE_EVENT_TYPE in wmi_unified.h. Bit set means wakeup source enabled
+ * bit clear means wake up source disabled
+ * This ini cover higher 32 bits
+ *
+ * Supported Feature: STA WoW
+ *
+ * Usage: External
+ *
+ * </ini>
+ */
+#define CFG_WOW_WAKEUP_EVENT_MASK_H32 CFG_INI_UINT( \
+	"gWowWakeupEventMaskH32", \
+	0, \
+	0xFFFFFFFF, \
+	0xFFFFFFFF, \
+	CFG_VALUE_OR_DEFAULT, "WoW Wakeup Event Mask Higher 32bits")
+
 #define CFG_PMO_COMMON_ALL \
 	CFG(CFG_ENABLE_SAP_SUSPEND) \
 	CFG(CFG_PMO_ENABLE_HOST_ARPOFFLOAD) \
@@ -529,19 +904,32 @@
 	CFG(CFG_PMO_ENABLE_HOST_NSOFFLOAD) \
 	CFG(CFG_PMO_ENABLE_IGMP_OFFLOAD) \
 	CFG(CFG_PMO_ENABLE_DYNAMIC_DTIM) \
+	CFG(CFG_PMO_ENABLE_TELESCOPIC_DTIM) \
+	CFG(CFG_PMO_MIN_TELESDTIM_LVL) \
 	CFG(CFG_PMO_ENABLE_MODULATED_DTIM) \
 	CFG(CFG_PMO_ENABLE_FORCED_DTIM) \
 	CFG(CFG_PMO_MC_ADDR_LIST_ENABLE) \
 	CFG(CFG_PMO_POWERSAVE_MODE) \
 	CFG(CFG_PMO_MAX_PS_POLL) \
 	CFG(CFG_PMO_WOW_ENABLE) \
+	CFG(CFG_PMO_SUSPEND_MODE) \
 	CFG(CFG_PMO_ACTIVE_MODE) \
 	CFG(CFG_PMO_PWR_FAILURE) \
 	CFG(CFG_PMO_WOW_DATA_INACTIVITY_TIMEOUT) \
+	CFG(CFG_PMO_WOW_SPEC_WAKE_INTERVAL) \
 	CFG(CFG_RA_RATE_LIMIT_INTERVAL) \
+	CFG(CFG_PMO_TELES_DTIM_ONLY_ON_SYS_SUSPEND) \
 	CFG(CFG_PMO_MOD_DTIM_ON_SYS_SUSPEND) \
 	CFG(CFG_ENABLE_BUS_SUSPEND_IN_SAP_MODE) \
 	CFG(CFG_ENABLE_BUS_SUSPEND_IN_GO_MODE)\
-	CFG(CFG_IGMP_VERSION_SUPPORT)
+	CFG(CFG_DISCONNECT_SAP_TDLS_IN_WOW) \
+	CFG(CFG_IGMP_VERSION_SUPPORT) \
+	CFG(CFG_ENABLE_ICMP_OFFLOAD) \
+	CFG(CFG_HOST_ACTION_ON_PAGEFAULT) \
+	CFG(CFG_MIN_PAGEFAULT_WAKEUPS_FOR_ACTION) \
+	CFG(CFG_INTERVAL_FOR_PAGEFAULT_WAKEUP_COUNT) \
+	CFG(CFG_SSR_FREQUENCY_ON_PAGEFAULT) \
+	CFG(CFG_WOW_WAKEUP_EVENT_MASK) \
+	CFG(CFG_WOW_WAKEUP_EVENT_MASK_H32)
 
 #endif /* WLAN_PMO_COMMON_CFG_H__ */

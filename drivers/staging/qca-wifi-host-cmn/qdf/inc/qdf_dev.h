@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2018-2020 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2018-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -64,7 +65,7 @@ QDF_STATUS
 qdf_dev_release_mem(struct qdf_dev *qdfdev, struct qdf_devm *mrptr);
 
 /**
- * qdf_dev_modify_irq() - modify irq
+ * qdf_dev_modify_irq_status() - modify irq
  * @irnum: irq number
  * @cmask: Bitmap to be cleared for the property mask
  * @smask: Bitmap to be set for the property mask
@@ -88,6 +89,30 @@ qdf_dev_modify_irq_status(uint32_t irnum, unsigned long cmask,
  */
 QDF_STATUS
 qdf_dev_set_irq_affinity(uint32_t irnum, struct qdf_cpu_mask *cpmask);
+
+/**
+ * qdf_dev_set_irq_status_flags() - set irq status flags
+ * @irnum: irq number
+ * @set: status flag to set
+ *
+ * This function will set the status for an irq
+ *
+ * Return: QDF_STATUS_SUCCESS on success
+ */
+QDF_STATUS
+qdf_dev_set_irq_status_flags(unsigned int irnum, unsigned long set);
+
+/**
+ * qdf_dev_clear_irq_status_flags() - clear irq status flags
+ * @irnum: irq number
+ * @clr: status flag to clear
+ *
+ * This function will clear the status for an irq
+ *
+ * Return: QDF_STATUS_SUCCESS on success
+ */
+QDF_STATUS
+qdf_dev_clear_irq_status_flags(unsigned int irnum, unsigned long clr);
 #else
 static inline QDF_STATUS
 qdf_dev_alloc_mem(struct qdf_dev *qdfdev, struct qdf_devm **mrptr,
@@ -113,6 +138,18 @@ static inline QDF_STATUS
 qdf_dev_set_irq_affinity(uint32_t irnum, struct qdf_cpu_mask *cpmask)
 {
 	return __qdf_dev_set_irq_affinity(irnum, cpmask);
+}
+
+static inline QDF_STATUS
+qdf_dev_set_irq_status_flags(unsigned int irnum, unsigned long set)
+{
+	return __qdf_dev_set_irq_status_flags(irnum, set);
+}
+
+static inline QDF_STATUS
+qdf_dev_clear_irq_status_flags(unsigned int irnum, unsigned long clr)
+{
+	return __qdf_dev_clear_irq_status_flags(irnum, clr);
 }
 #endif
 

@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 2011,2017-2020 The Linux Foundation. All rights reserved.
- *
+ * Copyright (c) 2011,2017-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -33,7 +33,7 @@
 #include <wlan_reg_services_api.h>
 #include <wlan_dfs_ucfg_api.h>
 
-/**
+/*
  * @spectral_ops - Spectral function table, holds the Spectral functions that
  * depend on whether the architecture is Direct Attach or Offload. This is used
  * to populate the actual Spectral function table present in the Spectral
@@ -42,6 +42,430 @@
 struct target_if_spectral_ops spectral_ops;
 int spectral_debug_level = DEBUG_SPECTRAL;
 struct spectral_tgt_ops ops_tgt;
+
+#ifdef SPECTRAL_MODULIZED_ENABLE
+/**
+ * target_if_spectral_wmi_service_enabled() - API to check whether a
+ * given WMI service is enabled
+ * @psoc: Pointer to psoc
+ * @wmi_handle: WMI handle
+ * @service_id: service id
+ *
+ * Return: true or false
+ */
+static
+bool target_if_spectral_wmi_service_enabled(struct wlan_objmgr_psoc *psoc,
+					    wmi_unified_t wmi_handle,
+					    uint32_t service_id)
+{
+	struct target_if_psoc_spectral *psoc_spectral;
+
+	if (!psoc) {
+		spectral_err("psoc is null");
+		return false;
+	}
+
+	if (!wmi_handle) {
+		spectral_err("wmi handle is null");
+		return false;
+	}
+
+	psoc_spectral = get_target_if_spectral_handle_from_psoc(psoc);
+	if (!psoc_spectral) {
+		spectral_err("psoc spectral object is null");
+		return false;
+	}
+
+	return psoc_spectral->wmi_ops.wmi_service_enabled(wmi_handle,
+							  service_id);
+}
+#else
+/**
+ * target_if_spectral_wmi_service_enabled() - API to check whether a
+ * given WMI service is enabled
+ * @psoc: Pointer to psoc
+ * @wmi_handle: WMI handle
+ * @service_id: service id
+ *
+ * Return: true or false
+ */
+static
+bool target_if_spectral_wmi_service_enabled(struct wlan_objmgr_psoc *psoc,
+					    wmi_unified_t wmi_handle,
+					    uint32_t service_id)
+{
+	return wmi_service_enabled(wmi_handle, service_id);
+}
+#endif /* SPECTRAL_MODULIZED_ENABLE */
+
+struct target_if_spectral *get_target_if_spectral_handle_from_pdev(
+	struct wlan_objmgr_pdev *pdev)
+{
+	struct target_if_spectral *spectral;
+	struct wlan_objmgr_psoc *psoc;
+	struct wlan_lmac_if_rx_ops *rx_ops;
+
+	if (!pdev) {
+		spectral_err("pdev is null");
+		return NULL;
+	}
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc) {
+		spectral_err("psoc is null");
+		return NULL;
+	}
+
+	rx_ops = wlan_psoc_get_lmac_if_rxops(psoc);
+	if (!rx_ops) {
+		spectral_err("rx_ops is null");
+		return NULL;
+	}
+
+	spectral = (struct target_if_spectral *)
+		rx_ops->sptrl_rx_ops.sptrlro_get_pdev_target_handle(pdev);
+
+	return spectral;
+}
+
+qdf_export_symbol(get_target_if_spectral_handle_from_pdev);
+
+/**
+ * target_if_spectral_check_buffer_size() - API to check the
+ * report size for spectral scan of a given pdev
+ * @pdev: pdev handle
+ * @fft_size: FFT size
+ * @rpt_mode: Spectral report mode
+ *
+ * This API checks for the given fft_size and report_mode, size of the
+ * spectral report to be generated is less than or equal to the
+ * streamfs sub-buffer size allocated.
+ *
+ * Return: QDF_STATUS on success
+ */
+static QDF_STATUS
+target_if_spectral_check_buffer_size(struct wlan_objmgr_pdev *pdev,
+				     uint16_t fft_size,
+				     uint16_t rpt_mode)
+{
+	struct target_if_spectral *spectral;
+	uint32_t num_bins, report_size, buffer_size;
+	QDF_STATUS status;
+
+	spectral = get_target_if_spectral_handle_from_pdev(pdev);
+
+	if (!spectral) {
+		spectral_err("spectral variable in null.");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	status = spectral->spectral_buf_cb.get_buff_size(pdev, &buffer_size);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		spectral_err("Failed to get spectral buffer size");
+		return status;
+	}
+
+	num_bins = target_if_spectral_get_num_fft_bins(fft_size, rpt_mode);
+
+	if (num_bins < 0) {
+		spectral_err("Number of bins less than zero.");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	report_size = SPECTRAL_REPORT_HEADER_SIZE + num_bins;
+
+	if (report_size > buffer_size) {
+		spectral_err
+		("Requested report size %u is greater than buffer size %u.",
+		 report_size, buffer_size);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * target_if_spectral_get_normal_mode_cap() - API to get normal
+ * Spectral scan capability of a given pdev
+ * @pdev: pdev handle
+ * @normal_mode_disable: Pointer to caller variable
+ *
+ * API to get normal Spectral scan mode capability a given pdev.
+ * This information is derived from the WMI service
+ * "WMI_SERVICE_SPECTRAL_SCAN_DISABLED".
+ *
+ * Return: QDF_STATUS on success
+ */
+static QDF_STATUS
+target_if_spectral_get_normal_mode_cap(struct wlan_objmgr_pdev *pdev,
+				       bool *normal_mode_disable)
+{
+	struct wlan_objmgr_psoc *psoc;
+	struct wmi_unified *wmi_handle;
+	struct target_if_psoc_spectral *psoc_spectral;
+
+	if (!pdev) {
+		spectral_err("pdev is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc) {
+		spectral_err("psoc is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	psoc_spectral = get_target_if_spectral_handle_from_psoc(psoc);
+	if (!psoc_spectral) {
+		spectral_err("psoc spectral object is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	wmi_handle =  get_wmi_unified_hdl_from_psoc(psoc);
+	if (!wmi_handle) {
+		spectral_err("wmi handle is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	*normal_mode_disable = target_if_spectral_wmi_service_enabled(psoc,
+				wmi_handle, wmi_service_spectral_scan_disabled);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * target_if_spectral_get_agile_mode_cap() - API to check agile
+ * Spectral scan mode capability of a given pdev.
+ * @pdev: pdev handle
+ * @agile_cap: Pointer to caller variable
+ *
+ * API to check agile Spectral scan mode is disabled for a given pdev.
+ * This information is derived from the chain mask table entries.
+ *
+ * Return: QDF_STATUS on success
+ */
+static QDF_STATUS
+target_if_spectral_get_agile_mode_cap(
+			struct wlan_objmgr_pdev *pdev,
+			struct target_if_spectral_agile_mode_cap *agile_cap)
+{
+	struct wlan_objmgr_psoc *psoc;
+	struct target_psoc_info *tgt_psoc_info;
+	struct wlan_psoc_host_mac_phy_caps *mac_phy_cap_arr;
+	struct wlan_psoc_host_mac_phy_caps *mac_phy_cap;
+	uint8_t pdev_id, i;
+	uint32_t table_id;
+	struct wlan_psoc_host_service_ext_param *ext_svc_param;
+	struct wlan_psoc_host_chainmask_table *table;
+	struct wmi_unified *wmi_handle;
+
+	if (!pdev) {
+		spectral_err("pdev is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc) {
+		spectral_err("psoc is null");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	wmi_handle =  get_wmi_unified_hdl_from_psoc(psoc);
+	if (!wmi_handle) {
+		spectral_err("wmi handle is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	/* Agile Spectral is disabled for legacy targets */
+	if (!target_if_spectral_wmi_service_enabled(psoc, wmi_handle,
+						    wmi_service_ext_msg)) {
+		agile_cap->agile_spectral_cap  = false;
+		agile_cap->agile_spectral_cap_160 = false;
+		agile_cap->agile_spectral_cap_80p80 = false;
+		agile_cap->agile_spectral_cap_320 = false;
+
+		return QDF_STATUS_SUCCESS;
+	}
+
+	tgt_psoc_info = wlan_psoc_get_tgt_if_handle(psoc);
+	if (!tgt_psoc_info) {
+		spectral_err("target_psoc_info is null");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	mac_phy_cap_arr = target_psoc_get_mac_phy_cap(tgt_psoc_info);
+	if (!mac_phy_cap_arr) {
+		spectral_err("mac phy cap array is null");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	pdev_id = wlan_objmgr_pdev_get_pdev_id(pdev);
+	mac_phy_cap = &mac_phy_cap_arr[pdev_id];
+	table_id = mac_phy_cap->chainmask_table_id;
+	ext_svc_param = target_psoc_get_service_ext_param(tgt_psoc_info);
+	if (!ext_svc_param) {
+		spectral_err("Extended service ready params null");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	table =  &ext_svc_param->chainmask_table[table_id];
+
+	for (i = 0; i < table->num_valid_chainmasks; i++) {
+		agile_cap->agile_spectral_cap |=
+			table->cap_list[i].supports_aSpectral;
+		agile_cap->agile_spectral_cap_160 |=
+			table->cap_list[i].supports_aSpectral_160;
+		agile_cap->agile_spectral_cap_320 |= 0;
+	}
+
+	agile_cap->agile_spectral_cap_80p80 = agile_cap->agile_spectral_cap_160;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * target_if_spectral_init_pdev_feature_cap_per_mode() - API to initialize
+ * Spectral scan pdev feature caps for a given Spectral mode
+ * @pdev: pdev handle
+ * @smode: Spectral scan mode
+ *
+ * Return: QDF_STATUS_SUCCESS on success, QDF_STATUS_E_FAILURE/
+ * QDF_STATUS_E_INVAL on failure
+ */
+static QDF_STATUS
+target_if_spectral_init_pdev_feature_cap_per_mode(struct wlan_objmgr_pdev *pdev,
+						  enum spectral_scan_mode smode)
+{
+	struct wlan_objmgr_psoc *psoc;
+	bool normal_mode_disable;
+	struct target_if_spectral_agile_mode_cap agile_cap = { 0 };
+	QDF_STATUS status;
+
+	if (!pdev) {
+		spectral_err("pdev is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc) {
+		spectral_err("psoc is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	switch (smode) {
+	case SPECTRAL_SCAN_MODE_NORMAL:
+		if (target_if_spectral_is_feature_disabled_psoc(psoc)) {
+			wlan_pdev_nif_feat_ext_cap_set(
+				pdev, WLAN_PDEV_FEXT_NORMAL_SPECTRAL_SCAN_DIS);
+
+			return QDF_STATUS_SUCCESS;
+		}
+
+		status = target_if_spectral_get_normal_mode_cap(
+				pdev, &normal_mode_disable);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			spectral_err("Failed to get normal spectral scan caps");
+			return QDF_STATUS_E_FAILURE;
+		}
+
+		if (normal_mode_disable)
+			wlan_pdev_nif_feat_ext_cap_set(
+				pdev, WLAN_PDEV_FEXT_NORMAL_SPECTRAL_SCAN_DIS);
+		else
+			wlan_pdev_nif_feat_ext_cap_clear(
+				pdev, WLAN_PDEV_FEXT_NORMAL_SPECTRAL_SCAN_DIS);
+		break;
+
+	case SPECTRAL_SCAN_MODE_AGILE:
+		if (target_if_spectral_is_feature_disabled_psoc(psoc)) {
+			wlan_pdev_nif_feat_ext_cap_set(
+			  pdev, WLAN_PDEV_FEXT_AGILE_SPECTRAL_SCAN_DIS);
+			wlan_pdev_nif_feat_ext_cap_set(
+			  pdev, WLAN_PDEV_FEXT_AGILE_SPECTRAL_SCAN_160_DIS);
+			wlan_pdev_nif_feat_ext_cap_set(
+			  pdev, WLAN_PDEV_FEXT_AGILE_SPECTRAL_SCAN_80P80_DIS);
+			wlan_pdev_nif_feat_ext_cap_set(
+			  pdev, WLAN_PDEV_FEXT_AGILE_SPECTRAL_SCAN_320_DIS);
+
+			return QDF_STATUS_SUCCESS;
+		}
+		status = target_if_spectral_get_agile_mode_cap(
+				pdev, &agile_cap);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			spectral_err("Failed to get agile Spectral capability");
+			return QDF_STATUS_E_FAILURE;
+		}
+
+		if (!agile_cap.agile_spectral_cap)
+			wlan_pdev_nif_feat_ext_cap_set(
+			  pdev, WLAN_PDEV_FEXT_AGILE_SPECTRAL_SCAN_DIS);
+		else
+			wlan_pdev_nif_feat_ext_cap_clear(
+			  pdev, WLAN_PDEV_FEXT_AGILE_SPECTRAL_SCAN_DIS);
+
+		if (!agile_cap.agile_spectral_cap_160)
+			wlan_pdev_nif_feat_ext_cap_set(
+			  pdev, WLAN_PDEV_FEXT_AGILE_SPECTRAL_SCAN_160_DIS);
+		else
+			wlan_pdev_nif_feat_ext_cap_clear(
+			  pdev, WLAN_PDEV_FEXT_AGILE_SPECTRAL_SCAN_160_DIS);
+
+		if (!agile_cap.agile_spectral_cap_80p80)
+			wlan_pdev_nif_feat_ext_cap_set(
+			  pdev, WLAN_PDEV_FEXT_AGILE_SPECTRAL_SCAN_80P80_DIS);
+		else
+			wlan_pdev_nif_feat_ext_cap_clear(
+			  pdev, WLAN_PDEV_FEXT_AGILE_SPECTRAL_SCAN_80P80_DIS);
+
+		if (!agile_cap.agile_spectral_cap_320)
+			wlan_pdev_nif_feat_ext_cap_set(
+			  pdev, WLAN_PDEV_FEXT_AGILE_SPECTRAL_SCAN_320_DIS);
+		else
+			wlan_pdev_nif_feat_ext_cap_clear(
+			  pdev, WLAN_PDEV_FEXT_AGILE_SPECTRAL_SCAN_320_DIS);
+
+		break;
+
+	default:
+		spectral_err("Invalid Spectral scan mode %d", smode);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * target_if_spectral_init_pdev_feature_caps() - API to initialize
+ * Spectral scan pdev feature caps for a given pdev
+ * @pdev: pdev handle
+ *
+ * API initialize normal and agile Spectral scan pdev
+ * feature caps for a given pdev.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, QDF_STATUS_E_INVAL on failure
+ */
+static QDF_STATUS
+target_if_spectral_init_pdev_feature_caps(struct wlan_objmgr_pdev *pdev)
+{
+	enum spectral_scan_mode smode;
+
+	if (!pdev) {
+		spectral_err("pdev is NULL!");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	smode = SPECTRAL_SCAN_MODE_NORMAL;
+	for (; smode < SPECTRAL_SCAN_MODE_MAX; smode++) {
+		QDF_STATUS status;
+
+		status = target_if_spectral_init_pdev_feature_cap_per_mode(
+				pdev, smode);
+		if (QDF_IS_STATUS_ERROR(status))
+			return QDF_STATUS_E_INVAL;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
 
 static void target_if_spectral_get_firstvdev_pdev(struct wlan_objmgr_pdev *pdev,
 						  void *obj, void *arg)
@@ -60,9 +484,15 @@ target_if_spectral_get_vdev(struct target_if_spectral *spectral,
 	struct wlan_objmgr_pdev *pdev = NULL;
 	struct wlan_objmgr_vdev *first_vdev = NULL;
 
-	qdf_assert_always(spectral);
+	if (!spectral) {
+		spectral_err("spectral variable in null.");
+		return NULL;
+	}
 	pdev = spectral->pdev_obj;
-	qdf_assert_always(pdev);
+	if (!pdev) {
+		spectral_err("pdev variable in null.");
+		return NULL;
+	}
 
 	if (smode >= SPECTRAL_SCAN_MODE_MAX) {
 		spectral_err("Invalid Spectral mode %u", smode);
@@ -118,11 +548,13 @@ target_if_send_vdev_spectral_configure_cmd(struct target_if_spectral *spectral,
 	struct wlan_objmgr_vdev *vdev = NULL;
 	struct target_if_psoc_spectral *psoc_spectral;
 
-	qdf_assert_always(spectral && param);
+	if (!spectral || !param || !(spectral->pdev_obj)) {
+		spectral_err("null params: spectral %pK, spectral_config %pK, pdev: %pK.",
+			     spectral, param, pdev);
+		return qdf_status_to_os_return(QDF_STATUS_E_NULL_VALUE);
+	}
 
 	pdev = spectral->pdev_obj;
-
-	qdf_assert_always(pdev);
 
 	psoc = wlan_pdev_get_psoc(pdev);
 	if (!psoc) {
@@ -147,6 +579,7 @@ target_if_send_vdev_spectral_configure_cmd(struct target_if_spectral *spectral,
 
 	sparam.count = param->ss_count;
 	sparam.period = param->ss_period;
+	sparam.fft_recap = param->ss_recapture;
 	sparam.spectral_pri = param->ss_spectral_pri;
 	sparam.fft_size = param->ss_fft_size;
 	sparam.gc_enable = param->ss_gc_ena;
@@ -166,7 +599,7 @@ target_if_send_vdev_spectral_configure_cmd(struct target_if_spectral *spectral,
 	sparam.mode = smode;
 	sparam.center_freq1 = param->ss_frequency.cfreq1;
 	sparam.center_freq2 = param->ss_frequency.cfreq2;
-	sparam.chan_width = spectral->ch_width[smode];
+	sparam.chan_width = param->ss_bandwidth;
 
 	return psoc_spectral->wmi_ops.wmi_spectral_configure_cmd_send(
 				GET_WMI_HDL_FROM_PDEV(pdev), &sparam);
@@ -199,11 +632,17 @@ target_if_send_vdev_spectral_enable_cmd(struct target_if_spectral *spectral,
 	struct wlan_objmgr_vdev *vdev = NULL;
 	struct target_if_psoc_spectral *psoc_spectral;
 
-	qdf_assert_always(spectral);
+	if (!spectral) {
+		spectral_err("spectral is null");
+		return qdf_status_to_os_return(QDF_STATUS_E_NULL_VALUE);
+	}
 
 	pdev = spectral->pdev_obj;
 
-	qdf_assert_always(pdev);
+	if (!pdev) {
+		spectral_err("pdev is null");
+		return qdf_status_to_os_return(QDF_STATUS_E_NULL_VALUE);
+	}
 
 	psoc = wlan_pdev_get_psoc(pdev);
 	if (!psoc) {
@@ -237,6 +676,243 @@ target_if_send_vdev_spectral_enable_cmd(struct target_if_spectral *spectral,
 }
 
 /**
+ * is_spectral_arch_beryllium() - Check whether the given target Spectral
+ * architecture is Beryllium
+ * @target_tpe: Target type
+ *
+ * Return: true if the spectral architecture is Beryllium, else false
+ */
+static inline bool is_spectral_arch_beryllium(uint32_t target_tpe)
+{
+	if ((target_tpe == TARGET_TYPE_QCN9224) ||
+	    (target_tpe == TARGET_TYPE_QCA5332) ||
+	    (target_tpe == TARGET_TYPE_QCA5424) ||
+	    (target_tpe == TARGET_TYPE_QCN6432))
+		return true;
+
+	return false;
+}
+
+/*
+ * List of supported sscan BWs. Make sure to maintain the array elements in the
+ * same order of BWs as that of struct spectral_supported_bws bitmap.
+ */
+static const enum phy_ch_width supported_sscan_bw_list[] = {
+	CH_WIDTH_5MHZ,
+	CH_WIDTH_10MHZ,
+	CH_WIDTH_20MHZ,
+	CH_WIDTH_40MHZ,
+	CH_WIDTH_80MHZ,
+	CH_WIDTH_160MHZ,
+	CH_WIDTH_80P80MHZ,
+#ifdef WLAN_FEATURE_11BE
+	CH_WIDTH_320MHZ,
+#endif
+};
+
+#define INVALID_SSCAN_BW_POS (-1)
+int get_supported_sscan_bw_pos(enum phy_ch_width sscan_bw)
+{
+	int max_pos, pos;
+
+	max_pos =  QDF_ARRAY_SIZE(supported_sscan_bw_list);
+	for (pos = 0; pos < max_pos; pos++) {
+		if (supported_sscan_bw_list[pos] == sscan_bw)
+			return pos;
+	}
+
+	return INVALID_SSCAN_BW_POS;
+}
+
+/**
+ * target_if_is_sscan_bw_supported() - Check whether the given sscan_bw is
+ * supported
+ * @spectral: Spectral LMAC object
+ * @smode: Spectral scan mode
+ * @sscan_bw: Spectral scan bandwidth
+ * @op_bw: operating bandwidth
+ * @is_bw_supported: Pointer to the caller variable where this function
+ * populates whether @sscan_bw is supported
+ * @is_80_80_agile: Indicates an 80+80 agile Scan request
+ *
+ * Return: QDF_STATUS of operation
+ */
+static QDF_STATUS
+target_if_is_sscan_bw_supported(struct target_if_spectral *spectral,
+				enum spectral_scan_mode smode,
+				enum phy_ch_width sscan_bw,
+				enum phy_ch_width op_bw,
+				bool *is_bw_supported,
+				bool is_80_80_agile)
+{
+	struct spectral_supported_bws *supported_bws;
+
+	*is_bw_supported = false;
+
+	if (op_bw >= CH_WIDTH_INVALID) {
+		spectral_err("Invalid channel width %d", op_bw);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if ((is_80_80_agile && sscan_bw != CH_WIDTH_80P80MHZ) ||
+	    (!is_80_80_agile && sscan_bw == CH_WIDTH_80P80MHZ)) {
+		*is_bw_supported = false;
+		return QDF_STATUS_SUCCESS;
+	}
+
+	/* Get the supported sscan bandwidths for this operating bandwidth */
+	supported_bws = &spectral->supported_bws[smode][op_bw];
+	*is_bw_supported = supported_bws->bandwidths &
+				(1 << get_supported_sscan_bw_pos(sscan_bw));
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * get_max_sscan_bw() - Get the maximum sscan bandwidth for a given operating
+ * bandwidth
+ * @spectral: Spectral LMAC object
+ * @smode: Spectral scan mode
+ * @op_bw: operating bandwidth
+ *
+ * Return: Maximum sscan bandwidth for @op_bw on success, else CH_WIDTH_INVALID
+ */
+static enum phy_ch_width
+get_max_sscan_bw(struct target_if_spectral *spectral,
+		 enum spectral_scan_mode smode,
+		 enum phy_ch_width op_bw)
+{
+	int op_bw_pos, pos;
+	struct spectral_supported_bws *supported_bws;
+
+	supported_bws = &spectral->supported_bws[smode][op_bw];
+	op_bw_pos = get_supported_sscan_bw_pos(op_bw);
+
+	/**
+	 * Start with operating bandwidth, and keep reducing the bandwidth until
+	 * a supported sscan BW is found.
+	 */
+	for (pos = op_bw_pos; pos >= 0; pos--) {
+		if (supported_bws->bandwidths & (1 << pos))
+			return supported_sscan_bw_list[pos];
+	}
+
+	return CH_WIDTH_INVALID;
+}
+
+/* target_if_spectral_find_agile_width() - Given a channel width enum, find the
+ * corresponding translation for Agile channel width.
+ * @spectral: pointer to Spectral object
+ * @op_width: operating channel width
+ * @is_80_80_agile: Indicates an 80+80 agile Scan request
+ *
+ * Return: The translated channel width enum.
+ */
+static enum phy_ch_width
+target_if_spectral_find_agile_width(struct target_if_spectral *spectral,
+				    enum phy_ch_width op_bw,
+				    bool is_80_80_agile)
+{
+	enum phy_ch_width agile_width;
+	struct wlan_objmgr_pdev *pdev;
+	struct wlan_objmgr_psoc *psoc;
+
+	if (!spectral) {
+		spectral_err("Spectral object is null");
+		return CH_WIDTH_INVALID;
+	}
+
+	pdev =  spectral->pdev_obj;
+	if (!pdev) {
+		spectral_err("pdev is null");
+		return CH_WIDTH_INVALID;
+	}
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc) {
+		spectral_err("psoc is null");
+		return CH_WIDTH_INVALID;
+	}
+
+	agile_width = get_max_sscan_bw(spectral, SPECTRAL_SCAN_MODE_AGILE,
+				       op_bw);
+
+	if (wlan_psoc_nif_fw_ext_cap_get(psoc,
+					 WLAN_SOC_RESTRICTED_80P80_SUPPORT)) {
+		switch (op_bw) {
+		case CH_WIDTH_80P80MHZ:
+			if (!is_80_80_agile)
+				agile_width = CH_WIDTH_160MHZ;
+			else
+				agile_width = CH_WIDTH_80P80MHZ;
+
+			break;
+
+		case CH_WIDTH_160MHZ:
+			if (is_80_80_agile)
+				agile_width = CH_WIDTH_80P80MHZ;
+			else
+				agile_width = CH_WIDTH_160MHZ;
+
+			break;
+
+		default:
+			break;
+		}
+	}
+
+	return agile_width;
+}
+
+/**
+ * get_default_sscan_bw() - Get the default sscan bandwidth for a given
+ * operating bandwidth
+ * @spectral: Spectral LMAC object
+ * @smode: Spectral scan mode
+ * @is_80_80_agile: Indicates an 80+80 agile Scan request
+ *
+ * Return: Default sscan bandwidth for @op_bw on success, else CH_WIDTH_INVALID
+ */
+static enum phy_ch_width
+get_default_sscan_bw(struct target_if_spectral *spectral,
+		     enum spectral_scan_mode smode,
+		     bool is_80_80_agile)
+{
+	struct wlan_objmgr_vdev *vdev;
+	enum phy_ch_width vdev_ch_width, sscan_width;
+
+	vdev = target_if_spectral_get_vdev(spectral, smode);
+	if (!vdev) {
+		spectral_err("vdev is null");
+		return CH_WIDTH_INVALID;
+	}
+
+	vdev_ch_width = target_if_vdev_get_ch_width(vdev);
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_SPECTRAL_ID);
+	if (vdev_ch_width >= CH_WIDTH_INVALID) {
+		spectral_err("Invalid vdev channel width %d", vdev_ch_width);
+		return CH_WIDTH_INVALID;
+	}
+
+	switch (smode) {
+	case SPECTRAL_SCAN_MODE_NORMAL:
+		sscan_width = get_max_sscan_bw(spectral, smode, vdev_ch_width);
+		break;
+
+	case SPECTRAL_SCAN_MODE_AGILE:
+		sscan_width = target_if_spectral_find_agile_width(
+				spectral, vdev_ch_width, is_80_80_agile);
+		break;
+
+	default:
+		sscan_width = CH_WIDTH_INVALID;
+		break;
+	}
+
+	return sscan_width;
+}
+
+/**
  * target_if_spectral_info_init_defaults() - Helper function to load defaults
  * for Spectral information (parameters and state) into cache.
  * @spectral: Pointer to Spectral target_if internal private data
@@ -254,6 +930,7 @@ target_if_spectral_info_init_defaults(struct target_if_spectral *spectral,
 {
 	struct target_if_spectral_param_state_info *info;
 	struct wlan_objmgr_vdev *vdev = NULL;
+	enum phy_ch_width sscan_bw;
 
 	if (smode >= SPECTRAL_SCAN_MODE_MAX) {
 		spectral_err("Invalid Spectral mode %u", smode);
@@ -277,6 +954,8 @@ target_if_spectral_info_init_defaults(struct target_if_spectral *spectral,
 		info->osps_cache.osc_params.ss_period =
 			SPECTRAL_SCAN_PERIOD_GEN_II_DEFAULT;
 
+	info->osps_cache.osc_params.ss_recapture =
+				SPECTRAL_FFT_RECAPTURE_DEFAULT;
 	info->osps_cache.osc_params.ss_spectral_pri =
 	    SPECTRAL_SCAN_PRIORITY_DEFAULT;
 
@@ -339,6 +1018,16 @@ target_if_spectral_info_init_defaults(struct target_if_spectral *spectral,
 	info->osps_cache.osc_params.ss_frequency.cfreq2 =
 		SPECTRAL_SCAN_FREQUENCY_DEFAULT;
 
+	sscan_bw = get_default_sscan_bw(spectral, smode, false);
+	if (sscan_bw >= CH_WIDTH_INVALID) {
+		spectral_err("Invalid sscan BW %u", sscan_bw);
+		return QDF_STATUS_E_FAILURE;
+	}
+	info->osps_cache.osc_params.ss_bandwidth = sscan_bw;
+
+	info->osps_cache.osc_params.ss_completion_timeout =
+	    SPECTRAL_SCAN_CMPL_TIMEOUT_DEFAULT;
+
 	/* The cache is now valid */
 	info->osps_cache.osc_is_valid = 1;
 
@@ -384,8 +1073,7 @@ target_if_log_read_spectral_enabled(
 }
 
 /**
- * target_if_log_read_spectral_enabled() - Helper function to log spectral
- * parameters after reading cache
+ * target_if_log_read_spectral_params() - log spectral parameters
  * @function_name: Function name
  * @pparam: Spectral parameters
  *
@@ -398,10 +1086,11 @@ target_if_log_read_spectral_params(
 	const char *function_name,
 	struct spectral_config *pparam)
 {
-	spectral_debug("%s: TARGET_IF_SPECTRAL_INFO_PARAMS. Returning following params:\nss_count = %u\nss_period = %u\nss_spectral_pri = %u\nss_fft_size = %u\nss_gc_ena = %u\nss_restart_ena = %u\nss_noise_floor_ref = %d\nss_init_delay = %u\nss_nb_tone_thr = %u\nss_str_bin_thr = %u\nss_wb_rpt_mode = %u\nss_rssi_rpt_mode = %u\nss_rssi_thr = %d\nss_pwr_format = %u\nss_rpt_mode = %u\nss_bin_scale = %u\nss_dbm_adj = %u\nss_chn_mask = %u\nss_frequency1=%u\nss_frequency2=%u\n",
+	spectral_debug("%s: TARGET_IF_SPECTRAL_INFO_PARAMS. Returning following params:\nss_count = %u\nss_period = %u\nss_recapture = %u\nss_spectral_pri = %u\nss_fft_size = %u\nss_gc_ena = %u\nss_restart_ena = %u\nss_noise_floor_ref = %d\nss_init_delay = %u\nss_nb_tone_thr = %u\nss_str_bin_thr = %u\nss_wb_rpt_mode = %u\nss_rssi_rpt_mode = %u\nss_rssi_thr = %d\nss_pwr_format = %u\nss_rpt_mode = %u\nss_bin_scale = %u\nss_dbm_adj = %u\nss_chn_mask = %u\nss_frequency1=%u\nss_frequency2=%u\nss_completion_timeout=%u\n",
 		       function_name,
 		       pparam->ss_count,
 		       pparam->ss_period,
+		       pparam->ss_recapture,
 		       pparam->ss_spectral_pri,
 		       pparam->ss_fft_size,
 		       pparam->ss_gc_ena,
@@ -419,16 +1108,17 @@ target_if_log_read_spectral_params(
 		       pparam->ss_dbm_adj,
 		       pparam->ss_chn_mask,
 		       pparam->ss_frequency.cfreq1,
-		       pparam->ss_frequency.cfreq2);
+		       pparam->ss_frequency.cfreq2,
+		       pparam->ss_completion_timeout);
 }
 
 /**
  * target_if_log_read_spectral_active_catch_validate() - Helper function to
- * log whether spectral is active after intializing the cache
+ * log whether spectral is active after initializing the cache
  * @function_name: Function name
  * @output: whether spectral is active or not
  *
- * Helper function to log whether spectral is active after intializing cache
+ * Helper function to log whether spectral is active after initializing cache
  *
  * Return: none
  */
@@ -443,11 +1133,11 @@ target_if_log_read_spectral_active_catch_validate(
 
 /**
  * target_if_log_read_spectral_enabled_catch_validate() - Helper function to
- * log whether spectral is enabled after intializing the cache
+ * log whether spectral is enabled after initializing the cache
  * @function_name: Function name
  * @output: whether spectral is enabled or not
  *
- * Helper function to log whether spectral is enabled after intializing cache
+ * Helper function to log whether spectral is enabled after initializing cache
  *
  * Return: none
  */
@@ -462,11 +1152,11 @@ target_if_log_read_spectral_enabled_catch_validate(
 
 /**
  * target_if_log_read_spectral_params_catch_validate() - Helper function to
- * log spectral parameters after intializing the cache
+ * log spectral parameters after initializing the cache
  * @function_name: Function name
  * @pparam: Spectral parameters
  *
- * Helper function to log spectral parameters after intializing the cache
+ * Helper function to log spectral parameters after initializing the cache
  *
  * Return: none
  */
@@ -475,10 +1165,11 @@ target_if_log_read_spectral_params_catch_validate(
 	const char *function_name,
 	struct spectral_config *pparam)
 {
-	spectral_debug("%s: TARGET_IF_SPECTRAL_INFO_PARAMS on initial cache validation\nReturning following params:\nss_count = %u\nss_period = %u\nss_spectral_pri = %u\nss_fft_size = %u\nss_gc_ena = %u\nss_restart_ena = %u\nss_noise_floor_ref = %d\nss_init_delay = %u\nss_nb_tone_thr = %u\nss_str_bin_thr = %u\nss_wb_rpt_mode = %u\nss_rssi_rpt_mode = %u\nss_rssi_thr = %d\nss_pwr_format = %u\nss_rpt_mode = %u\nss_bin_scale = %u\nss_dbm_adj = %u\nss_chn_mask = %u",
+	spectral_debug("%s: TARGET_IF_SPECTRAL_INFO_PARAMS on initial cache validation\nReturning following params:\nss_count = %u\nss_period = %u\nss_recapture = %u\nss_spectral_pri = %u\nss_fft_size = %u\nss_gc_ena = %u\nss_restart_ena = %u\nss_noise_floor_ref = %d\nss_init_delay = %u\nss_nb_tone_thr = %u\nss_str_bin_thr = %u\nss_wb_rpt_mode = %u\nss_rssi_rpt_mode = %u\nss_rssi_thr = %d\nss_pwr_format = %u\nss_rpt_mode = %u\nss_bin_scale = %u\nss_dbm_adj = %u\nss_chn_mask = %u\nss_completion_timeout = %u",
 		       function_name,
 		       pparam->ss_count,
 		       pparam->ss_period,
+		       pparam->ss_recapture,
 		       pparam->ss_spectral_pri,
 		       pparam->ss_fft_size,
 		       pparam->ss_gc_ena,
@@ -493,7 +1184,8 @@ target_if_log_read_spectral_params_catch_validate(
 		       pparam->ss_pwr_format,
 		       pparam->ss_rpt_mode,
 		       pparam->ss_bin_scale,
-		       pparam->ss_dbm_adj, pparam->ss_chn_mask);
+		       pparam->ss_dbm_adj, pparam->ss_chn_mask,
+		       pparam->ss_completion_timeout);
 }
 
 /**
@@ -721,10 +1413,11 @@ target_if_log_write_spectral_params(
 	const char *function_name,
 	int ret)
 {
-	spectral_debug("%s: TARGET_IF_SPECTRAL_INFO_PARAMS. Params:\nss_count = %u\nss_period = %u\nss_spectral_pri = %u\nss_fft_size = %u\nss_gc_ena = %u\nss_restart_ena = %u\nss_noise_floor_ref = %d\nss_init_delay = %u\nss_nb_tone_thr = %u\nss_str_bin_thr = %u\nss_wb_rpt_mode = %u\nss_rssi_rpt_mode = %u\nss_rssi_thr = %d\nss_pwr_format = %u\nss_rpt_mode = %u\nss_bin_scale = %u\nss_dbm_adj = %u\nss_chn_mask = %u\nss_frequency1=%u\nss_frequency2=%u\nstatus = %d",
+	spectral_debug("%s: TARGET_IF_SPECTRAL_INFO_PARAMS. Params:\nss_count = %u\nss_period = %u\nss_recapture = %u\nss_spectral_pri = %u\nss_fft_size = %u\nss_gc_ena = %u\nss_restart_ena = %u\nss_noise_floor_ref = %d\nss_init_delay = %u\nss_nb_tone_thr = %u\nss_str_bin_thr = %u\nss_wb_rpt_mode = %u\nss_rssi_rpt_mode = %u\nss_rssi_thr = %d\nss_pwr_format = %u\nss_rpt_mode = %u\nss_bin_scale = %u\nss_dbm_adj = %u\nss_chn_mask = %u\nss_frequency1=%u\nss_frequency2=%u\nstatus = %d\nss_completion_timeout = %u",
 		       function_name,
 		       param->ss_count,
 		       param->ss_period,
+		       param->ss_recapture,
 		       param->ss_spectral_pri,
 		       param->ss_fft_size,
 		       param->ss_gc_ena,
@@ -743,6 +1436,7 @@ target_if_log_write_spectral_params(
 		       param->ss_chn_mask,
 		       param->ss_frequency.cfreq1,
 		       param->ss_frequency.cfreq2,
+		       param->ss_completion_timeout,
 		       ret);
 }
 
@@ -1144,6 +1838,18 @@ target_if_sops_stop_spectral_scan(void *arg, enum spectral_scan_mode smode)
 	if (tempret != 0)
 		ret = tempret;
 
+	if (ret == 0 && smode == SPECTRAL_SCAN_MODE_AGILE) {
+		struct target_if_spectral_ops *p_sops;
+		struct spectral_config *sparams;
+
+		p_sops = GET_TARGET_IF_SPECTRAL_OPS(spectral);
+		sparams = &spectral->params[smode];
+		sparams->ss_frequency.cfreq1 = 0;
+		sparams->ss_frequency.cfreq2 = 0;
+
+		p_sops->configure_spectral(spectral, sparams, smode);
+	}
+
 	return ret;
 }
 
@@ -1171,7 +1877,11 @@ target_if_spectral_get_extension_channel(void *arg,
 	struct wlan_objmgr_vdev *vdev = NULL;
 	uint16_t sec20chan_freq = 0;
 
-	qdf_assert_always(arg);
+	if (!arg) {
+		spectral_err("Null argument.");
+		return 0;
+	}
+
 	spectral = (struct target_if_spectral *)arg;
 
 	if (smode >= SPECTRAL_SCAN_MODE_MAX) {
@@ -1214,7 +1924,11 @@ target_if_spectral_get_current_channel(void *arg, enum spectral_scan_mode smode)
 	int16_t chan_freq = 0;
 	struct wlan_objmgr_vdev *vdev = NULL;
 
-	qdf_assert_always(arg);
+	if (!arg) {
+		spectral_err("Null argument.");
+		return 0;
+	}
+
 	spectral = (struct target_if_spectral *)arg;
 
 	if (smode >= SPECTRAL_SCAN_MODE_MAX) {
@@ -1395,10 +2109,65 @@ target_if_spectral_get_macaddr(void *arg, char *addr)
 }
 
 /**
+ * target_if_init_spectral_param_min_max_be() - Initialize Spectral parameter
+ * min and max values for beryllium chipsets
+ *
+ * @spectral: Spectral LMAC object
+ *
+ * Return: QDF_STATUS of operation
+ */
+static QDF_STATUS
+target_if_init_spectral_param_min_max_be(struct target_if_spectral *spectral)
+{
+	struct spectral_param_min_max *param_min_max;
+	enum phy_ch_width op_bw;
+	QDF_STATUS status;
+
+	param_min_max = &spectral->param_min_max;
+	param_min_max->fft_size_min = SPECTRAL_PARAM_FFT_SIZE_MIN_GEN3_BE;
+	param_min_max->scan_count_max = SPECTRAL_PARAM_SCAN_COUNT_MAX_GEN3_BE;
+
+	for (op_bw = CH_WIDTH_20MHZ; op_bw < CH_WIDTH_MAX; op_bw++) {
+		bool is_supported;
+
+		status = wlan_reg_is_chwidth_supported(spectral->pdev_obj,
+						       op_bw, &is_supported);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			spectral_err("Unable to check if ch_width(%d) is supported",
+				     op_bw);
+			return QDF_STATUS_E_FAILURE;
+		}
+
+		if (!is_supported) {
+			param_min_max->fft_size_max[op_bw] = INVALID_FFT_SIZE;
+			continue;
+		}
+
+		switch (op_bw) {
+		case CH_WIDTH_20MHZ:
+			param_min_max->fft_size_max[op_bw] =
+				SPECTRAL_PARAM_FFT_SIZE_MAX_GEN3_BE_20MHZ;
+			break;
+
+		case CH_WIDTH_40MHZ:
+			param_min_max->fft_size_max[op_bw] =
+				SPECTRAL_PARAM_FFT_SIZE_MAX_GEN3_BE_40MHZ;
+			break;
+
+		default:
+			param_min_max->fft_size_max[op_bw] =
+				SPECTRAL_PARAM_FFT_SIZE_MAX_GEN3_BE;
+		}
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
  * target_if_init_spectral_param_min_max() - Initialize Spectral parameter
  * min and max values
  *
- * @param_min_max: Pointer to Spectral parameter min and max structure
+ * @spectral: Spectral LMAC object
  * @gen: Spectral HW generation
  * @target_type: Target type
  *
@@ -1408,17 +2177,36 @@ target_if_spectral_get_macaddr(void *arg, char *addr)
  */
 static QDF_STATUS
 target_if_init_spectral_param_min_max(
-				struct spectral_param_min_max *param_min_max,
+				struct target_if_spectral *spectral,
 				enum spectral_gen gen, uint32_t target_type)
 {
+	struct spectral_param_min_max *param_min_max;
+
+	if (!spectral) {
+		spectral_err("Spectral LMAC object is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (is_spectral_arch_beryllium(target_type))
+		return target_if_init_spectral_param_min_max_be(spectral);
+
+	param_min_max = &spectral->param_min_max;
 	switch (gen) {
 	case SPECTRAL_GEN3:
 		param_min_max->fft_size_min = SPECTRAL_PARAM_FFT_SIZE_MIN_GEN3;
 		param_min_max->fft_size_max[CH_WIDTH_20MHZ] =
 				SPECTRAL_PARAM_FFT_SIZE_MAX_GEN3_DEFAULT;
+		param_min_max->scan_count_max =
+				SPECTRAL_PARAM_SCAN_COUNT_MAX_GEN3;
 		if (target_type == TARGET_TYPE_QCN9000 ||
+		    target_type == TARGET_TYPE_QCN6122 ||
+		    target_type == TARGET_TYPE_QCN9160 ||
 		    target_type == TARGET_TYPE_QCA5018 ||
-		    target_type == TARGET_TYPE_QCA6490) {
+		    target_type == TARGET_TYPE_QCA6490 ||
+		    target_type == TARGET_TYPE_KIWI ||
+		    target_type == TARGET_TYPE_MANGO ||
+		    target_type == TARGET_TYPE_PEACH ||
+		    target_type == TARGET_TYPE_FIG) {
 			param_min_max->fft_size_max[CH_WIDTH_40MHZ] =
 				SPECTRAL_PARAM_FFT_SIZE_MAX_GEN3_QCN9000;
 			param_min_max->fft_size_max[CH_WIDTH_80MHZ] =
@@ -1504,6 +2292,211 @@ target_if_init_spectral_param_properties(struct target_if_spectral *spectral)
 	return QDF_STATUS_SUCCESS;
 }
 
+/* Bandwidth to half bandwidth mapping */
+static const enum phy_ch_width half_bw_map[] = {
+#ifdef WLAN_FEATURE_11BE
+	[CH_WIDTH_320MHZ] = CH_WIDTH_160MHZ,
+#endif
+	[CH_WIDTH_80P80MHZ] = CH_WIDTH_80MHZ,
+	[CH_WIDTH_160MHZ] = CH_WIDTH_80MHZ,
+	[CH_WIDTH_80MHZ] = CH_WIDTH_40MHZ,
+	[CH_WIDTH_40MHZ] = CH_WIDTH_20MHZ,
+	[CH_WIDTH_20MHZ] = CH_WIDTH_10MHZ,
+	[CH_WIDTH_10MHZ] = CH_WIDTH_5MHZ,
+	[CH_WIDTH_5MHZ] = CH_WIDTH_INVALID
+};
+
+/**
+ * target_if_get_half_bandwidth() - Get half bandwidth for a given bandwidth
+ * @bw: bandwidth
+ *
+ * Return: Half bandwidth of @bw
+ */
+static enum phy_ch_width target_if_get_half_bandwidth(enum phy_ch_width bw)
+{
+	if (bw >= CH_WIDTH_INVALID)
+		return CH_WIDTH_INVALID;
+
+	return half_bw_map[bw];
+}
+
+/**
+ * target_if_populate_supported_sscan_bws_be() - Populate supported spectral
+ * scan bandwidths for beryllium chipsets
+ * @spectral: Spectral LMAC object
+ *
+ * Return: QDF_STATUS of operation
+ */
+static QDF_STATUS
+target_if_populate_supported_sscan_bws_be(struct target_if_spectral *spectral)
+{
+	enum phy_ch_width op_bw;
+	struct spectral_supported_bws *supported_bws;
+	QDF_STATUS status;
+
+	if (!spectral) {
+		spectral_err("spectral variable is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	/* 20MHz */
+	op_bw = CH_WIDTH_20MHZ;
+	supported_bws = &spectral->supported_bws
+			[SPECTRAL_SCAN_MODE_NORMAL][op_bw];
+	supported_bws->bandwidths |= 1 << get_supported_sscan_bw_pos(op_bw);
+	spectral->supported_sscan_bw_list
+		[SPECTRAL_SCAN_MODE_NORMAL][op_bw] = true;
+	supported_bws = &spectral->supported_bws
+			[SPECTRAL_SCAN_MODE_AGILE][op_bw];
+	supported_bws->bandwidths |= 1 << get_supported_sscan_bw_pos(op_bw);
+	spectral->supported_sscan_bw_list
+		[SPECTRAL_SCAN_MODE_AGILE][op_bw] = true;
+
+	for (op_bw = CH_WIDTH_40MHZ; op_bw < CH_WIDTH_MAX; op_bw++) {
+		bool is_supported;
+		enum phy_ch_width half_op_bw;
+
+		status = wlan_reg_is_chwidth_supported(spectral->pdev_obj,
+						       op_bw, &is_supported);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			spectral_err("Unable to check if ch_width(%d) is supported",
+				     op_bw);
+			return QDF_STATUS_E_FAILURE;
+		}
+
+		if (!is_supported)
+			continue;
+
+		spectral_debug("Updating supported bw for op_bw: %d", op_bw);
+		/* Normal mode */
+		supported_bws = &spectral->supported_bws
+				[SPECTRAL_SCAN_MODE_NORMAL][op_bw];
+		supported_bws->bandwidths |=
+				1 << get_supported_sscan_bw_pos(op_bw);
+		spectral->supported_sscan_bw_list
+			[SPECTRAL_SCAN_MODE_NORMAL][op_bw] = true;
+
+		/* Agile mode */
+		supported_bws = &spectral->supported_bws
+				[SPECTRAL_SCAN_MODE_AGILE][op_bw];
+		supported_bws->bandwidths |=
+				1 << get_supported_sscan_bw_pos(op_bw);
+		spectral->supported_sscan_bw_list
+			[SPECTRAL_SCAN_MODE_AGILE][op_bw] = true;
+
+		half_op_bw = target_if_get_half_bandwidth(op_bw);
+		if (half_op_bw != CH_WIDTH_INVALID) {
+			supported_bws->bandwidths |=
+				1 << get_supported_sscan_bw_pos(half_op_bw);
+			spectral->supported_sscan_bw_list
+				[SPECTRAL_SCAN_MODE_AGILE][half_op_bw] = true;
+		}
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * target_if_populate_supported_sscan_bws() - Populate supported spectral
+ * scan bandwidths
+ * @spectral: Spectral LMAC object
+ * @target_type: Target type
+ *
+ * Return: QDF_STATUS of operation
+ */
+static QDF_STATUS
+target_if_populate_supported_sscan_bws(struct target_if_spectral *spectral,
+				       uint32_t target_type)
+{
+	enum spectral_scan_mode smode;
+	enum phy_ch_width op_bw;
+	struct spectral_supported_bws *supported_bws;
+	struct wlan_objmgr_psoc *psoc;
+	QDF_STATUS status;
+
+	if (!spectral) {
+		spectral_err("spectral is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (is_spectral_arch_beryllium(target_type))
+		return target_if_populate_supported_sscan_bws_be(spectral);
+
+	psoc = wlan_pdev_get_psoc(spectral->pdev_obj);
+	if (!psoc) {
+		spectral_err("psoc is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	for (op_bw = CH_WIDTH_20MHZ; op_bw < CH_WIDTH_MAX; op_bw++) {
+		bool is_supported;
+
+		status = wlan_reg_is_chwidth_supported(spectral->pdev_obj,
+						       op_bw, &is_supported);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			spectral_err("Unable to check if ch_width(%d) is supported",
+				     op_bw);
+			return QDF_STATUS_E_FAILURE;
+		}
+
+		if (!is_supported)
+			continue;
+
+		spectral_debug("Updating supported bw for op_bw: %d", op_bw);
+		smode = SPECTRAL_SCAN_MODE_NORMAL;
+		for (; smode < SPECTRAL_SCAN_MODE_MAX; smode++) {
+			supported_bws = &spectral->supported_bws[smode][op_bw];
+
+			if (is_ch_width_160_or_80p80(op_bw) &&
+			    smode == SPECTRAL_SCAN_MODE_AGILE) {
+				/**
+				 * If fragmentation is supported, then only 80Hz
+				 * agile width is supported
+				 */
+				if (spectral->rparams.
+				    fragmentation_160[smode]) {
+					supported_bws->bandwidths |=
+					 1 << get_supported_sscan_bw_pos(
+						CH_WIDTH_80MHZ);
+					spectral->supported_sscan_bw_list
+						[smode][CH_WIDTH_80MHZ] = true;
+				}
+
+				/**
+				 * If restricted 80p80 is supported, then both
+				 * 160 and 80p80 agile widths are supported for
+				 * 160MHz, and only 160MHz agile width is
+				 * supported for 80p80
+				 */
+				if (wlan_psoc_nif_fw_ext_cap_get(
+				     psoc, WLAN_SOC_RESTRICTED_80P80_SUPPORT)) {
+					supported_bws->bandwidths |=
+						1 << get_supported_sscan_bw_pos(
+							CH_WIDTH_160MHZ);
+					spectral->supported_sscan_bw_list
+						[smode][CH_WIDTH_160MHZ] = true;
+
+					if (op_bw == CH_WIDTH_160MHZ) {
+						supported_bws->bandwidths |=
+						1 << get_supported_sscan_bw_pos(
+							CH_WIDTH_80P80MHZ);
+						spectral->supported_sscan_bw_list
+							[smode][CH_WIDTH_80P80MHZ] = true;
+					}
+				}
+			} else {
+				supported_bws->bandwidths |=
+					1 << get_supported_sscan_bw_pos(
+						op_bw);
+					spectral->supported_sscan_bw_list
+						[smode][op_bw] = true;
+			}
+		}
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
 QDF_STATUS
 target_if_init_spectral_capability(struct target_if_spectral *spectral,
 				   uint32_t target_type)
@@ -1515,11 +2508,7 @@ target_if_init_spectral_capability(struct target_if_spectral *spectral,
 	struct target_psoc_info *tgt_psoc_info;
 	struct wlan_psoc_host_service_ext_param *ext_svc_param;
 	struct spectral_caps *pcap = &spectral->capability;
-	struct wlan_psoc_host_mac_phy_caps *mac_phy_cap_arr = NULL;
-	struct wlan_psoc_host_mac_phy_caps *mac_phy_cap = NULL;
-	struct wlan_psoc_host_chainmask_table *table;
-	int j;
-	uint32_t table_id;
+	QDF_STATUS status;
 
 	pdev = spectral->pdev_obj;
 	psoc = wlan_pdev_get_psoc(pdev);
@@ -1543,41 +2532,19 @@ target_if_init_spectral_capability(struct target_if_spectral *spectral,
 	pcap = &spectral->capability;
 	pcap->phydiag_cap = 1;
 	pcap->radar_cap = 1;
-	pcap->spectral_cap = 1;
-	pcap->advncd_spectral_cap = 1;
+	pcap->spectral_cap = wlan_pdev_nif_feat_ext_cap_get(
+			pdev, WLAN_PDEV_FEXT_NORMAL_SPECTRAL_SCAN_DIS);
+	pcap->advncd_spectral_cap = pcap->spectral_cap;
 	pcap->hw_gen = spectral->spectral_gen;
-	if (spectral->spectral_gen >= SPECTRAL_GEN3) {
-		mac_phy_cap_arr = target_psoc_get_mac_phy_cap(tgt_psoc_info);
-		if (!mac_phy_cap_arr) {
-			spectral_err("mac phy cap array is null");
-			return QDF_STATUS_E_FAILURE;
-		}
 
-		mac_phy_cap = &mac_phy_cap_arr[pdev_id];
-		if (!mac_phy_cap) {
-			spectral_err("mac phy cap is null");
-			return QDF_STATUS_E_FAILURE;
-		}
-
-		table_id = mac_phy_cap->chainmask_table_id;
-		table =  &ext_svc_param->chainmask_table[table_id];
-		if (!table) {
-			spectral_err("chainmask table not found");
-			return QDF_STATUS_E_FAILURE;
-		}
-
-		for (j = 0; j < table->num_valid_chainmasks; j++) {
-			pcap->agile_spectral_cap |=
-				table->cap_list[j].supports_aSpectral;
-			pcap->agile_spectral_cap_160 |=
-				table->cap_list[j].supports_aSpectral_160;
-		}
-		pcap->agile_spectral_cap_80p80 = pcap->agile_spectral_cap_160;
-	} else {
-		pcap->agile_spectral_cap = false;
-		pcap->agile_spectral_cap_160 = false;
-		pcap->agile_spectral_cap_80p80 = false;
-	}
+	pcap->agile_spectral_cap = !wlan_pdev_nif_feat_ext_cap_get(
+			pdev, WLAN_PDEV_FEXT_AGILE_SPECTRAL_SCAN_DIS);
+	pcap->agile_spectral_cap_160 = !wlan_pdev_nif_feat_ext_cap_get(
+			pdev, WLAN_PDEV_FEXT_AGILE_SPECTRAL_SCAN_160_DIS);
+	pcap->agile_spectral_cap_80p80 = !wlan_pdev_nif_feat_ext_cap_get(
+			pdev, WLAN_PDEV_FEXT_AGILE_SPECTRAL_SCAN_80P80_DIS);
+	pcap->agile_spectral_cap_320 = !wlan_pdev_nif_feat_ext_cap_get(
+			pdev, WLAN_PDEV_FEXT_AGILE_SPECTRAL_SCAN_320_DIS);
 
 	if (scaling_params) {
 		for (param_idx = 0; param_idx < num_bin_scaling_params;
@@ -1603,12 +2570,30 @@ target_if_init_spectral_capability(struct target_if_spectral *spectral,
 	pcap->num_detectors_40mhz = 1;
 	pcap->num_detectors_80mhz = 1;
 	if (target_type == TARGET_TYPE_QCN9000 ||
-	    target_type == TARGET_TYPE_QCA6490) {
+	    target_type == TARGET_TYPE_QCN6122 ||
+	    target_type == TARGET_TYPE_QCN9160 ||
+	    target_type == TARGET_TYPE_QCA6490 ||
+	    target_type == TARGET_TYPE_KIWI ||
+	    target_type == TARGET_TYPE_MANGO ||
+	    target_type == TARGET_TYPE_PEACH ||
+	    target_type == TARGET_TYPE_FIG) {
 		pcap->num_detectors_160mhz = 1;
 		pcap->num_detectors_80p80mhz = 1;
+		pcap->num_detectors_320mhz = 0;
+	} else if (is_spectral_arch_beryllium(target_type)) {
+		pcap->num_detectors_160mhz = 1;
+		pcap->num_detectors_80p80mhz = 0;
+		pcap->num_detectors_320mhz = 1;
 	} else {
 		pcap->num_detectors_160mhz = 2;
 		pcap->num_detectors_80p80mhz = 2;
+		pcap->num_detectors_320mhz = 0;
+	}
+
+	status = target_if_populate_supported_sscan_bws(spectral, target_type);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		spectral_err("Unable to populate supported sscan BWs");
+		return QDF_STATUS_E_FAILURE;
 	}
 
 	return QDF_STATUS_SUCCESS;
@@ -1716,22 +2701,126 @@ target_if_init_spectral_ops_gen2(void)
 	p_sops->spectral_process_phyerr = target_if_process_phyerr_gen2;
 }
 
+#ifdef BIG_ENDIAN_HOST
+/**
+ * spectral_is_host_byte_swap_required() - Check if byte swap has to be done
+ * on the Host
+ * @pdev: pdev pointer
+ * @is_swap_required: Pointer to caller variable
+ *
+ * Return: QDF_STATUS of operation
+ */
+static QDF_STATUS
+spectral_is_host_byte_swap_required(struct wlan_objmgr_pdev *pdev,
+				    bool *is_swap_required)
+{
+	struct wlan_objmgr_psoc *psoc;
+	struct wmi_unified *wmi_handle;
+
+	if (!pdev) {
+		spectral_err("pdev is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc) {
+		spectral_err("psoc is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	wmi_handle =  get_wmi_unified_hdl_from_psoc(psoc);
+	if (!wmi_handle) {
+		spectral_err("wmi handle is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	/**
+	 * If a chipset supports byte-swap inside the target itself, then no
+	 * need to apply byte swap on the Host.
+	 */
+	*is_swap_required = !target_if_spectral_wmi_service_enabled(
+				psoc, wmi_handle,
+				wmi_service_phy_dma_byte_swap_support);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * target_if_spectral_init_byte_swap_funcs_gen3() - Initialize byte-swap
+ * operations for Spectral chipset generation 3.
+ * @spectral: Spectral LMAC object
+ * @p_sops: Spectral function pointer table
+ *
+ * Return: None
+ */
+static void
+target_if_spectral_init_byte_swap_funcs_gen3(
+	struct target_if_spectral *spectral,
+	struct target_if_spectral_ops *p_sops)
+{
+	bool is_swap_required;
+	QDF_STATUS status;
+
+	if (!spectral) {
+		spectral_err("spectral variable is null");
+		return;
+	}
+	if (!p_sops) {
+		spectral_err("spectral ops variable is null");
+		return;
+	}
+	status = spectral_is_host_byte_swap_required(spectral->pdev_obj,
+						     &is_swap_required);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		spectral_err("Failed to check whether byte swap is required");
+		return;
+	}
+
+	if (is_swap_required) {
+		p_sops->byte_swap_headers =
+			target_if_byte_swap_spectral_headers_gen3;
+		p_sops->byte_swap_fft_bins =
+			target_if_byte_swap_spectral_fft_bins_gen3;
+	} else {
+		p_sops->byte_swap_headers = NULL;
+		p_sops->byte_swap_fft_bins = NULL;
+	}
+}
+#else
+static void
+target_if_spectral_init_byte_swap_funcs_gen3(
+	struct target_if_spectral *spectral,
+	struct target_if_spectral_ops *p_sops)
+{
+	if (!p_sops) {
+		spectral_err("spectral ops variable is null");
+		return;
+	}
+
+	/* Byte-swap is not required for little-endian Hosts */
+	p_sops->byte_swap_headers = NULL;
+	p_sops->byte_swap_fft_bins = NULL;
+}
+#endif /* BIG_ENDIAN_HOST */
+
 /**
  * target_if_init_spectral_ops_gen3() - Initialize Spectral target_if internal
  * operations specific to Spectral chipset generation 3.
+ * @spectral: Spectral LMAC object
  *
  * Initializes target_if_spectral_ops specific to Spectral chipset generation 3.
  *
  * Return: None
  */
 static void
-target_if_init_spectral_ops_gen3(void)
+target_if_init_spectral_ops_gen3(struct target_if_spectral *spectral)
 {
 	struct target_if_spectral_ops *p_sops = &spectral_ops;
 
 	p_sops->process_spectral_report =
 			target_if_spectral_process_report_gen3;
-	return;
+
+	target_if_spectral_init_byte_swap_funcs_gen3(spectral, p_sops);
 }
 
 /**
@@ -1751,7 +2840,7 @@ target_if_init_spectral_ops(struct target_if_spectral *spectral)
 	if (spectral->spectral_gen == SPECTRAL_GEN2)
 		target_if_init_spectral_ops_gen2();
 	else if (spectral->spectral_gen == SPECTRAL_GEN3)
-		target_if_init_spectral_ops_gen3();
+		target_if_init_spectral_ops_gen3(spectral);
 	else
 		spectral_err("Invalid Spectral generation");
 }
@@ -1971,26 +3060,7 @@ target_if_spectral_register_funcs(struct target_if_spectral *spectral,
 	struct target_if_spectral_ops *p_sops =
 		GET_TARGET_IF_SPECTRAL_OPS(spectral);
 
-	p_sops->get_tsf64 = p->get_tsf64;
-	p_sops->get_capability = p->get_capability;
-	p_sops->set_rxfilter = p->set_rxfilter;
-	p_sops->get_rxfilter = p->get_rxfilter;
-	p_sops->is_spectral_enabled = p->is_spectral_enabled;
-	p_sops->is_spectral_active = p->is_spectral_active;
-	p_sops->start_spectral_scan = p->start_spectral_scan;
-	p_sops->stop_spectral_scan = p->stop_spectral_scan;
-	p_sops->get_extension_channel = p->get_extension_channel;
-	p_sops->get_ctl_noisefloor = p->get_ctl_noisefloor;
-	p_sops->get_ext_noisefloor = p->get_ext_noisefloor;
-	p_sops->configure_spectral = p->configure_spectral;
-	p_sops->get_spectral_config = p->get_spectral_config;
-	p_sops->get_ent_spectral_mask = p->get_ent_spectral_mask;
-	p_sops->get_mac_address = p->get_mac_address;
-	p_sops->get_current_channel = p->get_current_channel;
-	p_sops->reset_hw = p->reset_hw;
-	p_sops->get_chain_noise_floor = p->get_chain_noise_floor;
-	p_sops->spectral_process_phyerr = p->spectral_process_phyerr;
-	p_sops->process_spectral_report = p->process_spectral_report;
+	*p_sops = *p;
 }
 
 /**
@@ -2087,8 +3157,227 @@ target_if_spectral_detach_simulation(struct target_if_spectral *spectral)
 #endif
 
 /**
+ * target_if_spectral_scan_timeout_handler() - Finite spectral scan
+ * timeout function.
+ * @arg: Container of spectral object.
+ *
+ * Send timeout event notification to userspace when timer expires
+ */
+static enum qdf_hrtimer_restart_status
+target_if_spectral_scan_timeout_handler(qdf_hrtimer_data_t *arg)
+{
+	struct target_if_spectral *spectral;
+	struct target_if_spectral_scan_timer *spectral_timer;
+	struct target_if_finite_spectral_scan_params *finite_scan;
+	uint32_t num_reports_received;
+	struct spectral_scan_event sptrl_event;
+	struct spectral_scan_complete_event compl_event;
+	QDF_STATUS status;
+	enum spectral_scan_mode smode;
+
+	spectral_timer = qdf_container_of(arg,
+					  struct target_if_spectral_scan_timer,
+					  scan_completion_timer);
+	if (!spectral_timer) {
+		spectral_err("spectral_timer pointer is null.");
+		return QDF_HRTIMER_NORESTART;
+	}
+
+	smode = spectral_timer->smode;
+
+	if (smode >= SPECTRAL_SCAN_MODE_MAX) {
+		spectral_err("Invalid Spectral mode %u", smode);
+		return QDF_HRTIMER_NORESTART;
+	}
+
+	spectral = qdf_container_of(spectral_timer,
+				    struct target_if_spectral,
+				    spectral_timer[smode]);
+	if (!spectral) {
+		spectral_err("spectral pointer is null.");
+		return QDF_HRTIMER_NORESTART;
+	}
+
+	qdf_spin_lock_bh(&spectral->spectral_lock);
+
+	finite_scan = &spectral->finite_scan[smode];
+
+	finite_scan->finite_spectral_scan =  false;
+
+	if (finite_scan->is_scan_complete) {
+		qdf_spin_unlock_bh(&spectral->spectral_lock);
+		return QDF_HRTIMER_NORESTART;
+	}
+
+	num_reports_received = finite_scan->num_reports_requested -
+				finite_scan->num_reports_expected;
+
+	sptrl_event.event_id = SPECTRAL_SCAN_COMPLETE;
+
+	compl_event.completion_status = SPECTRAL_SCAN_COMPLETE_TIMEOUT;
+	compl_event.num_received_samples = num_reports_received;
+
+	sptrl_event.complete_event = compl_event;
+
+	status = target_if_spectral_scan_complete_event(spectral,
+							&sptrl_event);
+
+	if (QDF_IS_STATUS_ERROR(status))
+		spectral_err("Failed spectral scan completion event");
+
+	finite_scan->is_scan_complete =  true;
+
+	qdf_spin_unlock_bh(&spectral->spectral_lock);
+
+	return QDF_HRTIMER_NORESTART;
+}
+
+/**
+ * target_if_spectral_init_scan_completion_timer() - Initialize hrtimer
+ * for the given scan mode
+ * @spectral: Pointer to Spectral target_if internal private data
+ * @smode: Spectral scan mode
+ *
+ * Function to initialize hrtimer for spectral scan.
+ *
+ * Return: QDF_STATUS
+ */
+static QDF_STATUS
+target_if_spectral_init_scan_completion_timer
+				(struct target_if_spectral *spectral,
+				 enum spectral_scan_mode smode)
+{
+	struct target_if_spectral_scan_timer *spectral_timer;
+
+	if (!spectral) {
+		spectral_err("Spectral object is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+	if (smode >= SPECTRAL_SCAN_MODE_MAX) {
+		spectral_err("Invalid Spectral mode %u", smode);
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	spectral_timer = &spectral->spectral_timer[smode];
+	spectral_timer->smode = smode;
+
+	qdf_hrtimer_init(&spectral_timer->scan_completion_timer,
+			 target_if_spectral_scan_timeout_handler,
+			 QDF_CLOCK_MONOTONIC,
+			 QDF_HRTIMER_MODE_REL,
+			 QDF_CONTEXT_TASKLET);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * target_if_spectral_deinit_scan_completion_timer() - De-initialize hrtimer
+ * for the given scan mode
+ * @spectral: Pointer to Spectral target_if internal private data
+ * @smode: Spectral scan mode
+ *
+ * Function to de-initialize/kill hrtimer for spectral scan.
+ *
+ * Return: None
+ */
+static void
+target_if_spectral_deinit_scan_completion_timer
+				(struct target_if_spectral *spectral,
+				 enum spectral_scan_mode smode)
+{
+	struct target_if_spectral_scan_timer *spectral_timer;
+
+	if (!spectral) {
+		spectral_err("Spectral object is null");
+		return;
+	}
+
+	if (smode >= SPECTRAL_SCAN_MODE_MAX) {
+		spectral_err("Invalid Spectral mode %u", smode);
+		return;
+	}
+
+	spectral_timer = &spectral->spectral_timer[smode];
+
+	qdf_hrtimer_kill(&spectral_timer->scan_completion_timer);
+}
+
+/**
+ * target_if_spectral_scan_start_timer() - Start hrtimer
+ * for the given scan mode
+ * @spectral: Pointer to Spectral target_if internal private data
+ * @smode: Spectral scan mode
+ * @completion_timeout_us: Timer interval in micro-seconds
+ *
+ * Function to start timer for finite spectral scan.
+ *
+ * Return: None
+ */
+static void
+target_if_spectral_scan_start_timer(struct target_if_spectral *spectral,
+				    enum spectral_scan_mode smode,
+				    uint32_t completion_timeout_us)
+{
+	struct target_if_spectral_scan_timer *spectral_timer;
+
+	if (!spectral) {
+		spectral_err_rl("Spectral object is null");
+		return;
+	}
+
+	if (smode >= SPECTRAL_SCAN_MODE_MAX) {
+		spectral_err("Invalid Spectral mode %u", smode);
+		return;
+	}
+
+	if (!completion_timeout_us) {
+		spectral_info
+			("Timer is not started as timeout value is set to 0");
+		return;
+	}
+
+	spectral_timer = &spectral->spectral_timer[smode];
+
+	qdf_hrtimer_start(&spectral_timer->scan_completion_timer,
+			  qdf_ns_to_ktime(completion_timeout_us *
+					  NSEC_PER_USEC),
+			  QDF_HRTIMER_MODE_REL);
+}
+
+/**
+ * target_if_spectral_scan_cancel_timer() - Start hrtimer
+ * for the given scan mode
+ * @spectral: Pointer to Spectral target_if internal private data
+ * @smode: Spectral scan mode
+ *
+ * Function to stop/cancel timer for finite spectral scan.
+ *
+ * Return: None
+ */
+static void
+target_if_spectral_scan_cancel_timer(struct target_if_spectral *spectral,
+				     enum spectral_scan_mode smode)
+{
+	struct target_if_spectral_scan_timer *spectral_timer;
+
+	if (!spectral) {
+		spectral_err_rl("Spectral LMAC object is null");
+		return;
+	}
+
+	if (smode >= SPECTRAL_SCAN_MODE_MAX) {
+		spectral_err("Invalid Spectral mode %u", smode);
+		return;
+	}
+
+	spectral_timer = &spectral->spectral_timer[smode];
+
+	qdf_hrtimer_cancel(&spectral_timer->scan_completion_timer);
+}
+
+/**
  * target_if_spectral_detach() - De-initialize target_if Spectral
- * @pdev: Pointer to pdev object
+ * @spectral: Pointer to Spectral target_if internal private data
  *
  * Function to detach target_if spectral
  *
@@ -2101,14 +3390,22 @@ target_if_spectral_detach(struct target_if_spectral *spectral)
 	spectral_info("spectral detach");
 
 	if (spectral) {
-		for (; smode < SPECTRAL_SCAN_MODE_MAX; smode++)
+		for (; smode < SPECTRAL_SCAN_MODE_MAX; smode++) {
 			qdf_spinlock_destroy
 				(&spectral->param_info[smode].osps_lock);
+
+			target_if_spectral_deinit_scan_completion_timer
+							(spectral, smode);
+		}
 
 		target_if_spectral_detach_simulation(spectral);
 
 		qdf_spinlock_destroy(&spectral->spectral_lock);
 		qdf_spinlock_destroy(&spectral->noise_pwr_reports_lock);
+
+		qdf_spinlock_destroy(&spectral->detector_list_lock);
+		qdf_spinlock_destroy(&spectral->session_report_info_lock);
+		qdf_spinlock_destroy(&spectral->session_det_map_lock);
 
 		qdf_mem_free(spectral);
 		spectral = NULL;
@@ -2147,6 +3444,7 @@ target_if_spectral_attach_simulation(struct target_if_spectral *spectral)
  * target_if_spectral_len_adj_swar_init() - Initialize FFT bin length adjustment
  * related info
  * @swar: Pointer to Spectral FFT bin length adjustment SWAR params
+ * @rparams: Pointer to Spectral report parameter object
  * @target_type: Target type
  *
  * Function to Initialize parameters related to Spectral FFT bin
@@ -2156,29 +3454,52 @@ target_if_spectral_attach_simulation(struct target_if_spectral *spectral)
  */
 static void
 target_if_spectral_len_adj_swar_init(struct spectral_fft_bin_len_adj_swar *swar,
+				     struct spectral_report_params *rparams,
 				     uint32_t target_type)
 {
 	if (target_type == TARGET_TYPE_QCA8074V2 ||
+	    target_type == TARGET_TYPE_QCA9574 ||
 	    target_type == TARGET_TYPE_QCN9000 ||
-	    target_type == TARGET_TYPE_QCN9100 ||
+	    target_type == TARGET_TYPE_QCN6122 ||
+	    target_type == TARGET_TYPE_QCN9160 ||
 	    target_type == TARGET_TYPE_QCA5018 ||
 	    target_type == TARGET_TYPE_QCA6750 ||
-	    target_type == TARGET_TYPE_QCA6490)
+	    target_type == TARGET_TYPE_QCA6490 ||
+	    target_type == TARGET_TYPE_KIWI ||
+	    target_type == TARGET_TYPE_MANGO ||
+	    target_type == TARGET_TYPE_PEACH ||
+	    target_type == TARGET_TYPE_FIG ||
+	    target_type == TARGET_TYPE_WCN7750 ||
+	    target_type == TARGET_TYPE_QCC2072) {
 		swar->fftbin_size_war = SPECTRAL_FFTBIN_SIZE_WAR_2BYTE_TO_1BYTE;
-	else if (target_type == TARGET_TYPE_QCA8074 ||
+		rparams->hw_fft_bin_width = 2;
+	} else if (target_type == TARGET_TYPE_QCA8074 ||
 		 target_type == TARGET_TYPE_QCA6018 ||
-		 target_type == TARGET_TYPE_QCA6390)
+		 target_type == TARGET_TYPE_QCA6390) {
 		swar->fftbin_size_war = SPECTRAL_FFTBIN_SIZE_WAR_4BYTE_TO_1BYTE;
-	else
+		rparams->hw_fft_bin_width = 4;
+	} else {
 		swar->fftbin_size_war = SPECTRAL_FFTBIN_SIZE_NO_WAR;
+		rparams->hw_fft_bin_width = 1;
+	}
 
 	if (target_type == TARGET_TYPE_QCA8074 ||
 	    target_type == TARGET_TYPE_QCA8074V2 ||
+	    target_type == TARGET_TYPE_QCA9574 ||
 	    target_type == TARGET_TYPE_QCA6018 ||
-	    target_type == TARGET_TYPE_QCN9100 ||
+	    target_type == TARGET_TYPE_QCN6122 ||
+	    target_type == TARGET_TYPE_QCN9160 ||
+	    target_type == TARGET_TYPE_QCN6432 ||
+	    target_type == TARGET_TYPE_QCA5332 ||
+	    target_type == TARGET_TYPE_QCA5424 ||
 	    target_type == TARGET_TYPE_QCA5018 ||
 	    target_type == TARGET_TYPE_QCN9000 ||
-	    target_type == TARGET_TYPE_QCA6490) {
+	    target_type == TARGET_TYPE_QCA6490 ||
+	    target_type == TARGET_TYPE_QCN9224 ||
+	    target_type == TARGET_TYPE_KIWI ||
+	    target_type == TARGET_TYPE_MANGO ||
+	    target_type == TARGET_TYPE_PEACH ||
+	    target_type == TARGET_TYPE_FIG) {
 		swar->inband_fftbin_size_adj = 1;
 		swar->null_fftbin_adj = 1;
 	} else {
@@ -2186,8 +3507,7 @@ target_if_spectral_len_adj_swar_init(struct spectral_fft_bin_len_adj_swar *swar,
 		swar->null_fftbin_adj = 0;
 	}
 
-	if ((target_type == TARGET_TYPE_QCA8074V2) ||
-	    (target_type == TARGET_TYPE_QCN9100))
+	if (target_type == TARGET_TYPE_QCA8074V2)
 		swar->packmode_fftbin_size_adj = 1;
 	else
 		swar->packmode_fftbin_size_adj = 0;
@@ -2217,16 +3537,27 @@ target_if_spectral_report_params_init(
 	 * needs to use them they have to add proper initial values.
 	 */
 	if (target_type == TARGET_TYPE_QCN9000 ||
+	    target_type == TARGET_TYPE_QCN6122 ||
+	    target_type == TARGET_TYPE_QCN9160 ||
+	    target_type == TARGET_TYPE_QCN6432 ||
 	    target_type == TARGET_TYPE_QCA5018 ||
 	    target_type == TARGET_TYPE_QCA6750 ||
-	    target_type == TARGET_TYPE_QCA6490) {
+	    target_type == TARGET_TYPE_QCA6490 ||
+	    target_type == TARGET_TYPE_QCA5332 ||
+	    target_type == TARGET_TYPE_QCA5424 ||
+	    target_type == TARGET_TYPE_QCN9224 ||
+	    target_type == TARGET_TYPE_KIWI ||
+	    target_type == TARGET_TYPE_MANGO ||
+	    target_type == TARGET_TYPE_PEACH ||
+	    target_type == TARGET_TYPE_WCN7750 ||
+	    target_type == TARGET_TYPE_QCC2072 ||
+	    target_type == TARGET_TYPE_FIG) {
 		rparams->version = SPECTRAL_REPORT_FORMAT_VERSION_2;
 		rparams->num_spectral_detectors =
 				NUM_SPECTRAL_DETECTORS_GEN3_V2;
 		smode = SPECTRAL_SCAN_MODE_NORMAL;
 		for (; smode < SPECTRAL_SCAN_MODE_MAX; smode++)
 			rparams->fragmentation_160[smode] = false;
-		rparams->max_agile_ch_width = CH_WIDTH_80P80MHZ;
 	} else {
 		rparams->version = SPECTRAL_REPORT_FORMAT_VERSION_1;
 		rparams->num_spectral_detectors =
@@ -2234,32 +3565,43 @@ target_if_spectral_report_params_init(
 		smode = SPECTRAL_SCAN_MODE_NORMAL;
 		for (; smode < SPECTRAL_SCAN_MODE_MAX; smode++)
 			rparams->fragmentation_160[smode] = true;
-		rparams->max_agile_ch_width = CH_WIDTH_80MHZ;
 	}
 
 	switch (rparams->version) {
 	case SPECTRAL_REPORT_FORMAT_VERSION_1:
-		rparams->ssumaary_padding_bytes =
+		rparams->ssummary_padding_bytes =
 			NUM_PADDING_BYTES_SSCAN_SUMARY_REPORT_GEN3_V1;
 		rparams->fft_report_hdr_len =
 			FFT_REPORT_HEADER_LENGTH_GEN3_V1;
 		break;
 	case SPECTRAL_REPORT_FORMAT_VERSION_2:
-		rparams->ssumaary_padding_bytes =
+		rparams->ssummary_padding_bytes =
 			NUM_PADDING_BYTES_SSCAN_SUMARY_REPORT_GEN3_V2;
 		rparams->fft_report_hdr_len =
 			FFT_REPORT_HEADER_LENGTH_GEN3_V2;
 		break;
-	default:
-		qdf_assert_always(0);
 	}
 
 	rparams->detid_mode_table[SPECTRAL_DETECTOR_ID_0] =
 						SPECTRAL_SCAN_MODE_NORMAL;
 	if (target_type == TARGET_TYPE_QCN9000 ||
-	    target_type == TARGET_TYPE_QCA6490) {
+	    target_type == TARGET_TYPE_QCN6122 ||
+	    target_type == TARGET_TYPE_QCN9224 ||
+	    target_type == TARGET_TYPE_QCN6432 ||
+	    target_type == TARGET_TYPE_QCN9160 ||
+	    target_type == TARGET_TYPE_QCA6490 ||
+	    target_type == TARGET_TYPE_KIWI ||
+	    target_type == TARGET_TYPE_MANGO ||
+	    target_type == TARGET_TYPE_PEACH ||
+	    target_type == TARGET_TYPE_FIG) {
 		rparams->detid_mode_table[SPECTRAL_DETECTOR_ID_1] =
 						SPECTRAL_SCAN_MODE_AGILE;
+		rparams->detid_mode_table[SPECTRAL_DETECTOR_ID_2] =
+						SPECTRAL_SCAN_MODE_INVALID;
+	} else if (target_type == TARGET_TYPE_QCA5332 ||
+		   target_type == TARGET_TYPE_QCA5424) {
+		rparams->detid_mode_table[SPECTRAL_DETECTOR_ID_1] =
+						SPECTRAL_SCAN_MODE_INVALID;
 		rparams->detid_mode_table[SPECTRAL_DETECTOR_ID_2] =
 						SPECTRAL_SCAN_MODE_INVALID;
 	} else {
@@ -2291,6 +3633,292 @@ target_if_spectral_timestamp_war_init(struct spectral_timestamp_war *twar)
 	}
 	twar->target_reset_count = 0;
 }
+
+#ifdef OPTIMIZED_SAMP_MESSAGE
+/**
+ * target_if_spectral_is_hw_mode_sbs() - Check if the given pdev is in SBS mode
+ * @pdev: pdev pointer
+ * @is_hw_mode_sbs: Pointer to the variable where this function should write
+ * whether the given pdev is in SBS mode
+ *
+ * Return: QDF_STATUS of operation
+ */
+static QDF_STATUS
+target_if_spectral_is_hw_mode_sbs(struct wlan_objmgr_pdev *pdev,
+				  bool *is_hw_mode_sbs)
+{
+	struct wlan_objmgr_psoc *psoc;
+	struct target_psoc_info *tgt_hdl;
+	enum wmi_host_hw_mode_config_type mode;
+
+	if (!is_hw_mode_sbs) {
+		spectral_err("is_hw_mode_sbs pointer is null.");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc) {
+		spectral_err("psoc is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	tgt_hdl = wlan_psoc_get_tgt_if_handle(psoc);
+	if (!tgt_hdl) {
+		spectral_err("target_psoc_info is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	mode = target_psoc_get_preferred_hw_mode(tgt_hdl);
+	switch (mode) {
+	case WMI_HOST_HW_MODE_SBS_PASSIVE:
+	case WMI_HOST_HW_MODE_SBS:
+	case WMI_HOST_HW_MODE_DBS_SBS:
+	case WMI_HOST_HW_MODE_DBS_OR_SBS:
+		*is_hw_mode_sbs = true;
+		break;
+	default:
+		*is_hw_mode_sbs = false;
+		break;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * target_if_get_pdev_mac_phy_caps() - Get the MAC_PHY capabilities of a pdev
+ * @pdev: pdev pointer
+ *
+ * Return: On success, pointer to  MAC_PHY capabilities of @pdev.
+ * On failure, NULL
+ */
+static struct wlan_psoc_host_mac_phy_caps *
+target_if_get_pdev_mac_phy_caps(struct wlan_objmgr_pdev *pdev)
+{
+	struct wlan_objmgr_psoc *psoc;
+	struct wlan_psoc_host_mac_phy_caps *mac_phy_cap_arr;
+	struct target_psoc_info *tgt_psoc_info;
+	uint8_t pdev_id;
+
+	if (!pdev) {
+		spectral_err("pdev is NULL");
+		return NULL;
+	}
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc) {
+		spectral_err("psoc is null");
+		return NULL;
+	}
+
+	tgt_psoc_info = wlan_psoc_get_tgt_if_handle(psoc);
+	if (!tgt_psoc_info) {
+		spectral_err("target_psoc_info is null");
+		return NULL;
+	}
+
+	mac_phy_cap_arr = target_psoc_get_mac_phy_cap(tgt_psoc_info);
+	if (!mac_phy_cap_arr) {
+		spectral_err("mac phy cap array is null");
+		return NULL;
+	}
+
+	pdev_id = wlan_objmgr_pdev_get_pdev_id(pdev);
+	return &mac_phy_cap_arr[pdev_id];
+}
+
+/**
+ * struct target_if_sscan_pdev_phy_info - PHY information of the pdev on
+ * which sscan is done. A pointer to an instance of this structure is passed
+ * as an argument to the iterator function target_if_find_sscan_pdev_phya1()
+ * @phy_id: PHY ID of this pdev
+ * @is_using_phya1: Pointer to the variable where the iterator function should
+ * populate whether the given pdev is using PHYA1
+ */
+struct target_if_sscan_pdev_phy_info {
+	uint8_t phy_id;
+	bool *is_using_phya1;
+};
+
+/**
+ * target_if_find_sscan_pdev_phya1() - This is an iterator function to
+ * wlan_objmgr_iterate_obj_list(). It checks whether a given sscan_pdev (pdev on
+ * which sscan is currently issued) is using PHYA1 by comparing against the pdev
+ * argument given by the wlan_objmgr_iterate_obj_list()
+ * @psoc: Pointer to psoc
+ * @object: Pointer to pdev
+ * @arg: Pointer to target_if_sscan_pdev_phy_info of the sscan_pdev for which
+ * we want to check if it uses PHYA1
+ *
+ * Return: None
+ */
+static void
+target_if_find_sscan_pdev_phya1(struct wlan_objmgr_psoc *psoc,
+				void *object, void *arg)
+{
+	struct target_if_sscan_pdev_phy_info *sscan_pdev_phy_info = arg;
+	struct wlan_objmgr_pdev *cur_pdev = object;
+	struct wlan_psoc_host_mac_phy_caps *cur_mac_phy_caps;
+
+	cur_mac_phy_caps = target_if_get_pdev_mac_phy_caps(cur_pdev);
+	if (!cur_mac_phy_caps) {
+		spectral_err("Failed to get MAC PHY Capabilities of"
+			     "pdev %pK", cur_pdev);
+		return;
+	}
+
+	spectral_debug("supported_bands: %0x phy_id: %d",
+		       cur_mac_phy_caps->supported_bands,
+		       cur_mac_phy_caps->phy_id);
+
+	/* No need to do anything if the current pdev is same as sscan_pdev */
+	if (sscan_pdev_phy_info->phy_id == cur_mac_phy_caps->phy_id)
+		return;
+
+	/**
+	 * Compare the phy_id of both the SBS pdevs to figure out if
+	 * the sscan_pdev using PHYA1
+	 */
+	if (sscan_pdev_phy_info->phy_id > cur_mac_phy_caps->phy_id)
+		*sscan_pdev_phy_info->is_using_phya1 = true;
+	else
+		*sscan_pdev_phy_info->is_using_phya1 = false;
+}
+
+/**
+ * target_if_spectral_detector_list_init() - Initialize Spectral detector list
+ * based on target type
+ * @spectral: Pointer to Spectral target_if
+ *
+ * Function to initialize Spectral detector list for possible combinations of
+ * Spectral scan mode and channel width, based on target type.
+ *
+ * Return: Success/Failure
+ */
+static QDF_STATUS
+target_if_spectral_detector_list_init(struct target_if_spectral *spectral)
+{
+	struct sscan_detector_list *det_list;
+	enum spectral_scan_mode smode;
+	enum phy_ch_width ch_width;
+	QDF_STATUS ret;
+	bool is_hw_mode_sbs = false, is_using_phya1 = false;
+
+	if (!spectral) {
+		spectral_err_rl("Spectral LMAC object is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	/**
+	 * Special handling is required for SBS mode where the detector
+	 * list should be the following.
+	 * For the pdev that use PHYA0:
+	 *    detector 0 for normal mode
+	 *    detector 2 for agile mode
+	 * For the pdev that use PHYA1:
+	 *    detector 1 for normal mode
+	 *    detector 2 for agile mode
+	 *
+	 * There is no direct way of knowing which pdevs are using PHYA0 or
+	 * PHYA1. We need to look at the phy_id of a given pdev and compare
+	 * against other pdevs on the same psoc to figure out whether the given
+	 * pdev is operating using PHYA1.
+	 */
+
+	/* First check whether this pdev is in SBS mode */
+	ret = target_if_spectral_is_hw_mode_sbs(spectral->pdev_obj,
+						&is_hw_mode_sbs);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		spectral_err("Failed to check whether hw mode is SBS");
+		return ret;
+	}
+
+	if (is_hw_mode_sbs) {
+		struct wlan_psoc_host_mac_phy_caps *mac_phy_caps;
+		struct target_if_sscan_pdev_phy_info pdev_phy_info;
+
+		mac_phy_caps =
+			target_if_get_pdev_mac_phy_caps(spectral->pdev_obj);
+		if (!mac_phy_caps) {
+			spectral_err("Failed to get MAC PHY Capabilities of"
+				     "pdev %pK", spectral->pdev_obj);
+			return QDF_STATUS_E_FAILURE;
+		}
+
+		spectral_debug("bands: %0x phy_id: %d",
+			       mac_phy_caps->supported_bands,
+			       mac_phy_caps->phy_id);
+
+		pdev_phy_info.phy_id = mac_phy_caps->phy_id;
+		pdev_phy_info.is_using_phya1 = &is_using_phya1;
+
+		/* Iterate over all pdevs on this psoc */
+		wlan_objmgr_iterate_obj_list
+			(wlan_pdev_get_psoc(spectral->pdev_obj),
+			 WLAN_PDEV_OP,
+			 target_if_find_sscan_pdev_phya1,
+			 &pdev_phy_info, 0,
+			 WLAN_SPECTRAL_ID);
+	}
+
+	/**
+	 * We assume there are 2 detectors. The Detector ID coming first will
+	 * always be pri80 detector, and second detector for sec80.
+	 */
+	ch_width = CH_WIDTH_20MHZ;
+	for (; ch_width < CH_WIDTH_MAX; ch_width++) {
+		/* Normal spectral scan */
+		smode = SPECTRAL_SCAN_MODE_NORMAL;
+		spectral_debug("is_hw_mode_sbs: %d is_using_phya1:%d",
+			       is_hw_mode_sbs, is_using_phya1);
+
+		qdf_spin_lock_bh(&spectral->detector_list_lock);
+
+		if (!spectral->supported_sscan_bw_list[smode][ch_width])
+			goto agile_handling;
+
+		det_list = &spectral->detector_list[smode][ch_width];
+		det_list->num_detectors = 1;
+
+		if (is_hw_mode_sbs && is_using_phya1)
+			det_list->detectors[0] = SPECTRAL_DETECTOR_ID_1;
+		else
+			det_list->detectors[0] = SPECTRAL_DETECTOR_ID_0;
+
+		if (is_ch_width_160_or_80p80(ch_width) &&
+		    spectral->rparams.fragmentation_160[smode]) {
+			det_list->num_detectors += 1;
+			det_list->detectors[1] = SPECTRAL_DETECTOR_ID_1;
+		}
+
+agile_handling:
+		/* Agile spectral scan */
+		smode = SPECTRAL_SCAN_MODE_AGILE;
+		if (!spectral->supported_sscan_bw_list[smode][ch_width]) {
+			qdf_spin_unlock_bh(&spectral->detector_list_lock);
+			continue;
+		}
+
+		det_list = &spectral->detector_list[smode][ch_width];
+		det_list->num_detectors = 1;
+
+		if (spectral->rparams.fragmentation_160[smode])
+			det_list->detectors[0] = SPECTRAL_DETECTOR_ID_2;
+		else
+			det_list->detectors[0] = SPECTRAL_DETECTOR_ID_1;
+
+		qdf_spin_unlock_bh(&spectral->detector_list_lock);
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+#else
+
+static QDF_STATUS
+target_if_spectral_detector_list_init(struct target_if_spectral *spectral)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* OPTIMIZED_SAMP_MESSAGE */
 
 /**
  * target_if_pdev_spectral_init() - Initialize target_if Spectral
@@ -2364,11 +3992,11 @@ target_if_pdev_spectral_init(struct wlan_objmgr_pdev *pdev)
 	if (p_sops->get_capability(spectral, SPECTRAL_CAP_PHYDIAG))
 		spectral_info("HAL_CAP_PHYDIAG : Capable");
 
-	/* TODO: Need to fix the capablity check for RADAR */
+	/* TODO: Need to fix the capability check for RADAR */
 	if (p_sops->get_capability(spectral, SPECTRAL_CAP_RADAR))
 		spectral_info("HAL_CAP_RADAR   : Capable");
 
-	/* TODO : Need to fix the capablity check for SPECTRAL */
+	/* TODO : Need to fix the capability check for SPECTRAL */
 	/* TODO : Should this be called here of after ath_attach ? */
 	if (p_sops->get_capability(spectral, SPECTRAL_CAP_SPECTRAL_SCAN))
 		spectral_info("HAL_CAP_SPECTRAL_SCAN : Capable");
@@ -2379,29 +4007,55 @@ target_if_pdev_spectral_init(struct wlan_objmgr_pdev *pdev)
 
 	if (target_type == TARGET_TYPE_QCA8074 ||
 	    target_type == TARGET_TYPE_QCA8074V2 ||
+	    target_type == TARGET_TYPE_QCA9574 ||
+	    target_type == TARGET_TYPE_QCA5332 ||
+	    target_type == TARGET_TYPE_QCA5424 ||
 	    target_type == TARGET_TYPE_QCA6018 ||
 	    target_type == TARGET_TYPE_QCA5018 ||
 	    target_type == TARGET_TYPE_QCA6390 ||
-	    target_type == TARGET_TYPE_QCN9100 ||
+	    target_type == TARGET_TYPE_QCN6122 ||
+	    target_type == TARGET_TYPE_QCN9160 ||
+	    target_type == TARGET_TYPE_QCN6432 ||
 	    target_type == TARGET_TYPE_QCA6490 ||
 	    target_type == TARGET_TYPE_QCN9000 ||
-	    target_type == TARGET_TYPE_QCA6750)
+	    target_type == TARGET_TYPE_QCA6750 ||
+	    target_type == TARGET_TYPE_QCN9224 ||
+	    target_type == TARGET_TYPE_KIWI ||
+	    target_type == TARGET_TYPE_MANGO ||
+	    target_type == TARGET_TYPE_PEACH ||
+	    target_type == TARGET_TYPE_WCN7750 ||
+	    target_type == TARGET_TYPE_QCC2072 ||
+	    target_type == TARGET_TYPE_FIG)
 		spectral->direct_dma_support = true;
 
+	target_if_spectral_report_params_init(&spectral->rparams,
+					      target_type);
 	target_if_spectral_len_adj_swar_init(&spectral->len_adj_swar,
+					     &spectral->rparams,
 					     target_type);
-	target_if_spectral_report_params_init(&spectral->rparams, target_type);
 
 	if ((target_type == TARGET_TYPE_QCA8074) ||
 	    (target_type == TARGET_TYPE_QCA8074V2) ||
+	    (target_type == TARGET_TYPE_QCA9574) ||
 	    (target_type == TARGET_TYPE_QCA6018) ||
 	    (target_type == TARGET_TYPE_QCA5018) ||
-	    (target_type == TARGET_TYPE_QCN9100) ||
+	    (target_type == TARGET_TYPE_QCA5332) ||
+	    (target_type == TARGET_TYPE_QCA5424) ||
+	    (target_type == TARGET_TYPE_QCN6122) ||
+	    (target_type == TARGET_TYPE_QCN9160) ||
+	    (target_type == TARGET_TYPE_QCN6432) ||
 	    (target_type == TARGET_TYPE_QCN9000) ||
 	    (target_type == TARGET_TYPE_QCA6290) ||
 	    (target_type == TARGET_TYPE_QCA6390) ||
 	    (target_type == TARGET_TYPE_QCA6490) ||
-	    (target_type == TARGET_TYPE_QCA6750)) {
+	    (target_type == TARGET_TYPE_QCN9224) ||
+	    (target_type == TARGET_TYPE_QCA6750) ||
+	    (target_type == TARGET_TYPE_KIWI) ||
+	    (target_type == TARGET_TYPE_MANGO) ||
+	    (target_type == TARGET_TYPE_PEACH) ||
+	    (target_type == TARGET_TYPE_WCN7750) ||
+	    (target_type == TARGET_TYPE_QCC2072) ||
+	    (target_type == TARGET_TYPE_FIG)) {
 		spectral->spectral_gen = SPECTRAL_GEN3;
 		spectral->hdr_sig_exp = SPECTRAL_PHYERR_SIGNATURE_GEN3;
 		spectral->tag_sscan_summary_exp =
@@ -2418,7 +4072,7 @@ target_if_pdev_spectral_init(struct wlan_objmgr_pdev *pdev)
 	}
 
 	status = target_if_init_spectral_param_min_max(
-					&spectral->param_min_max,
+					spectral,
 					spectral->spectral_gen, target_type);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		spectral_err("Failed to initialize parameter min max values");
@@ -2472,11 +4126,25 @@ target_if_pdev_spectral_init(struct wlan_objmgr_pdev *pdev)
 		    target_type == TARGET_TYPE_QCA9888)
 			spectral->is_sec80_rssi_war_required = true;
 
-		spectral->use_nl_bcast = SPECTRAL_USE_NL_BCAST;
+		spectral->use_bcast = SPECTRAL_USE_NL_BCAST;
 
 		if (spectral->spectral_gen == SPECTRAL_GEN3)
 			init_160mhz_delivery_state_machine(spectral);
 	}
+
+	smode = SPECTRAL_SCAN_MODE_NORMAL;
+	for (; smode < SPECTRAL_SCAN_MODE_MAX; smode++) {
+		status = target_if_spectral_init_scan_completion_timer(spectral,
+								       smode);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			spectral_err("Failed to init timer for scan mode : %u",
+				     smode);
+			goto fail;
+		}
+	}
+	qdf_spinlock_create(&spectral->detector_list_lock);
+	qdf_spinlock_create(&spectral->session_report_info_lock);
+	qdf_spinlock_create(&spectral->session_det_map_lock);
 
 	return spectral;
 
@@ -2571,98 +4239,17 @@ target_if_psoc_spectral_init(struct wlan_objmgr_psoc *psoc)
 	return psoc_spectral;
 
 fail:
-	if (psoc_spectral)
-		target_if_psoc_spectral_deinit(psoc);
-
-	return psoc_spectral;
-}
-
-/* target_if_spectral_find_agile_width() - Given a channel width enum, find the
- * corresponding translation for Agile channel width.
- * @spectral: pointer to Spectral object
- * @chwidth: operating channel width
- * @is_80_80_agile: Indicates an 80+80 agile Scan request
- *
- * Return: The translated channel width enum.
- */
-static enum phy_ch_width
-target_if_spectral_find_agile_width(struct target_if_spectral *spectral,
-				    enum phy_ch_width chwidth,
-				    bool is_80_80_agile)
-{
-	enum phy_ch_width agile_width;
-	struct wlan_objmgr_pdev *pdev;
-	struct wlan_objmgr_psoc *psoc;
-
-	if (!spectral) {
-		spectral_err("Spectral object is null");
-		return CH_WIDTH_INVALID;
-	}
-
-	pdev =  spectral->pdev_obj;
-	if (!pdev) {
-		spectral_err("pdev is null");
-		return CH_WIDTH_INVALID;
-	}
-
-	psoc = wlan_pdev_get_psoc(pdev);
-	if (!psoc) {
-		spectral_err("psoc is null");
-		return CH_WIDTH_INVALID;
-	}
-
-	switch (chwidth) {
-	case CH_WIDTH_20MHZ:
-		agile_width = CH_WIDTH_20MHZ;
-		break;
-
-	case CH_WIDTH_40MHZ:
-		agile_width = CH_WIDTH_40MHZ;
-		break;
-
-	case CH_WIDTH_80MHZ:
-		agile_width = CH_WIDTH_80MHZ;
-		break;
-
-	case CH_WIDTH_80P80MHZ:
-		if (wlan_psoc_nif_fw_ext_cap_get(psoc,
-		    WLAN_SOC_RESTRICTED_80P80_SUPPORT) && !is_80_80_agile)
-			agile_width = CH_WIDTH_160MHZ;
-		else
-			agile_width = CH_WIDTH_80P80MHZ;
-
-		if (agile_width > spectral->rparams.max_agile_ch_width)
-			agile_width = spectral->rparams.max_agile_ch_width;
-		break;
-
-	case CH_WIDTH_160MHZ:
-		if (wlan_psoc_nif_fw_ext_cap_get(psoc,
-		    WLAN_SOC_RESTRICTED_80P80_SUPPORT) && is_80_80_agile)
-			agile_width = CH_WIDTH_80P80MHZ;
-		else
-			agile_width = CH_WIDTH_160MHZ;
-
-		if (agile_width > spectral->rparams.max_agile_ch_width)
-			agile_width = spectral->rparams.max_agile_ch_width;
-		break;
-
-	default:
-		spectral_err("Invalid channel width %d", chwidth);
-		agile_width = CH_WIDTH_INVALID;
-		break;
-	}
-
-	return agile_width;
+	return NULL;
 }
 
 /**
- * target_if_calculate_center_freq() - Helper routine to
- * check whether given frequency is center frequency of a
- * WLAN channel
- *
- * @spectral: Pointer to Spectral object
+ * target_if_is_center_freq_of_any_chan() - Check for center frequency
+ * @pdev: Pointer to pdev object
  * @chan_freq: Center frequency of a WLAN channel
  * @is_valid: Indicates whether given frequency is valid
+ *
+ * Helper routine to check whether given frequency is center frequency
+ * of a WLAN channel
  *
  * Return: QDF_STATUS
  */
@@ -2716,14 +4303,14 @@ target_if_is_center_freq_of_any_chan(struct wlan_objmgr_pdev *pdev,
 }
 
 /**
- * target_if_calculate_center_freq() - Helper routine to
- * find the center frequency of the agile span from a
- * WLAN channel center frequency
- *
+ * target_if_calculate_center_freq() - find center frequency of agile span
  * @spectral: Pointer to Spectral object
  * @ch_width: Channel width array
  * @chan_freq: Center frequency of a WLAN channel
  * @center_freq: Pointer to center frequency
+ *
+ * Helper routine to find the center frequency of the agile span from
+ * a WLAN channel center frequency
  *
  * Return: QDF_STATUS
  */
@@ -2759,9 +4346,10 @@ target_if_calculate_center_freq(struct target_if_spectral *spectral,
 		const struct bonded_channel_freq *bonded_chan_ptr = NULL;
 		enum channel_state state;
 
-		state = wlan_reg_get_5g_bonded_channel_and_state_for_freq
+		state = wlan_reg_get_5g_bonded_channel_and_state_for_pwrmode
 			(spectral->pdev_obj, chan_freq, agile_ch_width,
-			 &bonded_chan_ptr);
+			 &bonded_chan_ptr, REG_CURRENT_PWR_MODE,
+			 NO_SCHANS_PUNC);
 		if (state == CHANNEL_STATE_DISABLE ||
 		    state == CHANNEL_STATE_INVALID) {
 			spectral_err("Channel state is disable or invalid");
@@ -2780,13 +4368,13 @@ target_if_calculate_center_freq(struct target_if_spectral *spectral,
 }
 
 /**
- * target_if_validate_center_freq() - Helper routine to
- * validate user provided agile center frequency
- *
+ * target_if_validate_center_freq() - validate agile center frequency
  * @spectral: Pointer to Spectral object
  * @ch_width: Channel width array
  * @center_freq: User provided agile span center frequency
  * @is_valid: Indicates whether agile span center frequency is valid
+ *
+ * Helper routine to validate user provided agile center frequency
  *
  * Return: QDF_STATUS
  */
@@ -2839,10 +4427,13 @@ target_if_validate_center_freq(struct target_if_spectral *spectral,
 			uint32_t calulated_center_freq;
 			enum channel_state st;
 
-			st = wlan_reg_get_5g_bonded_channel_and_state_for_freq
+			st =
+			    wlan_reg_get_5g_bonded_channel_and_state_for_pwrmode
 				(pdev, center_freq + FREQ_OFFSET_10MHZ,
 				 agile_ch_width,
-				 &bonded_chan_ptr);
+				 &bonded_chan_ptr,
+				 REG_CURRENT_PWR_MODE,
+				 NO_SCHANS_PUNC);
 			if (st == CHANNEL_STATE_DISABLE ||
 			    st == CHANNEL_STATE_INVALID) {
 				spectral_err("Channel state disable/invalid");
@@ -2864,6 +4455,7 @@ target_if_validate_center_freq(struct target_if_spectral *spectral,
 	return QDF_STATUS_SUCCESS;
 }
 
+#ifndef AI_SPECTRAL_SUPPORT
 /**
  * target_if_is_agile_span_overlap_with_operating_span() - Helper routine to
  * check whether agile span overlaps with current operating band.
@@ -2895,10 +4487,10 @@ target_if_is_agile_span_overlap_with_operating_span
 	uint32_t op_end_freq;
 	uint32_t agile_start_freq;
 	uint32_t agile_end_freq;
-	uint32_t cfreq2;
+	int16_t cfreq2;
 
 	if (!spectral) {
-		spectral_err("Spectral object is NULL");
+		spectral_err("spectral object is NULL");
 		return QDF_STATUS_E_FAILURE;
 	}
 
@@ -2948,8 +4540,9 @@ target_if_is_agile_span_overlap_with_operating_span
 	} else {
 		enum channel_state state;
 
-		state = wlan_reg_get_5g_bonded_channel_and_state_for_freq
-			(pdev, chan_freq, op_ch_width, &bonded_chan_ptr);
+		state = wlan_reg_get_5g_bonded_channel_and_state_for_pwrmode
+			(pdev, chan_freq, op_ch_width, &bonded_chan_ptr,
+			 REG_CURRENT_PWR_MODE, NO_SCHANS_PUNC);
 		if (state == CHANNEL_STATE_DISABLE ||
 		    state == CHANNEL_STATE_INVALID) {
 			spectral_err("Channel state is disable or invalid");
@@ -3022,6 +4615,24 @@ target_if_is_agile_span_overlap_with_operating_span
 	return QDF_STATUS_SUCCESS;
 }
 
+#else
+static QDF_STATUS
+target_if_is_agile_span_overlap_with_operating_span
+			(struct target_if_spectral *spectral,
+			 enum phy_ch_width *ch_width,
+			 struct spectral_config_frequency *center_freq,
+			 bool *is_overlapping)
+{
+	/*
+	 * Agile scan reduces impact on Tx/Rx compared to Normal scan.
+	 * Enable Agile spectral scan in span overlapping with operating
+	 * span, specifically for AI/ML spectral classification application.
+	 */
+	*is_overlapping = false;
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* AI_SPECTRAL_SUPPORT */
+
 /**
  * target_if_spectral_populate_chwidth() - Helper routine to
  * populate channel width for different Spectral modes
@@ -3037,37 +4648,32 @@ target_if_is_agile_span_overlap_with_operating_span
 static QDF_STATUS
 target_if_spectral_populate_chwidth(struct target_if_spectral *spectral,
 				    enum phy_ch_width *ch_width,
-				    bool is_80_80_agile) {
-	struct wlan_objmgr_vdev *vdev;
+				    bool is_80_80_agile)
+{
 	enum spectral_scan_mode smode;
-	enum phy_ch_width vdev_ch_width;
-
-	smode = SPECTRAL_SCAN_MODE_NORMAL;
-	for (; smode < SPECTRAL_SCAN_MODE_MAX; smode++)
-		ch_width[smode] = CH_WIDTH_INVALID;
 
 	if (!spectral) {
-		spectral_err("Spectral object is null");
-		return QDF_STATUS_E_INVAL;
+		spectral_err("Spectral variable is null");
+		return QDF_STATUS_E_NULL_VALUE;
 	}
 
-	vdev = target_if_spectral_get_vdev(spectral, SPECTRAL_SCAN_MODE_NORMAL);
-	if (!vdev) {
-		spectral_err("vdev is null");
-		return QDF_STATUS_E_FAILURE;
+	smode = SPECTRAL_SCAN_MODE_NORMAL;
+	for (; smode < SPECTRAL_SCAN_MODE_MAX; ++smode) {
+		/* If user has configured sscan bandwidth, use it */
+		if (spectral->sscan_width_configured[smode]) {
+			ch_width[smode] = spectral->params[smode].ss_bandwidth;
+		} else {
+			/* Otherwise, derive the default sscan bandwidth */
+			ch_width[smode] = get_default_sscan_bw(spectral, smode,
+							       is_80_80_agile);
+			if (ch_width[smode] >= CH_WIDTH_INVALID) {
+				spectral_err("Invalid sscan BW %u",
+					     ch_width[smode]);
+				return QDF_STATUS_E_FAILURE;
+			}
+			spectral->params[smode].ss_bandwidth = ch_width[smode];
+		}
 	}
-
-	vdev_ch_width = target_if_vdev_get_ch_width(vdev);
-	wlan_objmgr_vdev_release_ref(vdev, WLAN_SPECTRAL_ID);
-	if (vdev_ch_width == CH_WIDTH_INVALID) {
-		spectral_err("Invalid channel width %d", vdev_ch_width);
-		return QDF_STATUS_E_FAILURE;
-	}
-
-	ch_width[SPECTRAL_SCAN_MODE_NORMAL] = vdev_ch_width;
-	ch_width[SPECTRAL_SCAN_MODE_AGILE] =
-		target_if_spectral_find_agile_width(spectral, vdev_ch_width,
-						    is_80_80_agile);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -3078,66 +4684,101 @@ target_if_spectral_populate_chwidth(struct target_if_spectral *spectral,
  * @pdev: pointer to pdev
  * @cfreq1: center frequency 1
  * @cfreq2: center frequency 2
+ * @is_valid: Indicates weather the frequency is valid
  *
  * API to check whether given (cfreq1, cfreq2) pair forms a valid 80+80
  * combination
  *
- * Return: true or false
+ * Return: QDF_Status
  */
-static bool
+static QDF_STATUS
 target_if_spectral_is_valid_80p80_freq(struct wlan_objmgr_pdev *pdev,
-				       uint32_t cfreq1, uint32_t cfreq2)
+				       uint32_t cfreq1, uint32_t cfreq2,
+				       bool *is_valid)
 {
-	struct ch_params ch_params;
+	struct ch_params ch_params = {0};
 	enum channel_state chan_state1;
 	enum channel_state chan_state2;
 	struct wlan_objmgr_psoc *psoc;
+	struct ch_params temp_params = {0};
 
-	qdf_assert_always(pdev);
+	if (!is_valid) {
+		spectral_err("Argument(is_valid) is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (!pdev) {
+		spectral_err("pdev is null.");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
 	psoc = wlan_pdev_get_psoc(pdev);
-	qdf_assert_always(psoc);
+	if (!psoc) {
+		spectral_err("psoc is null.");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
 
 	/* In restricted 80P80 MHz enabled, only one 80+80 MHz
 	 * channel is supported with cfreq=5690 and cfreq=5775.
 	 */
 	if (wlan_psoc_nif_fw_ext_cap_get(
-				psoc, WLAN_SOC_RESTRICTED_80P80_SUPPORT))
-		return CHAN_WITHIN_RESTRICTED_80P80(cfreq1, cfreq2);
+				psoc, WLAN_SOC_RESTRICTED_80P80_SUPPORT)) {
+		*is_valid = CHAN_WITHIN_RESTRICTED_80P80(cfreq1, cfreq2);
+		return QDF_STATUS_SUCCESS;
+	}
 
 	ch_params.center_freq_seg1 = wlan_reg_freq_to_chan(pdev, cfreq2);
 	ch_params.mhz_freq_seg1 = cfreq2;
 	ch_params.ch_width = CH_WIDTH_80P80MHZ;
-	wlan_reg_set_channel_params_for_freq(pdev, cfreq1 - FREQ_OFFSET_10MHZ,
-					     0, &ch_params);
+	wlan_reg_set_channel_params_for_pwrmode(
+					pdev,
+					cfreq1 - FREQ_OFFSET_10MHZ,
+					0,
+					&ch_params,
+					REG_CURRENT_PWR_MODE);
 
-	if (ch_params.ch_width != CH_WIDTH_80P80MHZ)
-		return false;
+	if (ch_params.ch_width != CH_WIDTH_80P80MHZ) {
+		*is_valid = false;
+		return QDF_STATUS_SUCCESS;
+	}
 
 	if (ch_params.mhz_freq_seg0 != cfreq1 ||
-	    ch_params.mhz_freq_seg1 != cfreq2)
-		return false;
+	    ch_params.mhz_freq_seg1 != cfreq2) {
+		*is_valid = false;
+		return QDF_STATUS_SUCCESS;
+	}
 
-	chan_state1 = wlan_reg_get_5g_bonded_channel_state_for_freq(
+	temp_params.ch_width = CH_WIDTH_80MHZ;
+	chan_state1 = wlan_reg_get_5g_bonded_channel_state_for_pwrmode(
 				pdev,
 				ch_params.mhz_freq_seg0 - FREQ_OFFSET_10MHZ,
-				CH_WIDTH_80MHZ);
+				&temp_params,
+				REG_CURRENT_PWR_MODE);
 	if ((chan_state1 == CHANNEL_STATE_DISABLE) ||
-	    (chan_state1 == CHANNEL_STATE_INVALID))
-		return false;
+	    (chan_state1 == CHANNEL_STATE_INVALID)) {
+		*is_valid = false;
+		return QDF_STATUS_SUCCESS;
+	}
 
-	chan_state2 = wlan_reg_get_5g_bonded_channel_state_for_freq(
+	temp_params.ch_width = CH_WIDTH_80MHZ;
+	chan_state2 = wlan_reg_get_5g_bonded_channel_state_for_pwrmode(
 				pdev,
 				ch_params.mhz_freq_seg1 - FREQ_OFFSET_10MHZ,
-				CH_WIDTH_80MHZ);
+				&temp_params,
+				REG_CURRENT_PWR_MODE);
 	if ((chan_state2 == CHANNEL_STATE_DISABLE) ||
-	    (chan_state2 == CHANNEL_STATE_INVALID))
-		return false;
+	    (chan_state2 == CHANNEL_STATE_INVALID)) {
+		*is_valid = false;
+		return QDF_STATUS_SUCCESS;
+	}
 
 	if (abs(ch_params.mhz_freq_seg0 - ch_params.mhz_freq_seg1) <=
-	    FREQ_OFFSET_80MHZ)
-		return false;
+	    FREQ_OFFSET_80MHZ) {
+		*is_valid = false;
+		return QDF_STATUS_SUCCESS;
+	}
 
-	return true;
+	*is_valid = true;
+	return QDF_STATUS_SUCCESS;
 }
 
 /**
@@ -3168,11 +4809,13 @@ _target_if_set_spectral_config(struct target_if_spectral *spectral,
 	enum phy_ch_width ch_width[SPECTRAL_SCAN_MODE_MAX];
 	enum spectral_scan_mode m;
 	struct spectral_config_frequency center_freq = {0};
+	bool is_bw_supported;
+	struct wlan_objmgr_vdev *vdev;
+	enum phy_ch_width op_bw;
 
 	if (!err) {
 		spectral_err("Error code argument is null");
-		QDF_ASSERT(0);
-		return QDF_STATUS_E_FAILURE;
+		return QDF_STATUS_E_NULL_VALUE;
 	}
 	*err = SPECTRAL_SCAN_ERR_INVALID;
 
@@ -3214,8 +4857,34 @@ _target_if_set_spectral_config(struct target_if_spectral *spectral,
 		break;
 	case SPECTRAL_PARAM_SCAN_PERIOD:
 		sparams->ss_period = param->value;
+		if (sparams->ss_recapture && ((sparams->ss_period <
+		    SPECTRAL_RECAPTURE_SCAN_PERIOD_THRESHOLD) ||
+		    (smode == SPECTRAL_SCAN_MODE_AGILE))) {
+			sparams->ss_recapture = false;
+			spectral_err("FFT recapture cannot be enabled due to scan period: %d us or spectral scan mode: %d",
+				     sparams->ss_period, smode);
+		}
+		break;
+	case SPECTRAL_PARAM_FFT_RECAPTURE:
+		if (param->value) {
+			if (sparams->ss_period >=
+			    SPECTRAL_RECAPTURE_SCAN_PERIOD_THRESHOLD &&
+			    smode == SPECTRAL_SCAN_MODE_NORMAL) {
+				sparams->ss_recapture = true;
+			} else {
+				spectral_err("FFT recapture cannot be enabled due to scan period: %d us or spectral scan mode: %d",
+					     sparams->ss_period, smode);
+				sparams->ss_recapture = false;
+			}
+		} else {
+			sparams->ss_recapture = false;
+		}
 		break;
 	case SPECTRAL_PARAM_SCAN_COUNT:
+		if (param->value > param_min_max->scan_count_max) {
+			*err = SPECTRAL_SCAN_ERR_PARAM_INVALID_VALUE;
+			return QDF_STATUS_E_FAILURE;
+		}
 		sparams->ss_count = param->value;
 		break;
 	case SPECTRAL_PARAM_SHORT_REPORT:
@@ -3269,8 +4938,7 @@ _target_if_set_spectral_config(struct target_if_spectral *spectral,
 		sparams->ss_pwr_format = !!param->value;
 		break;
 	case SPECTRAL_PARAM_RPT_MODE:
-		if ((param->value < SPECTRAL_PARAM_RPT_MODE_MIN) ||
-		    (param->value > SPECTRAL_PARAM_RPT_MODE_MAX)) {
+		if (param->value > SPECTRAL_PARAM_RPT_MODE_MAX) {
 			*err = SPECTRAL_SCAN_ERR_PARAM_INVALID_VALUE;
 			return QDF_STATUS_E_FAILURE;
 		}
@@ -3393,10 +5061,14 @@ _target_if_set_spectral_config(struct target_if_spectral *spectral,
 		if (ch_width[smode] == CH_WIDTH_80P80MHZ) {
 			bool is_valid_80p80;
 
-			is_valid_80p80 = target_if_spectral_is_valid_80p80_freq(
+			status = target_if_spectral_is_valid_80p80_freq(
 						spectral->pdev_obj,
 						center_freq.cfreq1,
-						center_freq.cfreq2);
+						center_freq.cfreq2,
+						&is_valid_80p80);
+
+			if (QDF_IS_STATUS_ERROR(status))
+				return status;
 
 			if (!is_valid_80p80) {
 				spectral_err("Agile freq %u, %u is invalid 80+80 combination",
@@ -3410,6 +5082,47 @@ _target_if_set_spectral_config(struct target_if_spectral *spectral,
 		sparams->ss_frequency.cfreq1 = center_freq.cfreq1;
 		sparams->ss_frequency.cfreq2 = center_freq.cfreq2;
 
+		break;
+
+	case SPECTRAL_PARAM_CHAN_WIDTH:
+		if (param->value >= CH_WIDTH_INVALID) {
+			spectral_err("invalid sscan width: %u", param->value);
+			*err = SPECTRAL_SCAN_ERR_PARAM_INVALID_VALUE;
+			return QDF_STATUS_E_FAILURE;
+		}
+
+		vdev = target_if_spectral_get_vdev(spectral, smode);
+		if (!vdev) {
+			spectral_err("vdev is null");
+			return QDF_STATUS_E_NULL_VALUE;
+		}
+		op_bw = target_if_vdev_get_ch_width(vdev);
+		wlan_objmgr_vdev_release_ref(vdev, WLAN_SPECTRAL_ID);
+
+		/* Validate the bandwidth */
+		status = target_if_is_sscan_bw_supported(
+				spectral, smode,
+				param->value, op_bw, &is_bw_supported,
+				spectral->params[SPECTRAL_SCAN_MODE_AGILE].
+				ss_frequency.cfreq2 > 0);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			spectral_err("Unable to check if given sscan_bw is supported");
+			return QDF_STATUS_E_FAILURE;
+		}
+
+		if (!is_bw_supported) {
+			spectral_err("sscan bw(%u) is not supported for the current operating width(%u) and sscan mode(%u)",
+				     param->value, op_bw, smode);
+			*err = SPECTRAL_SCAN_ERR_PARAM_INVALID_VALUE;
+			return QDF_STATUS_E_FAILURE;
+		}
+
+		sparams->ss_bandwidth = param->value;
+		spectral->sscan_width_configured[smode] = true;
+
+		break;
+	case SPECTRAL_PARAM_COMPLETION_TIMEOUT:
+		sparams->ss_completion_timeout = param->value;
 		break;
 	}
 
@@ -3431,8 +5144,7 @@ target_if_set_spectral_config(struct wlan_objmgr_pdev *pdev,
 
 	if (!err) {
 		spectral_err("Error code argument is null");
-		QDF_ASSERT(0);
-		return QDF_STATUS_E_FAILURE;
+		return QDF_STATUS_E_NULL_VALUE;
 	}
 	*err = SPECTRAL_SCAN_ERR_INVALID;
 
@@ -3482,7 +5194,6 @@ target_if_set_spectral_config(struct wlan_objmgr_pdev *pdev,
 /**
  * target_if_get_fft_bin_count() - Get fft bin count for a given fft length
  * @fft_len: FFT length
- * @pdev: Pointer to pdev object
  *
  * API to get fft bin count for a given fft length
  *
@@ -3612,6 +5323,49 @@ target_if_get_spectral_config(struct wlan_objmgr_pdev *pdev,
 	return QDF_STATUS_SUCCESS;
 }
 
+#ifdef WLAN_FEATURE_11BE
+/**
+ * target_if_spectral_get_num_detectors_for_higher_bws() - Get number of
+ * Spectral detectors for higher bandwidths
+ * @spectral: Pointer to target if Spectral object
+ * @ch_width: channel width
+ * @num_detectors: Pointer to the variable to store number of Spectral detectors
+ *
+ * API to get number of Spectral detectors used for scan in the given channel
+ * width.
+ *
+ * Return: QDF_STATUS_SUCCESS on success, QDF_STATUS_E_INVAL on failure
+ */
+static QDF_STATUS
+target_if_spectral_get_num_detectors_for_higher_bws(
+				struct target_if_spectral *spectral,
+				enum phy_ch_width ch_width,
+				uint32_t *num_detectors)
+{
+	switch (ch_width) {
+	case CH_WIDTH_320MHZ:
+		*num_detectors = spectral->capability.num_detectors_320mhz;
+		break;
+
+	default:
+		spectral_err("Unsupported channel width %d", ch_width);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+#else
+static QDF_STATUS
+target_if_spectral_get_num_detectors_for_higher_bws(
+				struct target_if_spectral *spectral,
+				enum phy_ch_width ch_width,
+				uint32_t *num_detectors)
+{
+	spectral_err("Unsupported channel width %d", ch_width);
+	return QDF_STATUS_E_INVAL;
+}
+#endif
+
 /**
  * target_if_spectral_get_num_detectors() - Get number of Spectral detectors
  * @spectral: Pointer to target if Spectral object
@@ -3665,8 +5419,8 @@ target_if_spectral_get_num_detectors(struct target_if_spectral *spectral,
 		break;
 
 	default:
-		spectral_err("Unsupported channel width %d", ch_width);
-		return QDF_STATUS_E_INVAL;
+		return target_if_spectral_get_num_detectors_for_higher_bws(
+			spectral, ch_width, num_detectors);
 	}
 
 	return QDF_STATUS_SUCCESS;
@@ -3692,6 +5446,7 @@ target_if_spectral_finite_scan_init(struct target_if_spectral *spectral,
 	uint32_t num_detectors;
 	QDF_STATUS status;
 	uint16_t sscan_count;
+	uint32_t ss_completion_timeout;
 
 	if (!spectral) {
 		spectral_err("target if spectral object is null");
@@ -3714,9 +5469,16 @@ target_if_spectral_finite_scan_init(struct target_if_spectral *spectral,
 
 	finite_scan = &spectral->finite_scan[smode];
 	sscan_count =  spectral->params[smode].ss_count;
+	ss_completion_timeout =  spectral->params[smode].ss_completion_timeout;
 
 	finite_scan->finite_spectral_scan =  true;
-	finite_scan->num_reports_expected = num_detectors * sscan_count;
+	finite_scan->is_scan_complete =  false;
+	finite_scan->num_reports_expected
+		= finite_scan->num_reports_requested
+		= num_detectors * sscan_count;
+
+	target_if_spectral_scan_start_timer(spectral, smode,
+					    ss_completion_timeout);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -3782,15 +5544,6 @@ target_if_spectral_scan_enable_params(struct target_if_spectral *spectral,
 	/* check if extension channel is present */
 	extension_channel = p_sops->get_extension_channel(spectral, smode);
 	current_channel = p_sops->get_current_channel(spectral, smode);
-
-	status = target_if_spectral_populate_chwidth(
-			spectral, spectral->ch_width,
-			spectral->params[SPECTRAL_SCAN_MODE_AGILE].
-			ss_frequency.cfreq2 > 0);
-	if (QDF_IS_STATUS_ERROR(status)) {
-		spectral_err("Failed to get channel widths");
-		return 1;
-	}
 
 	if (spectral->capability.advncd_spectral_cap) {
 		spectral->lb_edge_extrabins = 0;
@@ -4029,6 +5782,15 @@ target_if_spectral_scan_enable_params(struct target_if_spectral *spectral,
 	spectral->num_spectral_data = 0;
 
 	if (!p_sops->is_spectral_active(spectral, smode)) {
+		status =
+		    spectral->spectral_buf_cb.reset_transport_channel(pdev);
+
+		if (QDF_IS_STATUS_ERROR(status)) {
+			spectral_err
+				("Failed to reset transport specific buffer.");
+			return 1;
+		}
+
 		p_sops->configure_spectral(spectral, spectral_params, smode);
 		spectral->rparams.marker[smode].is_valid = false;
 
@@ -4071,35 +5833,61 @@ target_if_is_aspectral_prohibited_by_adfs(struct wlan_objmgr_psoc *psoc,
 {
 	bool *is_aspectral_prohibited = arg;
 	struct wlan_objmgr_pdev *cur_pdev = object;
-	bool is_agile_dfs_enabled_cur_pdev = false;
+	bool is_agile_precac_enabled_cur_pdev = false;
+	bool is_agile_rcac_enabled_cur_pdev = false;
 	QDF_STATUS status;
 
-	qdf_assert_always(is_aspectral_prohibited);
+	if (!is_aspectral_prohibited) {
+		spectral_err("Arg(Indication flag for agile spectral prohibition) is null.");
+		return;
+	}
+
 	if (*is_aspectral_prohibited)
 		return;
 
-	qdf_assert_always(psoc);
-	qdf_assert_always(cur_pdev);
+	if (!psoc) {
+		spectral_err("psoc is null.");
+		*is_aspectral_prohibited = true;
+		return;
+	}
+
+	if (!cur_pdev) {
+		spectral_err("Current pdev is null.");
+		*is_aspectral_prohibited = true;
+		return;
+	}
 
 	status = ucfg_dfs_get_agile_precac_enable
 				(cur_pdev,
-				 &is_agile_dfs_enabled_cur_pdev);
+				 &is_agile_precac_enabled_cur_pdev);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		spectral_err("Get agile precac failed, prohibiting aSpectral");
 		*is_aspectral_prohibited = true;
 		return;
 	}
 
-	if (is_agile_dfs_enabled_cur_pdev) {
-		spectral_err("aDFS is in progress on one of the pdevs");
+	status = ucfg_dfs_get_rcac_enable(cur_pdev,
+					  &is_agile_rcac_enabled_cur_pdev);
+
+	if (QDF_IS_STATUS_ERROR(status)) {
+		spectral_err("Get agile RCAC failed, prohibiting aSpectral");
+		*is_aspectral_prohibited = true;
+		return;
+	}
+
+	if (is_agile_precac_enabled_cur_pdev) {
+		spectral_err("aDFS preCAC is in progress on one of the pdevs");
+		*is_aspectral_prohibited = true;
+	} else if (is_agile_rcac_enabled_cur_pdev) {
+		spectral_err("aDFS RCAC is in progress on one of the pdevs");
 		*is_aspectral_prohibited = true;
 	}
 }
 
 /**
  * target_if_get_curr_band() - Get current operating band of pdev
- *
  * @pdev: pointer to pdev object
+ * @vdev_id: id of vdev
  *
  * API to get current operating band of a given pdev.
  *
@@ -4303,6 +6091,255 @@ target_if_is_agile_supported_cur_chmask(struct target_if_spectral *spectral,
 	return QDF_STATUS_SUCCESS;
 }
 
+#define INVALID_SPAN_NUM (-1)
+/**
+ * target_if_spectral_get_num_spans() - Get number of spans for a given sscan_bw
+ * @pdev: Pointer to pdev object
+ * @sscan_bw: Spectral scan bandwidth
+ *
+ * Return: Number of spans on success, INVALID_SPAN_NUM on failure
+ */
+static int
+target_if_spectral_get_num_spans(
+		struct wlan_objmgr_pdev *pdev,
+		enum phy_ch_width sscan_bw)
+{
+	struct wlan_objmgr_psoc *psoc;
+	int num_spans;
+
+	if (!pdev) {
+		spectral_err_rl("pdev is null");
+		return INVALID_SPAN_NUM;
+	}
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc) {
+		spectral_err_rl("psoc is null");
+		return INVALID_SPAN_NUM;
+	}
+
+	if (sscan_bw == CH_WIDTH_80P80MHZ) {
+		num_spans = 2;
+		if (wlan_psoc_nif_fw_ext_cap_get(
+		    psoc, WLAN_SOC_RESTRICTED_80P80_SUPPORT))
+			/* 5 MHz frequency span in restricted 80p80 case */
+			num_spans += 1;
+	} else {
+		num_spans = 1;
+	}
+
+	return num_spans;
+}
+
+#ifdef OPTIMIZED_SAMP_MESSAGE
+/**
+ * target_if_spectral_populate_session_report_info() - Populate per-session
+ * report level information.
+ *
+ * @spectral: Pointer to Spectral object
+ * @smode: Spectral scan mode
+ *
+ * Return: Success/Failure
+ */
+static QDF_STATUS
+target_if_spectral_populate_session_report_info(
+				struct target_if_spectral *spectral,
+				enum spectral_scan_mode smode)
+{
+	struct per_session_report_info *rpt_info;
+
+	if (!spectral) {
+		spectral_err_rl("Spectral LMAC object is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+	if (smode >= SPECTRAL_SCAN_MODE_MAX) {
+		spectral_err_rl("Invalid Spectral scan mode");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+
+	qdf_spin_lock_bh(&spectral->session_report_info_lock);
+	/* Fill per-session report information, based on the spectral mode */
+	rpt_info = &spectral->report_info[smode];
+
+	rpt_info->operating_bw = spectral->ch_width[SPECTRAL_SCAN_MODE_NORMAL];
+	rpt_info->sscan_bw = spectral->ch_width[smode];
+	rpt_info->sscan_cfreq1 = spectral->params[smode].ss_frequency.cfreq1;
+	rpt_info->sscan_cfreq2 = spectral->params[smode].ss_frequency.cfreq2;
+	rpt_info->num_spans = target_if_spectral_get_num_spans(
+						spectral->pdev_obj,
+						rpt_info->sscan_bw);
+
+	if (rpt_info->num_spans == INVALID_SPAN_NUM) {
+		spectral_err_rl("Invalid number of spans: %u",
+				rpt_info->num_spans);
+		return QDF_STATUS_E_INVAL;
+	}
+	rpt_info->valid = true;
+
+	qdf_spin_unlock_bh(&spectral->session_report_info_lock);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * target_if_spectral_populate_session_det_host_info() - Populate per-session
+ * detector level information that is known to the Host
+ *
+ * @spectral: Pointer to Spectral object
+ * @smode: Spectral scan mode
+ *
+ * Return: Success/Failure
+ */
+static QDF_STATUS
+target_if_spectral_populate_session_det_host_info(
+				struct target_if_spectral *spectral,
+				enum spectral_scan_mode smode)
+{
+	struct per_session_report_info *rpt_info;
+	struct sscan_detector_list *detector_list;
+	struct wlan_objmgr_psoc *psoc;
+	uint16_t dest_det_idx = 0;
+	uint16_t dest_span_idx = 0;
+	bool is_sec80 = false;
+	uint8_t det, dest_det;
+
+	if (!spectral) {
+		spectral_err_rl("Spectral LMAC object is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+	if (smode >= SPECTRAL_SCAN_MODE_MAX) {
+		spectral_err_rl("Invalid Spectral scan mode");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	if (!spectral->pdev_obj) {
+		spectral_err_rl("Spectral PDEV is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	psoc = wlan_pdev_get_psoc(spectral->pdev_obj);
+	if (!psoc) {
+		spectral_err_rl("psoc is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	qdf_spin_lock_bh(&spectral->session_report_info_lock);
+	rpt_info = &spectral->report_info[smode];
+
+	qdf_spin_lock_bh(&spectral->detector_list_lock);
+	/* Fill per-sesion detector-level information */
+	detector_list = &spectral->detector_list[smode][rpt_info->sscan_bw];
+
+	for (det = 0; det < detector_list->num_detectors; det++) {
+		struct per_session_det_map *det_map;
+
+		qdf_spin_lock_bh(&spectral->session_det_map_lock);
+		det_map = &spectral->det_map[detector_list->detectors[det]];
+		if (detector_list->num_detectors > 1) {
+			if (det == 0) {
+				det_map->buf_type = SPECTRAL_MSG_BUF_NEW;
+				det_map->send_to_upper_layers = false;
+			} else if (det == detector_list->num_detectors - 1) {
+				det_map->buf_type = SPECTRAL_MSG_BUF_SAVED;
+				det_map->send_to_upper_layers = true;
+			} else {
+				/* middle fragments */
+				det_map->buf_type = SPECTRAL_MSG_BUF_SAVED;
+				det_map->send_to_upper_layers = false;
+			}
+		} else {
+			det_map->buf_type = SPECTRAL_MSG_BUF_NEW;
+			det_map->send_to_upper_layers = true;
+		}
+
+		det_map->num_dest_det_info = 1;
+		if (rpt_info->sscan_bw == CH_WIDTH_80P80MHZ &&
+		    wlan_psoc_nif_fw_ext_cap_get(
+		    psoc, WLAN_SOC_RESTRICTED_80P80_SUPPORT)) {
+			/**
+			 * In 165MHz case, 1 Spectral HW detector maps to 3
+			 * detectors in SAMP msg.
+			 */
+			det_map->num_dest_det_info += 2;
+		}
+
+		for (dest_det = 0; dest_det < det_map->num_dest_det_info;
+		     dest_det++) {
+			struct per_session_dest_det_info *map_det_info;
+
+			map_det_info = &det_map->dest_det_info[dest_det];
+			map_det_info->freq_span_id = dest_span_idx;
+			map_det_info->det_id = dest_det_idx;
+			map_det_info->is_sec80 = is_sec80;
+			if (rpt_info->sscan_bw == CH_WIDTH_80P80MHZ) {
+			/* Increment span ID for non-contiguous modes */
+				dest_det_idx = 0;
+				dest_span_idx++;
+			} else {
+			/* Increment detector ID for contiguous modes */
+				dest_det_idx++;
+			}
+			is_sec80 = !is_sec80;
+		}
+		det_map->det_map_valid[smode] = true;
+		qdf_spin_unlock_bh(&spectral->session_det_map_lock);
+	}
+	qdf_spin_unlock_bh(&spectral->detector_list_lock);
+	qdf_spin_unlock_bh(&spectral->session_report_info_lock);
+
+	return QDF_STATUS_SUCCESS;
+}
+
+#else
+static QDF_STATUS
+target_if_spectral_populate_session_report_info(
+				struct target_if_spectral *spectral,
+				enum spectral_scan_mode smode)
+{
+	return QDF_STATUS_SUCCESS;
+}
+
+static QDF_STATUS
+target_if_spectral_populate_session_det_host_info(
+				struct target_if_spectral *spectral,
+				enum spectral_scan_mode smode)
+{
+	return QDF_STATUS_SUCCESS;
+}
+#endif /* OPTIMIZED_SAMP_MESSAGE */
+
+QDF_STATUS
+spectral_is_session_info_expected_from_target(struct wlan_objmgr_pdev *pdev,
+					      bool *is_session_info_expected)
+{
+	struct wlan_objmgr_psoc *psoc;
+	struct wmi_unified *wmi_handle;
+
+	if (!pdev) {
+		spectral_err("pdev is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc) {
+		spectral_err("psoc is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	wmi_handle =  get_wmi_unified_hdl_from_psoc(psoc);
+	if (!wmi_handle) {
+		spectral_err("wmi handle is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	*is_session_info_expected = target_if_spectral_wmi_service_enabled(
+				psoc, wmi_handle,
+				wmi_service_spectral_session_info_support);
+
+	return QDF_STATUS_SUCCESS;
+}
+
 QDF_STATUS
 target_if_start_spectral_scan(struct wlan_objmgr_pdev *pdev,
 			      uint8_t vdev_id,
@@ -4313,11 +6350,12 @@ target_if_start_spectral_scan(struct wlan_objmgr_pdev *pdev,
 	struct target_if_spectral *spectral;
 	struct wlan_objmgr_psoc *psoc;
 	enum reg_wifi_band band;
+	QDF_STATUS ret;
+	bool is_session_info_expected;
 
 	if (!err) {
 		spectral_err("Error code argument is null");
-		QDF_ASSERT(0);
-		return QDF_STATUS_E_FAILURE;
+		return QDF_STATUS_E_NULL_VALUE;
 	}
 	*err = SPECTRAL_SCAN_ERR_INVALID;
 
@@ -4446,13 +6484,12 @@ target_if_start_spectral_scan(struct wlan_objmgr_pdev *pdev,
 		spectral->params_valid[smode] = true;
 	}
 
-	qdf_spin_lock(&spectral->spectral_lock);
+	qdf_spin_lock_bh(&spectral->spectral_lock);
 	if (smode == SPECTRAL_SCAN_MODE_AGILE) {
 		QDF_STATUS status;
 		bool is_overlapping;
 		enum phy_ch_width ch_width[SPECTRAL_SCAN_MODE_MAX];
 		enum spectral_scan_mode m;
-		enum phy_ch_width op_ch_width;
 		enum phy_ch_width agile_ch_width;
 
 		m = SPECTRAL_SCAN_MODE_NORMAL;
@@ -4462,18 +6499,22 @@ target_if_start_spectral_scan(struct wlan_objmgr_pdev *pdev,
 			(spectral, ch_width, spectral->params
 			 [SPECTRAL_SCAN_MODE_AGILE].ss_frequency.cfreq2 > 0);
 		if (QDF_IS_STATUS_ERROR(status)) {
-			qdf_spin_unlock(&spectral->spectral_lock);
+			qdf_spin_unlock_bh(&spectral->spectral_lock);
 			spectral_err("Failed to populate channel width");
 			return QDF_STATUS_E_FAILURE;
 		}
-		op_ch_width = ch_width[SPECTRAL_SCAN_MODE_NORMAL];
 		agile_ch_width = ch_width[SPECTRAL_SCAN_MODE_AGILE];
 
-		if (!spectral->params[smode].ss_frequency.cfreq1 ||
-		    (agile_ch_width == CH_WIDTH_80P80MHZ &&
-		    !spectral->params[smode].ss_frequency.cfreq2)) {
+		if (!spectral->params[smode].ss_frequency.cfreq1) {
 			*err = SPECTRAL_SCAN_ERR_PARAM_NOT_INITIALIZED;
-			qdf_spin_unlock(&spectral->spectral_lock);
+			qdf_spin_unlock_bh(&spectral->spectral_lock);
+			spectral_err("Agile Spectral cfreq1 is 0");
+			return QDF_STATUS_E_FAILURE;
+		} else if (agile_ch_width == CH_WIDTH_80P80MHZ &&
+			   !spectral->params[smode].ss_frequency.cfreq2) {
+			*err = SPECTRAL_SCAN_ERR_PARAM_NOT_INITIALIZED;
+			qdf_spin_unlock_bh(&spectral->spectral_lock);
+			spectral_err("Agile Spectral cfreq2 is 0");
 			return QDF_STATUS_E_FAILURE;
 		}
 
@@ -4482,13 +6523,69 @@ target_if_start_spectral_scan(struct wlan_objmgr_pdev *pdev,
 				 &spectral->params[smode].ss_frequency,
 				 &is_overlapping);
 		if (QDF_IS_STATUS_ERROR(status)) {
-			qdf_spin_unlock(&spectral->spectral_lock);
+			qdf_spin_unlock_bh(&spectral->spectral_lock);
 			return QDF_STATUS_E_FAILURE;
 		}
 
 		if (is_overlapping) {
 			*err = SPECTRAL_SCAN_ERR_PARAM_INVALID_VALUE;
-			qdf_spin_unlock(&spectral->spectral_lock);
+			qdf_spin_unlock_bh(&spectral->spectral_lock);
+			return QDF_STATUS_E_FAILURE;
+		}
+	}
+
+	ret = target_if_spectral_check_buffer_size
+				(spectral->pdev_obj,
+				 spectral->params[smode].ss_fft_size,
+				 spectral->params[smode].ss_rpt_mode);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		qdf_spin_unlock_bh(&spectral->spectral_lock);
+		spectral_err("Check buffer size failed");
+		return ret;
+	}
+
+	/* Populate detectot list first */
+	ret = target_if_spectral_detector_list_init(spectral);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		qdf_spin_unlock_bh(&spectral->spectral_lock);
+		spectral_err("Failed to initialize detector list");
+		return ret;
+	}
+
+	ret = target_if_spectral_populate_chwidth(
+			spectral, spectral->ch_width,
+			spectral->params[SPECTRAL_SCAN_MODE_AGILE].
+			ss_frequency.cfreq2 > 0);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		qdf_spin_unlock_bh(&spectral->spectral_lock);
+		spectral_err("Failed to get channel widths");
+		return ret;
+	}
+
+	ret = spectral_is_session_info_expected_from_target(
+				spectral->pdev_obj,
+				&is_session_info_expected);
+	if (QDF_IS_STATUS_ERROR(ret)) {
+		qdf_spin_unlock_bh(&spectral->spectral_lock);
+		spectral_err("Failed to check if session info is expected");
+		return ret;
+	}
+
+	/* If FW doesn't send session info, populate it */
+	if (!is_session_info_expected) {
+		ret = target_if_spectral_populate_session_report_info(spectral,
+								      smode);
+		if (QDF_IS_STATUS_ERROR(ret)) {
+			qdf_spin_unlock_bh(&spectral->spectral_lock);
+			spectral_err("Failed to populate per-session report info");
+			return QDF_STATUS_E_FAILURE;
+		}
+
+		ret = target_if_spectral_populate_session_det_host_info(
+					spectral, smode);
+		if (QDF_IS_STATUS_ERROR(ret)) {
+			qdf_spin_unlock_bh(&spectral->spectral_lock);
+			spectral_err("Failed to populate per-session detector info");
 			return QDF_STATUS_E_FAILURE;
 		}
 	}
@@ -4496,7 +6593,9 @@ target_if_start_spectral_scan(struct wlan_objmgr_pdev *pdev,
 	target_if_spectral_scan_enable_params(spectral,
 					      &spectral->params[smode], smode,
 					      err);
-	qdf_spin_unlock(&spectral->spectral_lock);
+
+	spectral->sscan_width_configured[smode] = false;
+	qdf_spin_unlock_bh(&spectral->spectral_lock);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -4508,11 +6607,22 @@ target_if_stop_spectral_scan(struct wlan_objmgr_pdev *pdev,
 {
 	struct target_if_spectral_ops *p_sops;
 	struct target_if_spectral *spectral;
+	uint8_t det;
+	QDF_STATUS status;
+
+	if (!pdev) {
+		spectral_err("pdev object is NULL");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (target_if_spectral_is_feature_disabled_pdev(pdev)) {
+		spectral_info("Spectral feature is disabled");
+		return QDF_STATUS_COMP_DISABLED;
+	}
 
 	if (!err) {
 		spectral_err("Error code argument is null");
-		QDF_ASSERT(0);
-		return QDF_STATUS_E_FAILURE;
+		return QDF_STATUS_E_NULL_VALUE;
 	}
 	*err = SPECTRAL_SCAN_ERR_INVALID;
 
@@ -4522,10 +6632,6 @@ target_if_stop_spectral_scan(struct wlan_objmgr_pdev *pdev,
 		return QDF_STATUS_E_FAILURE;
 	}
 
-	if (!pdev) {
-		spectral_err("pdev object is NUll ");
-		return QDF_STATUS_E_FAILURE;
-	}
 	spectral = get_target_if_spectral_handle_from_pdev(pdev);
 	if (!spectral) {
 		spectral_err("Spectral LMAC object is NUll ");
@@ -4533,7 +6639,14 @@ target_if_stop_spectral_scan(struct wlan_objmgr_pdev *pdev,
 	}
 	p_sops = GET_TARGET_IF_SPECTRAL_OPS(spectral);
 
-	qdf_spin_lock(&spectral->spectral_lock);
+	/* Cancel timer before acquiring the lock as the timer handler
+	 * would attempt to acquire the lock to send timeout event.
+	 * Cancelling timer after acquiring the lock would cause a
+	 * deadlock.
+	 */
+	target_if_spectral_scan_cancel_timer(spectral, smode);
+
+	qdf_spin_lock_bh(&spectral->spectral_lock);
 	p_sops->stop_spectral_scan(spectral, smode);
 	if (spectral->classify_scan) {
 		/* TODO : Check if this logic is necessary */
@@ -4547,7 +6660,26 @@ target_if_stop_spectral_scan(struct wlan_objmgr_pdev *pdev,
 	spectral->send_single_packet = 0;
 	spectral->sc_spectral_scan = 0;
 
-	qdf_spin_unlock(&spectral->spectral_lock);
+	status = spectral->spectral_buf_cb.reset_transport_channel(pdev);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		qdf_spin_unlock_bh(&spectral->spectral_lock);
+		spectral_err
+			("Failed to reset transport specific buffer.");
+		return status;
+	}
+
+	qdf_spin_lock_bh(&spectral->session_det_map_lock);
+	for (det = 0; det < MAX_DETECTORS_PER_PDEV; det++)
+		spectral->det_map[det].det_map_valid[smode] = false;
+
+	qdf_spin_unlock_bh(&spectral->session_det_map_lock);
+
+	/* Mark report info as invalid */
+	qdf_spin_lock_bh(&spectral->session_report_info_lock);
+	spectral->report_info[smode].valid = false;
+	qdf_spin_unlock_bh(&spectral->session_report_info_lock);
+
+	qdf_spin_unlock_bh(&spectral->spectral_lock);
 
 	return QDF_STATUS_SUCCESS;
 }
@@ -4568,23 +6700,33 @@ target_if_is_spectral_active(struct wlan_objmgr_pdev *pdev,
 	struct target_if_spectral *spectral = NULL;
 	struct target_if_spectral_ops *p_sops = NULL;
 
+	if (!pdev) {
+		spectral_err("pdev is null");
+		return false;
+	}
+
+	if (target_if_spectral_is_feature_disabled_pdev(pdev)) {
+		spectral_info("Spectral feature is disabled");
+		return false;
+	}
+
 	spectral = get_target_if_spectral_handle_from_pdev(pdev);
 
 	if (!spectral) {
 		spectral_err("SPECTRAL : Module doesn't exist");
-		return QDF_STATUS_E_FAILURE;
+		return false;
 	}
 
 	p_sops = GET_TARGET_IF_SPECTRAL_OPS(spectral);
 
 	if (!p_sops) {
 		spectral_err("p_sops is null");
-		return QDF_STATUS_E_FAILURE;
+		return false;
 	}
 
 	if (smode >= SPECTRAL_SCAN_MODE_MAX) {
 		spectral_err("Invalid Spectral mode %u", smode);
-		return QDF_STATUS_E_FAILURE;
+		return false;
 	}
 
 	return p_sops->is_spectral_active(spectral, smode);
@@ -4610,19 +6752,19 @@ target_if_is_spectral_enabled(struct wlan_objmgr_pdev *pdev,
 
 	if (!spectral) {
 		spectral_err("SPECTRAL : Module doesn't exist");
-		return QDF_STATUS_E_FAILURE;
+		return false;
 	}
 
 	p_sops = GET_TARGET_IF_SPECTRAL_OPS(spectral);
 
 	if (!p_sops) {
 		spectral_err("p_sops is null");
-		return QDF_STATUS_E_FAILURE;
+		return false;
 	}
 
 	if (smode >= SPECTRAL_SCAN_MODE_MAX) {
 		spectral_err("Invalid Spectral mode %u", smode);
-		return QDF_STATUS_E_FAILURE;
+		return false;
 	}
 
 	return p_sops->is_spectral_enabled(spectral, smode);
@@ -5026,16 +7168,16 @@ target_if_register_spectral_tgt_ops(struct wlan_objmgr_psoc *psoc,
 }
 
 /**
- * target_if_register_netlink_cb() - Register Netlink callbacks
+ * target_if_register_buffer_cb() - Register buffer callbacks
  * @pdev: Pointer to pdev object
- * @nl_cb: Netlink callbacks to register
+ * @spectral_buf_cb: Netlink/Streamfs callbacks to register
  *
  * Return: void
  */
 static void
-target_if_register_netlink_cb(
+target_if_register_buffer_cb(
 	struct wlan_objmgr_pdev *pdev,
-	struct spectral_nl_cb *nl_cb)
+	struct spectral_buffer_cb *spectral_buf_cb)
 {
 	struct target_if_spectral *spectral = NULL;
 
@@ -5046,23 +7188,28 @@ target_if_register_netlink_cb(
 		return;
 	}
 
-	qdf_mem_copy(&spectral->nl_cb, nl_cb, sizeof(struct spectral_nl_cb));
+	qdf_mem_copy(&spectral->spectral_buf_cb, spectral_buf_cb,
+		     sizeof(struct spectral_buffer_cb));
 
-	if (spectral->use_nl_bcast)
-		spectral->send_phy_data = spectral->nl_cb.send_nl_bcast;
-	else
-		spectral->send_phy_data = spectral->nl_cb.send_nl_unicast;
+	if (spectral->use_bcast) {
+		spectral->send_phy_data =
+			spectral->spectral_buf_cb.send_bcast;
+	} else {
+		spectral->send_phy_data =
+			spectral->spectral_buf_cb.send_unicast;
+	}
 }
 
 /**
- * target_if_use_nl_bcast() - Get whether to use broadcast/unicast while sending
- * Netlink messages to the application layer
+ * target_if_use_broadcast() - Set whether to use broadcast/unicast while
+ * sending messages to the application layer
  * @pdev: Pointer to pdev object
+ * @use_bcast: true for broadcast, false for unicast
  *
- * Return: true for broadcast, false for unicast
+ * Return: QDF_STATUS
  */
-static bool
-target_if_use_nl_bcast(struct wlan_objmgr_pdev *pdev)
+static QDF_STATUS
+target_if_use_broadcast(struct wlan_objmgr_pdev *pdev, bool use_bcast)
 {
 	struct target_if_spectral *spectral = NULL;
 
@@ -5070,20 +7217,21 @@ target_if_use_nl_bcast(struct wlan_objmgr_pdev *pdev)
 
 	if (!spectral) {
 		spectral_err("SPECTRAL : Module doesn't exist");
-		return false;
+		return QDF_STATUS_E_NULL_VALUE;
 	}
 
-	return spectral->use_nl_bcast;
+	spectral->use_bcast = use_bcast;
+	return QDF_STATUS_SUCCESS;
 }
 
 /**
- * target_if_deregister_netlink_cb() - De-register Netlink callbacks
+ * target_if_deregister_buffer_cb() - De-register buffer callbacks
  * @pdev: Pointer to pdev object
  *
  * Return: void
  */
 static void
-target_if_deregister_netlink_cb(struct wlan_objmgr_pdev *pdev)
+target_if_deregister_buffer_cb(struct wlan_objmgr_pdev *pdev)
 {
 	struct target_if_spectral *spectral = NULL;
 
@@ -5093,7 +7241,8 @@ target_if_deregister_netlink_cb(struct wlan_objmgr_pdev *pdev)
 		return;
 	}
 
-	qdf_mem_zero(&spectral->nl_cb, sizeof(struct spectral_nl_cb));
+	qdf_mem_zero(&spectral->spectral_buf_cb,
+		     sizeof(struct spectral_buffer_cb));
 }
 
 static int
@@ -5354,6 +7503,196 @@ target_if_spectral_get_psoc_from_scn_handle(ol_scn_t scn)
 
 	return ops_tgt.tgt_get_psoc_from_scn_hdl(scn);
 }
+
+/**
+ * target_if_extract_pdev_spectral_session_chan_info() - Wrapper
+ * function to extract channel information for a spectral scan session
+ * @psoc: Pointer to psoc object
+ * @evt_buf: Event buffer
+ * @chan_info: Spectral session channel information data structure to be filled
+ * by this API
+ *
+ * Return: QDF_STATUS of operation
+ */
+static QDF_STATUS
+target_if_extract_pdev_spectral_session_chan_info(
+			struct wlan_objmgr_psoc *psoc,
+			void *evt_buf,
+			struct spectral_session_chan_info *chan_info)
+{
+	wmi_unified_t wmi_handle;
+	struct target_if_psoc_spectral *psoc_spectral;
+
+	wmi_handle = GET_WMI_HDL_FROM_PSOC(psoc);
+	if (!wmi_handle) {
+		spectral_err("WMI handle is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	psoc_spectral = get_target_if_spectral_handle_from_psoc(psoc);
+	if (!psoc_spectral) {
+		spectral_err("spectral object is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	return psoc_spectral->wmi_ops.extract_pdev_spectral_session_chan_info(
+			wmi_handle, evt_buf, chan_info);
+}
+
+/**
+ * target_if_extract_pdev_spectral_session_detector_info() - Wrapper
+ * function to extract detector information for a spectral scan session
+ * @psoc: Pointer to psoc object
+ * @evt_buf: Event buffer
+ * @det_info: Spectral session detector information data structure to be filled
+ * by this API
+ * @det_info_idx: index in the array of spectral scan detector info TLVs
+ *
+ * Return: QDF_STATUS of operation
+ */
+static QDF_STATUS
+target_if_extract_pdev_spectral_session_detector_info(
+			struct wlan_objmgr_psoc *psoc, void *evt_buf,
+			struct spectral_session_det_info *det_info,
+			uint8_t det_info_idx)
+{
+	wmi_unified_t wmi_handle;
+	struct target_if_psoc_spectral *psoc_spectral;
+
+	wmi_handle = GET_WMI_HDL_FROM_PSOC(psoc);
+	if (!wmi_handle) {
+		spectral_err("WMI handle is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	psoc_spectral = get_target_if_spectral_handle_from_psoc(psoc);
+	if (!psoc_spectral) {
+		spectral_err("spectral object is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	return psoc_spectral->wmi_ops.
+			extract_pdev_spectral_session_detector_info(
+				wmi_handle, evt_buf, det_info, det_info_idx);
+}
+
+/**
+ * target_if_wmi_extract_spectral_caps_fixed_param() - Wrapper function to
+ * extract fixed params from Spectral capabilities WMI event
+ * @psoc: Pointer to psoc object
+ * @evt_buf: Event buffer
+ * @param: Spectral capabilities event parameters data structure to be filled
+ * by this API
+ *
+ * Return: QDF_STATUS of operation
+ */
+QDF_STATUS
+target_if_wmi_extract_spectral_caps_fixed_param(
+			struct wlan_objmgr_psoc *psoc,
+			uint8_t *evt_buf,
+			struct spectral_capabilities_event_params *param)
+{
+	struct target_if_psoc_spectral *psoc_spectral;
+	wmi_unified_t wmi_handle;
+
+	if (!psoc) {
+		spectral_err("psoc is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	wmi_handle = GET_WMI_HDL_FROM_PSOC(psoc);
+	if (!wmi_handle) {
+		spectral_err("WMI handle is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	psoc_spectral = get_target_if_spectral_handle_from_psoc(psoc);
+	if (!psoc_spectral) {
+		spectral_err("spectral object is null");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	return psoc_spectral->wmi_ops.extract_spectral_caps_fixed_param(
+			wmi_handle, evt_buf, param);
+}
+
+/**
+ * target_if_wmi_extract_spectral_scan_bw_caps() - Wrapper function to
+ * extract bandwidth capabilities from Spectral capabilities WMI event
+ * @psoc: Pointer to psoc object
+ * @evt_buf: Event buffer
+ * @bw_caps: Data structure to be filled by this API after extraction
+ *
+ * Return: QDF_STATUS of operation
+ */
+QDF_STATUS
+target_if_wmi_extract_spectral_scan_bw_caps(
+			struct wlan_objmgr_psoc *psoc,
+			uint8_t *evt_buf,
+			struct spectral_scan_bw_capabilities *bw_caps)
+{
+	struct target_if_psoc_spectral *psoc_spectral;
+	wmi_unified_t wmi_handle;
+
+	if (!psoc) {
+		spectral_err("psoc is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	wmi_handle = GET_WMI_HDL_FROM_PSOC(psoc);
+	if (!wmi_handle) {
+		spectral_err("WMI handle is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	psoc_spectral = get_target_if_spectral_handle_from_psoc(psoc);
+	if (!psoc_spectral) {
+		spectral_err("spectral object is null");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	return psoc_spectral->wmi_ops.extract_spectral_scan_bw_caps(
+			wmi_handle, evt_buf, bw_caps);
+}
+
+/**
+ * target_if_wmi_extract_spectral_fft_size_caps() - Wrapper function to
+ * extract fft size capabilities from Spectral capabilities WMI event
+ * @psoc: Pointer to psoc object
+ * @evt_buf: Event buffer
+ * @fft_size_caps: Data structure to be filled by this API after extraction
+ *
+ * Return: QDF_STATUS of operation
+ */
+QDF_STATUS
+target_if_wmi_extract_spectral_fft_size_caps(
+			struct wlan_objmgr_psoc *psoc,
+			uint8_t *evt_buf,
+			struct spectral_fft_size_capabilities *fft_size_caps)
+{
+	struct target_if_psoc_spectral *psoc_spectral;
+	wmi_unified_t wmi_handle;
+
+	if (!psoc) {
+		spectral_err("psoc is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	wmi_handle = GET_WMI_HDL_FROM_PSOC(psoc);
+	if (!wmi_handle) {
+		spectral_err("WMI handle is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	psoc_spectral = get_target_if_spectral_handle_from_psoc(psoc);
+	if (!psoc_spectral) {
+		spectral_err("spectral object is null");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	return psoc_spectral->wmi_ops.extract_spectral_fft_size_caps(
+			wmi_handle, evt_buf, fft_size_caps);
+}
 #else
 /**
  * target_if_spectral_wmi_unified_register_event_handler() - Wrapper function to
@@ -5536,7 +7875,218 @@ target_if_spectral_get_psoc_from_scn_handle(ol_scn_t scn)
 
 	return target_if_get_psoc_from_scn_hdl(scn);
 }
+
+/**
+ * target_if_extract_pdev_spectral_session_chan_info() - Wrapper
+ * function to extract channel information for a spectral scan session
+ * @psoc: Pointer to psoc object
+ * @evt_buf: Event buffer
+ * @chan_info: Spectral session channel information data structure to be filled
+ * by this API
+ *
+ * Return: QDF_STATUS of operation
+ */
+static QDF_STATUS
+target_if_extract_pdev_spectral_session_chan_info(
+			struct wlan_objmgr_psoc *psoc,
+			void *evt_buf,
+			struct spectral_session_chan_info *chan_info)
+{
+	wmi_unified_t wmi_handle;
+
+	wmi_handle = GET_WMI_HDL_FROM_PSOC(psoc);
+	if (!wmi_handle) {
+		spectral_err("WMI handle is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	return wmi_extract_pdev_spectral_session_chan_info(
+			wmi_handle, evt_buf, chan_info);
+}
+
+/**
+ * target_if_extract_pdev_spectral_session_detector_info() - Wrapper
+ * function to extract detector information for a spectral scan session
+ * @psoc: Pointer to psoc object
+ * @evt_buf: Event buffer
+ * @det_info: Spectral session detector information data structure to be filled
+ * by this API
+ * @det_info_idx: index in the array of spectral scan detector info TLVs
+ *
+ * Return: QDF_STATUS of operation
+ */
+static QDF_STATUS
+target_if_extract_pdev_spectral_session_detector_info(
+			struct wlan_objmgr_psoc *psoc, void *evt_buf,
+			struct spectral_session_det_info *det_info,
+			uint8_t det_info_idx)
+{
+	wmi_unified_t wmi_handle;
+
+	wmi_handle = GET_WMI_HDL_FROM_PSOC(psoc);
+	if (!wmi_handle) {
+		spectral_err("WMI handle is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	return wmi_extract_pdev_spectral_session_detector_info(
+				wmi_handle, evt_buf, det_info, det_info_idx);
+}
+
+QDF_STATUS
+target_if_wmi_extract_spectral_caps_fixed_param(
+			struct wlan_objmgr_psoc *psoc,
+			uint8_t *evt_buf,
+			struct spectral_capabilities_event_params *param)
+{
+	wmi_unified_t wmi_handle;
+
+	wmi_handle = GET_WMI_HDL_FROM_PSOC(psoc);
+	if (!wmi_handle) {
+		spectral_err("WMI handle is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	return wmi_extract_spectral_caps_fixed_param(wmi_handle, evt_buf,
+						     param);
+}
+
+QDF_STATUS
+target_if_wmi_extract_spectral_scan_bw_caps(
+			struct wlan_objmgr_psoc *psoc,
+			uint8_t *evt_buf,
+			struct spectral_scan_bw_capabilities *bw_caps)
+{
+	wmi_unified_t wmi_handle;
+
+	wmi_handle = GET_WMI_HDL_FROM_PSOC(psoc);
+	if (!wmi_handle) {
+		spectral_err("WMI handle is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	return wmi_extract_spectral_scan_bw_caps(wmi_handle, evt_buf, bw_caps);
+}
+
+QDF_STATUS
+target_if_wmi_extract_spectral_fft_size_caps(
+			struct wlan_objmgr_psoc *psoc,
+			uint8_t *evt_buf,
+			struct spectral_fft_size_capabilities *fft_size_caps)
+{
+	wmi_unified_t wmi_handle;
+
+	wmi_handle = GET_WMI_HDL_FROM_PSOC(psoc);
+	if (!wmi_handle) {
+		spectral_err("WMI handle is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	return wmi_extract_spectral_fft_size_caps(wmi_handle, evt_buf,
+						  fft_size_caps);
+}
 #endif
+
+/**
+ * target_if_update_det_info_in_spectral_session() - Update detector
+ * information in spectral scan session
+ * @spectral: Spectral LMAC object
+ * @det_info: Pointer to spectral session detector information
+ * @smode: Spectral scan mode
+ *
+ * Return: QDF_STATUS of operation
+ */
+static QDF_STATUS
+target_if_update_det_info_in_spectral_session(
+	struct target_if_spectral *spectral,
+	const struct spectral_session_det_info *det_info,
+	enum spectral_scan_mode smode)
+{
+	struct per_session_det_map *det_map;
+	struct per_session_dest_det_info *dest_det_info;
+
+	if (!spectral) {
+		spectral_err_rl("Spectral LMAC object is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (det_info->det_id >= MAX_DETECTORS_PER_PDEV) {
+		spectral_err_rl("Detector Id: %u exceeding Max detectors.",
+				det_info->det_id);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	qdf_spin_lock_bh(&spectral->session_det_map_lock);
+
+	det_map = &spectral->det_map[det_info->det_id];
+	dest_det_info = &det_map->dest_det_info[0];
+
+	dest_det_info->start_freq = det_info->start_freq;
+	dest_det_info->end_freq = det_info->end_freq;
+
+	qdf_spin_unlock_bh(&spectral->session_det_map_lock);
+
+	/* This detector will be used for this smode throughout this session */
+	spectral->rparams.detid_mode_table[det_info->det_id] = smode;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+/**
+ * target_if_update_chan_info_in_spectral_session() - Update channel information
+ * in spectral scan session
+ * @spectral: Spectral LMAC object
+ * @chan_info: Pointer to spectral session channel information
+ * @smode: Spectral scan mode
+ *
+ * Return: QDF_STATUS of operation
+ */
+static QDF_STATUS
+target_if_update_chan_info_in_spectral_session(
+	struct target_if_spectral *spectral,
+	const struct spectral_session_chan_info *chan_info,
+	enum spectral_scan_mode smode)
+{
+	struct per_session_report_info *rpt_info;
+
+	if (!spectral) {
+		spectral_err_rl("Spectral LMAC object is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (smode >= SPECTRAL_SCAN_MODE_MAX) {
+		spectral_err_rl("Invalid Spectral scan mode :%u", smode);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	qdf_spin_lock_bh(&spectral->session_report_info_lock);
+	rpt_info = &spectral->report_info[smode];
+
+	/* Update per-session report info */
+	rpt_info->pri20_freq = chan_info->operating_pri20_freq;
+	rpt_info->cfreq1 = chan_info->operating_cfreq1;
+	rpt_info->cfreq2 = chan_info->operating_cfreq2;
+	rpt_info->operating_bw = chan_info->operating_bw;
+	rpt_info->sscan_cfreq1 = chan_info->sscan_cfreq1;
+	rpt_info->sscan_cfreq2 = chan_info->sscan_cfreq2;
+	rpt_info->sscan_bw = chan_info->sscan_bw;
+
+	/* num_spans depends on sscan_bw, update it */
+	rpt_info->num_spans = target_if_spectral_get_num_spans(
+					spectral->pdev_obj,
+					rpt_info->sscan_bw);
+	if (rpt_info->num_spans == INVALID_SPAN_NUM) {
+		spectral_err_rl("Invalid number of spans: %u",
+				rpt_info->num_spans);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	rpt_info->valid = true;
+
+	qdf_spin_unlock_bh(&spectral->session_report_info_lock);
+
+	return QDF_STATUS_SUCCESS;
+}
 
 /**
  * target_if_spectral_fw_param_event_handler() - WMI event handler to
@@ -5558,6 +8108,7 @@ target_if_spectral_fw_param_event_handler(ol_scn_t scn, uint8_t *data_buf,
 	struct spectral_startscan_resp_params event_params = {0};
 	struct target_if_psoc_spectral *psoc_spectral;
 	struct target_if_spectral *spectral;
+	bool is_session_info_expected;
 
 	if (!scn) {
 		spectral_err("scn handle is null");
@@ -5578,7 +8129,7 @@ target_if_spectral_fw_param_event_handler(ol_scn_t scn, uint8_t *data_buf,
 	psoc_spectral = get_target_if_spectral_handle_from_psoc(psoc);
 	if (!psoc_spectral) {
 		spectral_err("spectral object is null");
-		return QDF_STATUS_E_FAILURE;
+		return qdf_status_to_os_return(QDF_STATUS_E_FAILURE);
 	}
 
 	wmi_handle = GET_WMI_HDL_FROM_PSOC(psoc);
@@ -5610,8 +8161,8 @@ target_if_spectral_fw_param_event_handler(ol_scn_t scn, uint8_t *data_buf,
 	spectral = get_target_if_spectral_handle_from_pdev(pdev);
 	if (!spectral) {
 		spectral_err("spectral object is null");
-		wlan_objmgr_pdev_release_ref(pdev, WLAN_SPECTRAL_ID);
-		return qdf_status_to_os_return(QDF_STATUS_E_FAILURE);
+		status = QDF_STATUS_E_FAILURE;
+		goto release_pdev_ref;
 	}
 
 	if (event_params.num_fft_bin_index == 1) {
@@ -5621,16 +8172,187 @@ target_if_spectral_fw_param_event_handler(ol_scn_t scn, uint8_t *data_buf,
 				&spectral->rparams.marker[event_params.smode]);
 		if (QDF_IS_STATUS_ERROR(status)) {
 			spectral_err("unable to extract sscan fw fixed params");
-			wlan_objmgr_pdev_release_ref(pdev, WLAN_SPECTRAL_ID);
-			return qdf_status_to_os_return(QDF_STATUS_E_FAILURE);
+			goto release_pdev_ref;
 		}
 	} else {
 		spectral->rparams.marker[event_params.smode].is_valid = false;
 	}
 
-	wlan_objmgr_pdev_release_ref(pdev, WLAN_SPECTRAL_ID);
+	status = spectral_is_session_info_expected_from_target(
+					pdev, &is_session_info_expected);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		spectral_err("Failed to check if session info is expected");
+		goto release_pdev_ref;
+	}
 
-	return qdf_status_to_os_return(QDF_STATUS_SUCCESS);
+	if (is_session_info_expected) {
+		struct spectral_session_chan_info chan_info;
+		uint8_t det_info_idx = 0;
+
+		status = target_if_extract_pdev_spectral_session_chan_info(
+				psoc, data_buf, &chan_info);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			spectral_err("Unable to extract spectral session channel info");
+			goto release_pdev_ref;
+		}
+
+		status = target_if_update_chan_info_in_spectral_session(
+				spectral, &chan_info, event_params.smode);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			spectral_err("Unable to update channel info");
+			goto release_pdev_ref;
+		}
+
+		/* FFT bins info depends upon sscan_bw, update it */
+		status = target_if_populate_fft_bins_info(spectral,
+							  event_params.smode);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			spectral_err("Failed to populate FFT bins info");
+			goto release_pdev_ref;
+		}
+
+		/**
+		 * per-session det info that depends on sscan_bw needs to be
+		 * updated here
+		 */
+		status = target_if_spectral_populate_session_det_host_info(
+					spectral, event_params.smode);
+		if (QDF_IS_STATUS_ERROR(status)) {
+			spectral_err("Failed to populate per-session det info");
+			goto release_pdev_ref;
+		}
+
+		for (; det_info_idx < event_params.num_det_info;
+		     ++det_info_idx) {
+			struct spectral_session_det_info det_info;
+
+			status =
+			  target_if_extract_pdev_spectral_session_detector_info
+				(psoc, data_buf, &det_info, det_info_idx);
+
+			if (QDF_IS_STATUS_ERROR(status)) {
+				spectral_err("Unable to extract spectral session detector info for %u",
+					     det_info_idx);
+				goto release_pdev_ref;
+			}
+
+			status = target_if_update_det_info_in_spectral_session(
+					spectral, &det_info,
+					event_params.smode);
+			if (QDF_IS_STATUS_ERROR(status)) {
+				spectral_err("Unable to update detector info");
+				goto release_pdev_ref;
+			}
+		}
+	}
+
+	status = QDF_STATUS_SUCCESS;
+
+release_pdev_ref:
+	wlan_objmgr_pdev_release_ref(pdev, WLAN_SPECTRAL_ID);
+	return qdf_status_to_os_return(status);
+}
+
+/**
+ * target_if_spectral_capabilities_event_handler() - Handler for the Spectral
+ * Capabilities event
+ * @scn: Pointer to scn object
+ * @data_buf: Pointer to event buffer
+ * @data_len: Length of event buffer
+ *
+ * Return: 0 for success, else failure
+ */
+static int
+target_if_spectral_capabilities_event_handler(ol_scn_t scn, uint8_t *data_buf,
+					      uint32_t data_len)
+{
+	QDF_STATUS status;
+	struct wlan_objmgr_psoc *psoc;
+	struct wmi_unified *wmi_handle;
+	struct spectral_capabilities_event_params event_params = {0};
+	struct spectral_scan_bw_capabilities *bw_caps;
+	struct spectral_fft_size_capabilities *fft_size_caps;
+
+	if (!scn) {
+		spectral_err("scn handle is null");
+		return qdf_status_to_os_return(QDF_STATUS_E_INVAL);
+	}
+
+	if (!data_buf) {
+		spectral_err("WMI event buffer null");
+		return qdf_status_to_os_return(QDF_STATUS_E_INVAL);
+	}
+
+	psoc = target_if_spectral_get_psoc_from_scn_handle(scn);
+	if (!psoc) {
+		spectral_err("psoc is null");
+		return qdf_status_to_os_return(QDF_STATUS_E_FAILURE);
+	}
+
+	wmi_handle = GET_WMI_HDL_FROM_PSOC(psoc);
+	if (!wmi_handle) {
+		spectral_err("WMI handle is null");
+		return qdf_status_to_os_return(QDF_STATUS_E_FAILURE);
+	}
+
+	status = target_if_wmi_extract_spectral_caps_fixed_param(
+				psoc, data_buf, &event_params);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		spectral_err("Failed to extract fixed parameters");
+		return qdf_status_to_os_return(QDF_STATUS_E_FAILURE);
+	}
+
+	/* There should be atleast one capability */
+	if (!event_params.num_sscan_bw_caps) {
+		spectral_err("Number of spectral_scan_bw_capabilities is less than one.");
+		return qdf_status_to_os_return(QDF_STATUS_E_INVAL);
+	}
+
+	if (!event_params.num_fft_size_caps) {
+		spectral_err("Number of spectral_scan_fft_size_capabilities is less than one.");
+		return qdf_status_to_os_return(QDF_STATUS_E_INVAL);
+	}
+
+	bw_caps = qdf_mem_malloc(
+			sizeof(*bw_caps) * event_params.num_sscan_bw_caps);
+	if (!bw_caps) {
+		spectral_err("memory allocation failed");
+		return qdf_status_to_os_return(QDF_STATUS_E_NOMEM);
+	}
+
+	status = target_if_wmi_extract_spectral_scan_bw_caps(psoc, data_buf,
+							     bw_caps);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		spectral_err("Failed to extract BW caps");
+		status = QDF_STATUS_E_FAILURE;
+		goto free_bw_caps;
+	}
+
+	fft_size_caps = qdf_mem_malloc(
+		sizeof(*fft_size_caps) * event_params.num_fft_size_caps);
+	if (!fft_size_caps) {
+		spectral_err("memory allocation failed");
+		status = QDF_STATUS_E_NOMEM;
+		goto free_bw_caps;
+	}
+
+	status = target_if_wmi_extract_spectral_fft_size_caps(psoc, data_buf,
+							      fft_size_caps);
+	if (QDF_IS_STATUS_ERROR(status)) {
+		spectral_err("Failed to extract fft size caps");
+		status = QDF_STATUS_E_FAILURE;
+		goto free_fft_size_caps;
+	}
+
+	status = QDF_STATUS_SUCCESS;
+
+free_fft_size_caps:
+	qdf_mem_free(fft_size_caps);
+
+free_bw_caps:
+	qdf_mem_free(bw_caps);
+
+	return qdf_status_to_os_return(status);
 }
 
 static QDF_STATUS
@@ -5652,6 +8374,14 @@ target_if_spectral_register_events(struct wlan_objmgr_psoc *psoc)
 	if (ret)
 		spectral_debug("event handler not supported, ret=%d", ret);
 
+	ret = target_if_spectral_wmi_unified_register_event_handler(
+			psoc,
+			wmi_spectral_capabilities_eventid,
+			target_if_spectral_capabilities_event_handler,
+			WMI_RX_UMAC_CTX);
+	if (ret)
+		spectral_debug("event handler not supported, ret=%d", ret);
+
 	return QDF_STATUS_SUCCESS;
 }
 
@@ -5664,6 +8394,9 @@ target_if_spectral_unregister_events(struct wlan_objmgr_psoc *psoc)
 		spectral_err("psoc is null");
 		return QDF_STATUS_E_INVAL;
 	}
+
+	target_if_spectral_wmi_unified_unregister_event_handler(
+			psoc, wmi_spectral_capabilities_eventid);
 
 	ret = target_if_spectral_wmi_unified_unregister_event_handler(
 			psoc, wmi_pdev_sscan_fw_param_eventid);
@@ -5710,12 +8443,12 @@ target_if_sptrl_register_tx_ops(struct wlan_lmac_if_tx_ops *tx_ops)
 	    target_if_register_spectral_wmi_ops;
 	tx_ops->sptrl_tx_ops.sptrlto_register_spectral_tgt_ops =
 	    target_if_register_spectral_tgt_ops;
-	tx_ops->sptrl_tx_ops.sptrlto_register_netlink_cb =
-	    target_if_register_netlink_cb;
-	tx_ops->sptrl_tx_ops.sptrlto_use_nl_bcast =
-	    target_if_use_nl_bcast;
-	tx_ops->sptrl_tx_ops.sptrlto_deregister_netlink_cb =
-	    target_if_deregister_netlink_cb;
+	tx_ops->sptrl_tx_ops.sptrlto_register_buffer_cb =
+	    target_if_register_buffer_cb;
+	tx_ops->sptrl_tx_ops.sptrlto_use_broadcast =
+	    target_if_use_broadcast;
+	tx_ops->sptrl_tx_ops.sptrlto_deregister_buffer_cb =
+	    target_if_deregister_buffer_cb;
 	tx_ops->sptrl_tx_ops.sptrlto_process_spectral_report =
 	    target_if_process_spectral_report;
 	tx_ops->sptrl_tx_ops.sptrlto_direct_dma_support =
@@ -5724,6 +8457,8 @@ target_if_sptrl_register_tx_ops(struct wlan_lmac_if_tx_ops *tx_ops)
 		target_if_spectral_register_events;
 	tx_ops->sptrl_tx_ops.sptrlto_unregister_events =
 		target_if_spectral_unregister_events;
+	tx_ops->sptrl_tx_ops.sptrlto_init_pdev_feature_caps =
+		target_if_spectral_init_pdev_feature_caps;
 
 	target_if_sptrl_debug_register_tx_ops(tx_ops);
 }
@@ -5750,7 +8485,7 @@ target_if_spectral_send_intf_found_msg(struct wlan_objmgr_pdev *pdev,
 		return;
 	}
 
-	msg  = (struct spectral_samp_msg *)spectral->nl_cb.get_sbuff(
+	msg  = (struct spectral_samp_msg *)spectral->spectral_buf_cb.get_sbuff(
 			spectral->pdev_obj,
 			SPECTRAL_MSG_INTERFERENCE_NOTIFICATION,
 			SPECTRAL_MSG_BUF_NEW);
@@ -5798,13 +8533,57 @@ target_if_spectral_is_finite_scan(struct target_if_spectral *spectral,
 }
 
 QDF_STATUS
+target_if_spectral_is_scan_complete(struct target_if_spectral *spectral,
+				    enum spectral_scan_mode smode,
+				    bool *is_scan_complete)
+{
+	struct target_if_finite_spectral_scan_params *finite_scan;
+	bool is_finite_spectral_scan;
+
+	if (!spectral) {
+		spectral_err_rl("target if spectral object is null");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (smode >= SPECTRAL_SCAN_MODE_MAX) {
+		spectral_err_rl("invalid spectral mode %d", smode);
+		return QDF_STATUS_E_INVAL;
+	}
+
+	if (!is_scan_complete) {
+		spectral_err_rl("Invalid pointer");
+		return QDF_STATUS_E_INVAL;
+	}
+
+	finite_scan = &spectral->finite_scan[smode];
+	is_finite_spectral_scan = finite_scan->finite_spectral_scan;
+
+	/* Scan completion is valid only for finite scan mode */
+	if (is_finite_spectral_scan)
+		*is_scan_complete = finite_scan->is_scan_complete;
+	else
+		*is_scan_complete = false;
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS
 target_if_spectral_finite_scan_update(struct target_if_spectral *spectral,
 				      enum spectral_scan_mode smode)
 {
 	struct target_if_finite_spectral_scan_params *finite_scan;
+	struct wlan_objmgr_pdev *pdev;
+	QDF_STATUS status = QDF_STATUS_SUCCESS;
+	struct spectral_scan_event sptrl_event;
+	struct spectral_scan_complete_event compl_event;
 
 	if (!spectral) {
 		spectral_err_rl("target if spectral object is null");
+		return QDF_STATUS_E_INVAL;
+	}
+	pdev  = spectral->pdev_obj;
+	if (!pdev) {
+		spectral_err("pdev object is NULL");
 		return QDF_STATUS_E_INVAL;
 	}
 
@@ -5822,17 +8601,74 @@ target_if_spectral_finite_scan_update(struct target_if_spectral *spectral,
 
 	finite_scan->num_reports_expected--;
 	if (!finite_scan->num_reports_expected) {
-		QDF_STATUS status;
-		enum spectral_cp_error_code err;
+		uint32_t received_reports = finite_scan->num_reports_requested;
 
-		/* received expected number of reports from target, stop scan */
-		status = target_if_stop_spectral_scan(spectral->pdev_obj, smode,
-						      &err);
+		sptrl_event.event_id = SPECTRAL_SCAN_COMPLETE;
+
+		compl_event.completion_status = SPECTRAL_SCAN_COMPLETE_SUCCESS;
+		compl_event.num_received_samples = received_reports;
+
+		sptrl_event.complete_event = compl_event;
+
+		status = target_if_spectral_scan_complete_event(spectral,
+								&sptrl_event);
+
 		if (QDF_IS_STATUS_ERROR(status)) {
-			spectral_err_rl("Failed to stop finite Spectral scan");
-			return QDF_STATUS_E_FAILURE;
+			spectral_err_rl
+			  ("Failed to notify finite spectral scan completion");
 		}
+
 		finite_scan->finite_spectral_scan =  false;
+		finite_scan->is_scan_complete =  true;
+	}
+
+	return status;
+}
+
+QDF_STATUS
+target_if_spectral_scan_complete_event(struct target_if_spectral *spectral,
+				       struct spectral_scan_event *sptrl_event)
+{
+	struct wlan_objmgr_pdev *pdev;
+	struct wlan_objmgr_psoc *psoc;
+	struct wlan_lmac_if_rx_ops *rx_ops;
+	QDF_STATUS status;
+
+	if (!spectral) {
+		spectral_err_rl("target if spectral object is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	pdev  = spectral->pdev_obj;
+	if (!pdev) {
+		spectral_err("pdev object is NULL");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	psoc = wlan_pdev_get_psoc(pdev);
+	if (!psoc) {
+		spectral_err("psoc is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	rx_ops = wlan_psoc_get_lmac_if_rxops(psoc);
+	if (!rx_ops) {
+		spectral_err("rx_ops is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	if (!sptrl_event) {
+		spectral_err("spectral event is null");
+		return QDF_STATUS_E_NULL_VALUE;
+	}
+
+	status = rx_ops->sptrl_rx_ops.sptrlro_scan_complete_event(pdev,
+								  sptrl_event);
+
+	if (QDF_IS_STATUS_ERROR(status)) {
+		spectral_err_rl
+			("Failed to notify userspace about scan completion.");
+		return QDF_STATUS_E_FAILURE;
 	}
 
 	return QDF_STATUS_SUCCESS;
