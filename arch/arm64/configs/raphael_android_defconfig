@@ -1022,7 +1022,7 @@ CONFIG_USB_NET_AX8817X=y
 CONFIG_USB_NET_AX88179_178A=y
 CONFIG_USB_NET_CDCETHER=y
 CONFIG_USB_NET_CDC_NCM=y
-# WCN3998 Wi-Fi through the msm-5.4 icnss + qcacld-3.0 stack (raphael/qcacld.config)
+# WCN3998 Wi-Fi through icnss2 + the CLO qcacld-3.0 (raphael/qcacld.config)
 CONFIG_ICNSS2=y
 CONFIG_ICNSS2_QMI=y
 CONFIG_CNSS_UTILS=y

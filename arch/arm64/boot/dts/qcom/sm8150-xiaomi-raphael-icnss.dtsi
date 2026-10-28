@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * WCN3998 Wi-Fi through the msm-5.4 icnss + qcacld-3.0 stack, as on 5.4:
- * the node is the msm-5.4 qcom,icnss one (raphael live DT, 5.4.302) on the
- * upstream sm8150 labels. Like 5.4 it votes no RF clock (the firmware handles
- * the XO itself) and has no CH1 rail; the four rails and their voltage
- * windows are the 5.4 ones.
+ * WCN3998 Wi-Fi through icnss2 (firebird11's 6.1 platform driver) and the CLO
+ * qcacld-3.0: the node is the msm-5.4 qcom,icnss one (raphael live DT, 5.4.302)
+ * on the upstream sm8150 labels. It votes no RF clock (the firmware handles the
+ * XO itself) but holds the AOSS "qdss" clock, without which the firmware dies
+ * during bring-up; the rails are the 5.4 ones plus the CH1 rail (L10C).
  */
+
 
 &wifi {
 	status = "disabled";
