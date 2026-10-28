@@ -20608,8 +20608,8 @@ void hdd_init_start_completion(void)
 #ifdef WLAN_CTRL_NAME
 static unsigned int dev_num;
 static struct cdev wlan_hdd_state_cdev;
-struct class *class;
-dev_t device;
+static struct class *class;
+static dev_t device;
 
 static void hdd_set_adapter_wlm_def_level(struct hdd_context *hdd_ctx)
 {
@@ -20888,14 +20888,19 @@ static int hdd_disable_wifi(struct hdd_context *hdd_ctx)
  */
 static DEFINE_MUTEX(hdd_lazy_load_lock);
 static bool hdd_lazy_loaded;
+/* /dev/wlan references held by the task that is loading, see hdd_driver_load() */
+static int hdd_load_caller_fd_refs;
 
-static int hdd_lazy_driver_load(void)
+/* Returns 0 when it loaded the driver, 1 when it was already loaded, <0 on error */
+static int hdd_lazy_driver_load(bool from_ctrl_fd)
 {
-	int ret = 0;
+	int ret = 1;
 
 	mutex_lock(&hdd_lazy_load_lock);
 	if (!hdd_lazy_loaded) {
+		hdd_load_caller_fd_refs = from_ctrl_fd ? 1 : 0;
 		ret = hdd_driver_load();
+		hdd_load_caller_fd_refs = 0;
 		if (!ret)
 			hdd_lazy_loaded = true;
 	}
@@ -20904,9 +20909,11 @@ static int hdd_lazy_driver_load(void)
 	return ret;
 }
 #else
-static int hdd_lazy_driver_load(void)
+static const int hdd_load_caller_fd_refs;
+
+static int hdd_lazy_driver_load(bool from_ctrl_fd)
 {
-	return 0;
+	return 1;
 }
 #endif
 
@@ -20925,10 +20932,10 @@ static ssize_t wlan_hdd_state_ctrl_param_write(struct file *filp,
 
 	id = hdd_validate_wlan_string(user_buf);
 
-	if (id != WLAN_OFF_STR && id != WLAN_DISABLE_STR &&
-	    id != WLAN_FORCE_DISABLE_STR) {
-		ret = hdd_lazy_driver_load();
-		if (ret) {
+	if (id == WLAN_ON_STR || id == WLAN_ENABLE_STR ||
+	    id == WLAN_WAIT_FOR_READY_STR) {
+		ret = hdd_lazy_driver_load(true);
+		if (ret < 0) {
 			hdd_err("Failed to load driver; errno:%d", ret);
 			return ret;
 		}
@@ -22192,10 +22199,16 @@ int hdd_driver_load(void)
 	struct osif_driver_sync *driver_sync;
 	QDF_STATUS status;
 	int errno;
+	int retries;
 	bool soft_load;
 
 	pr_info("%s: Loading driver v%s\n", WLAN_MODULE_NAME,
 		g_wlan_driver_version);
+#ifdef WLAN_CTRL_NAME
+	/* built in, /dev/wlan and its completion exist already: re-arm it */
+	if (wlan_hdd_state_ctrl_created)
+		reinit_completion(&wlan_start_comp);
+#endif
 	hdd_place_marker(NULL, "START LOADING", NULL);
 
 	status = hdd_qdf_init();
@@ -22306,9 +22319,16 @@ pld_deinit:
 	pld_deinit();
 
 	hdd_start_complete(errno);
-	/* Wait for any ref taken on /dev/wlan to be released */
-	while (qdf_atomic_read(&wlan_hdd_state_fops_ref))
-		;
+	/*
+	 * Wait for any ref taken on /dev/wlan to be released. /dev/wlan exists
+	 * before the load when built in and the loading task (the HAL writing
+	 * "ON") holds one of its own, so ignore that and give up after 2 s
+	 * instead of spinning with hdd_lazy_load_lock held.
+	 */
+	for (retries = 0; retries < 200 &&
+	     qdf_atomic_read(&wlan_hdd_state_fops_ref) >
+	     hdd_load_caller_fd_refs; retries++)
+		msleep(10);
 wakelock_destroy:
 	qdf_wake_lock_destroy(&wlan_wake_lock);
 comp_deinit:
@@ -22478,13 +22498,20 @@ static ssize_t wlan_boot_cb(struct kobject *kobj,
 			    size_t count)
 {
 
+	int ret;
+
 	if (wlan_loader->loaded_state) {
 		hdd_err("wlan driver already initialized");
 		return -EALREADY;
 	}
 
-	if (hdd_lazy_driver_load())
-		return -EIO;
+	ret = hdd_lazy_driver_load(false);
+	if (ret < 0)
+		return ret;
+	if (ret) {
+		hdd_err("wlan driver already initialized");
+		return -EALREADY;
+	}
 
 	wlan_loader->loaded_state = MODULE_INITIALIZED;
 
