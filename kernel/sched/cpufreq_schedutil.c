@@ -10,6 +10,11 @@
 
 #define IOWAIT_BOOST_MIN	(SCHED_CAPACITY_SCALE / 8)
 
+/* DVFS headroom factors in 1/1024 units: 1280 = 1.25x, 1228 = 1.20x, 1126 = 1.10x */
+#define SUGOV_DVFS_HEADROOM_FACTOR_LITTLE	1280
+#define SUGOV_DVFS_HEADROOM_FACTOR_MID		1228
+#define SUGOV_DVFS_HEADROOM_FACTOR_PRIME	1126
+
 struct sugov_tunables {
 	struct gov_attr_set	attr_set;
 	unsigned int		rate_limit_us;
@@ -245,12 +250,45 @@ static unsigned int get_next_freq(struct sugov_policy *sg_policy,
 	return l_freq;
 }
 
+/* SM8150: cpu0-3 little, cpu4-6 gold, cpu7 prime */
+static inline unsigned int sugov_dvfs_headroom_factor(int cpu)
+{
+	if (cpu <= 3)
+		return SUGOV_DVFS_HEADROOM_FACTOR_LITTLE;
+
+	if (cpu == 7)
+		return SUGOV_DVFS_HEADROOM_FACTOR_PRIME;
+
+	return SUGOV_DVFS_HEADROOM_FACTOR_MID;
+}
+
+static inline unsigned long sugov_apply_dvfs_headroom(unsigned long util, int cpu)
+{
+	unsigned long capacity = arch_scale_cpu_capacity(cpu);
+	unsigned long headroom;
+
+	if (util >= capacity)
+		return util;
+
+	/*
+	 * Taper the boosting towards the top end, where frequency steps are
+	 * expensive: the headroom shrinks linearly as util approaches capacity.
+	 */
+	headroom = capacity - util;
+
+	/* formula: headroom * (1.X - 1) == headroom * 0.X */
+	headroom = (headroom * (sugov_dvfs_headroom_factor(cpu) - SCHED_CAPACITY_SCALE)) >>
+		   SCHED_CAPACITY_SHIFT;
+
+	return util + headroom;
+}
+
 unsigned long sugov_effective_cpu_perf(int cpu, unsigned long actual,
 				 unsigned long min,
 				 unsigned long max)
 {
 	/* Add dvfs headroom to actual utilization */
-	actual = map_util_perf(actual);
+	actual = sugov_apply_dvfs_headroom(actual, cpu);
 	/* Actually we don't need to target the max performance */
 	if (actual < max)
 		max = actual;
