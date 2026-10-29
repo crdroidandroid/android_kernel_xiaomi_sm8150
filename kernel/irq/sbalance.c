@@ -130,7 +130,7 @@ static bool update_irq_data(struct bal_irq *bi, int *cpu)
 	 * someone else since the last balancing run, or if the CPU this IRQ was
 	 * previously running on has since gone offline.
 	 */
-	nr = *per_cpu_ptr(desc->kstat_irqs, *cpu);
+	nr = per_cpu_ptr(desc->kstat_irqs, *cpu)->cnt;
 	if (nr <= bi->old_nr) {
 		bi->old_nr = nr;
 		return false;
@@ -161,7 +161,7 @@ static int move_irq_to_cpu(struct bal_irq *bi, int cpu)
 
 	if (!ret) {
 		/* Update the old interrupt count using the new CPU */
-		bi->old_nr = *per_cpu_ptr(desc->kstat_irqs, cpu);
+		bi->old_nr = per_cpu_ptr(desc->kstat_irqs, cpu)->cnt;
 		pr_debug("Moved IRQ%d (CPU%d -> CPU%d)\n",
 			 irq_desc_get_irq(desc), prev_cpu, cpu);
 	}
@@ -368,16 +368,14 @@ static void sbalance_wait(long poll_jiffies)
 	 * Open code freezable_schedule_timeout_interruptible() in order to
 	 * make the timer deferrable, so that it doesn't kick CPUs out of idle.
 	 */
-	freezer_do_not_count();
-	__set_current_state(TASK_IDLE);
+	__set_current_state(TASK_IDLE | TASK_FREEZABLE);
 	timer.task = current;
 	timer_setup_on_stack(&timer.timer, process_timeout, TIMER_DEFERRABLE);
 	timer.timer.expires = jiffies + poll_jiffies;
 	add_timer(&timer.timer);
 	schedule();
-	del_singleshot_timer_sync(&timer.timer);
+	timer_delete_sync(&timer.timer);
 	destroy_timer_on_stack(&timer.timer);
-	freezer_count();
 }
 
 static int __noreturn sbalance_thread(void *data)
