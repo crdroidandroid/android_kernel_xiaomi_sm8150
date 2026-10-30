@@ -231,6 +231,18 @@
 			};
 		};
 	};
+
+	/*
+	 * USB audio offload (5.4 sm8150-usb.dtsi): the ADSP drives the USB
+	 * audio endpoints over xHCI interrupter 2; the AP maps the rings and
+	 * buffers into the ADSP's context bank (SID 0x1b2f, stream id 0xf).
+	 */
+	usb_audio_qmi_dev {
+		compatible = "qcom,usb-audio-qmi-dev";
+		iommus = <&apps_smmu 0x1b2f 0x0>;
+		qcom,usb-audio-stream-id = <0xf>;
+		qcom,usb-audio-intr-num = <2>;
+	};
 };
 
 &audio_apr {
