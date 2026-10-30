@@ -661,7 +661,7 @@ int ipa_pm_init(struct ipa_pm_init_params *params)
 
 	/* Populate exception list*/
 	for (i = 0; i < params->exception_size; i++) {
-		strlcpy(clk_scaling->exception_list[i].clients,
+		strscpy(clk_scaling->exception_list[i].clients,
 			params->exceptions[i].usecase, IPA_PM_MAX_EX_CL);
 		IPA_PM_DBG("Usecase: %s\n", params->exceptions[i].usecase);
 
@@ -763,7 +763,7 @@ int ipa_pm_register(struct ipa_pm_register_params *params, u32 *hdl)
 	INIT_WORK(&client->activate_work, activate_work_func);
 
 	/* populate fields */
-	strlcpy(client->name, params->name, IPA_PM_MAX_EX_CL);
+	strscpy(client->name, params->name, IPA_PM_MAX_EX_CL);
 	client->callback = params->callback;
 	client->callback_params = params->user_data;
 	client->group = params->group;

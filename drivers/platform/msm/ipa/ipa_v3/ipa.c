@@ -20,6 +20,7 @@
 #include <linux/rbtree.h>
 #include <linux/uaccess.h>
 #include <linux/interrupt.h>
+#include <linux/panic_notifier.h>
 #include <linux/interconnect.h>
 #include <linux/netdevice.h>
 #include <linux/delay.h>
@@ -28,9 +29,10 @@
 #include <linux/hashtable.h>
 #include <linux/jhash.h>
 #include <linux/pci.h>
-#include <soc/qcom/subsystem_restart.h>
+#include <linux/soc/qcom/mdt_loader.h>
+#include <linux/of_address.h>
 #include <linux/soc/qcom/smem.h>
-#include <linux/qcom_scm.h>
+#include <linux/firmware/qcom/qcom_scm.h>
 #include <asm/cacheflush.h>
 #include <linux/soc/qcom/smem_state.h>
 #include <linux/of_irq.h>
@@ -126,7 +128,7 @@ static void ipa_gsi_notify_cb(struct gsi_per_notify *notify);
 static int ipa3_attach_to_smmu(void);
 static int ipa3_alloc_pkt_init(void);
 
-#if IS_ENABLED(CONFIG_DEEPSLEEP) || IS_ENABLED(CONFIG_HIBERNATION)
+#if IS_ENABLED(CONFIG_DEEPSLEEP) || IS_ENABLED(CONFIG_IPA3_HIBERNATION)
 static void ipa3_deepsleep_resume(void);
 static void ipa3_deepsleep_suspend(void);
 #endif
@@ -164,6 +166,25 @@ struct ipa3_context *ipa3_ctx = NULL;
 
 void ipa3_plat_drv_shutdown(struct platform_device *pdev_p);
 int ipa3_plat_drv_probe(struct platform_device *pdev_p);
+
+/*
+ * On 6.12 an ipa_hw device that stays unbound keeps the interconnect
+ * providers' sync_state() pending, and the rpmh/icc cleanup that runs when
+ * it finally gives up takes the phone down ~21 s after boot. Keep the IPA
+ * node bound when its probe fails for good, so a broken IPA costs mobile
+ * data only; the error stays in the log.
+ */
+static int ipa3_plat_drv_probe_bound(struct platform_device *pdev_p)
+{
+	int ret = ipa3_plat_drv_probe(pdev_p);
+
+	if (ret && ret != -EPROBE_DEFER &&
+	    of_device_is_compatible(pdev_p->dev.of_node, "qcom,ipa")) {
+		pr_err("ipa: probe failed (%d), IPA disabled\n", ret);
+		return 0;
+	}
+	return ret;
+}
 int ipa3_pci_drv_probe(
 	struct pci_dev            *pci_dev,
 	const struct pci_device_id *ent);
@@ -469,7 +490,7 @@ EXPORT_SYMBOL(ipa_smmu_free_sgt);
 static int ipa_pm_notify(struct notifier_block *b, unsigned long event, void *p)
 {
 	IPADBG("Entry\n");
-#if IS_ENABLED(CONFIG_DEEPSLEEP) || IS_ENABLED(CONFIG_HIBERNATION)
+#if IS_ENABLED(CONFIG_DEEPSLEEP) || IS_ENABLED(CONFIG_IPA3_HIBERNATION)
 	switch (event) {
 		case PM_POST_SUSPEND:
 			if (mem_sleep_current == PM_SUSPEND_MEM && ipa3_ctx->deepsleep) {
@@ -499,7 +520,7 @@ static struct notifier_block ipa_pm_notifier = {
 
 static const struct dev_pm_ops ipa_pm_ops = {
 	.suspend_late = ipa3_ap_suspend,
-#if IS_ENABLED(CONFIG_HIBERNATION)
+#if IS_ENABLED(CONFIG_IPA3_HIBERNATION)
 	.freeze_late = ipa3_ap_freeze,
 #endif
 	.resume_early = ipa3_ap_resume,
@@ -507,7 +528,7 @@ static const struct dev_pm_ops ipa_pm_ops = {
 };
 
 static struct platform_driver ipa_plat_drv = {
-	.probe = ipa3_plat_drv_probe,
+	.probe = ipa3_plat_drv_probe_bound,
 	.shutdown = ipa3_plat_drv_shutdown,
 	.driver = {
 		.name = DRV_NAME,
@@ -685,7 +706,7 @@ static int ipa3_active_clients_log_insert(const char *string)
 
 	memset(ipa3_ctx->ipa3_active_clients_logging.log_buffer[head], '_',
 			IPA3_ACTIVE_CLIENTS_LOG_LINE_LEN);
-	strlcpy(ipa3_ctx->ipa3_active_clients_logging.log_buffer[head], string,
+	strscpy(ipa3_ctx->ipa3_active_clients_logging.log_buffer[head], string,
 			(size_t)IPA3_ACTIVE_CLIENTS_LOG_LINE_LEN);
 	head = (head + 1) % IPA3_ACTIVE_CLIENTS_LOG_BUFFER_SIZE_LINES;
 	if (tail == head)
@@ -3342,7 +3363,7 @@ int ipa3_setup_dflt_rt_tables(void)
 	rt_rule->num_rules = 1;
 	rt_rule->commit = 1;
 	rt_rule->ip = IPA_IP_v4;
-	strlcpy(rt_rule->rt_tbl_name, IPA_DFLT_RT_TBL_NAME,
+	strscpy(rt_rule->rt_tbl_name, IPA_DFLT_RT_TBL_NAME,
 		IPA_RESOURCE_NAME_MAX);
 
 	rt_rule_entry = &rt_rule->rules[0];
@@ -3397,7 +3418,7 @@ static int ipa3_setup_exception_path(void)
 	hdr->commit = 1;
 	hdr_entry = &hdr->hdr[0];
 
-	strlcpy(hdr_entry->name, IPA_LAN_RX_HDR_NAME, IPA_RESOURCE_NAME_MAX);
+	strscpy(hdr_entry->name, IPA_LAN_RX_HDR_NAME, IPA_RESOURCE_NAME_MAX);
 	hdr_entry->hdr_len = IPA_LAN_RX_HEADER_LENGTH;
 
 	if (ipa3_add_hdr(hdr)) {
@@ -5560,7 +5581,7 @@ static void ipa3_active_clients_log_mod(
 	int_ctx = true;
 	hfound = NULL;
 	memset(str_to_hash, 0, IPA3_ACTIVE_CLIENTS_LOG_NAME_LEN);
-	strlcpy(str_to_hash, id->id_string, IPA3_ACTIVE_CLIENTS_LOG_NAME_LEN);
+	strscpy(str_to_hash, id->id_string, IPA3_ACTIVE_CLIENTS_LOG_NAME_LEN);
 	hkey = jhash(str_to_hash, IPA3_ACTIVE_CLIENTS_LOG_NAME_LEN,
 			0);
 	hash_for_each_possible(ipa3_ctx->ipa3_active_clients_logging.htable,
@@ -5582,7 +5603,7 @@ static void ipa3_active_clients_log_mod(
 			return;
 		}
 		hentry->type = id->type;
-		strlcpy(hentry->id_string, id->id_string,
+		strscpy(hentry->id_string, id->id_string,
 				IPA3_ACTIVE_CLIENTS_LOG_NAME_LEN);
 		INIT_HLIST_NODE(&hentry->list);
 		hentry->count = inc ? 1 : -1;
@@ -6778,7 +6799,7 @@ static int ipa3_post_init(const struct ipa3_plat_drv_res *resource_p,
 		ipa3_register_to_fmwk();
 	}
 
-#if IS_ENABLED(CONFIG_DEEPSLEEP) || IS_ENABLED(CONFIG_HIBERNATION)
+#if IS_ENABLED(CONFIG_DEEPSLEEP) || IS_ENABLED(CONFIG_IPA3_HIBERNATION)
 	if (!ipa3_is_ready())
 		ipa_fmwk_deepsleep_exit_ipa();
 #endif
@@ -6882,29 +6903,80 @@ static int ipa3_manual_load_ipa_fws(void)
 	return 0;
 }
 
+/*
+ * msm-5.4 loaded the GSI firmware through PIL (subsystem_get("ipa_fws"),
+ * pil-tz-generic with pas-id 0xf). 6.12 has no PIL: load the MDT image into
+ * the ipa_fws carveout (memory-region of the ipa_hw node) and authenticate
+ * it with TZ, as the mainline IPA driver does.
+ */
+#define IPA_PAS_ID		15
+
 static int ipa3_pil_load_ipa_fws(const char *sub_sys)
 {
+	struct device *dev = &ipa3_ctx->master_pdev->dev;
+	const struct firmware *fw;
+	struct device_node *node;
+	struct resource res;
+	char path[64];
+	void *virt;
+	int ret;
 
 	IPADBG("PIL FW loading process initiated sub_sys=%s\n",
 		sub_sys);
 
-	ipa3_ctx->subsystem_get_retval = subsystem_get(sub_sys);
-	if (IS_ERR_OR_NULL(ipa3_ctx->subsystem_get_retval)) {
-		IPAERR("Unable to PIL load FW for sub_sys=%s\n", sub_sys);
+	node = of_parse_phandle(dev->of_node, "memory-region", 0);
+	if (!node) {
+		IPAERR("no memory-region for %s\n", sub_sys);
 		return -EINVAL;
 	}
+	ret = of_address_to_resource(node, 0, &res);
+	of_node_put(node);
+	if (ret) {
+		IPAERR("bad memory-region for %s: %d\n", sub_sys, ret);
+		return ret;
+	}
+
+	snprintf(path, sizeof(path), "%s.mdt", sub_sys);
+	ret = request_firmware(&fw, path, dev);
+	if (ret) {
+		IPAERR("request_firmware(%s) failed: %d\n", path, ret);
+		return ret;
+	}
+
+	virt = memremap(res.start, resource_size(&res), MEMREMAP_WC);
+	if (!virt) {
+		ret = -ENOMEM;
+		goto out_release;
+	}
+
+	ret = qcom_mdt_load(dev, fw, path, IPA_PAS_ID, virt, res.start,
+			    resource_size(&res), NULL);
+	if (ret)
+		IPAERR("qcom_mdt_load(%s) failed: %d\n", path, ret);
+	else if ((ret = qcom_scm_pas_auth_and_reset(IPA_PAS_ID)))
+		IPAERR("auth_and_reset(%s) failed: %d\n", path, ret);
+	else
+		ipa3_ctx->subsystem_get_retval = (void *)1;
+
+	memunmap(virt);
+out_release:
+	release_firmware(fw);
+	if (ret)
+		return -EINVAL;
 
 	IPADBG("PIL FW loading process is complete sub_sys=%s\n", sub_sys);
 	return 0;
 }
 
-#if IS_ENABLED(CONFIG_DEEPSLEEP) || IS_ENABLED(CONFIG_HIBERNATION)
+#if IS_ENABLED(CONFIG_DEEPSLEEP) || IS_ENABLED(CONFIG_IPA3_HIBERNATION)
 static int ipa3_pil_unload_ipa_fws(void)
 {
 	IPADBG("PIL FW unloading process initiated sub_sys\n");
 
-	if (ipa3_ctx->subsystem_get_retval)
-		subsystem_put(ipa3_ctx->subsystem_get_retval);
+	if (ipa3_ctx->subsystem_get_retval) {
+		qcom_scm_pas_shutdown(IPA_PAS_ID);
+		ipa3_ctx->subsystem_get_retval = NULL;
+	}
 
 	IPADBG("PIL FW unloading process is complete sub_sys\n");
 	return 0;
@@ -7133,9 +7205,11 @@ int ipa3_tz_unlock_reg(struct ipa_tz_unlock_reg_info *reg_info, u16 num_regs)
 	cmd_buf.iovec_buf = virt_to_phys((void *)ipa_tz_unlock_vec);
 	cmd_buf.size_bytes = size;
 
-	ret = qcom_scm_mem_protect_region_id(
-			virt_to_phys((void *)ipa_tz_unlock_vec),
-			size);
+	/*
+	 * 6.12's qcom_scm has no MP region-protect call; SM8150's DT has no
+	 * qcom,ipa-tz-unlock-reg, so msm-5.4 never reached this either.
+	 */
+	ret = -EOPNOTSUPP;
 
 	if (ret) {
 		IPAERR("scm call SCM_SVC_MP failed: %d\n", ret);
@@ -7204,7 +7278,9 @@ static bool ipa_is_mem_dump_allowed(void)
 	int ret;
 	u32 dump_state;
 
-	ret = qcom_scm_get_sec_dump_state(&dump_state);
+	/* No QCOM_SCM_SVC_UTIL dump-state call on 6.12: treat as not allowed */
+	ret = -EOPNOTSUPP;
+	dump_state = 0;
 
 	if (ret) {
 		IPAERR("SCM DUMP_STATE call failed\n");
@@ -7228,7 +7304,8 @@ static inline void ipa3_enable_napi_netdev(void)
 	if (ipa3_ctx->lan_rx_napi_enable || ipa3_ctx->tx_napi_enable) {
 		init_dummy_netdev(&ipa3_ctx->generic_ndev);
 		if(ipa3_ctx->lan_rx_napi_enable) {
-			netif_napi_add(&ipa3_ctx->generic_ndev, &ipa3_ctx->napi_lan_rx,
+			netif_napi_add_weight(&ipa3_ctx->generic_ndev,
+					&ipa3_ctx->napi_lan_rx,
 					ipa3_lan_poll, NAPI_WEIGHT);
 		}
 	}
@@ -7764,7 +7841,7 @@ static int ipa3_pre_init(const struct ipa3_plat_drv_res *resource_p,
 	spin_lock_init(&ipa3_ctx->wc_memb.ipa_tx_mul_spinlock);
 	INIT_LIST_HEAD(&ipa3_ctx->wc_memb.wlan_comm_desc_list);
 
-	ipa3_ctx->cdev.class = class_create(THIS_MODULE, DRV_NAME);
+	ipa3_ctx->cdev.class = class_create(DRV_NAME);
 
 	result = alloc_chrdev_region(&ipa3_ctx->cdev.dev_num, 0, 1, DRV_NAME);
 	if (result) {
@@ -8558,13 +8635,13 @@ static int get_ipa_dts_configuration(struct platform_device *pdev,
 			ipa_drv_res->transport_mem_size);
 
 	/* Get IPA GSI IRQ number */
-	resource = platform_get_resource_byname(pdev, IORESOURCE_IRQ,
-			"gsi-irq");
-	if (!resource) {
+	/* 6.12 no longer adds DT interrupts as IORESOURCE_IRQ resources */
+	result = platform_get_irq_byname(pdev, "gsi-irq");
+	if (result < 0) {
 		IPAERR(":get resource failed for gsi-irq\n");
 		return -ENODEV;
 	}
-	ipa_drv_res->transport_irq = resource->start;
+	ipa_drv_res->transport_irq = result;
 	IPADBG(": gsi-irq = %d\n", ipa_drv_res->transport_irq);
 
 	/* Get IPA pipe mem start ofst */
@@ -8581,13 +8658,13 @@ static int get_ipa_dts_configuration(struct platform_device *pdev,
 	}
 
 	/* Get IPA IRQ number */
-	resource = platform_get_resource_byname(pdev, IORESOURCE_IRQ,
-			"ipa-irq");
-	if (!resource) {
+	/* 6.12 no longer adds DT interrupts as IORESOURCE_IRQ resources */
+	result = platform_get_irq_byname(pdev, "ipa-irq");
+	if (result < 0) {
 		IPAERR(":get resource failed for ipa-irq\n");
 		return -ENODEV;
 	}
-	ipa_drv_res->ipa_irq = resource->start;
+	ipa_drv_res->ipa_irq = result;
 	IPADBG(":ipa-irq = %d\n", ipa_drv_res->ipa_irq);
 
 	result = of_property_read_u32(pdev->dev.of_node, "qcom,ee",
@@ -8866,8 +8943,9 @@ static int ipa_smmu_wlan_cb_probe(struct device *dev)
 	 * checks to see if they've been set in dtsi.  If so, the logic
 	 * further below acts accordingly...
 	 */
-	iommu_domain_get_attr(cb->iommu_domain, DOMAIN_ATTR_S1_BYPASS, &bypass);
-	iommu_domain_get_attr(cb->iommu_domain, DOMAIN_ATTR_FAST, &fast);
+	/* 6.12: no domain attributes; an identity domain is S1 bypass */
+	bypass = cb->iommu_domain->type == IOMMU_DOMAIN_IDENTITY;
+	fast = 0;
 
 	IPADBG(
 	  "WLAN CB PROBE dev=%pK DOMAIN ATTRS bypass=%d fast=%d\n",
@@ -8976,8 +9054,9 @@ static int ipa_smmu_uc_cb_probe(struct device *dev)
 	 * checks to see if they've been set in dtsi.  If so, the logic
 	 * further below acts accordingly...
 	 */
-	iommu_domain_get_attr(cb->iommu_domain, DOMAIN_ATTR_S1_BYPASS, &bypass);
-	iommu_domain_get_attr(cb->iommu_domain, DOMAIN_ATTR_FAST, &fast);
+	/* 6.12: no domain attributes; an identity domain is S1 bypass */
+	bypass = cb->iommu_domain->type == IOMMU_DOMAIN_IDENTITY;
+	fast = 0;
 
 	IPADBG("UC CB PROBE dev=%pK DOMAIN ATTRS bypass=%d fast=%d\n",
 		   dev, bypass, fast);
@@ -9096,8 +9175,9 @@ static int ipa_smmu_ap_cb_probe(struct device *dev)
 	 * checks to see if they've been set in dtsi.  If so, the logic
 	 * further below acts accordingly...
 	 */
-	iommu_domain_get_attr(cb->iommu_domain, DOMAIN_ATTR_S1_BYPASS, &bypass);
-	iommu_domain_get_attr(cb->iommu_domain, DOMAIN_ATTR_FAST, &fast);
+	/* 6.12: no domain attributes; an identity domain is S1 bypass */
+	bypass = cb->iommu_domain->type == IOMMU_DOMAIN_IDENTITY;
+	fast = 0;
 
 	IPADBG("AP CB PROBE dev=%pK DOMAIN ATTRS bypass=%d fast=%d\n",
 		   dev, bypass, fast);
@@ -9225,7 +9305,7 @@ static int ipa_smmu_11ad_cb_probe(struct device *dev)
 	IPADBG("11AD CB PROBE dev=%pK va_start=0x%x va_size=0x%x\n",
 		   dev, cb->va_start, cb->va_size);
 
-	iommu_domain_get_attr(cb->iommu_domain, DOMAIN_ATTR_S1_BYPASS, &bypass);
+	bypass = cb->iommu_domain->type == IOMMU_DOMAIN_IDENTITY;
 
 	IPADBG("11AD CB PROBE dev=%pK DOMAIN ATTRS bypass=%d\n",
 		   dev, bypass);
@@ -9613,7 +9693,7 @@ int ipa3_ap_suspend(struct device *dev)
 	return 0;
 }
 
-#if IS_ENABLED(CONFIG_HIBERNATION)
+#if IS_ENABLED(CONFIG_IPA3_HIBERNATION)
 /**
  * ipa3_ap_freeze() - hibernate freeze callback for runtime_pm
  * @dev: pointer to device
@@ -9679,7 +9759,7 @@ bool ipa3_get_lan_rx_napi(void)
 }
 
 
-#if IS_ENABLED(CONFIG_DEEPSLEEP) || IS_ENABLED(CONFIG_HIBERNATION)
+#if IS_ENABLED(CONFIG_DEEPSLEEP) || IS_ENABLED(CONFIG_IPA3_HIBERNATION)
 static void ipa3_deepsleep_suspend(void)
 {
 	IPADBG("Entry\n");
@@ -9823,7 +9903,7 @@ int ipa3_iommu_map(struct iommu_domain *domain,
 	if (cb->is_cache_coherent)
 		prot |= IOMMU_CACHE;
 
-	return iommu_map(domain, iova, paddr, size, prot);
+	return iommu_map(domain, iova, paddr, size, prot, GFP_ATOMIC);
 }
 
 /**
@@ -9903,45 +9983,31 @@ int ipa3_get_smmu_params(struct ipa_smmu_in_params *in,
 }
 EXPORT_SYMBOL(ipa3_get_smmu_params);
 
-#define MAX_LEN 96
-
 void ipa_pc_qmp_enable(void)
 {
-	char buf[MAX_LEN] = "{class: bcm, res: ipa_pc, val: 1}";
-	struct qmp_pkt pkt;
-	int ret = 0;
 	struct ipa3_pc_mbox_data *mbox_data = &ipa3_ctx->pc_mbox;
+	int ret;
 
 	IPADBG("Enter\n");
 
-	/* prepare the mailbox struct */
-	mbox_data->mbox_client.dev = &ipa3_ctx->master_pdev->dev;
-	mbox_data->mbox_client.tx_block = true;
-	mbox_data->mbox_client.tx_tout = MBOX_TOUT_MS;
-	mbox_data->mbox_client.knows_txdone = false;
-
-	mbox_data->mbox = mbox_request_channel(&mbox_data->mbox_client, 0);
-	if (IS_ERR(mbox_data->mbox)) {
-		ret = PTR_ERR(mbox_data->mbox);
-		if (ret != -EPROBE_DEFER)
-			IPAERR("mailbox channel request failed, ret=%d\n", ret);
-
-		return;
+	/*
+	 * msm-5.4 sent this over channel 0 of the qmp_aop mailbox; on 6.12 the
+	 * qcom_aoss driver owns the AOP QMP, found through qcom,qmp.
+	 */
+	if (!mbox_data->qmp) {
+		mbox_data->qmp = qmp_get(&ipa3_ctx->master_pdev->dev);
+		if (IS_ERR(mbox_data->qmp)) {
+			ret = PTR_ERR(mbox_data->qmp);
+			mbox_data->qmp = NULL;
+			if (ret != -EPROBE_DEFER)
+				IPAERR("qmp_get failed, ret=%d\n", ret);
+			return;
+		}
 	}
 
-	/* prepare the QMP packet to send */
-	pkt.size = MAX_LEN;
-	pkt.data = buf;
-
-	/* send the QMP packet to AOP */
-	ret = mbox_send_message(mbox_data->mbox, &pkt);
+	ret = qmp_send(mbox_data->qmp, "{class: bcm, res: ipa_pc, val: 1}");
 	if (ret < 0)
 		IPAERR("qmp message send failed, ret=%d\n", ret);
-
-	if (mbox_data->mbox) {
-		mbox_free_channel(mbox_data->mbox);
-		mbox_data->mbox = NULL;
-	}
 }
 
 /**************************************************************

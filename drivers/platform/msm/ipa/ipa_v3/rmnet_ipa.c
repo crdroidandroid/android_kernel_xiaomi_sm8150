@@ -24,8 +24,7 @@
 #include <linux/workqueue.h>
 #include <linux/debugfs.h>
 #include <net/pkt_sched.h>
-#include <soc/qcom/subsystem_restart.h>
-#include <soc/qcom/subsystem_notif.h>
+#include "ipa_subsys_compat.h"
 #include "ipa_qmi_service.h"
 #include <linux/rmnet_ipa_fd_ioctl.h>
 #include <linux/ipa.h>
@@ -210,7 +209,7 @@ static int ipa3_setup_a7_qmap_hdr(void)
 	hdr->commit = 1;
 	hdr_entry = &hdr->hdr[0];
 
-	strlcpy(hdr_entry->name, IPA_A7_QMAP_HDR_NAME,
+	strscpy(hdr_entry->name, IPA_A7_QMAP_HDR_NAME,
 				IPA_RESOURCE_NAME_MAX);
 	if (ipa3_ctx_get_type(IPA_HW_TYPE) >= IPA_HW_v4_5 &&
 		rmnet_ipa3_ctx->dl_csum_offload_enabled) {
@@ -346,7 +345,7 @@ static int ipa3_add_qmap_hdr(uint32_t mux_id, uint32_t *hdr_hdl)
 	snprintf(hdr_name, IPA_RESOURCE_NAME_MAX, "%s%d",
 		 A2_MUX_HDR_NAME_V4_PREF,
 		 mux_id);
-	 strlcpy(hdr_entry->name, hdr_name,
+	 strscpy(hdr_entry->name, hdr_name,
 				IPA_RESOURCE_NAME_MAX);
 
 	if (rmnet_ipa3_ctx->dl_csum_offload_enabled) {
@@ -423,7 +422,7 @@ static int ipa3_setup_dflt_wan_rt_tables(void)
 	rt_rule->num_rules = 1;
 	rt_rule->commit = 1;
 	rt_rule->ip = IPA_IP_v4;
-	strlcpy(rt_rule->rt_tbl_name, IPA_DFLT_WAN_RT_TBL_NAME,
+	strscpy(rt_rule->rt_tbl_name, IPA_DFLT_WAN_RT_TBL_NAME,
 			IPA_RESOURCE_NAME_MAX);
 
 	rt_rule_entry = &rt_rule->rules[0];
@@ -1319,7 +1318,7 @@ out:
 	return ret;
 }
 
-static void ipa3_wwan_tx_timeout(struct net_device *dev)
+static void ipa3_wwan_tx_timeout(struct net_device *dev, unsigned int txqueue)
 {
 	struct ipa3_wwan_private *wwan_ptr = netdev_priv(dev);
 
@@ -1413,7 +1412,7 @@ static void apps_ipa_packet_receive_notify(void *priv,
 			if (dev->stats.rx_packets % IPA_WWAN_RX_SOFTIRQ_THRESH
 					== 0) {
 				trace_rmnet_ipa_netifni3(dev->stats.rx_packets);
-				result = netif_rx_ni(skb);
+				result = netif_rx(skb);
 			} else {
 				trace_rmnet_ipa_netifrx3(dev->stats.rx_packets);
 				result = netif_rx(skb);
@@ -2033,7 +2032,7 @@ static int ipa3_wwan_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 			sizeof(ext_ioctl_data.u.if_name) ?
 				sizeof(ext_ioctl_data.u.if_name) :
 				sizeof(wan_msg->upstream_ifname);
-			strlcpy(wan_msg->upstream_ifname,
+			strscpy(wan_msg->upstream_ifname,
 				ext_ioctl_data.u.if_name, len);
 			wan_msg->upstream_ifname[len-1] = '\0';
 			memset(&msg_meta, 0, sizeof(struct ipa_msg_meta));
@@ -2182,12 +2181,24 @@ static int ipa3_wwan_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 	return rc;
 }
 
+/*
+ * 6.12 delivers the RMNET private ioctls (SIOCDEVPRIVATE range, netmgrd's
+ * RMNET_IOCTL_*) through ndo_siocdevprivate instead of ndo_do_ioctl; the
+ * ifreq is the kernel copy with ifr_data still pointing at user memory, as
+ * msm-5.4's handler expects.
+ */
+static int ipa3_wwan_siocdevprivate(struct net_device *dev, struct ifreq *ifr,
+				    void __user *data, int cmd)
+{
+	return ipa3_wwan_ioctl(dev, ifr, cmd);
+}
+
 static const struct net_device_ops ipa3_wwan_ops_ip = {
 	.ndo_open = ipa3_wwan_open,
 	.ndo_stop = ipa3_wwan_stop,
 	.ndo_start_xmit = ipa3_wwan_xmit,
 	.ndo_tx_timeout = ipa3_wwan_tx_timeout,
-	.ndo_do_ioctl = ipa3_wwan_ioctl,
+	.ndo_siocdevprivate = ipa3_wwan_siocdevprivate,
 	.ndo_change_mtu = ipa3_wwan_change_mtu,
 	.ndo_set_mac_address = 0,
 	.ndo_validate_addr = 0,
@@ -2270,7 +2281,7 @@ static int rmnet_ipa_send_set_mtu_notification(char *if_name,
 	if (!mtu_info)
 		return -ENOMEM;
 
-	strlcpy(mtu_info->if_name, if_name, IPA_RESOURCE_NAME_MAX);
+	strscpy(mtu_info->if_name, if_name, IPA_RESOURCE_NAME_MAX);
 	mtu_info->mtu_v4 = mtu_v4;
 	mtu_info->mtu_v6 = mtu_v6;
 	mtu_info->ip_type = ip;
@@ -2700,7 +2711,7 @@ static int ipa3_wwan_probe(struct platform_device *pdev)
 		dev->hw_features |= NETIF_F_SG;
 
 	if (ipa3_rmnet_res.ipa_napi_enable)
-		netif_napi_add(dev, &(rmnet_ipa3_ctx->wwan_priv->napi),
+		netif_napi_add_weight(dev, &(rmnet_ipa3_ctx->wwan_priv->napi),
 		       ipa3_rmnet_poll, NAPI_WEIGHT);
 	ret = register_netdev(dev);
 	if (ret) {
@@ -2758,7 +2769,7 @@ wan_ioctl_init_err:
 	return ret;
 }
 
-static int ipa3_wwan_remove(struct platform_device *pdev)
+static void ipa3_wwan_remove(struct platform_device *pdev)
 {
 	int ret;
 
@@ -2805,7 +2816,6 @@ static int ipa3_wwan_remove(struct platform_device *pdev)
 	rmnet_ipa3_ctx->dl_csum_offload_enabled = false;
 	atomic_set(&rmnet_ipa3_ctx->is_initialized, 0);
 	IPAWANINFO("rmnet_ipa completed deinitialization\n");
-	return 0;
 }
 
 /**
@@ -5001,7 +5011,7 @@ static ssize_t rmnet_ipa_set_mtu(struct file *file,
 	token = strsep(&sptr, " ");
 	if (!token)
 		return -EINVAL;
-	strlcpy(if_name, token, IFNAMSIZ);
+	strscpy(if_name, token, IFNAMSIZ);
 
 	token = strsep(&sptr, " ");
 	if (!token)
@@ -5069,33 +5079,17 @@ static void rmnet_ipa_debugfs_init(void)
 		}
 	}
 
-	dbgfs->dfile_outstanding_high = debugfs_create_u32("outstanding_high",
+	debugfs_create_u32("outstanding_high",
 		read_write_mode, dbgfs->dent,
 		&rmnet_ipa3_ctx->outstanding_high);
-	if (!dbgfs->dfile_outstanding_high ||
-		IS_ERR(dbgfs->dfile_outstanding_high)) {
-		pr_err("failed to create file for outstanding_high\n");
-		goto fail;
-	}
 
-	dbgfs->dfile_outstanding_high_ctl =
-		debugfs_create_u32("outstanding_high_ctl",
+	debugfs_create_u32("outstanding_high_ctl",
 		read_write_mode, dbgfs->dent,
 		&rmnet_ipa3_ctx->outstanding_high_ctl);
-	if (!dbgfs->dfile_outstanding_high_ctl ||
-		IS_ERR(dbgfs->dfile_outstanding_high_ctl)) {
-		pr_err("failed to create file for outstanding_high_ctl\n");
-		goto fail;
-	}
 
-	dbgfs->dfile_outstanding_low = debugfs_create_u32("outstanding_low",
+	debugfs_create_u32("outstanding_low",
 		read_write_mode, dbgfs->dent,
 		&rmnet_ipa3_ctx->outstanding_low);
-	if (!dbgfs->dfile_outstanding_low ||
-		IS_ERR(dbgfs->dfile_outstanding_low)) {
-		pr_err("failed to create file for outstanding_low\n");
-		goto fail;
-	}
 
 	return;
 

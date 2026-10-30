@@ -804,7 +804,7 @@ int rndis_ipa_pipe_connect_notify(
 	memset(&msg_meta, 0, sizeof(struct ipa_msg_meta));
 	msg_meta.msg_type = ECM_CONNECT;
 	msg_meta.msg_len = sizeof(struct ipa_ecm_msg);
-	strlcpy(rndis_msg->name, rndis_ipa_ctx->net->name,
+	strscpy(rndis_msg->name, rndis_ipa_ctx->net->name,
 		IPA_RESOURCE_NAME_MAX);
 	rndis_msg->ifindex = rndis_ipa_ctx->net->ifindex;
 
@@ -1284,7 +1284,7 @@ int rndis_ipa_pipe_disconnect_notify(void *private)
 	memset(&msg_meta, 0, sizeof(struct ipa_msg_meta));
 	msg_meta.msg_type = ECM_DISCONNECT;
 	msg_meta.msg_len = sizeof(struct ipa_ecm_msg);
-	strlcpy(rndis_msg->name, rndis_ipa_ctx->net->name,
+	strscpy(rndis_msg->name, rndis_ipa_ctx->net->name,
 		IPA_RESOURCE_NAME_MAX);
 	rndis_msg->ifindex = rndis_ipa_ctx->net->ifindex;
 
@@ -1532,7 +1532,7 @@ static void rndis_ipa_prepare_header_insertion(
 
 	add_hdr->hdr_len = sizeof(rndis_template_hdr);
 	add_hdr->is_partial = false;
-	strlcpy(add_hdr->name, hdr_name, IPA_RESOURCE_NAME_MAX);
+	strscpy(add_hdr->name, hdr_name, IPA_RESOURCE_NAME_MAX);
 
 	memcpy(add_hdr->hdr, &rndis_template_hdr, sizeof(rndis_template_hdr));
 	add_hdr->is_eth2_ofst_valid = true;
@@ -2346,13 +2346,9 @@ static void rndis_ipa_debugfs_init(struct rndis_ipa_dev *rndis_ipa_ctx)
 		goto fail_file;
 	}
 
-	file = debugfs_create_bool("is_vlan_mode", flags_read_only,
+	debugfs_create_bool("is_vlan_mode", flags_read_only,
 		rndis_ipa_ctx->directory,
 		&rndis_ipa_ctx->is_vlan_mode);
-	if (!file) {
-		RNDIS_IPA_ERROR("fail to create is_vlan_mode file\n");
-		goto fail_file;
-	}
 
 	RNDIS_IPA_DEBUG("debugfs entries were created\n");
 	RNDIS_IPA_LOG_EXIT();

@@ -33,7 +33,7 @@
 #include "ipa_pm.h"
 #include "ipa_defs.h"
 #include <linux/mailbox_client.h>
-#include <linux/mailbox/qmp.h>
+#include <linux/soc/qcom/qcom_aoss.h>
 #include <linux/rmnet_ipa_fd_ioctl.h>
 #include <linux/ipa_fmwk.h>
 #include "ipa_uc_holb_monitor.h"
@@ -1861,8 +1861,7 @@ struct ipa3_char_device_context {
 };
 
 struct ipa3_pc_mbox_data {
-	struct mbox_client mbox_client;
-	struct mbox_chan *mbox;
+	struct qmp *qmp;
 };
 
 struct ipa3_app_clock_vote {
