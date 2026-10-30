@@ -1005,6 +1005,10 @@ static void dfc_all_bearer_flow_ctl(struct net_device *dev,
 {
 	struct rmnet_bearer_map *bearer;
 
+	dfc_trace("%s all bearers: grant %u seq %u ack_req %u ancillary 0x%x\n",
+		  dev->name, fc_info->num_bytes, fc_info->seq_num, ack_req,
+		  ancillary);
+
 	list_for_each_entry(bearer, &qos->bearer_head, list) {
 		bearer->grant_size = fc_info->num_bytes;
 		bearer->grant_thresh = qmi_rmnet_grant_per(bearer->grant_size);
@@ -1042,20 +1046,39 @@ static void dfc_update_fc_map(struct net_device *dev, struct qos_info *qos,
 	/* The RAT switch flag indicates the start and end of the switch.
 	 * Ignore indications in between.
 	 */
-	if (DFC_IS_RAT_SWITCH(ancillary))
+	if (DFC_IS_RAT_SWITCH(ancillary)) {
+		dfc_trace("%s bearer %u RAT switch %s (grant %u)%s\n",
+			  dev->name, itm->bearer_id,
+			  fc_info->num_bytes ? "end" : "start",
+			  fc_info->num_bytes, is_query ? " query" : "");
 		itm->rat_switch = !fc_info->num_bytes;
-	else if (itm->rat_switch)
+	} else if (itm->rat_switch) {
+		dfc_trace("%s bearer %u grant %u seq %u ignored: RAT switch%s\n",
+			  dev->name, itm->bearer_id, fc_info->num_bytes,
+			  fc_info->seq_num, is_query ? " (query)" : "");
 		return;
+	}
 
 	/* If TX is OFF but we received grant, ignore it */
-	if (itm->tx_off && fc_info->num_bytes > 0)
+	if (itm->tx_off && fc_info->num_bytes > 0) {
+		dfc_trace("%s bearer %u grant %u seq %u ignored: TX off%s\n",
+			  dev->name, itm->bearer_id, fc_info->num_bytes,
+			  fc_info->seq_num, is_query ? " (query)" : "");
 		return;
+	}
 
 	/* Update the queue state only on a change of grant or TCP state */
 	if ((itm->grant_size == 0 && fc_info->num_bytes > 0) ||
 	    (itm->grant_size > 0 && fc_info->num_bytes == 0) ||
 	    (itm->tcp_bidir ^ DFC_IS_TCP_BIDIR(ancillary)))
 		action = true;
+
+	if (action || is_query)
+		dfc_trace("%s bearer %u grant %u->%u seq %u ack_req %u tcp_bidir %d%s\n",
+			  dev->name, itm->bearer_id, itm->grant_size,
+			  fc_info->num_bytes, fc_info->seq_num, ack_req,
+			  DFC_IS_TCP_BIDIR(ancillary),
+			  is_query ? " (query)" : "");
 
 	itm->grant_size = fc_info->num_bytes;
 	itm->grant_thresh = qmi_rmnet_grant_per(itm->grant_size);
@@ -1148,6 +1171,10 @@ static void dfc_update_tx_link_status(struct net_device *dev,
 	/* If no change in tx status, ignore */
 	if (itm->tx_off == !tx_status)
 		return;
+
+	dfc_trace("%s bearer %u TX link %s (grant %u rat_switch %d)\n",
+		  dev->name, itm->bearer_id, tx_status ? "on" : "off",
+		  itm->grant_size, itm->rat_switch);
 
 	if (itm->grant_size && !tx_status) {
 		itm->grant_size = 0;
@@ -1583,6 +1610,8 @@ void dfc_qmi_query_flow(void *dfc_data)
 		goto out;
 
 	rc = dfc_get_flow_status_req(&data->handle, &data->ssctl, resp);
+	dfc_trace("grant query: rc %d bearers %u\n", rc,
+		  resp->flow_status_valid ? resp->flow_status_len : 0);
 	if (rc < 0 || !resp->flow_status_valid || resp->flow_status_len < 1 ||
 	    resp->flow_status_len > DFC_MAX_BEARERS_V01)
 		goto out;

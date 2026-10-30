@@ -551,6 +551,8 @@ static void qmi_rmnet_check_stats(struct work_struct *work)
 		WRITE_ONCE(real_work->exit_kick,
 			   jiffies + msecs_to_jiffies(100));
 		if (qmi_rmnet_set_powersave_mode(qmi, 0) < 0) {
+			dfc_trace("powersave exit failed (rx %llu tx %llu)\n",
+				  rxd, txd);
 			WRITE_ONCE(real_work->exit_kick,
 				   jiffies + msecs_to_jiffies(100));
 			goto end;
@@ -558,6 +560,7 @@ static void qmi_rmnet_check_stats(struct work_struct *work)
 
 		WRITE_ONCE(qmi->ps_enabled, false);
 		qmi->ps_exit++;
+		dfc_trace("powersave exit (rx %llu tx %llu)\n", rxd, txd);
 
 		/* Do a query when coming out of powersave */
 		qmi_rmnet_query_flows(qmi);
@@ -576,8 +579,10 @@ static void qmi_rmnet_check_stats(struct work_struct *work)
 		 * (likely in RLF), don't enter powersave.
 		 */
 		if (!dl_msg_active &&
-		    !qmi_rmnet_all_flows_enabled(real_work->port))
+		    !qmi_rmnet_all_flows_enabled(real_work->port)) {
+			dfc_trace("idle with a bearer flow disabled, no powersave\n");
 			goto fail;
+		}
 
 		/* Deregister to suppress QMI DFC indications */
 		if (qmi_rmnet_set_powersave_mode(qmi, 1) < 0)
@@ -587,6 +592,7 @@ static void qmi_rmnet_check_stats(struct work_struct *work)
 
 		WRITE_ONCE(qmi->ps_enabled, true);
 		qmi->ps_enter++;
+		dfc_trace("powersave enter\n");
 
 		/* Ignore grant after going into powersave */
 		WRITE_ONCE(qmi->ps_ignore_grant, true);

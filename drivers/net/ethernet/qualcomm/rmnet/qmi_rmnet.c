@@ -19,6 +19,7 @@
 #include <linux/ip.h>
 #include <linux/ipv6.h>
 #include <linux/module.h>
+#include <linux/ratelimit.h>
 #include <linux/rtnetlink.h>
 #include <linux/seq_file.h>
 #include <linux/tcp.h>
@@ -58,6 +59,13 @@ static const struct kernel_param_ops dfc_failopen_ops = {
 };
 module_param_cb(dfc_failopen, &dfc_failopen_ops, &dfc_failopen, 0644);
 MODULE_PARM_DESC(dfc_failopen, "Stop DFC grant accounting and data powersave (fail open)");
+
+/* Log queue stops/wakes, grant changes, TX link and powersave changes */
+static bool dfc_trace_on;
+module_param_named(dfc_trace, dfc_trace_on, bool, 0644);
+MODULE_PARM_DESC(dfc_trace, "Log DFC queue, grant and powersave changes (rate limited)");
+
+static DEFINE_RATELIMIT_STATE(dfc_trace_rs, 5 * HZ, 60);
 
 static int dfc_mode;
 static u32 dfc_last_flags;
@@ -220,6 +228,10 @@ int qmi_rmnet_flow_control(struct net_device *dev, u32 mq_idx, int enable)
 		return 0;
 
 	q = netdev_get_tx_queue(dev, mq_idx);
+	if (netif_tx_queue_stopped(q) == !enable)
+		dfc_trace("%s txq %u %s\n", dev->name, mq_idx,
+			  enable ? "wake" : "stop");
+
 	if (enable)
 		netif_tx_wake_queue(q);
 	else
@@ -409,8 +421,8 @@ static void __qmi_rmnet_del_flow(struct net_device *dev, struct qos_info *qos,
 {
 	struct rmnet_bearer_map *bearer = itm->bearer;
 
-	netdev_dbg(dev, "DFC flow del: bearer %u flow 0x%x ip %d mq %u\n",
-		   itm->bearer_id, itm->flow_id, itm->ip_type, itm->mq_idx);
+	dfc_trace("%s flow del: bearer %u flow 0x%x ip %d mq %u\n", dev->name,
+		  itm->bearer_id, itm->flow_id, itm->ip_type, itm->mq_idx);
 
 	list_del(&itm->list);
 	qmi_rmnet_mq_reassign(dev, qos, itm->mq_idx, true);
@@ -435,9 +447,9 @@ static int qmi_rmnet_add_flow(struct net_device *dev, const struct tcmsg *tcm)
 
 	ASSERT_RTNL();
 
-	netdev_dbg(dev, "DFC flow add: bearer %u flow 0x%x ip %d mq %u\n",
-		   tcm->tcm__pad1, tcm->tcm_parent, tcm->tcm_ifindex,
-		   tcm->tcm_handle);
+	dfc_trace("%s flow add: bearer %u flow 0x%x ip %d mq %u\n", dev->name,
+		  tcm->tcm__pad1, tcm->tcm_parent, tcm->tcm_ifindex,
+		  tcm->tcm_handle);
 
 	spin_lock_bh(&qos->qos_lock);
 
@@ -603,6 +615,26 @@ void qmi_rmnet_update_dfc_active(struct rmnet_port *port)
 			}
 		}
 	}
+}
+
+bool qmi_rmnet_tracing(void)
+{
+	return READ_ONCE(dfc_trace_on);
+}
+
+void qmi_rmnet_trace(const char *fmt, ...)
+{
+	struct va_format vaf;
+	va_list args;
+
+	if (!__ratelimit(&dfc_trace_rs))
+		return;
+
+	va_start(args, fmt);
+	vaf.fmt = fmt;
+	vaf.va = &args;
+	pr_info("dfc: %pV", &vaf);
+	va_end(args);
 }
 
 bool qmi_rmnet_failopen(void)
@@ -1041,8 +1073,13 @@ bool qmi_rmnet_tx_drop(struct net_device *dev, struct sk_buff *skb)
 	if (txq == DEFAULT_MQ_NUM || txq >= MAX_MQ_NUM)
 		return false;
 
-	return !READ_ONCE(qos->mq[txq].bearer) &&
-	       READ_ONCE(qos->mq[txq].drop_on_remove);
+	if (READ_ONCE(qos->mq[txq].bearer) ||
+	    !READ_ONCE(qos->mq[txq].drop_on_remove))
+		return false;
+
+	dfc_trace("%s txq %u: dropping a packet of a removed bearer\n",
+		  dev->name, skb->queue_mapping);
+	return true;
 }
 
 void qmi_rmnet_burst_fc_check(struct net_device *dev, int ip_type, u32 mark,
@@ -1236,6 +1273,10 @@ static void qmi_rmnet_wdog(struct timer_list *t)
 			}
 
 			/* Ask the modem first */
+			dfc_trace("%s bearer %u stopped %u ms with packets waiting (tx_off %d rat_switch %d), querying\n",
+				  qos->vnd_dev->name, bearer->bearer_id,
+				  jiffies_to_msecs(jiffies - bearer->fc_ref),
+				  bearer->tx_off, bearer->rat_switch);
 			bearer->wdog_query = jiffies | 1;
 			qos->wdog_query++;
 			port = rmnet_get_port_rcu(qos->real_dev);
@@ -1392,8 +1433,14 @@ static void qmi_rmnet_show_dev(struct seq_file *s, struct net_device *dev)
 	spin_unlock_bh(&qos->qos_lock);
 
 	for (i = 0; i < dev->real_num_tx_queues; i++) {
-		if (netif_tx_queue_stopped(netdev_get_tx_queue(dev, i)))
-			seq_printf(s, "  txq %d stopped\n", i);
+		struct netdev_queue *txq = netdev_get_tx_queue(dev, i);
+		struct Qdisc *q = rtnl_dereference(txq->qdisc);
+		bool stopped = netif_tx_queue_stopped(txq);
+		u32 qlen = q ? qdisc_qlen_sum(q) : 0;
+
+		if (stopped || qlen)
+			seq_printf(s, "  txq %d%s qlen %u\n", i,
+				   stopped ? " stopped" : "", qlen);
 	}
 }
 
@@ -1405,8 +1452,9 @@ static int qmi_rmnet_state_show(struct seq_file *s, void *unused)
 
 	rtnl_lock();
 
-	seq_printf(s, "dfc_enable %d mode %d last_flags 0x%x scale_factor %u wq_frequency %u flow_ignored %llu\n",
-		   READ_ONCE(dfc_enable), dfc_mode, dfc_last_flags,
+	seq_printf(s, "dfc_enable %d failopen %d mode %d last_flags 0x%x scale_factor %u wq_frequency %u flow_ignored %llu\n",
+		   READ_ONCE(dfc_enable), READ_ONCE(dfc_failopen), dfc_mode,
+		   dfc_last_flags,
 		   qmi_rmnet_scale_factor, rmnet_wq_frequency, flow_ignored);
 
 	list_for_each_entry(qmi, &qmi_list, list) {

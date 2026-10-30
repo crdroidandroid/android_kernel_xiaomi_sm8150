@@ -159,6 +159,15 @@ bool qmi_rmnet_bearer_queues(struct net_device *dev, struct qos_info *qos,
 void qmi_rmnet_wdog_arm(struct qos_info *qos, struct rmnet_bearer_map *bearer);
 void qmi_rmnet_update_dfc_active(struct rmnet_port *port);
 bool qmi_rmnet_failopen(void);
+bool qmi_rmnet_tracing(void);
+__printf(1, 2) void qmi_rmnet_trace(const char *fmt, ...);
+
+/* Rate-limited DFC/WDA state trace (rmnet.dfc_trace) */
+#define dfc_trace(fmt, ...)						\
+	do {								\
+		if (unlikely(qmi_rmnet_tracing()))			\
+			qmi_rmnet_trace(fmt, ##__VA_ARGS__);		\
+	} while (0)
 void qmi_rmnet_query_flows(struct qmi_info *qmi);
 void qmi_rmnet_enable_all_flows(struct rmnet_port *port);
 bool qmi_rmnet_all_flows_enabled(struct rmnet_port *port);
