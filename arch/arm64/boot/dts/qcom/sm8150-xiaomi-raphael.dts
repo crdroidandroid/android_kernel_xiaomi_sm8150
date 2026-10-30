@@ -361,6 +361,9 @@
 	maximum-speed = "high-speed";
 	phys = <&usb_1_hsphy>;
 	phy-names = "usb2-phy";
+
+	/* xHCI interrupter 2 is the USB audio offload's (usb_audio_qmi intr-num) */
+	num-hc-interrupters = /bits/ 16 <3>;
 };
 
 /*
