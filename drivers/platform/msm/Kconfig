@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Qualcomm's downstream IPA v3 stack (msm-5.4 techpack/dataipa) for SM8150.
+# Mutually exclusive with the mainline IPA driver (CONFIG_QCOM_IPA): both
+# drive the same hardware block and answer the same modem QMI services.
+
+menuconfig MSM_DOWNSTREAM_IPA
+	bool "Qualcomm downstream IPA v3 stack (msm-5.4 dataipa)"
+	depends on ARCH_QCOM && NET && INTERCONNECT && QCOM_SMEM
+	depends on QCOM_IPA=n
+	select QCOM_MDT_LOADER
+	select QCOM_SCM
+	select QCOM_QMI_HELPERS
+	help
+	  Build msm-5.4's IPA v3 core, GSI, rmnet_ipa (rmnet_ipa0, the
+	  RMNET private ioctls, /dev/wwan_ioctl) and the IPA QMI services
+	  instead of the mainline IPA driver. This is what the modem,
+	  netmgrd and ipacm were written against: modem filter/xlat rule
+	  installs, per-mux headers and routing, IPA PM, uC, NAT and
+	  hardware statistics.
+
+if MSM_DOWNSTREAM_IPA
+
+config IPA3
+	bool "IPA3 support"
+	default y
+	help
+	  The Internet Packet Accelerator (IPA3) core driver.
+
+config GSI
+	bool "Generic Software Interface (GSI) driver"
+	default y
+	depends on IPA3
+
+config RMNET_IPA3
+	bool "rmnet_ipa0 WWAN netdev and IPA QMI services"
+	default y
+	depends on IPA3
+
+config IPA_CLIENTS_MANAGER
+	bool "IPA clients manager (USB, WDI3, GSB, uC offload, MHI, WiGig glue)"
+	depends on IPA3
+	default y
+	help
+	  msm-5.4's ipa_clientsm: registers the client APIs with the IPA
+	  framework and then tells the IPA core that clients are registered,
+	  which is what makes the core register itself with ipa_fmwk and
+	  fire the IPA-ready callbacks (rmnet_ipa0 probe waits for them).
+
+config IPA_WDI_UNIFIED_API
+	bool "IPA WDI unified API support"
+	depends on IPA3
+	default y
+
+config IPA3_REGDUMP
+	bool "IPA register dump on modem/IPA fatal errors"
+	depends on IPA3
+	default y
+
+config IPA3_REGDUMP_IPA_4_1
+	bool
+	depends on IPA3_REGDUMP
+	default y
+
+config IPA3_REGDUMP_NUM_EXTRA_ENDP_REGS
+	int
+	default 0
+
+config IPA_DEBUG
+	bool "IPA debug checks"
+	depends on IPA3
+
+endif

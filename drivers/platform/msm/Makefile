@@ -1,91 +1,24 @@
 # SPDX-License-Identifier: GPL-2.0-only
+#
+# msm-5.4 techpack/dataipa (drivers/platform/msm) and the kernel's
+# drivers/platform/msm/ipa_fmwk, built for SM8150 (IPA v4.1, GSI v2.0).
 
-ifeq ($(CONFIG_ARCH_SM8150), y)
-LINUXINCLUDE    += -include $(srctree)/techpack/dataipa/config/dataipa_gsi_V1.h
-ifeq ($(CONFIG_QGKI),y)
-include $(srctree)/techpack/dataipa/config/dataipa_gsi_V1_QGKI.conf
-ifeq ($(CONFIG_LOCALVERSION), "-qgki-debug")
-include $(srctree)/techpack/dataipa/config/dataipa_debug.conf
-LINUXINCLUDE    += -include $(srctree)/techpack/dataipa/config/dataipa_debug.h
-endif
-else
-include $(srctree)/techpack/dataipa/config/dataipa_gsi_V1_GKI.conf
-endif
-endif
+DATAIPADRVTOP := $(srctree)/drivers/platform/msm
 
-ifeq ($(CONFIG_ARCH_LAHAINA), y)
-LINUXINCLUDE    += -include $(srctree)/techpack/dataipa/config/dataipa.h
-ifeq ($(CONFIG_QGKI),y)
-include $(srctree)/techpack/dataipa/config/dataipa_QGKI.conf
-ifeq ($(CONFIG_LOCALVERSION), "-qgki-debug")
-include $(srctree)/techpack/dataipa/config/dataipa_debug.conf
-LINUXINCLUDE    += -include $(srctree)/techpack/dataipa/config/dataipa_debug.h
-endif
-else
-include $(srctree)/techpack/dataipa/config/dataipa_GKI.conf
-endif
-endif
+subdir-ccflags-y += -I$(srctree)/drivers/soc/qcom/msm-5.4-uapi/include/uapi
+subdir-ccflags-y += -I$(DATAIPADRVTOP)/gsi
+subdir-ccflags-y += -I$(DATAIPADRVTOP)/ipa
+subdir-ccflags-y += -I$(DATAIPADRVTOP)/ipa/ipa_v3
+subdir-ccflags-y += -I$(DATAIPADRVTOP)/ipa/ipa_v3/ipahal
+subdir-ccflags-y += -I$(DATAIPADRVTOP)/ipa/ipa_clients
+subdir-ccflags-$(CONFIG_IPA3_REGDUMP) += -I$(DATAIPADRVTOP)/ipa/ipa_v3/dump
+subdir-ccflags-$(CONFIG_IPA3_REGDUMP_IPA_4_1) += -I$(DATAIPADRVTOP)/ipa/ipa_v3/dump/ipa4.1
 
-ifeq ($(CONFIG_ARCH_HOLI), y)
-LINUXINCLUDE    += -include $(srctree)/techpack/dataipa/config/dataipa.h
-ifeq ($(CONFIG_QGKI),y)
-include $(srctree)/techpack/dataipa/config/dataipa_QGKI.conf
-ifeq ($(CONFIG_LOCALVERSION), "-qgki-debug")
-include $(srctree)/techpack/dataipa/config/dataipa_debug.conf
-LINUXINCLUDE    += -include $(srctree)/techpack/dataipa/config/dataipa_debug.h
-endif
-else
-include $(srctree)/techpack/dataipa/config/dataipa_GKI.conf
-endif
-endif
-
-ifeq ($(CONFIG_QTI_QUIN_GVM),y)
-LINUXINCLUDE    += -include $(srctree)/techpack/dataipa/config/dataipa_gsi_V1.h
-ifeq ($(CONFIG_QGKI),y)
-include $(srctree)/techpack/dataipa/config/dataipa_gsi_V1_QGKI.conf
-ifeq ($(CONFIG_LOCALVERSION), "-qgki-debug")
-include $(srctree)/techpack/dataipa/config/dataipa_debug.conf
-LINUXINCLUDE    += -include $(srctree)/techpack/dataipa/config/dataipa_debug.h
-endif
-else
-include $(srctree)/techpack/dataipa/config/dataipa_gsi_V1_GKI.conf
-endif
-endif
-
-ifeq ($(CONFIG_ARCH_MONACO), y)
-LINUXINCLUDE    += -include $(srctree)/techpack/dataipa/config/dataipa_gsi_V1.h
-ifeq ($(CONFIG_QGKI),y)
-include $(srctree)/techpack/dataipa/config/dataipa_gsi_V1_QGKI.conf
-ifeq ($(CONFIG_LOCALVERSION), "-qgki-debug")
-include $(srctree)/techpack/dataipa/config/dataipa_debug.conf
-LINUXINCLUDE    += -include $(srctree)/techpack/dataipa/config/dataipa_debug.h
-endif
-else
-include $(srctree)/techpack/dataipa/config/dataipa_gsi_V1_GKI.conf
-endif
-endif
-
-DATAIPADRVTOP = $(srctree)/techpack/dataipa/drivers/platform/msm
-
-ifneq (,$(filter $(CONFIG_IPA3),y m))
-LINUXINCLUDE += -I$(DATAIPADRVTOP)/gsi
-LINUXINCLUDE += -I$(DATAIPADRVTOP)/ipa
-LINUXINCLUDE += -I$(DATAIPADRVTOP)/ipa/ipa_v3
-LINUXINCLUDE += -I$(DATAIPADRVTOP)/ipa/ipa_v3/ipahal
-LINUXINCLUDE += -I$(DATAIPADRVTOP)/ipa/ipa_clients
-endif
-
-ifneq (,$(filter $(CONFIG_IPA3_REGDUMP),y m))
-LINUXINCLUDE += -I$(DATAIPADRVTOP)/ipa/ipa_v3/dump
-endif
-
-ifneq (,$(filter $(CONFIG_IPA3_REGDUMP_IPA_4_5),y m))
-LINUXINCLUDE += -I$(DATAIPADRVTOP)/ipa/ipa_v3/dump/ipa4.5
-endif
-
-ifneq (,$(filter $(CONFIG_IPA3_REGDUMP_IPA_4_1),y m))
-LINUXINCLUDE += -I$(DATAIPADRVTOP)/ipa/ipa_v3/dump/ipa4.1
-endif
-
+obj-$(CONFIG_IPA3) += ipa_fmwk/
 obj-$(CONFIG_GSI) += gsi/
 obj-$(CONFIG_IPA3) += ipa/
+subdir-ccflags-y += -Wno-error
+# msm-5.4 uapi/driver structs end in [0] arrays that are written as flexible arrays
+subdir-ccflags-y += -fstrict-flex-arrays=0
+# IPADBG/IPAWANDBG are pr_debug: make them switchable via /proc/dynamic_debug/control
+subdir-ccflags-y += -DDYNAMIC_DEBUG_MODULE
