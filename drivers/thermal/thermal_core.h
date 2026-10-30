@@ -293,4 +293,10 @@ thermal_cooling_device_stats_update(struct thermal_cooling_device *cdev,
 				    unsigned long new_state) {}
 #endif /* CONFIG_THERMAL_STATISTICS */
 
+#ifdef CONFIG_THERMAL_MESSAGE
+void thermal_message_init(const struct class *thermal_class);
+#else
+static inline void thermal_message_init(const struct class *thermal_class) {}
+#endif
+
 #endif /* __THERMAL_CORE_H__ */

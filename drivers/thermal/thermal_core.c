@@ -1873,6 +1873,8 @@ static int __init thermal_init(void)
 		goto unregister_governors;
 	}
 
+	thermal_message_init(thermal_class);
+
 	result = register_pm_notifier(&thermal_pm_nb);
 	if (result)
 		pr_warn("Thermal: Can not register suspend notifier, return %d\n",

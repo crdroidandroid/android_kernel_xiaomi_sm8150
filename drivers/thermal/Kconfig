@@ -232,6 +232,16 @@ config THERMAL_EMULATION
 	  because userland can easily disable the thermal policy by simply
 	  flooding this sysfs node with low temperature values.
 
+config THERMAL_MESSAGE
+	bool "Xiaomi thermal_message sysfs interface"
+	depends on CPU_FREQ
+	help
+	  Create /sys/class/thermal/thermal_message with the nodes Xiaomi's
+	  thermal daemon (mi_thermald) uses: sconfig, boost, temp_state,
+	  cpu_limits, board_sensor and board_sensor_temp.
+
+	  Say N unless the device runs Xiaomi's thermal userspace.
+
 config THERMAL_MMIO
 	tristate "Generic Thermal MMIO driver"
 	depends on OF
