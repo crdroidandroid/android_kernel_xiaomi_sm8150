@@ -998,6 +998,31 @@ union ion_compat_ioctl_arg {
 	u32 abi_version;
 };
 
+/*
+ * Give every buffer a unique dma-buf name, so its /proc/<pid>/fd link reads
+ * "/dmabuf:ion-<inode>" rather than a bare "/dmabuf:". The display HAL's GPU
+ * tone-mapper (libgpu_tonemapper, EGLImageWrapper::wrap()) caches EGLImages
+ * keyed by that link text; with identical links every buffer resolves to the
+ * first cached image and the tone-mapped HDR layer comes out black. Userspace
+ * can still rename a buffer with DMA_BUF_SET_NAME.
+ */
+static void ion_compat_name_dmabuf(struct dma_buf *dmabuf)
+{
+	const char *name = kasprintf(GFP_KERNEL, "ion-%lu",
+				     file_inode(dmabuf->file)->i_ino);
+
+	if (!name)
+		return;
+
+	spin_lock(&dmabuf->name_lock);
+	if (!dmabuf->name) {
+		dmabuf->name = name;
+		name = NULL;
+	}
+	spin_unlock(&dmabuf->name_lock);
+	kfree(name);
+}
+
 static long ion_compat_ioctl(struct file *filp, unsigned int cmd,
 			     unsigned long arg)
 {
@@ -1026,6 +1051,7 @@ static long ion_compat_ioctl(struct file *filp, unsigned int cmd,
 					  data.allocation.flags);
 		if (IS_ERR(dmabuf))
 			return PTR_ERR(dmabuf);
+		ion_compat_name_dmabuf(dmabuf);
 		fd = dma_buf_fd(dmabuf, O_CLOEXEC);
 		if (fd < 0) {
 			dma_buf_put(dmabuf);
