@@ -30,6 +30,7 @@
 #include "pm8150l.dtsi"
 #include "sm8150-xiaomi-raphael-battery.dtsi"
 #include "sm8150-xiaomi-raphael-qsee.dtsi"
+#include "sm8150-xiaomi-raphael-thermal.dtsi"
 
 /*
  * Firmware regions that sit elsewhere on raphael than in sm8150.dtsi.
