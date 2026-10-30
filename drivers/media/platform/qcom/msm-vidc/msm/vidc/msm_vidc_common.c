@@ -7119,6 +7119,7 @@ void handle_release_buffer_reference(struct msm_vidc_inst *inst,
 	bool found = false;
 	unsigned int i = 0;
 	u32 planes[VIDEO_MAX_PLANES] = {0};
+	struct dma_buf *dbuf = NULL;
 
 	mutex_lock(&inst->bufq[OUTPUT_PORT].lock);
 	mutex_lock(&inst->registeredbufs.lock);
@@ -7135,6 +7136,7 @@ void handle_release_buffer_reference(struct msm_vidc_inst *inst,
 		/* save device_addr */
 		for (i = 0; i < mbuf->vvb.vb2_buf.num_planes; i++)
 			planes[i] = mbuf->smem[i].device_addr;
+		dbuf = mbuf->smem[0].dma_buf;
 
 		/* send RBR event to client */
 		msm_vidc_queue_rbr_event(inst,
@@ -7169,11 +7171,18 @@ void handle_release_buffer_reference(struct msm_vidc_inst *inst,
 	 *    in which case mbuf will be different.
 	 * 3. in either case we can search mbuf->smem[0].device_addr in the list
 	 *    and if found queue it to video hw (if not flushing).
+	 * 4. without the msm lazy IOMMU mapping of msm-5.4 a new mapping of the
+	 *    same dma-buf gets a new device_addr, so a buffer the client
+	 *    queued again while this one was still referenced only matches
+	 *    by its dma-buf; it would otherwise stay deferred forever.
 	 */
 	found = false;
 	list_for_each_entry(temp, &inst->registeredbufs.list, list) {
 		if (msm_comm_compare_device_plane(inst->sid, temp,
-			OUTPUT_MPLANE, planes, 0)) {
+			OUTPUT_MPLANE, planes, 0) ||
+		    (temp->vvb.vb2_buf.type == OUTPUT_MPLANE &&
+		     temp->flags & MSM_VIDC_FLAG_RBR_PENDING &&
+		     temp->smem[0].dma_buf == dbuf)) {
 			mbuf = temp;
 			found = true;
 			break;
