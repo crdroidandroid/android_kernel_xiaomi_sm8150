@@ -153,19 +153,40 @@ static void dwc3_qcom_vbus_session_work(struct work_struct *work)
 					      struct dwc3_qcom,
 					      vbus_session_work);
 	struct dwc3 *dwc = platform_get_drvdata(qcom->dwc3);
+	unsigned long flags;
+	u32 desired_role;
 
-	if (!dwc || !dwc->gadget || !dwc->gadget->udc) {
-		/* the dwc3 core has not registered its gadget yet */
-		if (qcom->vbus_session_retries++ < VBUS_SESSION_MAX_RETRIES)
-			schedule_delayed_work(&qcom->vbus_session_work,
-				msecs_to_jiffies(VBUS_SESSION_RETRY_MS));
+	/* the dwc3 core probe must have finished (dwc->mutex initialised) */
+	if (!dwc || !device_is_bound(&qcom->dwc3->dev))
+		goto retry;
+
+	/*
+	 * With dr_mode "otg", __dwc3_set_mode() frees the gadget on a switch
+	 * to host and allocates a new one on the way back, under dwc->mutex:
+	 * dwc->gadget is only valid while the core is in device mode.
+	 */
+	mutex_lock(&dwc->mutex);
+	if (dwc->current_dr_role == DWC3_GCTL_PRTCAP_DEVICE &&
+	    dwc->gadget && dwc->gadget->udc) {
+		usb_udc_vbus_handler(dwc->gadget, qcom->vbus_present);
+		mutex_unlock(&dwc->mutex);
 		return;
 	}
+	mutex_unlock(&dwc->mutex);
 
-	if (dwc->current_dr_role != DWC3_GCTL_PRTCAP_DEVICE)
+	spin_lock_irqsave(&dwc->lock, flags);
+	desired_role = dwc->desired_dr_role;
+	spin_unlock_irqrestore(&dwc->lock, flags);
+
+	/* no gadget in host mode */
+	if (desired_role == DWC3_GCTL_PRTCAP_HOST)
 		return;
 
-	usb_udc_vbus_handler(dwc->gadget, qcom->vbus_present);
+retry:
+	/* the dwc3 core has not registered its gadget yet */
+	if (qcom->vbus_session_retries++ < VBUS_SESSION_MAX_RETRIES)
+		schedule_delayed_work(&qcom->vbus_session_work,
+				      msecs_to_jiffies(VBUS_SESSION_RETRY_MS));
 }
 
 static int dwc3_qcom_vbus_notifier(struct notifier_block *nb,
@@ -201,6 +222,18 @@ static int dwc3_qcom_host_notifier(struct notifier_block *nb,
 	/* disable vbus override in host mode */
 	dwc3_qcom_vbus_override_enable(qcom, !event);
 	qcom->mode = event ? USB_DR_MODE_HOST : USB_DR_MODE_PERIPHERAL;
+
+	/*
+	 * Leaving host mode, the dwc3 core registers a new gadget, which the
+	 * UDC core starts with VBUS present. Give it the real VBUS state once
+	 * it exists, or it pulls D+ up with nothing or a wall charger
+	 * attached. The delay lets the core's own notifier queue the switch.
+	 */
+	if (!event) {
+		qcom->vbus_session_retries = 0;
+		mod_delayed_work(system_wq, &qcom->vbus_session_work,
+				 msecs_to_jiffies(VBUS_SESSION_RETRY_MS));
+	}
 
 	return NOTIFY_DONE;
 }
