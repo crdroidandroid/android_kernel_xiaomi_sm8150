@@ -30,6 +30,14 @@
 #define IPA_NETDEV_TAILROOM	0	/* for padding by mux layer */
 #define IPA_NETDEV_TIMEOUT	10	/* seconds */
 
+/* Keep IPA powered while the modem netdev is open, as msm-5.4 does
+ * while a data call is up, instead of autosuspending between packets
+ * and relying on the SUSPEND interrupt to wake us for downlink data.
+ */
+static bool keep_power_on_open = true;
+module_param(keep_power_on_open, bool, 0644);
+MODULE_PARM_DESC(keep_power_on_open, "Hold IPA power while the modem netdev is open");
+
 enum ipa_modem_state {
 	IPA_MODEM_STATE_STOPPED	= 0,
 	IPA_MODEM_STATE_STARTING,
@@ -43,12 +51,14 @@ enum ipa_modem_state {
  * @tx:		Transmit endpoint pointer
  * @rx:		Receive endpoint pointer
  * @work:	Work structure used to wake the modem netdev TX queue
+ * @power_held:	Whether ipa_open() kept its power reference
  */
 struct ipa_priv {
 	struct ipa *ipa;
 	struct ipa_endpoint *tx;
 	struct ipa_endpoint *rx;
 	struct work_struct work;
+	bool power_held;
 };
 
 /** ipa_open() - Opens the modem network interface */
@@ -73,6 +83,12 @@ static int ipa_open(struct net_device *netdev)
 		goto err_disable_tx;
 
 	netif_start_queue(netdev);
+
+	priv->power_held = keep_power_on_open;
+	if (priv->power_held) {
+		dev_info(dev, "holding IPA power while %s is open\n", netdev->name);
+		return 0;
+	}
 
 	pm_runtime_mark_last_busy(dev);
 	(void)pm_runtime_put_autosuspend(dev);
@@ -105,6 +121,10 @@ static int ipa_stop(struct net_device *netdev)
 	ipa_endpoint_disable_one(priv->rx);
 	ipa_endpoint_disable_one(priv->tx);
 out_power_put:
+	if (priv->power_held) {
+		priv->power_held = false;
+		pm_runtime_put_noidle(dev);
+	}
 	pm_runtime_mark_last_busy(dev);
 	(void)pm_runtime_put_autosuspend(dev);
 
