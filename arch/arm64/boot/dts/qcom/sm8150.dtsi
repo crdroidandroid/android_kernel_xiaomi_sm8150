@@ -5010,7 +5010,7 @@
 	};
 
 	thermal-zones {
-		cpu-0-0-usr {
+		cpu-0-0-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 1>;
@@ -5053,7 +5053,7 @@
 			};
 		};
 
-		cpu-0-1-usr {
+		cpu-0-1-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 2>;
@@ -5096,7 +5096,7 @@
 			};
 		};
 
-		cpu-0-2-usr {
+		cpu-0-2-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 3>;
@@ -5139,7 +5139,7 @@
 			};
 		};
 
-		cpu-0-3-usr {
+		cpu-0-3-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 4>;
@@ -5182,7 +5182,7 @@
 			};
 		};
 
-		cpu-1-0-usr {
+		cpu-1-0-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 7>;
@@ -5225,7 +5225,7 @@
 			};
 		};
 
-		cpu-1-1-usr {
+		cpu-1-1-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 8>;
@@ -5268,7 +5268,7 @@
 			};
 		};
 
-		cpu-1-2-usr {
+		cpu-1-2-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 9>;
@@ -5311,7 +5311,7 @@
 			};
 		};
 
-		cpu-1-3-usr {
+		cpu-1-3-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 10>;
@@ -5354,7 +5354,7 @@
 			};
 		};
 
-		cpu-1-4-usr {
+		cpu-1-4-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 11>;
@@ -5397,7 +5397,7 @@
 			};
 		};
 
-		cpu-1-5-usr {
+		cpu-1-5-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 12>;
@@ -5440,7 +5440,7 @@
 			};
 		};
 
-		cpu-1-6-usr {
+		cpu-1-6-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 13>;
@@ -5483,7 +5483,7 @@
 			};
 		};
 
-		cpu-1-7-usr {
+		cpu-1-7-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 14>;
@@ -5526,7 +5526,7 @@
 			};
 		};
 
-		aoss0-usr {
+		aoss0-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 0>;
@@ -5540,7 +5540,7 @@
 			};
 		};
 
-		cpuss-0-usr {
+		cpuss-0-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 5>;
@@ -5559,7 +5559,7 @@
 			};
 		};
 
-		cpuss-1-usr {
+		cpuss-1-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 6>;
@@ -5578,7 +5578,7 @@
 			};
 		};
 
-		gpuss-0-usr {
+		gpuss-max-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 15>;
@@ -5611,7 +5611,7 @@
 			};
 		};
 
-		aoss-1-usr {
+		aoss-1-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 0>;
@@ -5625,7 +5625,7 @@
 			};
 		};
 
-		cwlan-usr {
+		cwlan-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 1>;
@@ -5639,7 +5639,7 @@
 			};
 		};
 
-		video-usr {
+		video-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 2>;
@@ -5653,7 +5653,7 @@
 			};
 		};
 
-		ddr-usr {
+		pop-mem-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 3>;
@@ -5667,7 +5667,7 @@
 			};
 		};
 
-		q6-hvx-usr {
+		q6-hvx-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 4>;
@@ -5681,7 +5681,7 @@
 			};
 		};
 
-		camera-usr {
+		camera-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 5>;
@@ -5695,7 +5695,7 @@
 			};
 		};
 
-		cmpss-usr {
+		cmpss-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 6>;
@@ -5709,7 +5709,7 @@
 			};
 		};
 
-		mdm-core-usr {
+		mdm-core-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 7>;
@@ -5723,7 +5723,7 @@
 			};
 		};
 
-		npu-usr {
+		npu-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 8>;
@@ -5737,7 +5737,7 @@
 			};
 		};
 
-		mdm-vec-usr {
+		mdm-vec-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 9>;
@@ -5751,7 +5751,7 @@
 			};
 		};
 
-		mdm-scl-usr {
+		mdm-scl-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 10>;
@@ -5765,7 +5765,7 @@
 			};
 		};
 
-		gpuss-1-usr {
+		gpuss-1-step {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 11>;

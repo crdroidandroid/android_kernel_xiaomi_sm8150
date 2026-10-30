@@ -2238,7 +2238,7 @@
 };
 
 /* msm-5.4 sm8150-thermal.dtsi npu-step: throttle the NPU at 95 C */
-&{/thermal-zones/npu-usr/trips} {
+&{/thermal-zones/npu-step/trips} {
 	npu_trip0: npu-trip0 {
 		temperature = <95000>;
 		hysteresis = <0>;
@@ -2246,7 +2246,7 @@
 	};
 };
 
-&{/thermal-zones/npu-usr} {
+&{/thermal-zones/npu-step} {
 	cooling-maps {
 		map0 {
 			trip = <&npu_trip0>;
