@@ -150,7 +150,20 @@ static u32 rmnet_real_dev_data_format(struct net_device *real_dev, u32 req)
 	if (!ipa_modem_rmnet_format(real_dev, &ipa_format))
 		return req;
 
-	format = ipa_format | (req & RMNET_FLAGS_INGRESS_MAP_COMMANDS);
+	/*
+	 * Downstream rmnet_ipa0 (CONFIG_RMNET_IPA3) follows netmgrd's
+	 * RMNET_IOCTL_SET_*_DATA_FORMAT, as msm-5.4's datarmnet did: take the
+	 * four flag bits whose meaning datarmnet and upstream rmnet share
+	 * (deaggregation, MAP commands, MAPv4 checksum in/out) from the
+	 * request, drop datarmnet-only bits.
+	 */
+	if (IS_ENABLED(CONFIG_RMNET_IPA3))
+		format = req & (RMNET_FLAGS_INGRESS_DEAGGREGATION |
+				RMNET_FLAGS_INGRESS_MAP_COMMANDS |
+				RMNET_FLAGS_INGRESS_MAP_CKSUMV4 |
+				RMNET_FLAGS_EGRESS_MAP_CKSUMV4);
+	else
+		format = ipa_format | (req & RMNET_FLAGS_INGRESS_MAP_COMMANDS);
 	if (format != req)
 		netdev_info(real_dev, "rmnet data format 0x%08x requested, 0x%08x used (IPA)\n",
 			    req, format);

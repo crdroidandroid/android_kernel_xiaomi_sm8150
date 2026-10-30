@@ -30,6 +30,8 @@
 #include <linux/ipa.h>
 #include <uapi/linux/msm_rmnet.h>
 #include <net/rmnet_config.h>
+#include <linux/if_link.h>
+#include <linux/ipa_rmnet.h>
 #include "ipa_mhi_proxy.h"
 
 #include "ipa_trace.h"
@@ -3104,6 +3106,25 @@ static int ipa3_rmt_mdm_ssr_notifier_cb(struct notifier_block *this,
 	}
 	return NOTIFY_DONE;
 }
+
+/**
+ * ipa_modem_rmnet_format() - tell rmnet that @netdev is rmnet_ipa0
+ * @netdev:	Network device rmnet is attaching to
+ * @format:	Set to 0; rmnet takes the shared datarmnet/upstream flag bits
+ *		from netmgrd's request for rmnet_ipa0 (see rmnet_config.c)
+ *
+ * netmgrd creates its rmnet links before it sets the IPA WAN endpoint data
+ * formats, so the format cannot be derived from the endpoint state here.
+ */
+bool ipa_modem_rmnet_format(const struct net_device *netdev, u32 *format)
+{
+	if (!rmnet_ipa3_ctx || !IPA_NETDEV() || netdev != IPA_NETDEV())
+		return false;
+
+	*format = 0;
+	return true;
+}
+EXPORT_SYMBOL(ipa_modem_rmnet_format);
 
 /**
  * rmnet_ipa_free_msg() - Free the msg sent to user space via ipa_send_msg
