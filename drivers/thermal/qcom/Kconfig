@@ -51,3 +51,15 @@ config QCOM_LMH
 	  input from temperature and current sensors.  On many newer Qualcomm SoCs
 	  LMh is configured in the firmware and this feature need not be enabled.
 	  However, on certain SoCs like sdm845 LMh has to be configured from kernel.
+
+config QTI_BCL_PMIC5
+	tristate "QTI PMIC5 battery current limit (BCL) driver"
+	depends on SPMI && THERMAL_OF
+	depends on ARCH_QCOM || COMPILE_TEST
+	help
+	  Driver for the battery current limit peripheral of Qualcomm PMIC5
+	  PMICs (qcom,bcl-v5, e.g. PM8150B). It exposes the battery current,
+	  the battery voltage and the hardware BCL level comparators as
+	  thermal zones, so that cooling devices bound to the level zones
+	  throttle the CPUs and the GPU when the battery voltage drops or the
+	  battery current gets too high.
