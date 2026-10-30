@@ -202,6 +202,10 @@ struct thermal_zone_params {
 struct thermal_zone_device *devm_thermal_of_zone_register(struct device *dev, int id, void *data,
 							  const struct thermal_zone_device_ops *ops);
 
+struct thermal_zone_device *devm_thermal_of_zone_register_nth(struct device *dev, int id,
+							      unsigned int index, void *data,
+							      const struct thermal_zone_device_ops *ops);
+
 void devm_thermal_of_zone_unregister(struct device *dev, struct thermal_zone_device *tz);
 
 #else
@@ -209,6 +213,14 @@ void devm_thermal_of_zone_unregister(struct device *dev, struct thermal_zone_dev
 static inline
 struct thermal_zone_device *devm_thermal_of_zone_register(struct device *dev, int id, void *data,
 							  const struct thermal_zone_device_ops *ops)
+{
+	return ERR_PTR(-ENOTSUPP);
+}
+
+static inline
+struct thermal_zone_device *devm_thermal_of_zone_register_nth(struct device *dev, int id,
+							      unsigned int index, void *data,
+							      const struct thermal_zone_device_ops *ops)
 {
 	return ERR_PTR(-ENOTSUPP);
 }

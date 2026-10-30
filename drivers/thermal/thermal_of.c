@@ -64,7 +64,7 @@ static int thermal_of_get_trip_type(struct device_node *np,
 }
 
 static int thermal_of_populate_trip(struct device_node *np,
-				    struct thermal_trip *trip)
+				    struct thermal_trip *trip, bool writable)
 {
 	int prop;
 	int ret;
@@ -89,7 +89,7 @@ static int thermal_of_populate_trip(struct device_node *np,
 		return ret;
 	}
 
-	trip->flags = THERMAL_TRIP_FLAG_RW_TEMP;
+	trip->flags = writable ? THERMAL_TRIP_FLAG_RW_TEMP : 0;
 	trace_android_vh_update_thermal_trip_flag(trip);
 
 	trip->priv = np;
@@ -101,6 +101,7 @@ static struct thermal_trip *thermal_of_trips_init(struct device_node *np, int *n
 {
 	struct thermal_trip *tt;
 	struct device_node *trips;
+	bool writable;
 	int ret, count;
 
 	*ntrips = 0;
@@ -121,9 +122,16 @@ static struct thermal_trip *thermal_of_trips_init(struct device_node *np, int *n
 
 	*ntrips = count;
 
+	/*
+	 * Trip temperatures are read-only from user space unless the zone
+	 * opts in, so that a zone's kernel mitigation cannot be retuned from
+	 * sysfs by accident.
+	 */
+	writable = of_property_read_bool(np, "writable-trips");
+
 	count = 0;
 	for_each_child_of_node_scoped(trips, trip) {
-		ret = thermal_of_populate_trip(trip, &tt[count++]);
+		ret = thermal_of_populate_trip(trip, &tt[count++], writable);
 		if (ret)
 			goto out_kfree;
 	}
@@ -140,7 +148,8 @@ out_of_node_put:
 	return ERR_PTR(ret);
 }
 
-static struct device_node *of_thermal_zone_find(struct device_node *sensor, int id)
+static struct device_node *of_thermal_zone_find(struct device_node *sensor, int id,
+						 unsigned int index)
 {
 	struct device_node *np, *tz;
 	struct of_phandle_args sensor_specs;
@@ -183,6 +192,8 @@ static struct device_node *of_thermal_zone_find(struct device_node *sensor, int 
 			of_node_put(sensor_specs.np);
 			if ((sensor == sensor_specs.np) && id == (sensor_specs.args_count ?
 								  sensor_specs.args[0] : 0)) {
+				if (index--)
+					break;
 				pr_debug("sensor %pOFn id=%d belongs to %pOFn\n", sensor, id, child);
 				tz = no_free_ptr(child);
 				goto out;
@@ -226,6 +237,8 @@ static void thermal_of_parameters_init(struct device_node *np,
 	int prop, ret;
 
 	tzp->no_hwmon = true;
+
+	of_property_read_string(np, "thermal-governor", &tzp->governor_name);
 
 	if (!of_property_read_u32(np, "sustainable-power", &prop))
 		tzp->sustainable_power = prop;
@@ -387,7 +400,8 @@ static void thermal_of_zone_unregister(struct thermal_zone_device *tz)
  *	- ENOMEM: if one structure can not be allocated
  *	- Other negative errors are returned by the underlying called functions
  */
-static struct thermal_zone_device *thermal_of_zone_register(struct device_node *sensor, int id, void *data,
+static struct thermal_zone_device *thermal_of_zone_register(struct device_node *sensor, int id,
+							    unsigned int index, void *data,
 							    const struct thermal_zone_device_ops *ops)
 {
 	struct thermal_zone_device_ops of_ops = *ops;
@@ -400,7 +414,7 @@ static struct thermal_zone_device *thermal_of_zone_register(struct device_node *
 	int ntrips;
 	int ret;
 
-	np = of_thermal_zone_find(sensor, id);
+	np = of_thermal_zone_find(sensor, id, index);
 	if (IS_ERR(np)) {
 		if (PTR_ERR(np) != -ENODEV)
 			pr_err("Failed to find thermal zone for %pOFn id=%d\n", sensor, id);
@@ -478,6 +492,29 @@ static int devm_thermal_of_zone_match(struct device *dev, void *res,
 	return *r == data;
 }
 
+static struct thermal_zone_device *
+__devm_thermal_of_zone_register(struct device *dev, int sensor_id, unsigned int index,
+				void *data, const struct thermal_zone_device_ops *ops)
+{
+	struct thermal_zone_device **ptr, *tzd;
+
+	ptr = devres_alloc(devm_thermal_of_zone_release, sizeof(*ptr),
+			   GFP_KERNEL);
+	if (!ptr)
+		return ERR_PTR(-ENOMEM);
+
+	tzd = thermal_of_zone_register(dev->of_node, sensor_id, index, data, ops);
+	if (IS_ERR(tzd)) {
+		devres_free(ptr);
+		return tzd;
+	}
+
+	*ptr = tzd;
+	devres_add(dev, ptr);
+
+	return tzd;
+}
+
 /**
  * devm_thermal_of_zone_register - register a thermal tied with the sensor life cycle
  *
@@ -491,25 +528,35 @@ static int devm_thermal_of_zone_match(struct device *dev, void *res,
 struct thermal_zone_device *devm_thermal_of_zone_register(struct device *dev, int sensor_id, void *data,
 							  const struct thermal_zone_device_ops *ops)
 {
-	struct thermal_zone_device **ptr, *tzd;
-
-	ptr = devres_alloc(devm_thermal_of_zone_release, sizeof(*ptr),
-			   GFP_KERNEL);
-	if (!ptr)
-		return ERR_PTR(-ENOMEM);
-
-	tzd = thermal_of_zone_register(dev->of_node, sensor_id, data, ops);
-	if (IS_ERR(tzd)) {
-		devres_free(ptr);
-		return tzd;
-	}
-
-	*ptr = tzd;
-	devres_add(dev, ptr);
-
-	return tzd;
+	return __devm_thermal_of_zone_register(dev, sensor_id, 0, data, ops);
 }
 EXPORT_SYMBOL_GPL(devm_thermal_of_zone_register);
+
+/**
+ * devm_thermal_of_zone_register_nth - register an additional zone of a sensor
+ *
+ * A sensor may feed more than one thermal zone, e.g. a kernel-managed zone
+ * with cooling maps and a zone whose trips are left to user space. The zone
+ * registered by devm_thermal_of_zone_register() is the first one in the
+ * device tree that references the sensor; this registers the @index-th one
+ * (counting from 0). The sensor driver decides which ops each zone gets, so
+ * only one of them needs to program hardware thresholds.
+ *
+ * @dev: a device structure pointer to sensor to be tied with the thermal zone OF life cycle
+ * @sensor_id: the sensor identifier
+ * @index: which of the zones referencing the sensor to register
+ * @data: a pointer to a private data to be stored in the thermal zone 'devdata' field
+ * @ops: a pointer to the ops structure associated with the sensor
+ *
+ * Return: the zone, or ERR_PTR(-ENODEV) when there is no @index-th zone.
+ */
+struct thermal_zone_device *devm_thermal_of_zone_register_nth(struct device *dev, int sensor_id,
+							      unsigned int index, void *data,
+							      const struct thermal_zone_device_ops *ops)
+{
+	return __devm_thermal_of_zone_register(dev, sensor_id, index, data, ops);
+}
+EXPORT_SYMBOL_GPL(devm_thermal_of_zone_register_nth);
 
 /**
  * devm_thermal_of_zone_unregister - Resource managed version of
