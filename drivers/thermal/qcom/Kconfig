@@ -63,3 +63,11 @@ config QTI_BCL_PMIC5
 	  thermal zones, so that cooling devices bound to the level zones
 	  throttle the CPUs and the GPU when the battery voltage drops or the
 	  battery current gets too high.
+
+config QTI_BCL_SOC_DRIVER
+	tristate "QTI battery state of charge BCL sensor"
+	depends on THERMAL_OF && POWER_SUPPLY
+	help
+	  Exposes the battery depletion (100 - state of charge) of the
+	  "battery" power supply as a thermal sensor (qcom,msm-bcl-soc),
+	  so that mitigation can be bound to a low battery percentage.
