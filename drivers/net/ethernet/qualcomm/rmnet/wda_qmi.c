@@ -24,7 +24,7 @@
 
 static bool wda_powersave = true;
 module_param(wda_powersave, bool, 0644);
-MODULE_PARM_DESC(wda_powersave, "Bind the modem WDA service for data powersave");
+MODULE_PARM_DESC(wda_powersave, "Bind the modem WDA service for data powersave; 0 at run time keeps the modem out of powersave");
 
 struct wda_qmi_data {
 	struct rmnet_port *rmnet_port;
@@ -566,6 +566,12 @@ static void qmi_rmnet_check_stats(struct work_struct *work)
 	}
 
 	if (!rxd && !txd) {
+		/* Powersave switched off at run time (wda_powersave=0, or DFC
+		 * failing open): stay out of it
+		 */
+		if (!qmi_rmnet_powersave_allowed() || qmi_rmnet_failopen())
+			goto end;
+
 		/* If no DL message was received and a flow is disabled
 		 * (likely in RLF), don't enter powersave.
 		 */

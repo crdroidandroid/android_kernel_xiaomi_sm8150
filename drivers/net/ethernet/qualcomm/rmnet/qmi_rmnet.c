@@ -46,6 +46,19 @@ static bool dfc_enable = true;
 module_param(dfc_enable, bool, 0644);
 MODULE_PARM_DESC(dfc_enable, "Bind the modem DFC service on client setup");
 
+/* Fail open at run time: DFC stays bound, but no grant accounting, all
+ * queues awake and no data powersave, as without DFC. For telling a DFC
+ * stall from anything else on a live link.
+ */
+static bool dfc_failopen;
+static int dfc_failopen_set(const char *val, const struct kernel_param *kp);
+static const struct kernel_param_ops dfc_failopen_ops = {
+	.set = dfc_failopen_set,
+	.get = param_get_bool,
+};
+module_param_cb(dfc_failopen, &dfc_failopen_ops, &dfc_failopen, 0644);
+MODULE_PARM_DESC(dfc_failopen, "Stop DFC grant accounting and data powersave (fail open)");
+
 static int dfc_mode;
 static u32 dfc_last_flags;
 static unsigned int qmi_rmnet_scale_factor = 5;
@@ -134,7 +147,7 @@ static bool qmi_rmnet_dfc_bound(struct qmi_info *qmi)
 {
 	int i;
 
-	if (!qmi)
+	if (!qmi || qmi_rmnet_failopen())
 		return false;
 
 	for (i = 0; i < MAX_CLIENT_NUM; i++) {
@@ -590,6 +603,30 @@ void qmi_rmnet_update_dfc_active(struct rmnet_port *port)
 			}
 		}
 	}
+}
+
+bool qmi_rmnet_failopen(void)
+{
+	return READ_ONCE(dfc_failopen);
+}
+
+static int dfc_failopen_set(const char *val, const struct kernel_param *kp)
+{
+	struct qmi_info *qmi;
+	int rc;
+
+	rc = param_set_bool(val, kp);
+	if (rc || system_state == SYSTEM_BOOTING)
+		return rc;
+
+	rtnl_lock();
+	list_for_each_entry(qmi, &qmi_list, list)
+		qmi_rmnet_update_dfc_active(qmi->port);
+	rtnl_unlock();
+
+	pr_info("rmnet: DFC %s\n", dfc_failopen ? "failing open" : "accounting");
+
+	return 0;
 }
 
 /* Client setup and delete, under RTNL */
