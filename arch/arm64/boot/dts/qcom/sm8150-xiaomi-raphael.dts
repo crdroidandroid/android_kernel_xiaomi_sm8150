@@ -346,7 +346,18 @@
 };
 
 &usb_1_dwc3 {
-	dr_mode = "peripheral";
+	/*
+	 * Dual role as on 5.4 (sm8150-usb.dtsi dr_mode "otg"): the PD policy
+	 * engine reports the data role through EXTCON_USB_HOST when a Type-C
+	 * sink (OTG adapter) attaches, after enabling the PM8150B OTG boost
+	 * on VBUS, and the dwc3 core switches between gadget and xHCI on it.
+	 *
+	 * raphael's Type-C port is USB 2.0 only: its 5.4 DT runs dwc3 on the
+	 * HS PHY plus usb_nop_phy at "high-speed" and disables the QMP
+	 * USB3/DP PHY, so the QMP PHY stays off here too.
+	 */
+	dr_mode = "otg";
+	extcon = <&pm8150b_pdphy>;
 	maximum-speed = "high-speed";
 	phys = <&usb_1_hsphy>;
 	phy-names = "usb2-phy";
