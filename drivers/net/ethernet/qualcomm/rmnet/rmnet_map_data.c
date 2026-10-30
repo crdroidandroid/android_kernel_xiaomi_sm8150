@@ -410,6 +410,13 @@ int rmnet_map_checksum_downlink_packet(struct sk_buff *skb, u16 len)
 		return -EOPNOTSUPP;
 	}
 
+	if (!(READ_ONCE(rmnet_csum_offload) &
+	      (skb->protocol == htons(ETH_P_IPV6) ? RMNET_CSUM_DL_V6 :
+						    RMNET_CSUM_DL_V4))) {
+		priv->dbg.dl_csum_skip[skb->protocol == htons(ETH_P_IPV6)]++;
+		return -EOPNOTSUPP;
+	}
+
 	csum_trailer = (struct rmnet_map_dl_csum_trailer *)(skb->data + len);
 
 	if (!(csum_trailer->flags & MAP_CSUM_DL_VALID_FLAG)) {
@@ -433,7 +440,18 @@ static void rmnet_map_v4_checksum_uplink_packet(struct sk_buff *skb,
 {
 	struct rmnet_priv *priv = netdev_priv(orig_dev);
 	struct rmnet_map_ul_csum_header *ul_header;
+	unsigned int off = READ_ONCE(rmnet_csum_offload);
+	bool v6 = skb->protocol == htons(ETH_P_IPV6);
 	void *iphdr;
+
+	/* Offload switched off for the family: let the stack checksum it
+	 * and send the header with checksum offload disabled
+	 */
+	if (skb->ip_summed == CHECKSUM_PARTIAL &&
+	    !(off & (v6 ? RMNET_CSUM_UL_V6 : RMNET_CSUM_UL_V4))) {
+		if (!skb_checksum_help(skb))
+			priv->dbg.ul_csum_sw[v6]++;
+	}
 
 	ul_header = (struct rmnet_map_ul_csum_header *)
 		    skb_push(skb, sizeof(struct rmnet_map_ul_csum_header));

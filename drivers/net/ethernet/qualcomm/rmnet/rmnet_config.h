@@ -63,6 +63,17 @@ struct rmnet_port {
 
 extern struct rtnl_link_ops rmnet_link_ops;
 
+/* rmnet.csum_offload bits; a cleared bit makes the stack's checksum
+ * (UL) or a software check (DL) do instead of the modem's
+ */
+#define RMNET_CSUM_UL_V4	BIT(0)
+#define RMNET_CSUM_UL_V6	BIT(1)
+#define RMNET_CSUM_DL_V4	BIT(2)
+#define RMNET_CSUM_DL_V6	BIT(3)
+extern unsigned int rmnet_csum_offload;
+
+void rmnet_count_syn(struct sk_buff *skb, struct net_device *dev, bool rx);
+
 struct rmnet_vnd_stats {
 	u64 rx_pkts;
 	u64 rx_bytes;
@@ -90,12 +101,21 @@ struct rmnet_priv_stats {
 	u64 csum_hw;
 };
 
+/* Debug counters, shown in the DFC debugfs state */
+struct rmnet_dbg_stats {
+	u64 syn_tx[2];		/* TCP SYN sent: [0] IPv4, [1] IPv6 */
+	u64 synack_rx[2];	/* TCP SYN+ACK received */
+	u64 ul_csum_sw[2];	/* UL checksum done in software (csum_offload) */
+	u64 dl_csum_skip[2];	/* DL trailer ignored (csum_offload) */
+};
+
 struct rmnet_priv {
 	u8 mux_id;
 	struct net_device *real_dev;
 	struct rmnet_pcpu_stats __percpu *pcpu_stats;
 	struct gro_cells gro_cells;
 	struct rmnet_priv_stats stats;
+	struct rmnet_dbg_stats dbg;
 #if IS_ENABLED(CONFIG_RMNET_QMI_DFC)
 	/* DFC flows, bearers and TX queue map */
 	struct qos_info __rcu *qos_info;

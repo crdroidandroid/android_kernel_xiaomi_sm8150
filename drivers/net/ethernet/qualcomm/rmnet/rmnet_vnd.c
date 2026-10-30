@@ -7,6 +7,11 @@
 #include <linux/etherdevice.h>
 #include <linux/ethtool.h>
 #include <linux/if_arp.h>
+#include <linux/ip.h>
+#include <linux/ipv6.h>
+#include <linux/module.h>
+#include <linux/tcp.h>
+#include <net/ip.h>
 #include <net/pkt_sched.h>
 #include "rmnet_config.h"
 #include "rmnet_handlers.h"
@@ -14,6 +19,58 @@
 #include "rmnet_map.h"
 #include "rmnet_vnd.h"
 #include "qmi_rmnet.h"
+
+unsigned int rmnet_csum_offload = RMNET_CSUM_UL_V4 | RMNET_CSUM_UL_V6 |
+				  RMNET_CSUM_DL_V4 | RMNET_CSUM_DL_V6;
+module_param_named(csum_offload, rmnet_csum_offload, uint, 0644);
+MODULE_PARM_DESC(csum_offload, "MAP checksum offload: bit0 UL IPv4, bit1 UL IPv6, bit2 DL IPv4, bit3 DL IPv6 (default 0xf)");
+
+/* Count TCP SYNs out and SYN+ACKs in; skb->data is the IP header */
+void rmnet_count_syn(struct sk_buff *skb, struct net_device *dev, bool rx)
+{
+	struct rmnet_priv *priv = netdev_priv(dev);
+	struct tcphdr _th;
+	const struct tcphdr *th;
+	unsigned int thoff;
+	int v6;
+	u8 proto;
+
+	if (skb->protocol == htons(ETH_P_IP)) {
+		struct iphdr _iph;
+		const struct iphdr *iph;
+
+		iph = skb_header_pointer(skb, 0, sizeof(_iph), &_iph);
+		if (!iph || iph->ihl < 5 || ip_is_fragment(iph))
+			return;
+		proto = iph->protocol;
+		thoff = iph->ihl * 4;
+		v6 = 0;
+	} else if (skb->protocol == htons(ETH_P_IPV6)) {
+		struct ipv6hdr _ip6h;
+		const struct ipv6hdr *ip6h;
+
+		ip6h = skb_header_pointer(skb, 0, sizeof(_ip6h), &_ip6h);
+		if (!ip6h)
+			return;
+		proto = ip6h->nexthdr;
+		thoff = sizeof(*ip6h);
+		v6 = 1;
+	} else {
+		return;
+	}
+
+	if (proto != IPPROTO_TCP)
+		return;
+
+	th = skb_header_pointer(skb, thoff, sizeof(_th), &_th);
+	if (!th || !th->syn)
+		return;
+
+	if (rx && th->ack)
+		priv->dbg.synack_rx[v6]++;
+	else if (!rx && !th->ack)
+		priv->dbg.syn_tx[v6]++;
+}
 
 /* RX/TX Fixup */
 
@@ -69,6 +126,7 @@ static netdev_tx_t rmnet_vnd_start_xmit(struct sk_buff *skb,
 			return NETDEV_TX_OK;
 		}
 
+		rmnet_count_syn(skb, dev, false);
 		rmnet_egress_handler(skb);
 		qmi_rmnet_burst_fc_check(dev, ip_type, mark, len);
 		qmi_rmnet_work_maybe_restart(rmnet_get_port_rcu(priv->real_dev));

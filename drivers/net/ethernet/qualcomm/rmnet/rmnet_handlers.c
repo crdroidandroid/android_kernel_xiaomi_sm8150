@@ -102,6 +102,7 @@ __rmnet_map_ingress_handler(struct sk_buff *skb,
 	}
 
 	skb_trim(skb, len);
+	rmnet_count_syn(skb, skb->dev, true);
 	qmi_rmnet_work_maybe_restart(port);
 	rmnet_deliver_skb(skb);
 	return;

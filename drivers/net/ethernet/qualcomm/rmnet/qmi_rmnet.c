@@ -1412,6 +1412,18 @@ static void qmi_rmnet_show_dev(struct seq_file *s, struct net_device *dev)
 		   qos->fc_enable, qos->acks, qos->wdog_query,
 		   qos->wdog_force);
 
+	seq_printf(s, "  features%s%s%s syn_tx v4 %llu v6 %llu synack_rx v4 %llu v6 %llu ul_csum hw %llu sw %llu forced_sw v4 %llu v6 %llu dl_csum ok %llu bad %llu iphdr_bad %llu unset %llu skip v4 %llu v6 %llu\n",
+		   dev->features & NETIF_F_IP_CSUM ? " ip_csum" : "",
+		   dev->features & NETIF_F_IPV6_CSUM ? " ipv6_csum" : "",
+		   dev->features & NETIF_F_RXCSUM ? " rxcsum" : "",
+		   priv->dbg.syn_tx[0], priv->dbg.syn_tx[1],
+		   priv->dbg.synack_rx[0], priv->dbg.synack_rx[1],
+		   priv->stats.csum_hw, priv->stats.csum_sw,
+		   priv->dbg.ul_csum_sw[0], priv->dbg.ul_csum_sw[1],
+		   priv->stats.csum_ok, priv->stats.csum_validation_failed,
+		   priv->stats.csum_ip4_header_bad, priv->stats.csum_valid_unset,
+		   priv->dbg.dl_csum_skip[0], priv->dbg.dl_csum_skip[1]);
+
 	list_for_each_entry(bearer, &qos->bearer_head, list) {
 		seq_printf(s, "  bearer %3u: refs %d grant %u thresh %u seq %u ack_req %u last_grant %u tcp_bidir %d rat_switch %d tx_off %d mq",
 			   bearer->bearer_id, bearer->flow_ref,
