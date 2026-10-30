@@ -269,6 +269,7 @@
 		qcom,sde-sspp-dma-blocks {
 
 			dgm@0 {
+				cell-index = <0>;
 				qcom,sde-dma-igc = <0x400 0x50000>;
 				qcom,sde-dma-gc = <0x600 0x50000>;
 				qcom,sde-dma-inverse-pma;
@@ -276,6 +277,7 @@
 			};
 
 			dgm@1 {
+				cell-index = <1>;
 				qcom,sde-dma-igc = <0x1400 0x50000>;
 				qcom,sde-dma-gc = <0x600 0x50000>;
 				qcom,sde-dma-inverse-pma;
