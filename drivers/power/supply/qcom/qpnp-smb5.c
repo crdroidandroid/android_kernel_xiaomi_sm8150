@@ -16,6 +16,7 @@
 #include <linux/of_irq.h>
 #include <linux/log2.h>
 #include <linux/regulator/driver.h>
+#include <linux/thermal.h>
 #include <linux/regulator/of_regulator.h>
 #include <linux/regulator/machine.h>
 #include <linux/iio/consumer.h>
@@ -2161,6 +2162,53 @@ static const struct power_supply_desc batt_psy_desc = {
 	.property_is_writeable = smb5_batt_prop_is_writeable,
 };
 
+/*
+ * "battery" cooling device: charge current throttling by system temp level.
+ * The 5.4 power_supply core registered this for every supply exposing
+ * CHARGE_CONTROL_LIMIT(_MAX) (psy_register_cooler()); 6.12 dropped that, but
+ * the vendor thermal daemons still drive a cooling device named "battery".
+ */
+static int smb5_batt_cdev_get_max(struct thermal_cooling_device *cdev,
+				  unsigned long *state)
+{
+	union power_supply_propval val;
+	int rc;
+
+	rc = power_supply_get_property(cdev->devdata,
+			POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX, &val);
+	if (!rc)
+		*state = val.intval;
+	return rc;
+}
+
+static int smb5_batt_cdev_get_cur(struct thermal_cooling_device *cdev,
+				  unsigned long *state)
+{
+	union power_supply_propval val;
+	int rc;
+
+	rc = power_supply_get_property(cdev->devdata,
+			POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT, &val);
+	if (!rc)
+		*state = val.intval;
+	return rc;
+}
+
+static int smb5_batt_cdev_set_cur(struct thermal_cooling_device *cdev,
+				  unsigned long state)
+{
+	union power_supply_propval val = { .intval = state };
+
+	return power_supply_set_property(cdev->devdata,
+			POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT, &val);
+}
+
+static const struct thermal_cooling_device_ops smb5_batt_cdev_ops = {
+	.get_max_state = smb5_batt_cdev_get_max,
+	.get_cur_state = smb5_batt_cdev_get_cur,
+	.set_cur_state = smb5_batt_cdev_set_cur,
+};
+
 static int smb5_init_batt_psy(struct smb5 *chip)
 {
 	struct power_supply_config batt_cfg = {};
@@ -2175,6 +2223,17 @@ static int smb5_init_batt_psy(struct smb5 *chip)
 	if (IS_ERR(chg->batt_psy)) {
 		pr_err("Couldn't register battery power supply\n");
 		return PTR_ERR(chg->batt_psy);
+	}
+
+	if (chg->thermal_levels > 0) {
+		struct thermal_cooling_device *cdev;
+
+		cdev = devm_thermal_of_cooling_device_register(chg->dev,
+				chg->dev->of_node, "battery", chg->batt_psy,
+				&smb5_batt_cdev_ops);
+		if (IS_ERR(cdev))
+			pr_err("Couldn't register battery cooling device rc=%ld\n",
+			       PTR_ERR(cdev));
 	}
 
 	return rc;
