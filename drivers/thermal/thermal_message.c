@@ -32,7 +32,10 @@ static char boost_buf[128];
 static char board_sensor_temp[128];
 static const char *board_sensor = "invalid";
 
-/* One max-frequency request per cpufreq policy, indexed by policy->cpu. */
+/*
+ * One max-frequency request per cpufreq policy, indexed by the policy's first
+ * related CPU (policy->cpu moves when the leader CPU goes offline).
+ */
 static struct freq_qos_request *cpu_limit_req[NR_CPUS];
 static DEFINE_MUTEX(cpu_limit_lock);
 
@@ -93,17 +96,30 @@ static int cpu_limits_set_level(unsigned int cpu, unsigned int max_freq)
 {
 	struct cpufreq_policy *policy;
 	struct freq_qos_request *req;
+	unsigned int i, idx;
 	int ret;
 
 	if (cpu >= nr_cpu_ids)
 		return -EINVAL;
 
+	/* mi_thermald hotplugs CPUs; find the policy through any online one. */
 	policy = cpufreq_cpu_get(cpu);
+	for_each_online_cpu(i) {
+		if (policy)
+			break;
+		policy = cpufreq_cpu_get(i);
+		if (policy && !cpumask_test_cpu(cpu, policy->related_cpus)) {
+			cpufreq_cpu_put(policy);
+			policy = NULL;
+		}
+	}
 	if (!policy)
 		return -ENODEV;
 
+	idx = cpumask_first(policy->related_cpus);
+
 	mutex_lock(&cpu_limit_lock);
-	req = cpu_limit_req[policy->cpu];
+	req = cpu_limit_req[idx];
 	if (!req) {
 		req = kzalloc(sizeof(*req), GFP_KERNEL);
 		if (!req) {
@@ -116,7 +132,7 @@ static int cpu_limits_set_level(unsigned int cpu, unsigned int max_freq)
 			kfree(req);
 			goto unlock;
 		}
-		cpu_limit_req[policy->cpu] = req;
+		cpu_limit_req[idx] = req;
 	} else {
 		ret = freq_qos_update_request(req, max_freq);
 	}
