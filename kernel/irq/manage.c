@@ -237,6 +237,19 @@ int irq_do_set_affinity(struct irq_data *data, const struct cpumask *mask,
 		return -EINVAL;
 
 	/*
+	 * IRQs only run on the first CPU in the affinity mask; reflect that so
+	 * affinity users and notifiers see where the IRQ really is.
+	 */
+	if (!irqd_affinity_is_managed(data)) {
+		unsigned int cpu = cpumask_first_and(mask, cpu_online_mask);
+
+		if (cpu >= nr_cpu_ids)
+			cpu = cpumask_first(mask);
+		if (cpu < nr_cpu_ids)
+			mask = cpumask_of(cpu);
+	}
+
+	/*
 	 * If this is a managed interrupt and housekeeping is enabled on
 	 * it check whether the requested affinity mask intersects with
 	 * a housekeeping CPU. If so, then remove the isolated CPUs from
