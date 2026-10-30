@@ -558,6 +558,10 @@ sde_dsi_phy1: qcom,mdss_dsi_phy1@ae96400 {
 		qcom,mdss-dsi-te-check-enable;
 		qcom,mdss-dsi-te-using-te-pin;
 		qcom,mdss-dsi-tx-eot-append;
+		qcom,mdss-dsi-panel-hdr-enabled;
+		qcom,mdss-dsi-panel-hdr-color-primaries = <0x38a4 0x3c8c 0x7d00 0x4268 0x3c8c 0x7530 0x1f40 0xbb8>;
+		qcom,mdss-dsi-panel-peak-brightness = <0x419ce0>;
+		qcom,mdss-dsi-panel-blackness-level = <0xc9e>;
 		qcom,dispparam-enabled;
 		qcom,mdss-panel-on-dimming-delay = <0x78>;
 		qcom,disp-doze-backlight-threshold = <0x08>;
@@ -688,6 +692,10 @@ sde_dsi_phy1: qcom,mdss_dsi_phy1@ae96400 {
 		qcom,mdss-dsi-te-check-enable;
 		qcom,mdss-dsi-te-using-te-pin;
 		qcom,mdss-dsi-tx-eot-append;
+		qcom,mdss-dsi-panel-hdr-enabled;
+		qcom,mdss-dsi-panel-hdr-color-primaries = <0x38a4 0x3c8c 0x7d00 0x4268 0x3c8c 0x7530 0x1f40 0xbb8>;
+		qcom,mdss-dsi-panel-peak-brightness = <0x419ce0>;
+		qcom,mdss-dsi-panel-blackness-level = <0xc9e>;
 		qcom,dispparam-enabled;
 		qcom,mdss-panel-on-dimming-delay = <0x78>;
 		qcom,disp-doze-backlight-threshold = <0x08>;
