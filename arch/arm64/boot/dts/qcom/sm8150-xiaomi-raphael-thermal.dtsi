@@ -13,6 +13,16 @@
  * quiet_therm.
  */
 
+/*
+ * The second tsens controller has 12 sensors on SM8150 (5.4: npu-usr,
+ * mdm-vec-usr, mdm-scl-usr and gpuss-1-usr on sensors 8-11). sm8150.dtsi
+ * enables 8, which leaves those zones, the NPU cooling map and the QTI
+ * thermal HAL's gpu1 sensor without a sensor.
+ */
+&tsens1 {
+	#qcom,sensors = <12>;
+};
+
 &pm8150_adc {
 	channel@4c {
 		reg = <ADC5_XO_THERM_100K_PU>;
