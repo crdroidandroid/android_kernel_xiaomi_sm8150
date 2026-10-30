@@ -32,6 +32,15 @@ config QCOM_SPMI_TEMP_ALARM
 	  real time die temperature if an ADC is present or an estimate of the
 	  temperature based upon the over temperature stage value.
 
+config QTI_QMI_COOLING_DEVICE
+	tristate "QTI QMI cooling devices"
+	depends on QCOM_QMI_HELPERS && THERMAL_OF
+	help
+	  Cooling devices for mitigations placed on remote subsystems (modem
+	  PA and processor, CDSP/ADSP/SLPI voltage restriction) through the
+	  thermal mitigation device QMI service. The cooling devices appear
+	  once the remote subsystem's service is up.
+
 config QCOM_LMH
 	tristate "Qualcomm Limits Management Hardware"
 	depends on ARCH_QCOM || COMPILE_TEST
