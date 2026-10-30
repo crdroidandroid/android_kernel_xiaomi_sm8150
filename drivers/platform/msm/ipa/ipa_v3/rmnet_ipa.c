@@ -1381,6 +1381,40 @@ static void apps_ipa_tx_complete_notify(void *priv,
 	dev_kfree_skb_any(skb);
 }
 
+static void apps_ipa_rx_one(struct net_device *dev, struct sk_buff *skb)
+{
+	int result;
+	unsigned int packet_len = skb->len;
+
+	IPAWANDBG_LOW("Rx packet was received");
+	skb->dev = IPA_NETDEV();
+	skb->protocol = htons(ETH_P_MAP);
+	skb_set_mac_header(skb, 0);
+	skb_reset_network_header(skb);
+
+	if (ipa3_rmnet_res.ipa_napi_enable) {
+		trace_rmnet_ipa_netif_rcv_skb3(skb, dev->stats.rx_packets);
+		result = netif_receive_skb(skb);
+	} else {
+		if (dev->stats.rx_packets % IPA_WWAN_RX_SOFTIRQ_THRESH
+				== 0) {
+			trace_rmnet_ipa_netifni3(dev->stats.rx_packets);
+			result = netif_rx(skb);
+		} else {
+			trace_rmnet_ipa_netifrx3(dev->stats.rx_packets);
+			result = netif_rx(skb);
+		}
+	}
+
+	if (result)	{
+		pr_err_ratelimited(DEV_NAME " %s:%d fail on netif_receive_skb\n",
+			__func__, __LINE__);
+		dev->stats.rx_dropped++;
+	}
+	dev->stats.rx_packets++;
+	dev->stats.rx_bytes += packet_len;
+}
+
 /**
  * apps_ipa_packet_receive_notify() - Rx notify
  *
@@ -1395,41 +1429,30 @@ static void apps_ipa_packet_receive_notify(void *priv,
 		unsigned long data)
 {
 	struct net_device *dev = (struct net_device *)priv;
+	struct sk_buff *skb = (struct sk_buff *)data;
+	struct sk_buff *next;
 
-	if (evt == IPA_RECEIVE) {
-		struct sk_buff *skb = (struct sk_buff *)data;
-		int result;
-		unsigned int packet_len = skb->len;
-
-		IPAWANDBG_LOW("Rx packet was received");
-		skb->dev = IPA_NETDEV();
-		skb->protocol = htons(ETH_P_MAP);
-		skb_set_mac_header(skb, 0);
-		skb_reset_network_header(skb);
-
-		if (ipa3_rmnet_res.ipa_napi_enable) {
-			trace_rmnet_ipa_netif_rcv_skb3(skb, dev->stats.rx_packets);
-			result = netif_receive_skb(skb);
-		} else {
-			if (dev->stats.rx_packets % IPA_WWAN_RX_SOFTIRQ_THRESH
-					== 0) {
-				trace_rmnet_ipa_netifni3(dev->stats.rx_packets);
-				result = netif_rx(skb);
-			} else {
-				trace_rmnet_ipa_netifrx3(dev->stats.rx_packets);
-				result = netif_rx(skb);
-			}
-		}
-
-		if (result)	{
-			pr_err_ratelimited(DEV_NAME " %s:%d fail on netif_receive_skb\n",
-				__func__, __LINE__);
-			dev->stats.rx_dropped++;
-		}
-		dev->stats.rx_packets++;
-		dev->stats.rx_bytes += packet_len;
-	} else {
+	if (evt != IPA_RECEIVE) {
 		IPAWANERR("Invalid evt %d received in wan_ipa_receive\n", evt);
+		return;
+	}
+
+	/*
+	 * With NAPI chaining (ipa3_rx_napi_chain) one poll hands over several
+	 * aggregates linked through frag_list without accounting them in the
+	 * head's len; msm-5.4's rmnet core walked that chain, upstream rmnet
+	 * only sees the head and frees the rest. Deliver each link in order.
+	 * A frag_list whose length is part of skb->len is a multi-buffer
+	 * aggregate from handle_skb_completion and stays attached.
+	 */
+	while (skb) {
+		next = skb_shinfo(skb)->frag_list;
+		if (next && skb_headlen(skb) + next->len != skb->len)
+			skb_shinfo(skb)->frag_list = NULL;
+		else
+			next = NULL;
+		apps_ipa_rx_one(dev, skb);
+		skb = next;
 	}
 }
 
