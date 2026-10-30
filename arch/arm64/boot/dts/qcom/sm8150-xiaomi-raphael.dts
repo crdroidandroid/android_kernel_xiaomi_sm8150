@@ -29,6 +29,7 @@
 #include "pm8150b.dtsi"
 #include "pm8150l.dtsi"
 #include "sm8150-xiaomi-raphael-battery.dtsi"
+#include "sm8150-xiaomi-raphael-bcl.dtsi"
 #include "sm8150-xiaomi-raphael-qsee.dtsi"
 #include "sm8150-xiaomi-raphael-thermal.dtsi"
 

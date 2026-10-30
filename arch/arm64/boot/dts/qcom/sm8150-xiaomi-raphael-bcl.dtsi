@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Battery current limit (BCL) for raphael, following msm-5.4 pm8150b.dtsi,
+ * sm8150-thermal-overlay.dtsi and xiaomi/common/pm8150b.dtsi.
+ *
+ * The PM8150B BCL peripheral compares VBAT/IBAT against hardware thresholds
+ * and raises bcl-lvl0/1/2; the level zones throttle the CPUs and the GPU.
+ * msm-5.4 isolated cpu4/5 (lvl0) and cpu6/7 (lvl1); 6.12 has no core
+ * isolation, so the big clusters are capped through cpufreq cooling instead:
+ *   lvl0: gold (CPU4-6) capped at 1401.6 MHz, GPU level 2
+ *   lvl1: gold and prime (CPU7) at their lowest OPP, GPU level 4 (340 MHz)
+ *   lvl2: GPU at its lowest level
+ * The level zones use hysteresis 0: the 6.12 core releases a passive trip
+ * only once temp < trip - hysteresis, so 5.4's trip 1 / hysteresis 1 would
+ * never release. While a level is asserted its IRQ is masked and the 100 ms
+ * passive poll notices the comparator clearing.
+ *
+ * Left out on purpose: the pm8150b-vbat-lvl* zones (the driver never
+ * registered those sensors; empty on 5.4), the PM8150L BCL (all of its
+ * zones were disabled on 5.4, its IRQs never armed), and cooling for the
+ * "soc" zone (Xiaomi disabled it on 5.4; here it is a sensor only).
+ */
+
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/thermal/thermal.h>
+
+/ {
+	bcl_soc: bcl-soc {
+		compatible = "qcom,msm-bcl-soc";
+		#thermal-sensor-cells = <0>;
+	};
+
+	thermal-zones {
+		pm8150b-ibat-lvl0 {
+			polling-delay-passive = <0>;
+			polling-delay = <0>;
+			thermal-sensors = <&pm8150b_bcl 0>;
+
+			trips {
+				ibat_lvl0: ibat-lvl0 {
+					temperature = <5500>;
+					hysteresis = <200>;
+					type = "passive";
+				};
+			};
+		};
+
+		pm8150b-ibat-lvl1 {
+			polling-delay-passive = <0>;
+			polling-delay = <0>;
+			thermal-sensors = <&pm8150b_bcl 1>;
+
+			trips {
+				ibat_lvl1: ibat-lvl1 {
+					temperature = <8000>;
+					hysteresis = <200>;
+					type = "passive";
+				};
+			};
+		};
+
+		pm8150b-bcl-lvl0 {
+			polling-delay-passive = <100>;
+			polling-delay = <0>;
+			thermal-sensors = <&pm8150b_bcl 5>;
+
+			trips {
+				b_bcl_lvl0: b-bcl-lvl0 {
+					temperature = <1>;
+					hysteresis = <0>;
+					type = "passive";
+				};
+			};
+
+			cooling-maps {
+				vbat_cpu4 {
+					trip = <&b_bcl_lvl0>;
+					cooling-device = <&CPU4 10 10>;
+				};
+
+				vbat_gpu0 {
+					trip = <&b_bcl_lvl0>;
+					cooling-device = <&kgsl_3d0 2 2>;
+				};
+			};
+		};
+
+		pm8150b-bcl-lvl1 {
+			polling-delay-passive = <100>;
+			polling-delay = <0>;
+			thermal-sensors = <&pm8150b_bcl 6>;
+
+			trips {
+				b_bcl_lvl1: b-bcl-lvl1 {
+					temperature = <1>;
+					hysteresis = <0>;
+					type = "passive";
+				};
+			};
+
+			cooling-maps {
+				vbat_cpu4 {
+					trip = <&b_bcl_lvl1>;
+					cooling-device = <&CPU4 16 16>;
+				};
+
+				vbat_cpu7 {
+					trip = <&b_bcl_lvl1>;
+					cooling-device = <&CPU7 19 19>;
+				};
+
+				vbat_gpu1 {
+					trip = <&b_bcl_lvl1>;
+					cooling-device = <&kgsl_3d0 4 4>;
+				};
+			};
+		};
+
+		pm8150b-bcl-lvl2 {
+			polling-delay-passive = <100>;
+			polling-delay = <0>;
+			thermal-sensors = <&pm8150b_bcl 7>;
+
+			trips {
+				b_bcl_lvl2: b-bcl-lvl2 {
+					temperature = <1>;
+					hysteresis = <0>;
+					type = "passive";
+				};
+			};
+
+			cooling-maps {
+				vbat_gpu2 {
+					trip = <&b_bcl_lvl2>;
+					cooling-device = <&kgsl_3d0 THERMAL_NO_LIMIT
+								THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		/*
+		 * Battery depletion (100 - SoC). 5.4: trip at 10 % depleted,
+		 * zone disabled by Xiaomi. No passive polling: updates come
+		 * from the power-supply notifier.
+		 */
+		soc {
+			polling-delay-passive = <0>;
+			polling-delay = <0>;
+			thermal-sensors = <&bcl_soc>;
+
+			trips {
+				soc_trip: soc-trip {
+					temperature = <10>;
+					hysteresis = <0>;
+					type = "passive";
+				};
+			};
+		};
+	};
+};
+
+&{/soc/qcom,spmi@c440000/qcom,pm8150b@2} {
+	pm8150b_bcl: bcl@1d00 {
+		compatible = "qcom,bcl-v5";
+		reg = <0x1d00>;
+		interrupts = <0x2 0x1d 0x0 IRQ_TYPE_EDGE_RISING>,
+			     <0x2 0x1d 0x1 IRQ_TYPE_EDGE_RISING>,
+			     <0x2 0x1d 0x2 IRQ_TYPE_EDGE_RISING>;
+		interrupt-names = "bcl-lvl0",
+				  "bcl-lvl1",
+				  "bcl-lvl2";
+		#thermal-sensor-cells = <1>;
+	};
+};
