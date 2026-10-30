@@ -2297,7 +2297,12 @@ static const struct thermal_cooling_device_ops kgsl_cooling_ops = {
 static int register_thermal_cooling_device(struct kgsl_device *device, struct device_node *np)
 {
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
-	const char *name = "kgsl";
+	/*
+	 * thermal-engine and mi_thermald look the GPU cooling device up by the
+	 * name devfreq cooling gave it on the 5.4 kernel. Same state semantics:
+	 * 0 is unthrottled, each step drops one power level.
+	 */
+	const char *name = "thermal-devfreq-0";
 	int ret;
 
 	ret = dev_pm_qos_add_request(&device->pdev->dev, &pwr->pmqos_max_freq,
