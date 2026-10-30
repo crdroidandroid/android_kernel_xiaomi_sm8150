@@ -5010,7 +5010,7 @@
 	};
 
 	thermal-zones {
-		cpu0-thermal {
+		cpu-0-0-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 1>;
@@ -5053,7 +5053,7 @@
 			};
 		};
 
-		cpu1-thermal {
+		cpu-0-1-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 2>;
@@ -5096,7 +5096,7 @@
 			};
 		};
 
-		cpu2-thermal {
+		cpu-0-2-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 3>;
@@ -5139,7 +5139,7 @@
 			};
 		};
 
-		cpu3-thermal {
+		cpu-0-3-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 4>;
@@ -5182,7 +5182,7 @@
 			};
 		};
 
-		cpu4-top-thermal {
+		cpu-1-0-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 7>;
@@ -5225,7 +5225,7 @@
 			};
 		};
 
-		cpu5-top-thermal {
+		cpu-1-1-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 8>;
@@ -5268,7 +5268,7 @@
 			};
 		};
 
-		cpu6-top-thermal {
+		cpu-1-2-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 9>;
@@ -5311,7 +5311,7 @@
 			};
 		};
 
-		cpu7-top-thermal {
+		cpu-1-3-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 10>;
@@ -5354,7 +5354,7 @@
 			};
 		};
 
-		cpu4-bottom-thermal {
+		cpu-1-4-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 11>;
@@ -5397,7 +5397,7 @@
 			};
 		};
 
-		cpu5-bottom-thermal {
+		cpu-1-5-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 12>;
@@ -5440,7 +5440,7 @@
 			};
 		};
 
-		cpu6-bottom-thermal {
+		cpu-1-6-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 13>;
@@ -5483,7 +5483,7 @@
 			};
 		};
 
-		cpu7-bottom-thermal {
+		cpu-1-7-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 14>;
@@ -5526,7 +5526,7 @@
 			};
 		};
 
-		aoss0-thermal {
+		aoss0-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 0>;
@@ -5540,7 +5540,7 @@
 			};
 		};
 
-		cluster0-thermal {
+		cpuss-0-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 5>;
@@ -5559,7 +5559,7 @@
 			};
 		};
 
-		cluster1-thermal {
+		cpuss-1-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 6>;
@@ -5578,7 +5578,7 @@
 			};
 		};
 
-		gpu-top-thermal {
+		gpuss-0-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens0 15>;
@@ -5611,7 +5611,7 @@
 			};
 		};
 
-		aoss1-thermal {
+		aoss-1-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 0>;
@@ -5625,7 +5625,7 @@
 			};
 		};
 
-		wlan-thermal {
+		cwlan-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 1>;
@@ -5639,7 +5639,7 @@
 			};
 		};
 
-		video-thermal {
+		video-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 2>;
@@ -5653,7 +5653,7 @@
 			};
 		};
 
-		mem-thermal {
+		ddr-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 3>;
@@ -5667,7 +5667,7 @@
 			};
 		};
 
-		q6-hvx-thermal {
+		q6-hvx-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 4>;
@@ -5681,7 +5681,7 @@
 			};
 		};
 
-		camera-thermal {
+		camera-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 5>;
@@ -5695,7 +5695,7 @@
 			};
 		};
 
-		compute-thermal {
+		cmpss-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 6>;
@@ -5709,7 +5709,7 @@
 			};
 		};
 
-		modem-thermal {
+		mdm-core-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 7>;
@@ -5723,7 +5723,7 @@
 			};
 		};
 
-		npu-thermal {
+		npu-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 8>;
@@ -5737,7 +5737,7 @@
 			};
 		};
 
-		modem-vec-thermal {
+		mdm-vec-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 9>;
@@ -5751,7 +5751,7 @@
 			};
 		};
 
-		modem-scl-thermal {
+		mdm-scl-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 10>;
@@ -5765,7 +5765,7 @@
 			};
 		};
 
-		gpu-bottom-thermal {
+		gpuss-1-usr {
 			polling-delay-passive = <250>;
 
 			thermal-sensors = <&tsens1 11>;
