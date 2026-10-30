@@ -6,6 +6,11 @@
  * userspace (mi_thermald, thermal-engine) looks sensors up by zone type, e.g.
  * thermal-chg-only.conf uses quiet_therm. The zones only report temperature;
  * the vendor daemons do the throttling, as on 5.4.
+ *
+ * Exception: the XO thermistor zone is xo-therm-usr (raphael 5.4 called it
+ * xo_therm), the name thermal-engine's built-in rules and the QTI thermal
+ * HAL's skin sensor ("xo-therm" prefix) look for. mi_thermald only reads
+ * quiet_therm.
  */
 
 &pm8150_adc {
@@ -140,7 +145,7 @@
 };
 
 &{/thermal-zones} {
-	xo_therm {
+	xo-therm-usr {
 		polling-delay-passive = <0>;
 		polling-delay = <0>;
 		thermal-sensors = <&pm8150_adc_tm 0>;
