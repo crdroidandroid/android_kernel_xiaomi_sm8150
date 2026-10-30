@@ -13,6 +13,7 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <linux/pm_opp.h>
 #include <linux/slab.h>
@@ -734,16 +735,26 @@ static int qcom_cpufreq_hw_driver_probe(struct platform_device *pdev)
 	}
 
 	ret = cpufreq_register_driver(&cpufreq_qcom_hw_driver);
-	if (ret)
+	if (ret) {
 		dev_err(dev, "CPUFreq HW driver failed to register\n");
-	else
-		dev_dbg(dev, "QCOM CPUFreq HW driver initialized\n");
+		return ret;
+	}
 
-	return ret;
+	ret = of_platform_populate(dev->of_node, NULL, NULL, dev);
+	if (ret) {
+		of_platform_depopulate(dev);
+		cpufreq_unregister_driver(&cpufreq_qcom_hw_driver);
+		return dev_err_probe(dev, ret, "Failed to populate child devices\n");
+	}
+
+	dev_dbg(dev, "QCOM CPUFreq HW driver initialized\n");
+
+	return 0;
 }
 
 static void qcom_cpufreq_hw_driver_remove(struct platform_device *pdev)
 {
+	of_platform_depopulate(&pdev->dev);
 	cpufreq_unregister_driver(&cpufreq_qcom_hw_driver);
 }
 
