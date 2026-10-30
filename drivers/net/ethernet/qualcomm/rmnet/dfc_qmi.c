@@ -1040,11 +1040,9 @@ static void dfc_update_fc_map(struct net_device *dev, struct qos_info *qos,
 	if (!itm)
 		return;
 
-	/* The modem is alive and talking about the bearer */
-	itm->fc_ref = jiffies;
-
 	/* The RAT switch flag indicates the start and end of the switch.
-	 * Ignore indications in between.
+	 * Ignore indications in between. A query answer carries no
+	 * ancillary info: a grant in it means the switch is over.
 	 */
 	if (DFC_IS_RAT_SWITCH(ancillary)) {
 		dfc_trace("%s bearer %u RAT switch %s (grant %u)%s\n",
@@ -1053,19 +1051,36 @@ static void dfc_update_fc_map(struct net_device *dev, struct qos_info *qos,
 			  fc_info->num_bytes, is_query ? " query" : "");
 		itm->rat_switch = !fc_info->num_bytes;
 	} else if (itm->rat_switch) {
-		dfc_trace("%s bearer %u grant %u seq %u ignored: RAT switch%s\n",
-			  dev->name, itm->bearer_id, fc_info->num_bytes,
-			  fc_info->seq_num, is_query ? " (query)" : "");
-		return;
+		if (!is_query || !fc_info->num_bytes) {
+			dfc_trace("%s bearer %u grant %u seq %u ignored: RAT switch%s\n",
+				  dev->name, itm->bearer_id,
+				  fc_info->num_bytes, fc_info->seq_num,
+				  is_query ? " (query)" : "");
+			/* The modem holding the bearer is an answer for
+			 * the watchdog; a grant we ignore is not.
+			 */
+			if (!fc_info->num_bytes)
+				itm->fc_ref = jiffies;
+			return;
+		}
+
+		dfc_trace("%s bearer %u RAT switch over: query grant %u\n",
+			  dev->name, itm->bearer_id, fc_info->num_bytes);
+		itm->rat_switch = false;
 	}
 
-	/* If TX is OFF but we received grant, ignore it */
+	/* If TX is OFF but we received grant, ignore it (the watchdog
+	 * reopens the bearer if TX on never comes)
+	 */
 	if (itm->tx_off && fc_info->num_bytes > 0) {
 		dfc_trace("%s bearer %u grant %u seq %u ignored: TX off%s\n",
 			  dev->name, itm->bearer_id, fc_info->num_bytes,
 			  fc_info->seq_num, is_query ? " (query)" : "");
 		return;
 	}
+
+	/* The modem is alive and talking about the bearer */
+	itm->fc_ref = jiffies;
 
 	/* Update the queue state only on a change of grant or TCP state */
 	if ((itm->grant_size == 0 && fc_info->num_bytes > 0) ||
