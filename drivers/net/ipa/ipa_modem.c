@@ -409,7 +409,7 @@ static void ipa_modem_netdev_setup(struct net_device *netdev)
 	netdev->hard_header_len = 0;
 	netdev->min_header_len = ETH_HLEN;
 	netdev->min_mtu = ETH_MIN_MTU;
-	netdev->max_mtu = IPA_MTU;
+	netdev->max_mtu = IPA_MODEM_MTU;
 	netdev->mtu = netdev->max_mtu;
 	netdev->addr_len = 0;
 	netdev->tx_queue_len = DEFAULT_TX_QUEUE_LEN;

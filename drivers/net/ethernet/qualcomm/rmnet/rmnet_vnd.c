@@ -365,7 +365,10 @@ int rmnet_vnd_newlink(u8 id, struct net_device *rmnet_dev,
 
 	headroom = rmnet_vnd_headroom(port);
 
-	if (rmnet_vnd_change_mtu(rmnet_dev, real_dev->mtu - headroom)) {
+	/* Start at the standard packet size; the carrier MTU is set later */
+	if (rmnet_vnd_change_mtu(rmnet_dev,
+				 min_t(u32, real_dev->mtu - headroom,
+				       RMNET_DFLT_PACKET_SIZE))) {
 		NL_SET_ERR_MSG_MOD(extack, "Invalid MTU on real dev");
 		return -EINVAL;
 	}

@@ -24,6 +24,12 @@ struct ipa_gsi_endpoint_data;
 
 #define IPA_MTU			ETH_DATA_LEN
 
+/* MTU of the modem netdev, as msm-5.4's rmnet_ipa (WWAN_DATA_LEN). The
+ * rmnet devices on top carry the carrier MTU plus the MAP headers, which
+ * must fit under it. IPA_MTU above still sizes the receive buffers.
+ */
+#define IPA_MODEM_MTU		9216
+
 enum ipa_endpoint_name {
 	IPA_ENDPOINT_AP_COMMAND_TX,
 	IPA_ENDPOINT_AP_LAN_RX,
