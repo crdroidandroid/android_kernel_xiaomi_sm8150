@@ -164,7 +164,7 @@ static unsigned long limits_mitigation_notify(struct limits_dcvs_hw *hw)
 	if (max_cpu_ct == cpumask_weight(&hw->core_map))
 		lmh_max_limit = max_cpu_limit;
 
-	arch_update_hw_pressure(&hw->core_map, freq_val);
+	arch_update_hw_pressure(&hw->core_map, lmh_max_limit);
 
 	pr_debug("CPU:%d lmh_limit:%lu cluster_fmax:%lu\n",
 			cpumask_first(&hw->core_map), lmh_max_limit,
