@@ -1156,6 +1156,14 @@ static const struct thermal_zone_device_ops tsens_of_ops = {
 	.set_trips = tsens_set_trips,
 };
 
+/*
+ * Further zones on a sensor (e.g. ones whose trips belong to user space) only
+ * read the temperature: the hardware thresholds follow the first zone.
+ */
+static const struct thermal_zone_device_ops tsens_of_extra_ops = {
+	.get_temp = tsens_get_temp,
+};
+
 static int tsens_register_irq(struct tsens_priv *priv, char *irqname,
 			      irq_handler_t thread_fn)
 {
@@ -1229,7 +1237,7 @@ int tsens_resume_common(struct tsens_priv *priv)
 
 static int tsens_register(struct tsens_priv *priv)
 {
-	int i, ret;
+	int i, j, ret;
 	struct thermal_zone_device *tzd;
 
 	for (i = 0;  i < priv->num_sensors; i++) {
@@ -1244,6 +1252,15 @@ static int tsens_register(struct tsens_priv *priv)
 			priv->ops->enable(priv, i);
 
 		devm_thermal_add_hwmon_sysfs(priv->dev, tzd);
+
+		for (j = 1; ; j++) {
+			tzd = devm_thermal_of_zone_register_nth(priv->dev,
+						priv->sensor[i].hw_id, j,
+						&priv->sensor[i],
+						&tsens_of_extra_ops);
+			if (IS_ERR(tzd))
+				break;
+		}
 	}
 
 	/* VER_0 require to set MIN and MAX THRESH
