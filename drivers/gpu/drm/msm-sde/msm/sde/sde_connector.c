@@ -416,8 +416,14 @@ static int sde_backlight_device_update_status(struct backlight_device *bd)
 
 	display->panel->bl_config.brightness = brightness;
 	/* map UI brightness into driver backlight level with rounding */
-	bl_lvl = mult_frac(brightness, display->panel->bl_config.bl_max_level,
-			display->panel->bl_config.brightness_max_level);
+	if (display->panel->bl_config.hbm_threshold)
+		/* above the threshold the panel stays at its top level (HBM) */
+		bl_lvl = mult_frac(min_t(u32, brightness, display->panel->bl_config.hbm_threshold),
+				display->panel->bl_config.bl_max_level,
+				display->panel->bl_config.hbm_threshold);
+	else
+		bl_lvl = mult_frac(brightness, display->panel->bl_config.bl_max_level,
+				display->panel->bl_config.brightness_max_level);
 
 	if (!bl_lvl && brightness)
 		bl_lvl = 1;

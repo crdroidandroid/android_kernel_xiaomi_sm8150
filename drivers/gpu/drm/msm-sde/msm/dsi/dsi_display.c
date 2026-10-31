@@ -6565,7 +6565,7 @@ static ssize_t hbm_show(struct device *dev, struct device_attribute *attr,
 	if (!display || !display->panel)
 		return -EINVAL;
 
-	return sysfs_emit(buf, "%d\n", display->panel->hbm_enabled);
+	return sysfs_emit(buf, "%d\n", display->panel->hbm_user);
 }
 
 static ssize_t hbm_store(struct device *dev, struct device_attribute *attr,
@@ -6592,7 +6592,7 @@ static ssize_t hbm_store(struct device *dev, struct device_attribute *attr,
 		goto unlock;
 	}
 
-	if (val == panel->hbm_enabled)
+	if (val == panel->hbm_user)
 		goto unlock;
 
 	rc = dsi_display_clk_ctrl(display->dsi_clk_handle,

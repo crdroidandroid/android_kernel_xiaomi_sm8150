@@ -880,6 +880,7 @@ int dsi_panel_set_fod_hbm(struct dsi_panel *panel, bool status)
 {
 	int rc;
 
+	panel->fod_hbm_active = status;
 	rc = dsi_panel_tx_cmd_set(panel, status ? DSI_CMD_SET_DISP_HBM_FOD_ON :
 				  DSI_CMD_SET_DISP_HBM_FOD_OFF, false);
 	if (rc)
@@ -887,8 +888,11 @@ int dsi_panel_set_fod_hbm(struct dsi_panel *panel, bool status)
 			panel->name, status ? "ON" : "OFF", rc);
 
 	/* HBM-FOD off also clears the panel's HBM bit: restore user HBM */
-	if (!rc && !status && panel->hbm_enabled)
-		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_DISP_HBM_ON, false);
+	if (!rc && !status) {
+		panel->hbm_enabled = panel->hbm_user || panel->hbm_auto;
+		if (panel->hbm_enabled)
+			rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_DISP_HBM_ON, false);
+	}
 
 	return rc;
 }
@@ -899,11 +903,15 @@ int dsi_panel_set_fod_hbm(struct dsi_panel *panel, bool status)
  * drops HBM when it is turned off or enters a low power mode, so the state
  * is cleared there.
  */
-int dsi_panel_set_hbm(struct dsi_panel *panel, bool status)
+static int dsi_panel_apply_hbm(struct dsi_panel *panel)
 {
-	enum dsi_cmd_set_type type = status ? DSI_CMD_SET_DISP_HBM_ON :
-					      DSI_CMD_SET_DISP_HBM_OFF;
+	bool want = panel->hbm_user || panel->hbm_auto;
+	enum dsi_cmd_set_type type = want ? DSI_CMD_SET_DISP_HBM_ON :
+					    DSI_CMD_SET_DISP_HBM_OFF;
 	int rc;
+
+	if (want == panel->hbm_enabled || panel->fod_hbm_active)
+		return 0;
 
 	if (!panel->cur_mode || !panel->cur_mode->priv_info ||
 	    !panel->cur_mode->priv_info->cmd_sets[type].count)
@@ -912,12 +920,25 @@ int dsi_panel_set_hbm(struct dsi_panel *panel, bool status)
 	rc = dsi_panel_tx_cmd_set(panel, type, false);
 	if (rc) {
 		DSI_ERR("[%s] failed to send DSI_CMD_SET_DISP_HBM_%s cmd, rc=%d\n",
-			panel->name, status ? "ON" : "OFF", rc);
+			panel->name, want ? "ON" : "OFF", rc);
 		return rc;
 	}
 
-	panel->hbm_enabled = status;
+	panel->hbm_enabled = want;
 	return 0;
+}
+
+int dsi_panel_set_hbm(struct dsi_panel *panel, bool status)
+{
+	bool old = panel->hbm_user;
+	int rc;
+
+	panel->hbm_user = status;
+	rc = dsi_panel_apply_hbm(panel);
+	if (rc)
+		panel->hbm_user = old;
+
+	return rc;
 }
 
 /*
@@ -1006,6 +1027,16 @@ int dsi_panel_set_backlight(struct dsi_panel *panel, u32 bl_lvl)
 	default:
 		DSI_ERR("Backlight type(%d) not supported\n", bl->type);
 		rc = -ENOTSUPP;
+	}
+
+	/*
+	 * OS brightness above hbm_threshold means HBM at the top backlight
+	 * level, so the framework's high brightness mode (display config)
+	 * drives the panel without a userspace helper.
+	 */
+	if (!rc && bl->type == DSI_BACKLIGHT_DCS && bl->hbm_threshold) {
+		panel->hbm_auto = bl_lvl && bl->brightness > bl->hbm_threshold;
+		dsi_panel_apply_hbm(panel);
 	}
 
 	return rc;
@@ -3650,6 +3681,14 @@ static int dsi_panel_parse_bl_config(struct dsi_panel *panel)
 		panel->bl_config.brightness_max_level = val;
 	}
 
+	rc = utils->read_u32(utils->data, "qcom,mdss-brightness-hbm-threshold",
+		&val);
+	if (rc || val >= panel->bl_config.brightness_max_level)
+		panel->bl_config.hbm_threshold = 0;
+	else
+		panel->bl_config.hbm_threshold = val;
+	rc = 0;
+
 	rc = utils->read_u32(utils->data, "qcom,mdss-dsi-bl-ctrl-dcs-subtype",
 		&val);
 	if (rc) {
@@ -6088,6 +6127,8 @@ int dsi_panel_set_lp1(struct dsi_panel *panel)
 
 	/* the doze commands rewrite the panel's control register */
 	panel->hbm_enabled = false;
+	panel->hbm_user = false;
+	panel->hbm_auto = false;
 
 	/*
 	 * Consider LP1->LP2->LP1.
@@ -7707,6 +7748,8 @@ int dsi_panel_disable(struct dsi_panel *panel)
 	mutex_lock(&panel->panel_lock);
 
 	panel->hbm_enabled = false;
+	panel->hbm_user = false;
+	panel->hbm_auto = false;
 	panel->doze_enabled = false;
 
 	/* Avoid sending panel off commands when ESD recovery is underway */

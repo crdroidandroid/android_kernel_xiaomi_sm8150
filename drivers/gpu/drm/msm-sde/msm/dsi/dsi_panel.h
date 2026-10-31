@@ -146,6 +146,12 @@ struct dsi_backlight_config {
 	u32 bl_min_level;
 	u32 bl_max_level;
 	u32 brightness_max_level;
+	/*
+	 * OS brightness above which the panel runs in HBM at its top
+	 * backlight level (0: no automatic HBM). Below it brightness maps
+	 * onto bl_min_level..bl_max_level.
+	 */
+	u32 hbm_threshold;
 	/* current brightness value */
 	u32 brightness;
 	u32 bl_level;
@@ -379,7 +385,12 @@ struct dsi_panel {
 
 	struct brightness_alpha_pair *fod_dim_lut;
 	u32 fod_dim_lut_count;
+	/* hbm_enabled = panel state = hbm_user || hbm_auto */
 	bool hbm_enabled;
+	bool hbm_user;
+	bool hbm_auto;
+	/* HBM-FOD owns the panel's HBM bit: hold back user/auto HBM */
+	bool fod_hbm_active;
 	bool doze_enabled;
 	bool doze_applied;
 	bool doze_hbm;
