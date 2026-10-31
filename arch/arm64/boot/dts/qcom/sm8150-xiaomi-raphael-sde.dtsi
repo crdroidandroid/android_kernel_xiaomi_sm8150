@@ -255,7 +255,7 @@
 				<&gem_noc MASTER_AMPSS_M0 0 &config_noc SLAVE_DISPLAY_CFG 0>;
 		interconnect-names = "qcom,sde-data-bus0", "qcom,sde-data-bus1",
 				     "qcom,sde-reg-bus";
-		connectors = <&sde_smmu_unsec &sde_dsi_display_primary>;
+		connectors = <&sde_smmu_unsec &sde_smmu_sec &sde_dsi_display_primary>;
 
 		qcom,sde-sspp-vig-blocks {
 			qcom,sde-vig-csc-off = <0x1a00>;
@@ -306,6 +306,15 @@
 		qcom,iommu-faults = "non-fatal";
 		qcom,iommu-earlymap;
 		memory-region = <&splash_region>;
+	};
+
+	/* protected scanout: msm-5.4 sm8150-sde.dtsi */
+	sde_smmu_sec: qcom,smmu_sde_sec_cb {
+		compatible = "qcom,smmu_sde_sec";
+		iommus = <&apps_smmu 0x801 0x420>;
+		qcom,iommu-dma-addr-pool = <0x20000 0xfffe0000>;
+		qcom,iommu-faults = "non-fatal";
+		qcom,iommu-vmid = <0xa>;
 	};
 
 sde_dsi0: qcom,mdss_dsi_ctrl0@ae94000 {
