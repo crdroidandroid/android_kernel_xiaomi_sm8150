@@ -25,9 +25,12 @@
 #include "feature/selinux_hide.h"
 #include "feature/module_blacklist.h"
 #include "feature/shell_su_adb_only.h"
-#include "preinit/preinit.h"
 #include "hook/setuid_hook.h"
 #include "feature/sucompat.h"
+
+// KernelSU-Next AVC spoof feature (extras.c)
+extern void ksu_avc_spoof_init(void);
+extern void ksu_avc_spoof_exit(void);
 
 
 // workaround for A12-5.10 kernel
@@ -79,7 +82,11 @@ module_param_named(norc, ksu_no_custom_rc, bool, 0);
 
 int __init kernelsu_init(void)
 {
-    pr_info("welcome to KernelSU version " __stringify(KERNEL_SU_VERSION) ", package name " KSU_PACKAGE_NAME "\n");
+#ifdef KSU_MANAGER_PACKAGE
+    pr_info("welcome to KernelSU version " __stringify(KERNEL_SU_VERSION) ", package name " KSU_MANAGER_PACKAGE "\n");
+#else
+    pr_info("welcome to KernelSU version " __stringify(KERNEL_SU_VERSION) "\n");
+#endif
 #ifdef CONFIG_KSU_DEBUG
     pr_alert("*************************************************************");
     pr_alert("**     NOTICE NOTICE NOTICE NOTICE NOTICE NOTICE NOTICE    **");
@@ -114,6 +121,8 @@ int __init kernelsu_init(void)
 
     ksu_setuid_hook_init();
 
+    ksu_avc_spoof_init();
+
     ksu_sulog_init();
 
     ksu_adb_root_init();
@@ -128,8 +137,6 @@ int __init kernelsu_init(void)
 
     ksu_ksud_init();
 
-    ksu_preinit_init();
-
     ksu_file_wrapper_init();
 
     return 0;
@@ -140,8 +147,6 @@ void __exit kernelsu_exit(void)
     ksu_supercalls_exit();
 
     ksu_ksud_exit();
-
-    ksu_preinit_exit();
 
     // Wait for any in-flight RCU readers (e.g. handler traversing allow_list)
     synchronize_rcu();
@@ -156,6 +161,8 @@ void __exit kernelsu_exit(void)
     ksu_shell_su_adb_only_exit();
 
     ksu_selinux_hide_exit();
+
+    ksu_avc_spoof_exit();
 
     ksu_adb_root_exit();
 

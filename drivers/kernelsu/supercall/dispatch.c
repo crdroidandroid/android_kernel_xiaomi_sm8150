@@ -54,13 +54,6 @@ static int do_get_info(void __user *arg)
     if (is_manager()) {
         cmd.flags |= KSU_GET_INFO_FLAG_MANAGER;
     }
-    // A late load never sees PID 1's selinux_setup, so preinit cannot run.
-    if (ksu_preinit_enabled_param()) {
-        cmd.flags |= KSU_GET_INFO_FLAG_PREINIT;
-    }
-#if KSU_IS_PR_BUILD
-    cmd.flags |= KSU_GET_INFO_FLAG_PR_BUILD;
-#endif
     cmd.features = KSU_FEATURE_MAX;
     cmd.uapi_version = KERNEL_SU_UAPI_VERSION;
 
@@ -83,9 +76,6 @@ static int do_get_info_legacy(void __user *arg)
     if (is_manager()) {
         cmd.flags |= KSU_GET_INFO_FLAG_MANAGER;
     }
-#if KSU_IS_PR_BUILD
-    cmd.flags |= KSU_GET_INFO_FLAG_PR_BUILD;
-#endif
     cmd.features = KSU_FEATURE_MAX;
 
     if (copy_to_user(arg, &cmd, sizeof(cmd))) {
@@ -497,8 +487,12 @@ static int do_manage_mark(void __user *arg)
 
 int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg)
 {
+    // KernelSU-Next legacy reboot commands, answered for any magic1 as the
+    // reboot kprobe they lived in did; the syscall then takes its normal path.
+    ksu_supercall_legacy_reboot_handler(magic2, cmd, *arg);
+
     if (magic1 != KSU_INSTALL_MAGIC1) {
-        return -EINVAL; 
+        return -EINVAL;
     }
 
     // If magic2 is susfs and current process is root
@@ -771,7 +765,10 @@ static int do_get_hook_mode(void __user *arg)
 {
     struct ksu_get_hook_mode_cmd cmd = {0};
 
-#ifdef CONFIG_HAVE_SYSCALL_TRACEPOINTS
+#if defined(CONFIG_KSU_SUSFS)
+    // SUSFS replaces the runtime hooks with direct calls from the kernel
+    strscpy(cmd.mode, "Manual", sizeof(cmd.mode));
+#elif defined(CONFIG_HAVE_SYSCALL_TRACEPOINTS)
     strscpy(cmd.mode, "Tracepoint", sizeof(cmd.mode));
 #else
     strscpy(cmd.mode, "Kprobes", sizeof(cmd.mode));

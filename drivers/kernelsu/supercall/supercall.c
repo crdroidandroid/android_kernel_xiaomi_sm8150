@@ -83,7 +83,7 @@ static int ksu_install_fd_with_permissions(unsigned int fd_flags, unsigned long 
     }
 
     fd_install(fd, filp);
-    pr_info("%s fd installed: %d for pid %d\n", name, fd, current->pid);
+    ksu_dbg("%s fd installed: %d for pid %d\n", name, fd, current->pid);
     return fd;
 }
 
@@ -136,6 +136,131 @@ int ksu_supercall_reboot_handler(void __user **arg)
     }
 
     return 0;
+}
+
+/*
+ * KernelSU-Next reboot() commands outside the ksu fd ABI (manager appid,
+ * compat sulog dump, version override, uname spoof). Upstream answers them
+ * from its reboot kprobe; with SUSFS the reboot hook is a direct call from
+ * kernel/reboot.c, which ends up here.
+ */
+void ksu_supercall_legacy_reboot_handler(int magic2, unsigned int cmd, void __user *arg)
+{
+    unsigned long arg4 = (unsigned long)arg;
+    unsigned long reply = arg4;
+
+    if (magic2 == CHANGE_MANAGER_UID) {
+        /* only root is allowed for this command */
+        if (current_uid().val != 0)
+            return;
+
+        pr_info("sys_reboot: ksu_set_manager_appid to: %d\n", cmd);
+        ksu_set_manager_appid(cmd);
+
+        if (cmd == ksu_get_manager_appid()) {
+            if (copy_to_user((void __user *)arg4, &reply, sizeof(reply)))
+                pr_info("sys_reboot: reply fail\n");
+        }
+
+        return;
+    }
+
+    if (magic2 == GET_SULOG_DUMP_V2) {
+        if (current_uid().val != 0)
+            return;
+
+        int ret = ksu_sulog_handle_compat_dump((void __user *)arg4);
+        if (ret)
+            return;
+
+        if (copy_to_user((void __user *)arg4, &reply, sizeof(reply) ))
+            return;
+    }
+
+    if (magic2 == CHANGE_KSUVER) {
+        if (current_uid().val != 0)
+            return;
+
+        pr_info("sys_reboot: ksu_change_ksuver to: %d\n", cmd);
+        ksuver_override = cmd;
+
+        if (copy_to_user((void __user *)arg4, &reply, sizeof(reply) ))
+            return;
+    }
+
+    // WARNING!!! triple ptr zone! ***
+    // https://wiki.c2.com/?ThreeStarProgrammer
+    if (magic2 == CHANGE_SPOOF_UNAME) {
+        // only root is allowed for this command
+        if (current_uid().val != 0)
+            return;
+
+        char release_buf[65];
+        char version_buf[65];
+        static char original_release_buf[65] = {0};
+        static char original_version_buf[65] = {0};
+
+        // basically void * void __user * void __user *arg
+        void __user **ppptr = (void __user **)arg4;
+
+        // user pointer storage
+        // init this as zero so this works on 32-on-64 compat (LE)
+        uint64_t u_pptr = 0;
+        uint64_t u_ptr = 0;
+
+        pr_info("sys_reboot: ppptr: 0x%lx \n", (uintptr_t)ppptr);
+
+        // arg here is ***, pull out user-space ** via copy_from_user
+        if (copy_from_user(&u_pptr, ppptr, sizeof(u_pptr)))
+            return;
+
+        pr_info("sys_reboot: u_pptr: 0x%lx \n", (uintptr_t)u_pptr);
+
+        // now we got the __user **
+        // we cannot dereference this as this is __user
+        // we just do another copy_from_user to get it
+        if (copy_from_user(&u_ptr, (void __user *)u_pptr, sizeof(u_ptr)))
+            return;
+
+        pr_info("sys_reboot: u_ptr: 0x%lx \n", (uintptr_t)u_ptr);
+
+        // for release
+        if (strncpy_from_user(release_buf, (char __user *)u_ptr, sizeof(release_buf)) < 0)
+            return;
+        release_buf[sizeof(release_buf) - 1] = '\0';
+
+        // for version
+        if (strncpy_from_user(version_buf, (char __user *)(u_ptr + strlen(release_buf) + 1), sizeof(version_buf)) < 0)
+            return;
+        version_buf[sizeof(version_buf) - 1] = '\0';
+
+        if (original_release_buf[0] == '\0') {
+            struct new_utsname *u_curr = utsname();
+            // we save current version as the original before modifying
+            strscpy(original_release_buf, u_curr->release, sizeof(original_release_buf));
+            strscpy(original_version_buf, u_curr->version, sizeof(original_version_buf));
+            pr_info("sys_reboot: original uname saved: %s %s\n", original_release_buf, original_version_buf);
+        }
+
+        // so user can reset
+        if (!strcmp(release_buf, "default") || !strcmp(version_buf, "default") ) {
+            memcpy(release_buf, original_release_buf, sizeof(release_buf));
+            memcpy(version_buf, original_version_buf, sizeof(version_buf));
+        }
+
+        pr_info("sys_reboot: spoofing kernel to: %s - %s\n", release_buf, version_buf);
+
+        struct new_utsname *u = utsname();
+
+        down_write(&uts_sem);
+        strscpy(u->release, release_buf, sizeof(u->release));
+        strscpy(u->version, version_buf, sizeof(u->version));
+        up_write(&uts_sem);
+
+        // we write our confirmation on **
+        if (copy_to_user((void __user *)arg4, &reply, sizeof(reply)))
+            return;
+    }
 }
 
 void __init ksu_supercalls_init(void)

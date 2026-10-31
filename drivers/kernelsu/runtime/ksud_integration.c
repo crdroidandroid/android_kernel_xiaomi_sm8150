@@ -26,7 +26,6 @@
 #include "runtime/ksud_boot.h"
 #include "policy/feature.h"
 #include "selinux/selinux.h"
-#include "preinit/preinit.h"
 
 DEFINE_STATIC_KEY_TRUE(ksu_is_init_rc_hook_enabled);
 DEFINE_STATIC_KEY_TRUE(ksu_is_input_hook_enabled);
@@ -138,7 +137,6 @@ int ksu_handle_execveat_ksud(int *fd, struct filename **filename_ptr,
             char buf[16];
             if (check_argv(*argv, 1, "second_stage", buf, sizeof(buf))) {
                 pr_info("/system/bin/init second_stage executed\n");
-                ksu_preinit_release();
                 ksu_selinux_hide_handle_second_stage();
                 apply_kernelsu_rules();
                 cache_sid();
@@ -155,7 +153,6 @@ int ksu_handle_execveat_ksud(int *fd, struct filename **filename_ptr,
             char buf[16];
             if (check_argv(*argv, 1, "-Xzygote", buf, sizeof(buf))) {
                 pr_info("exec zygote, /data prepared, second_stage: %d\n", !static_key_enabled(&is_init_second_stage_not_executed));
-                ksu_preinit_release();
                 on_post_fs_data();
                 static_branch_disable(&is_first_zygote);
             }

@@ -67,6 +67,16 @@ static const struct ksu_feature_handler su_compat_handler = {
 	.set_handler = su_compat_feature_set,
 };
 
+// KernelSU-Next keeps this out of util.h
+static void __user *userspace_stack_buffer(const void *d, size_t len)
+{
+    // To avoid having to mmap a page in userspace, just write below the stack
+    // pointer.
+    char __user *p = (void __user *)current_user_stack_pointer() - len;
+
+    return copy_to_user(p, d, len) ? NULL : p;
+}
+
 static char __user *sh_user_path(void)
 {
     static const char sh_path[] = "/system/bin/sh";
@@ -114,7 +124,7 @@ int ksu_handle_execveat_init(struct filename *filename, struct user_arg_ptr *arg
     }
 
     if (likely(!strstr(filename->name, "/app_process") && !strstr(filename->name, "/adbd") && !strstr(filename->name, "/stub_zygote"))) {
-        pr_info("susfs: mark no sucompat checks for pid: '%d', exec: '%s'\n", current->pid, filename->name);
+        ksu_dbg("susfs: mark no sucompat checks for pid: '%d', exec: '%s'\n", current->pid, filename->name);
         susfs_set_current_proc_no_su();
         // - marking proc umounted here is useless because only zygote spawned processes will umount
         //   the sus mounts, tho other susfs features still rely on proc_umounted check, but
@@ -170,7 +180,8 @@ int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr,
 
     ret = escape_with_root_profile();
 
-    pr_info("ksu_handle_execveat_sucompat: su->ksud!\n");
+    ksu_compat_sulog('x');
+    ksu_dbg("ksu_handle_execveat_sucompat: su->ksud!\n");
     memcpy((void *)filename->name, ksud_path, sizeof(ksud_path));
 
     pending_sucompat = ksu_sulog_capture_sucompat(filename->name, (struct user_arg_ptr*)argv_user, GFP_KERNEL);
@@ -227,7 +238,8 @@ int ksu_handle_faccessat(int *dfd, struct filename **filename, int *mode,
         return 0;
     }
 
-    pr_info("ksu_handle_faccessat: su->sh!\n");
+    ksu_compat_sulog('a');
+    ksu_dbg("ksu_handle_faccessat: su->sh!\n");
     memcpy((void *)((*filename)->name), sh_path, sizeof(sh_path));
     return 0;
 }
@@ -245,7 +257,8 @@ int ksu_handle_stat(int *dfd, struct filename **filename, int *flags) {
         return 0;
     }
 
-    pr_info("ksu_handle_stat: su->sh!\n");
+    ksu_compat_sulog('s');
+    ksu_dbg("ksu_handle_stat: su->sh!\n");
     memcpy((void *)((*filename)->name), sh_path, sizeof(sh_path));
     return 0;
 }
