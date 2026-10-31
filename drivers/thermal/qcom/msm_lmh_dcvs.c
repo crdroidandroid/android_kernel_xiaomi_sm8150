@@ -90,6 +90,7 @@ static void limits_dcvs_get_freq_limits(struct limits_dcvs_hw *hw)
 {
 	unsigned long freq_ceil = UINT_MAX, freq_floor = 0;
 	struct device *cpu_dev = NULL;
+	struct dev_pm_opp *opp;
 	uint32_t cpu, idx = 0;
 
 	for_each_cpu(cpu, &hw->core_map) {
@@ -102,8 +103,12 @@ static void limits_dcvs_get_freq_limits(struct limits_dcvs_hw *hw)
 			continue;
 		}
 
-		dev_pm_opp_find_freq_floor(cpu_dev, &freq_ceil);
-		dev_pm_opp_find_freq_ceil(cpu_dev, &freq_floor);
+		opp = dev_pm_opp_find_freq_floor(cpu_dev, &freq_ceil);
+		if (!IS_ERR(opp))
+			dev_pm_opp_put(opp);
+		opp = dev_pm_opp_find_freq_ceil(cpu_dev, &freq_floor);
+		if (!IS_ERR(opp))
+			dev_pm_opp_put(opp);
 
 		hw->max_freq[idx] = freq_ceil / 1000;
 
@@ -150,6 +155,8 @@ static unsigned long limits_mitigation_notify(struct limits_dcvs_hw *hw)
 					"frequency:%lu. opp error:%ld\n",
 					freq_val, PTR_ERR(opp_entry));
 		}
+		if (!IS_ERR(opp_entry))
+			dev_pm_opp_put(opp_entry);
 		if (FREQ_HZ_TO_KHZ(freq_val) == hw->max_freq[idx]) {
 			max_cpu_ct++;
 			if (max_cpu_limit < hw->max_freq[idx])
@@ -377,18 +384,18 @@ static int limits_dcvs_probe(struct platform_device *pdev)
 	hw->osm_hw_reg = devm_ioremap(&pdev->dev, request_reg, 0x4);
 	if (!hw->osm_hw_reg) {
 		pr_err("register remap failed\n");
-		goto probe_exit;
+		return -ENOMEM;
 	}
 	hw->int_clr_reg = devm_ioremap(&pdev->dev, clear_reg, 0x4);
 	if (!hw->int_clr_reg) {
 		pr_err("interrupt clear reg remap failed\n");
-		goto probe_exit;
+		return -ENOMEM;
 	}
 
 	hw->irq_num = of_irq_get(pdev->dev.of_node, 0);
 	if (hw->irq_num < 0) {
 		pr_err("Error getting IRQ number. err:%d\n", hw->irq_num);
-		goto probe_exit;
+		return hw->irq_num;
 	}
 	hw->is_irq_enabled = true;
 	ret = devm_request_threaded_irq(&pdev->dev, hw->irq_num, NULL,
@@ -396,8 +403,7 @@ static int limits_dcvs_probe(struct platform_device *pdev)
 		| IRQF_NO_SUSPEND | IRQF_SHARED, hw->sensor_name, hw);
 	if (ret) {
 		pr_err("Error registering for irq. err:%d\n", ret);
-		ret = 0;
-		goto probe_exit;
+		return ret;
 	}
 	limits_isens_vref_ldo_init(pdev, hw);
 	sysfs_attr_init(&hw->lmh_freq_attr.attr);
@@ -406,13 +412,12 @@ static int limits_dcvs_probe(struct platform_device *pdev)
 	hw->lmh_freq_attr.attr.mode = 0444;
 	device_create_file(&pdev->dev, &hw->lmh_freq_attr);
 
-probe_exit:
 	mutex_lock(&lmh_dcvs_list_access);
 	INIT_LIST_HEAD(&hw->list);
 	list_add_tail(&hw->list, &lmh_dcvs_hw_list);
 	mutex_unlock(&lmh_dcvs_list_access);
 
-	return ret;
+	return 0;
 }
 
 static const struct of_device_id limits_dcvs_match[] = {
