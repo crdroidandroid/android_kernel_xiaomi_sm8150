@@ -45,7 +45,7 @@ static struct blkcg_policy_data *ssg_blkcg_cpd_alloc(gfp_t gfp)
 		return NULL;
 
 	spin_lock_init(&ssg_blkcg->lock);
-	ssg_blkcg->max_available_ratio = MAX_AVAILABLE_RATIO;
+	ssg_blkcg->max_available_ratio = 25;
 	ssg_blkcg->boost_on = false;
 
 	return &ssg_blkcg->cpd;
