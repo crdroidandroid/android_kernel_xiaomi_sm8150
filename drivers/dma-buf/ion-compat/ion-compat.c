@@ -22,8 +22,9 @@
  * VMID_CP_CDSP, and handed back to HLOS before it is freed. The CPU cannot
  * map such a buffer.
  *
- * The secure system heap supplies CP_NON_PIXEL buffers for the video
- * encoder, with ownership transferred through SCM and no CPU mappings.
+ * The secure system heap supplies CP_BITSTREAM, CP_PIXEL and CP_NON_PIXEL
+ * buffers for the video codecs, with ownership transferred through SCM and
+ * no CPU mappings.
  */
 
 #include <linux/cma.h>
@@ -35,6 +36,7 @@
 #include <linux/fs.h>
 #include <linux/highmem.h>
 #include <linux/ion_compat.h>
+#include <linux/log2.h>
 #include <linux/miscdevice.h>
 #include <linux/mm.h>
 #include <linux/module.h>
@@ -131,6 +133,25 @@ static struct ion_compat_heap ion_heaps[] = {
 	{ .name = "qsecom_ta",	 .id = ION_QSECOM_TA_HEAP },
 };
 
+/*
+ * Secure system heap buffers are made of 1 MiB (or smaller power-of-two)
+ * chunks: alloc_pages_exact() stops at MAX_PAGE_ORDER, and the video decoder
+ * wants scratch buffers of several MiB. Each chunk is assigned to the VMID
+ * on its own, as qcom_scm_assign_mem() takes one contiguous range.
+ */
+#define ION_COMPAT_CP_CHUNK_ORDER	8
+
+struct ion_compat_cp_chunk {
+	struct page *page;
+	unsigned int order;
+	unsigned long nr;	/* pages of an exact contiguous run; 0: 1 << order */
+};
+
+static size_t ion_compat_chunk_size(const struct ion_compat_cp_chunk *c)
+{
+	return c->nr ? c->nr << PAGE_SHIFT : PAGE_SIZE << c->order;
+}
+
 struct ion_compat_buffer {
 	struct ion_compat_heap *heap;
 	struct list_head attachments;
@@ -141,6 +162,9 @@ struct ion_compat_buffer {
 	pgoff_t pagecount;
 	bool cached;
 	bool secure;		/* assigned to heap->vmid, no CPU access */
+	int cp_vmid;		/* ION_SECURE_HEAP: the VMID it is assigned to */
+	struct ion_compat_cp_chunk *chunks;	/* ION_SECURE_HEAP */
+	unsigned int nchunks;
 	u32 flags;
 	int vmap_cnt;
 	void *vaddr;
@@ -491,21 +515,66 @@ static int ion_compat_hyp_assign(struct ion_compat_buffer *buffer, bool to_secur
 	return ret;
 }
 
-static int ion_compat_unassign_nonpixel(struct page *pages, size_t size)
+/* The VMID msm-5.4 get_secure_vmid() gives the one CP flag of a buffer */
+static int ion_compat_cp_vmid(u32 flags)
+{
+	switch (flags & ION_FLAGS_CP_MASK) {
+	case ION_FLAG_CP_BITSTREAM:
+		return QCOM_SCM_VMID_CP_BITSTREAM;
+	case ION_FLAG_CP_PIXEL:
+		return QCOM_SCM_VMID_CP_PIXEL;
+	case ION_FLAG_CP_NON_PIXEL:
+		return QCOM_SCM_VMID_CP_NON_PIXEL;
+	default:
+		return -EOPNOTSUPP;
+	}
+}
+
+static int ion_compat_unassign_cp(struct page *pages, size_t size, int vmid)
 {
 	struct qcom_scm_vmperm dest = {
 		.vmid = QCOM_SCM_VMID_HLOS,
 		.perm = QCOM_SCM_PERM_RWX,
 	};
-	u64 owner = BIT_ULL(QCOM_SCM_VMID_CP_NON_PIXEL);
+	u64 owner = BIT_ULL(vmid);
 	int ret;
 
 	if (!IS_REACHABLE(CONFIG_QCOM_SCM))
 		return -EOPNOTSUPP;
 	ret = qcom_scm_assign_mem(page_to_phys(pages), size, &owner, &dest, 1);
 	if (ret)
-		pr_err("ion-compat: CP_NON_PIXEL reclaim failed: %d\n", ret);
+		pr_err("ion-compat: reclaim from VMID %#x failed: %d\n", vmid, ret);
 	return ret;
+}
+
+/*
+ * Free the chunks of a secure heap buffer. The first @assigned chunks belong
+ * to the buffer's VMID and are only freed once TZ gave them back; chunk @skip
+ * is leaked (the assignment of that one failed and its owner is unknown).
+ */
+static void ion_compat_cp_free(struct ion_compat_buffer *buffer,
+			       unsigned int assigned, unsigned int skip)
+{
+	unsigned int i;
+
+	for (i = 0; i < buffer->nchunks; i++) {
+		struct ion_compat_cp_chunk *c = &buffer->chunks[i];
+
+		if (i == skip)
+			continue;
+		/* Never return pages to the allocator while TZ still owns them. */
+		if (i < assigned &&
+		    ion_compat_unassign_cp(c->page, ion_compat_chunk_size(c),
+					   buffer->cp_vmid))
+			continue;
+		if (c->nr)
+			free_contig_range(page_to_pfn(c->page), c->nr);
+		else
+			__free_pages(c->page, c->order);
+	}
+	kfree(buffer->chunks);
+	buffer->chunks = NULL;
+	buffer->nchunks = 0;
 }
 
 static void ion_compat_release(struct dma_buf *dmabuf)
@@ -523,10 +592,7 @@ static void ion_compat_release(struct dma_buf *dmabuf)
 	 * to HLOS is leaked rather than returned to CMA
 	 */
 	if (buffer->heap->id == ION_SECURE_HEAP) {
-		/* Never return pages to the allocator while TZ still owns them. */
-		if (ion_compat_unassign_nonpixel(buffer->cma_pages, buffer->len))
-			return;
-		free_pages_exact(page_address(buffer->cma_pages), buffer->len);
+		ion_compat_cp_free(buffer, buffer->nchunks, buffer->nchunks);
 	} else if (buffer->secure && ion_compat_hyp_assign(buffer, false)) {
 		ion_compat_park(buffer);
 	} else {
@@ -708,19 +774,18 @@ free_buffer:
 	return ERR_PTR(ret);
 }
 
-static struct dma_buf *ion_compat_nonpixel_alloc(struct ion_compat_heap *heap,
-						 size_t size, u32 flags)
+static struct dma_buf *ion_compat_cp_alloc(struct ion_compat_heap *heap,
+					   size_t size, u32 flags, int vmid)
 {
 	struct qcom_scm_vmperm dest = {
-		.vmid = QCOM_SCM_VMID_CP_NON_PIXEL,
+		.vmid = vmid,
 		.perm = QCOM_SCM_PERM_RW,
 	};
-	u64 owner = BIT_ULL(QCOM_SCM_VMID_HLOS);
 	DEFINE_DMA_BUF_EXPORT_INFO(exp_info);
 	struct ion_compat_buffer *buffer;
 	struct dma_buf *dmabuf;
-	void *pages;
-	pgoff_t i;
+	unsigned int i;
+	pgoff_t n = 0;
 	int ret;
 
 	if (!IS_REACHABLE(CONFIG_QCOM_SCM))
@@ -730,29 +795,71 @@ static struct dma_buf *ion_compat_nonpixel_alloc(struct ion_compat_heap *heap,
 	buffer = kzalloc(sizeof(*buffer), GFP_KERNEL);
 	if (!buffer)
 		return ERR_PTR(-ENOMEM);
+	buffer->cp_vmid = vmid;
 	buffer->pagecount = size >> PAGE_SHIFT;
 	buffer->pages = kmalloc_array(buffer->pagecount, sizeof(*buffer->pages), GFP_KERNEL);
-	if (!buffer->pages) {
+	/* whole chunks of 1 << ORDER pages, then the tail in power-of-two pieces */
+	buffer->chunks = kmalloc_array(DIV_ROUND_UP(buffer->pagecount,
+						    1UL << ION_COMPAT_CP_CHUNK_ORDER) +
+				       ION_COMPAT_CP_CHUNK_ORDER,
+				       sizeof(*buffer->chunks), GFP_KERNEL);
+	if (!buffer->pages || !buffer->chunks) {
 		ret = -ENOMEM;
-		goto free_buffer;
+		goto free_chunks;
 	}
-	pages = alloc_pages_exact(size, GFP_KERNEL | __GFP_ZERO);
-	if (!pages) {
-		ret = -ENOMEM;
-		goto free_array;
+	while (n < buffer->pagecount) {
+		unsigned int order = get_order(size);
+		struct page *page = NULL;
+		unsigned long nr = 0;
+		pgoff_t j, cnt;
+
+		/*
+		 * TZ consumers (smcinvoke, qseecom) reject a split buffer, so what fits an
+		 * order is one exact contiguous run; only larger requests are chunked.
+		 */
+		if (!n && order <= MAX_PAGE_ORDER) {
+			nr = buffer->pagecount;
+			page = alloc_contig_pages(nr, GFP_KERNEL | __GFP_NOWARN,
+						  numa_node_id(), NULL);
+			if (page)
+				memset(page_address(page), 0, nr << PAGE_SHIFT);
+			else
+				pr_warn_ratelimited("ion-compat: %s: no contiguous run of %zu bytes\n",
+						    current->comm, size);
+		} else {
+			order = min_t(unsigned int, ION_COMPAT_CP_CHUNK_ORDER,
+				      ilog2(buffer->pagecount - n));
+			page = alloc_pages(GFP_KERNEL | __GFP_ZERO | __GFP_NOWARN, order);
+		}
+		if (!page) {
+			ret = -ENOMEM;
+			goto free_chunks;
+		}
+		buffer->chunks[buffer->nchunks].page = page;
+		buffer->chunks[buffer->nchunks].nr = nr;
+		buffer->chunks[buffer->nchunks++].order = order;
+		cnt = nr ?: min_t(pgoff_t, 1UL << order, buffer->pagecount - n);
+		for (j = 0; j < cnt; j++)
+			buffer->pages[n + j] = page + j;
+		n += cnt;
+		ret = ion_compat_clean_pages(page, nr ? nr << PAGE_SHIFT : PAGE_SIZE << order);
+		if (ret)
+			goto free_chunks;
 	}
-	buffer->cma_pages = virt_to_page(pages);
-	for (i = 0; i < buffer->pagecount; i++)
-		buffer->pages[i] = buffer->cma_pages + i;
-	ret = ion_compat_clean_pages(buffer->cma_pages, size);
-	if (ret)
-		goto free_pages;
-	ret = qcom_scm_assign_mem(page_to_phys(buffer->cma_pages), size,
-				  &owner, &dest, 1);
-	if (ret) {
-		/* A failed assignment can leave the ownership indeterminate. */
-		pr_err("ion-compat: CP_NON_PIXEL assignment failed: %d; retaining pages\n", ret);
-		goto free_array;
+	buffer->cma_pages = buffer->chunks[0].page;
+	for (i = 0; i < buffer->nchunks; i++) {
+		struct ion_compat_cp_chunk *c = &buffer->chunks[i];
+		u64 owner = BIT_ULL(QCOM_SCM_VMID_HLOS);
+
+		ret = qcom_scm_assign_mem(page_to_phys(c->page), ion_compat_chunk_size(c),
+					  &owner, &dest, 1);
+		if (ret) {
+			/* A failed assignment can leave the ownership indeterminate. */
+			pr_err("ion-compat: assignment to VMID %#x failed: %d; retaining pages\n",
+			       vmid, ret);
+			ion_compat_cp_free(buffer, i, i);
+			goto free_array;
+		}
 	}
 
 	INIT_LIST_HEAD(&buffer->attachments);
@@ -770,13 +877,12 @@ static struct dma_buf *ion_compat_nonpixel_alloc(struct ion_compat_heap *heap,
 	if (!IS_ERR(dmabuf))
 		return dmabuf;
 	ret = PTR_ERR(dmabuf);
-	if (ion_compat_unassign_nonpixel(buffer->cma_pages, size))
-		return ERR_PTR(ret);
-free_pages:
-	free_pages_exact(pages, size);
+	ion_compat_cp_free(buffer, buffer->nchunks, buffer->nchunks);
+	goto free_array;
+free_chunks:
+	ion_compat_cp_free(buffer, 0, buffer->nchunks);
 free_array:
 	kfree(buffer->pages);
-free_buffer:
 	kfree(buffer);
 	return ERR_PTR(ret);
 }
@@ -836,9 +942,11 @@ static struct dma_buf *ion_compat_heap_alloc(struct ion_compat_heap *heap,
 	bool cached = flags & ION_FLAG_CACHED;
 
 	if (heap->id == ION_SECURE_HEAP) {
-		if ((flags & ION_FLAGS_CP_MASK) != ION_FLAG_CP_NON_PIXEL)
-			return ERR_PTR(-EOPNOTSUPP);
-		return ion_compat_nonpixel_alloc(heap, size, flags | ION_FLAG_SECURE);
+		int vmid = ion_compat_cp_vmid(flags);
+
+		if (vmid < 0)
+			return ERR_PTR(vmid);
+		return ion_compat_cp_alloc(heap, size, flags | ION_FLAG_SECURE, vmid);
 	}
 
 	if (heap->vmid)
