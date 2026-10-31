@@ -346,7 +346,9 @@ static int qcom_smmu_init_secure_tables(struct arm_smmu_domain *domain,
 
 	if (of_property_read_u32(dev->of_node, "qcom,iommu-vmid", &vmid))
 		return 0;
-	if (vmid != QCOM_SCM_VMID_CP_NON_PIXEL ||
+	if ((vmid != QCOM_SCM_VMID_CP_NON_PIXEL &&
+	     vmid != QCOM_SCM_VMID_CP_BITSTREAM &&
+	     vmid != QCOM_SCM_VMID_CP_PIXEL) ||
 	    domain->stage != ARM_SMMU_DOMAIN_S1 || !end || PAGE_SIZE != SZ_4K)
 		return -EINVAL;
 	if (!qcom_scm_is_available())
@@ -359,6 +361,11 @@ static int qcom_smmu_init_secure_tables(struct arm_smmu_domain *domain,
 	/* Cover the 32-bit window plus concurrent speculative LPAE allocations. */
 	secure->size = (DIV_ROUND_UP_ULL(end, SZ_2M) +
 		DIV_ROUND_UP_ULL(end, SZ_1G) + 1 + 3 * num_possible_cpus()) * PAGE_SIZE;
+	/* shortcut: one alloc_pages_exact() tops out at 4M, ~2G of sparse mappings; chunk it if a bank needs more */
+	if (secure->size > SZ_4M) {
+		dev_warn(dev, "secure table pool capped at 4M (wanted %zu)\n", secure->size);
+		secure->size = SZ_4M;
+	}
 	secure->pool = gen_pool_create(PAGE_SHIFT, NUMA_NO_NODE);
 	if (!secure->pool) {
 		ret = -ENOMEM;
