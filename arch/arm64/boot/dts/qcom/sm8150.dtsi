@@ -4953,28 +4953,20 @@
 			#clock-cells = <1>;
 		};
 
-		lmh_cluster1: lmh@18350800 {
+		lmh_cluster1: lmh@1 {
 			compatible = "qcom,sm8150-lmh";
-			reg = <0 0x18350800 0 0x400>;
-			interrupts = <GIC_SPI 33 IRQ_TYPE_LEVEL_HIGH>;
 			cpus = <&CPU4>;
 			qcom,lmh-temp-arm-millicelsius = <60000>;
 			qcom,lmh-temp-low-millicelsius = <84500>;
 			qcom,lmh-temp-high-millicelsius = <85000>;
-			interrupt-controller;
-			#interrupt-cells = <1>;
 		};
 
-		lmh_cluster0: lmh@18358800 {
+		lmh_cluster0: lmh@0 {
 			compatible = "qcom,sm8150-lmh";
-			reg = <0 0x18358800 0 0x400>;
-			interrupts = <GIC_SPI 32 IRQ_TYPE_LEVEL_HIGH>;
 			cpus = <&CPU0>;
 			qcom,lmh-temp-arm-millicelsius = <60000>;
 			qcom,lmh-temp-low-millicelsius = <84500>;
 			qcom,lmh-temp-high-millicelsius = <85000>;
-			interrupt-controller;
-			#interrupt-cells = <1>;
 		};
 
 		wifi: wifi@18800000 {

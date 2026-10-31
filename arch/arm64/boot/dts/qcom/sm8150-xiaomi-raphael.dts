@@ -259,34 +259,42 @@
 
 &CPU0 {
 	dynamic-power-coefficient = <81>;
+	qcom,lmh-dcvs = <&lmh_dcvs0>;
 };
 
 &CPU1 {
 	dynamic-power-coefficient = <81>;
+	qcom,lmh-dcvs = <&lmh_dcvs0>;
 };
 
 &CPU2 {
 	dynamic-power-coefficient = <81>;
+	qcom,lmh-dcvs = <&lmh_dcvs0>;
 };
 
 &CPU3 {
 	dynamic-power-coefficient = <81>;
+	qcom,lmh-dcvs = <&lmh_dcvs0>;
 };
 
 &CPU4 {
 	dynamic-power-coefficient = <300>;
+	qcom,lmh-dcvs = <&lmh_dcvs1>;
 };
 
 &CPU5 {
 	dynamic-power-coefficient = <300>;
+	qcom,lmh-dcvs = <&lmh_dcvs1>;
 };
 
 &CPU6 {
 	dynamic-power-coefficient = <300>;
+	qcom,lmh-dcvs = <&lmh_dcvs1>;
 };
 
 &CPU7 {
 	dynamic-power-coefficient = <352>;
+	qcom,lmh-dcvs = <&lmh_dcvs1>;
 };
 
 &adsp_mem {
