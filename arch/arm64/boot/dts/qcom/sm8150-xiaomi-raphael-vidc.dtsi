@@ -5,7 +5,8 @@
  * Node and values from msm-5.4 sm8150-vidc.dtsi + sm8150-v2.dtsi
  * (Copyright (c) 2018-2019, The Linux Foundation), SM8150 v2: SMMU stream
  * 0x2300, clock plan 240..533 MHz. The secure nonpixel bank is required
- * even for non-secure encoding; protected pixel/bitstream banks are unported.
+ * even for non-secure encoding; the secure bitstream and pixel banks serve
+ * protected decode.
  *
  * GDSCs and the MMCX vote are upstream power domains, wrapped as the
  * regulators msm_vidc expects (raphael,genpd-supply). MMCX is held at
@@ -121,6 +122,28 @@
 			qcom,iommu-dma-addr-pool = <0x1000000 0x24800000>;
 			buffer-types = <0x480>;
 			virtual-addr-pool = <0x1000000 0x24800000>;
+			qcom,secure-context-bank;
+		};
+
+		secure_bitstream_cb {
+			compatible = "qcom,msm-vidc,context-bank";
+			label = "venus_sec_bitstream";
+			iommus = <&apps_smmu 0x2301 0x4>;
+			qcom,iommu-vmid = <0x9>;
+			qcom,iommu-dma-addr-pool = <0x500000 0xdfb00000>;
+			buffer-types = <0x241>;
+			virtual-addr-pool = <0x500000 0xdfb00000>;
+			qcom,secure-context-bank;
+		};
+
+		secure_pixel_cb {
+			compatible = "qcom,msm-vidc,context-bank";
+			label = "venus_sec_pixel";
+			iommus = <&apps_smmu 0x2303 0x20>;
+			qcom,iommu-vmid = <0xa>;
+			qcom,iommu-dma-addr-pool = <0x500000 0xdfb00000>;
+			buffer-types = <0x106>;
+			virtual-addr-pool = <0x500000 0xdfb00000>;
 			qcom,secure-context-bank;
 		};
 

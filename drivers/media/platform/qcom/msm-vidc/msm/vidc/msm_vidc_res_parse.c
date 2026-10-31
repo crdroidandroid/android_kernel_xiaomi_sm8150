@@ -1144,6 +1144,12 @@ static int msm_vidc_populate_context_bank(struct device *dev,
 		goto err_setup_cb;
 	}
 
+	if (!cb->domain) {
+		d_vpr_e("%s: no iommu domain for %s\n", __func__, cb->name);
+		rc = -ENODEV;
+		goto err_setup_cb;
+	}
+
 	iommu_set_fault_handler(cb->domain,
 		msm_vidc_smmu_fault_handler, (void *)core);
 
