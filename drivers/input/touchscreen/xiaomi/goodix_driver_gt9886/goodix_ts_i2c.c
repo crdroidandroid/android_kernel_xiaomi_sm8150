@@ -58,7 +58,6 @@
 #define REQUEST_IDLE 0x05
 
 #define COMMAND_SLEEP 0x05
-#define COMMAND_CLOSE_HID 0xaa
 #define COMMAND_START_SEND_CFG 0x80
 #define COMMAND_END_SEND_CFG 0x83
 #define COMMAND_SEND_SMALL_CFG 0x81
@@ -1385,7 +1384,6 @@ int goodix_hw_reset(struct goodix_ts_device *dev)
 		msleep(100);
 	}
 
-	/*init static esd*/
 	data[0] = GOODIX_ESD_TICK_WRITE_DATA;
 	/*init dynamic esd*/
 	if (dev->reg.esd) {
