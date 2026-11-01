@@ -882,8 +882,8 @@ static int sde_mdp_bus_scale_register(struct sde_rot_data_type *mdata)
 		return 0;
 	} else if (IS_ERR(mdata->reg_bus_hdl)) {
 		SDEROT_ERR("reg bus handle parsing failed\n");
+		rc = PTR_ERR(mdata->reg_bus_hdl);
 		mdata->reg_bus_hdl = NULL;
-		rc = -EINVAL;
 	} else {
 		SDEROT_DBG("rotator reg_bus_hdl parsing success\n");
 	}

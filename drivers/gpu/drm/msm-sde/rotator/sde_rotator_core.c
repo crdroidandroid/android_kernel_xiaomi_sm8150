@@ -2890,10 +2890,10 @@ static int sde_rotator_parse_dt_bus(struct sde_rot_mgr *mgr,
 		pr_debug("rotator: reg bus dt node missing\n");
 		goto data_bus;
 	} else if (IS_ERR(mgr->reg_bus.data_bus_hdl[0])) {
+		ret = PTR_ERR(mgr->reg_bus.data_bus_hdl[0]);
 		SDEROT_ERR("sde rotator parse reg bus failed. ret=%d\n",
 			   ret);
 		mgr->reg_bus.data_bus_hdl[0] = NULL;
-		ret = -EINVAL;
 		return ret;
 	}
 	mgr->reg_bus.data_paths_cnt = 1;
@@ -2916,10 +2916,12 @@ data_bus:
 				of_icc_get(&dev->dev, bus_name);
 		}
 
-		if (IS_ERR_OR_NULL(mgr->data_bus.data_bus_hdl[i])) {
+		if (IS_ERR(mgr->data_bus.data_bus_hdl[i])) {
 			SDEROT_ERR("rotator: get data bus %s failed\n",
 				   bus_name);
-			break;
+			ret = PTR_ERR(mgr->data_bus.data_bus_hdl[i]);
+			mgr->data_bus.data_bus_hdl[i] = NULL;
+			return ret;
 		}
 		mgr->data_bus.data_paths_cnt++;
 	}
@@ -3238,7 +3240,7 @@ int sde_rotator_core_init(struct sde_rot_mgr **pmgr,
 	ret = sde_rotator_parse_dt(mgr, pdev);
 	if (ret) {
 		SDEROT_ERR("fail to parse the dt\n");
-		goto error_parse_dt;
+		goto error_res_init;
 	}
 
 	ret = sde_rotator_res_init(pdev, mgr);
@@ -3339,7 +3341,9 @@ error_map_hw_ops:
 	sde_rotator_footswitch_ctrl(mgr, false);
 error_fs_en_fail:
 	sde_rotator_res_destroy(mgr);
+	goto error_parse_dt;
 error_res_init:
+	sde_rotator_bus_scale_unregister(mgr);
 error_parse_dt:
 	sysfs_remove_group(&mgr->device->kobj, &sde_rotator_fs_attr_group);
 error_create_sysfs:
