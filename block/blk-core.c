@@ -1284,7 +1284,9 @@ void blk_finish_plug(struct blk_plug *plug)
 {
 	if (plug == current->plug) {
 		__blk_flush_plug(plug, false);
-		current->plug = NULL;
+		/* Clear PF_BLOCK_TS (done above) before the plug goes away. */
+		barrier();
+		WRITE_ONCE(current->plug, NULL);
 	}
 }
 EXPORT_SYMBOL(blk_finish_plug);

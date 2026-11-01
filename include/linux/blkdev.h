@@ -1177,7 +1177,15 @@ static inline void blk_flush_plug(struct blk_plug *plug, bool async)
 static __always_inline void blk_plug_invalidate_ts(void)
 {
 	if (unlikely(current->flags & PF_BLOCK_TS)) {
-		current->plug->cur_ktime = 0;
+		struct blk_plug *plug = READ_ONCE(current->plug);
+
+		/*
+		 * blk_finish_plug() may have cleared current->plug while the
+		 * flag is still visible (we can be preempted between the two
+		 * stores), so don't dereference a NULL plug here.
+		 */
+		if (plug)
+			plug->cur_ktime = 0;
 		current->flags &= ~PF_BLOCK_TS;
 	}
 }
