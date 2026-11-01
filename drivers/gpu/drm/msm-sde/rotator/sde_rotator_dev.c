@@ -3530,6 +3530,7 @@ error_kthread_create:
 		kthread_stop(rot_dev->rot_thread[i]);
 	sde_rotator_destroy_debugfs(rot_dev->debugfs_root);
 	video_unregister_device(rot_dev->vdev);
+	goto error_alloc_video_device;
 error_video_register:
 	video_device_release(vdev);
 error_alloc_video_device:
@@ -3572,7 +3573,6 @@ static int sde_rotator_remove(struct platform_device *pdev)
 		kthread_stop(rot_dev->rot_thread[i]);
 	sde_rotator_destroy_debugfs(rot_dev->debugfs_root);
 	video_unregister_device(rot_dev->vdev);
-	video_device_release(rot_dev->vdev);
 	v4l2_device_unregister(&rot_dev->v4l2_dev);
 	v4l2_m2m_release(rot_dev->m2m_dev);
 	sde_rotator_core_destroy(rot_dev->mgr);
