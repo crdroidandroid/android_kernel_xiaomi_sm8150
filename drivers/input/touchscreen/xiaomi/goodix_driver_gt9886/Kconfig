@@ -34,14 +34,4 @@ config TOUCHSCREEN_XIAOMI_GT9886_GESTURE
 
 	  To compile this driver as a module, choose M here.
 
-config TOUCHSCREEN_XIAOMI_GT9886_TOOLS
-	tristate "Xiaomi GT9886 touch tools support"
-	default y
-	help
-	  Say Y here to enable debug tools.
-
-	  If unsure, say N.
-
-	  To compile this driver as a module, choose M here.
-
 endif
