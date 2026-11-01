@@ -287,7 +287,7 @@ static struct sde_mdp_format_params_ubwc sde_mdp_format_ubwc_map[] = {
 	},
 	{
 		.mdp_format = {
-			FMT_YUV_COMMON(SDE_PIX_FMT_Y_CBCR_H2V2_P010_UBWC),
+			FMT_YUV10_COMMON(SDE_PIX_FMT_Y_CBCR_H2V2_P010_UBWC),
 			.description = "SDE/Y_CBCR_H2V2_P010_UBWC",
 			.flag = 0,
 			.fetch_planes = SDE_MDP_PLANE_PSEUDO_PLANAR,
@@ -542,7 +542,7 @@ static struct sde_mdp_format_params_ubwc sde_mdp_format_ubwc_map[] = {
 	},
 	{
 		.mdp_format = {
-			FMT_YUV_COMMON(SDE_PIX_FMT_Y_CBCR_H2V2_P010_TILE),
+			FMT_YUV10_COMMON(SDE_PIX_FMT_Y_CBCR_H2V2_P010_TILE),
 			.description = "SDE/Y_CBCR_H2V2_P010_TILE",
 			.flag = SDE_MDP_FORMAT_FLAG_PRIVATE,
 			.fetch_planes = SDE_MDP_PLANE_PSEUDO_PLANAR,
@@ -675,7 +675,7 @@ static struct sde_mdp_format_params sde_mdp_format_map[] = {
 		.is_ubwc = SDE_MDP_COMPRESS_NONE,
 	},
 	{
-		FMT_YUV_COMMON(SDE_PIX_FMT_Y_CBCR_H2V2_TP10),
+		FMT_YUV10_COMMON(SDE_PIX_FMT_Y_CBCR_H2V2_TP10),
 		.description = "SDE/Y_CBCR_H2V2_TP10",
 		.flag = 0,
 		.fetch_planes = SDE_MDP_PLANE_PSEUDO_PLANAR,
