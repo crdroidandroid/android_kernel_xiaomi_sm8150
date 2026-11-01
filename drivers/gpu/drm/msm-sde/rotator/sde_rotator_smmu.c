@@ -666,6 +666,7 @@ int sde_smmu_remove(struct platform_device *pdev)
 			continue;
 
 		sde_smmu->dev = NULL;
+		iommu_set_fault_handler(sde_smmu->rot_domain, NULL, NULL);
 		sde_smmu->rot_domain = NULL;
 		sde_smmu_enable_power(sde_smmu, false);
 		sde_reg_bus_vote_client_destroy(sde_smmu->reg_bus_clt);
