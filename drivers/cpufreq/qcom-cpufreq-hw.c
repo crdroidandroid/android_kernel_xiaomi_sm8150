@@ -118,13 +118,21 @@ static int qcom_cpufreq_hw_target_index(struct cpufreq_policy *policy,
 	struct qcom_cpufreq_data *data = policy->driver_data;
 	const struct qcom_cpufreq_soc_data *soc_data = qcom_cpufreq.soc_data;
 	unsigned long freq = policy->freq_table[index].frequency;
+	unsigned long flags;
 	unsigned int i;
 
+	/*
+	 * Disable IRQs around the frequency set so that the timestamp recorded
+	 * by FIE is as close to the actual MMIO write as possible.
+	 */
+	local_irq_save(flags);
 	writel_relaxed(index, data->base + soc_data->reg_perf_state);
 
 	if (data->per_core_dcvs)
 		for (i = 1; i < cpumask_weight(policy->related_cpus); i++)
 			writel_relaxed(index, data->base + soc_data->reg_perf_state + i * 4);
+	fie_rate_set(policy->cpu, freq);
+	local_irq_restore(flags);
 
 	if (icc_scaling_enabled)
 		qcom_cpufreq_set_bw(policy, freq);
@@ -188,17 +196,19 @@ static unsigned int qcom_cpufreq_hw_fast_switch(struct cpufreq_policy *policy,
 {
 	struct qcom_cpufreq_data *data = policy->driver_data;
 	const struct qcom_cpufreq_soc_data *soc_data = qcom_cpufreq.soc_data;
-	unsigned int index;
+	unsigned int index, freq;
 	unsigned int i;
 
 	index = policy->cached_resolved_idx;
+	freq = policy->freq_table[index].frequency;
 	writel_relaxed(index, data->base + soc_data->reg_perf_state);
 
 	if (data->per_core_dcvs)
 		for (i = 1; i < cpumask_weight(policy->related_cpus); i++)
 			writel_relaxed(index, data->base + soc_data->reg_perf_state + i * 4);
+	fie_rate_set(policy->cpu, freq);
 
-	return policy->freq_table[index].frequency;
+	return freq;
 }
 
 static int qcom_cpufreq_hw_read_lut(struct device *cpu_dev,
@@ -351,8 +361,12 @@ static void qcom_lmh_dcvs_notify(struct qcom_cpufreq_data *data)
 
 	throttled_freq = freq_hz / HZ_PER_KHZ;
 
-	/* Update HW pressure (the boost frequencies are accepted) */
-	arch_update_hw_pressure(policy->related_cpus, throttled_freq);
+	/*
+	 * Route the LMh throttled frequency through FIE, which combines it with
+	 * its own measured throttle and updates the HW pressure once.
+	 */
+	fie_cpufreq_pressure(cpu, throttled_freq >= policy->cpuinfo.max_freq ?
+			     UINT_MAX : throttled_freq);
 
 	/*
 	 * In the unlikely case policy is unregistered do not enable
