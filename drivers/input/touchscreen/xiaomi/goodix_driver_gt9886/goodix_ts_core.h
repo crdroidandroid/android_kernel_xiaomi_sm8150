@@ -809,9 +809,5 @@ static inline void goodix_update_gesture_enabled(struct goodix_ts_core *cd)
 }
 
 int goodix_get_lockdowninfo(struct goodix_ts_core *ts_core);
-extern int sync_read_rawdata(unsigned int reg, unsigned char *data,
-			     unsigned int len);
-extern int goodix_tools_register(void);
-extern int goodix_tools_unregister(void);
 extern struct goodix_ts_core *goodix_core_data;
 #endif
