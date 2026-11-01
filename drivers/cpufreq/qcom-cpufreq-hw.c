@@ -11,6 +11,7 @@
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/kernel.h>
+#include <linux/fie.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_platform.h>
@@ -518,7 +519,8 @@ static int qcom_cpufreq_hw_cpu_init(struct cpufreq_policy *policy)
 	struct device_node *cpu_np;
 	struct device *cpu_dev;
 	struct qcom_cpufreq_data *data;
-	int ret, index;
+	unsigned int max_freq = 0;
+	int ret, index, i;
 
 	cpu_dev = get_cpu_device(policy->cpu);
 	if (!cpu_dev) {
@@ -560,6 +562,16 @@ static int qcom_cpufreq_hw_cpu_init(struct cpufreq_policy *policy)
 		dev_err(dev, "Domain-%d failed to read LUT\n", index);
 		return ret;
 	}
+
+	/*
+	 * Register this frequency domain with FIE now that the freq table is
+	 * populated. cpuinfo.max_freq isn't set until cpu_init returns.
+	 */
+	for (i = 0; policy->freq_table[i].frequency != CPUFREQ_TABLE_END; i++)
+		if (policy->freq_table[i].frequency != CPUFREQ_ENTRY_INVALID &&
+		    policy->freq_table[i].frequency > max_freq)
+			max_freq = policy->freq_table[i].frequency;
+	fie_init_cpu_domain(policy->cpus, max_freq);
 
 	ret = dev_pm_opp_get_opp_count(cpu_dev);
 	if (ret <= 0) {
