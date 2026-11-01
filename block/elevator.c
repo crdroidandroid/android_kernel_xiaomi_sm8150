@@ -556,8 +556,9 @@ static inline bool elv_support_iosched(struct request_queue *q)
 }
 
 /*
- * For single queue devices, default to using mq-deadline. If we have multiple
- * queues or mq-deadline is not available, default to "none".
+ * For single queue devices, default to using ssg, or mq-deadline if ssg is not
+ * built in. If we have multiple queues or neither is available, default to
+ * "none".
  */
 static struct elevator_type *elevator_get_default(struct request_queue *q)
 {
@@ -568,7 +569,7 @@ static struct elevator_type *elevator_get_default(struct request_queue *q)
 	    !blk_mq_is_shared_tags(q->tag_set->flags))
 		return NULL;
 
-	return elevator_find_get("mq-deadline");
+	return elevator_find_get("ssg") ?: elevator_find_get("mq-deadline");
 }
 
 /*
