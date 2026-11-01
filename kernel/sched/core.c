@@ -9,6 +9,7 @@
  */
 #include <linux/highmem.h>
 #include <linux/hrtimer_api.h>
+#include <linux/fie.h>
 #include <linux/ktime_api.h>
 #include <linux/sched/signal.h>
 #include <linux/syscalls_api.h>
@@ -894,6 +895,7 @@ void update_rq_clock(struct rq *rq)
 	if (delta < 0)
 		return;
 	rq->clock += delta;
+	fie_update_rq_clock(rq);
 	update_rq_clock_task(rq, delta);
 }
 EXPORT_SYMBOL_GPL(update_rq_clock);
