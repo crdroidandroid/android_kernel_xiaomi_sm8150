@@ -70,7 +70,7 @@ struct sde_smmu_client *sde_smmu_get_cb(u32 domain)
 {
 	struct sde_rot_data_type *mdata = sde_rot_get_mdata();
 
-	if (!sde_smmu_is_valid_domain_type(mdata, domain))
+	if (!mdata || !sde_smmu_is_valid_domain_type(mdata, domain))
 		return NULL;
 
 	return (domain >= SDE_IOMMU_MAX_DOMAIN) ? NULL :
@@ -302,9 +302,9 @@ struct dma_buf_attachment *sde_smmu_dma_buf_attach(
 {
 	struct sde_smmu_client *sde_smmu = sde_smmu_get_cb(domain);
 
-	if (!sde_smmu) {
+	if (!sde_smmu || !sde_smmu->dev) {
 		SDEROT_ERR("not able to get smmu context\n");
-		return NULL;
+		return ERR_PTR(-ENODEV);
 	}
 
 	return dma_buf_attach(dma_buf, sde_smmu->dev);
