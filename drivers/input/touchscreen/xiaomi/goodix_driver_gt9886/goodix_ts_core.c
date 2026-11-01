@@ -979,7 +979,7 @@ static int goodix_ts_input_report(struct input_dev *dev,
 		}
 #endif
 		core_data->fod_pressed = true;
-		ts_info("BTN_INFO press");
+		ts_debug("BTN_INFO press");
 	} else if (core_data->fod_pressed &&
 		   (core_data->event_status & 0x88) != 0x88) {
 		if (unlikely(!core_data->fod_test)) {
