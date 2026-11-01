@@ -5,6 +5,7 @@
 
 #include <linux/cpufreq.h>
 #include <linux/fie.h>
+#include <linux/perf/arm_pmuv3.h>
 #include <linux/perf_event.h>
 #include <linux/reboot.h>
 #include <linux/sched/topology.h>
@@ -12,8 +13,6 @@
 #include <asm/arch_timer.h>
 #include <asm/cputype.h>
 #include <asm/perf_event.h>
-#include <trace/hooks/cpuidle.h>
-#include <trace/hooks/sched.h>
 #include "sched.h"
 
 /*
@@ -80,7 +79,7 @@ static void calc_cntpct_arith(void)
 	cpu_ramp_up_lat_cntpct = ns_to_cntpct(cpu_ramp_up_lat_cntpct);
 }
 
-/* The PMU/AMU event stats. Order is assumed by the *pmu_read() functions. */
+/* The PMU event stats. Order is assumed by the *pmu_read() functions. */
 struct pmu_stat {
 	u64 cntpct;
 	u64 const_cyc;
@@ -89,7 +88,7 @@ struct pmu_stat {
 
 struct cpu_pmu {
 	/*
-	 * The cur_ptr array is passed as an argument to cmpxchg_double_local(),
+	 * The cur_ptr array is passed as an argument to cmpxchg128_local(),
 	 * which is implemented with the CASP instruction on AAarch64.
 	 *
 	 * When FEAT_LSE2 isn't implemented, "The CASP instructions require
@@ -127,8 +126,6 @@ static DEFINE_PER_CPU(struct cpu_pmu, cpu_pmu_evs) = {
 	.sfd.lock = __RAW_SPIN_LOCK_UNLOCKED(cpu_pmu_evs.sfd.lock)
 };
 
-static DEFINE_PER_CPU_READ_MOSTLY(bool, cpu_has_amu);
-static DEFINE_PER_CPU_READ_MOSTLY(bool, cpu_has_amu_const);
 static DEFINE_PER_CPU_READ_MOSTLY(u32, cpu_max_freq);
 
 enum cpu_throttle_src {
@@ -171,11 +168,6 @@ struct cpu_pmu_evt {
 };
 
 static DEFINE_PER_CPU(struct cpu_pmu_evt, pevt_pcpu);
-
-static __always_inline bool cpu_supports_amu_const(int cpu)
-{
-	return per_cpu(cpu_has_amu_const, cpu);
-}
 
 void fie_init_cpu_domain(const struct cpumask *cpus, unsigned int max_freq)
 {
@@ -250,8 +242,7 @@ release_pevs:
 }
 
 /*
- * These are the optimized functions for reading the PMU/AMU event counters for
- * each supported SoC.
+ * This is the optimized function for reading the PMU cycle counter.
  *
  * The generic timer counter (CNTPCT_EL0) is read directly for the lowest
  * possible latency incurred from reading the current time, as well as the
@@ -261,23 +252,16 @@ release_pevs:
  * speculative reads of the counter register, though is unnecessary when
  * CNTPCTSS_EL0 is available (which is indicated at runtime via ARM64_HAS_ECV).
  *
- * Next, the constant cycles counter is read. On CPUs which don't support the
- * AMU constant cycles event, the value from the generic timer counter is used
- * instead. The AMU constant cycles event is useful because it always stops
- * incrementing when the CPU is in WFE/WFI, which can be entered from a number
- * of places in the kernel besides cpuidle, such as __delay(). CPUs which don't
- * support AMU constant cycles only account for WFI from cpuidle; as a result,
- * the CPU frequency calculation for such CPUs may be lower than expected. This
- * is because of unaccounted WFE/WFI activity, since the generic timer counter
- * doesn't stop incrementing in WFE/WFI. This isn't typically a huge problem,
- * but it's worth noting.
+ * The value from the generic timer counter also serves as the constant cycles
+ * count. Time spent in WFE/WFI outside of cpuidle (such as in __delay()) is not
+ * deducted, so the CPU frequency calculation may be lower than expected in that
+ * case. This isn't typically a huge problem, but it's worth noting.
  *
- * Then, the CPU cycles are read from AMU event counters on CPUs which support
- * AMU. On SoCs where this isn't the case, the value is read directly from the
- * PMU cycle count register (PMCCNTR_EL0) configured by the PMUv3 driver. This
- * is done directly in assembly rather than using the perf event API in order to
- * achieve the best possible accuracy, since any delays between the counter
- * reads injects inaccuracy into later calculations performed on these values.
+ * Then, the CPU cycles are read directly from the PMU cycle count register
+ * (PMCCNTR_EL0) configured by the PMUv3 driver. This is done directly in
+ * assembly rather than using the perf event API in order to achieve the best
+ * possible accuracy, since any delays between the counter reads injects
+ * inaccuracy into later calculations performed on these values.
  *
  * A succeeding ISB ensures all counter register reads are complete before the
  * CPU proceeds. Any instruction reordering within the ISBs is of negligible
@@ -306,35 +290,6 @@ release_pevs:
  * declared at compile time (e.g., `stat->foo = foo; stat->bar = bar; ...`).
  */
 static noinline void __aligned(L1_CACHE_BYTES)
-fie_amu_const_read(struct pmu_stat *stat)
-{
-	register u64 cntpct, const_cyc, cpu_cyc;
-
-	asm volatile("isb\n\t"
-		     "mrs %0, cntpct_el0\n\t"
-		     "mrs %1, amevcntr01_el0\n\t"
-		     "mrs %2, amevcntr00_el0\n\t"
-		     "isb"
-		     : "=r" (cntpct), "=r" (const_cyc), "=r" (cpu_cyc));
-
-	*stat = (typeof(*stat)){ cntpct, const_cyc, cpu_cyc };
-}
-
-static noinline void __aligned(L1_CACHE_BYTES)
-fie_amu_read(struct pmu_stat *stat)
-{
-	register u64 cntpct, cpu_cyc;
-
-	asm volatile("isb\n\t"
-		     "mrs %0, cntpct_el0\n\t"
-		     "mrs %1, amevcntr00_el0\n\t"
-		     "isb"
-		     : "=r" (cntpct), "=r" (cpu_cyc));
-
-	*stat = (typeof(*stat)){ cntpct, cntpct, cpu_cyc };
-}
-
-static noinline void __aligned(L1_CACHE_BYTES)
 fie_pmu_read(struct pmu_stat *stat)
 {
 	register u64 cntpct, cpu_cyc;
@@ -350,17 +305,7 @@ fie_pmu_read(struct pmu_stat *stat)
 
 static void pmu_get_stats(struct pmu_stat *stat)
 {
-	int cpu = raw_smp_processor_id();
-
-	/* Read the stats using the matching assembly function */
-	if (likely(per_cpu(cpu_has_amu, cpu))) {
-		if (cpu_supports_amu_const(cpu))
-			fie_amu_const_read(stat);
-		else
-			fie_amu_read(stat);
-	} else {
-		fie_pmu_read(stat);
-	}
+	fie_pmu_read(stat);
 }
 
 /*
@@ -406,12 +351,15 @@ static void pmu_get_stats(struct pmu_stat *stat)
  */
 #define __PMU_CMPXCHG_DBL_LOOP(new1_expr, new2_expr) \
 	struct pmu_stat *old1, *old2, *new1, *new2;			\
+	u128 __old, __new;						\
 	do {								\
 		pmu_read_cur_ptrs(pmu, old1, old2);			\
 		new1 = (new1_expr), new2 = (new2_expr);			\
-	} while (!cmpxchg_double_local(&pmu->cur_ptr[0],		\
-				       &pmu->cur_ptr[1],		\
-				       old1, old2, new1, new2))
+		__old = (u128)(unsigned long)old1 |			\
+			(u128)(unsigned long)old2 << 64;		\
+		__new = (u128)(unsigned long)new1 |			\
+			(u128)(unsigned long)new2 << 64;		\
+	} while (cmpxchg128_local((u128 *)pmu->cur_ptr, __old, __new) != __old)
 #define pmu_get_cur_writer(pmu) \
 ({									\
 	__PMU_CMPXCHG_DBL_LOOP(old2 ? old1 : NULL, NULL);		\
@@ -564,6 +512,8 @@ static void update_cpu_hw_throttle(void)
 
 	/* Calculate the measured frequency */
 	max_freq = per_cpu(cpu_max_freq, cpu);
+	if (!max_freq)
+		goto reset_stats;
 	ns = cntpct_to_ns(htd->const_cyc);
 	freq = min(max_freq, USEC_PER_SEC * htd->cpu_cyc / ns);
 
@@ -709,7 +659,8 @@ static void update_freq_scale(int cpu, struct rq *rq, bool local_cpu)
 	 * the system timer doesn't.
 	 */
 	if (rq->cpu == cpu) {
-		if (sfd->const_cyc >= cpu_min_sample_cntpct) {
+		if (sfd->const_cyc >= cpu_min_sample_cntpct &&
+		    per_cpu(cpu_max_freq, cpu)) {
 			u64 max_freq = per_cpu(cpu_max_freq, cpu);
 			u64 freq, ns = cntpct_to_ns(sfd->const_cyc);
 
@@ -788,8 +739,11 @@ void fie_update_rq_clock(struct rq *rq)
  * window to ensure that only the latest measurements from a CPU in a CPU domain
  * are used.
  */
-static void fie_tick_entry(void *data, struct rq *rq)
+void fie_tick_entry(void)
 {
+	if (!static_branch_unlikely(&fie_ready))
+		return;
+
 	update_cpu_hw_throttle();
 }
 
@@ -820,31 +774,25 @@ static void fie_cpu_idle(int cpu, bool idle)
 		raw_spin_unlock(&sfd->lock);
 	} else {
 		/*
-		 * For CPUs which don't support AMU const cycles: update the
-		 * counters upon exiting idle without accumulating frequency
-		 * data, in order to disregard all statistics from the period
-		 * when the CPU was idle. This is because the system timer keeps
-		 * incrementing while the CPU is idle, while the cycle counter
-		 * doesn't because the CPU clock is gated in idle. This isn't a
-		 * problem for AMU const cycles because it *does* stop
-		 * incrementing while the CPU is idle.
+		 * Update the counters upon exiting idle without accumulating
+		 * frequency data, in order to disregard all statistics from the
+		 * period when the CPU was idle. This is because the system timer
+		 * keeps incrementing while the CPU is idle, while the cycle
+		 * counter doesn't because the CPU clock is gated in idle.
 		 */
-		if (!cpu_supports_amu_const(cpu))
-			pmu_update_stats(cpu, pmu, &cur, NULL);
+		pmu_update_stats(cpu, pmu, &cur, NULL);
 
 		/* Discard stale hardware throttle detection data */
 		reset_htd_data(htd);
 	}
 }
 
-static void fie_idle_enter(void *data, int *state,
-			   struct cpuidle_device *dev)
+void fie_idle_enter(void)
 {
 	fie_cpu_idle(raw_smp_processor_id(), true);
 }
 
-static void fie_idle_exit(void *data, int state,
-			  struct cpuidle_device *dev)
+void fie_idle_exit(void)
 {
 	fie_cpu_idle(raw_smp_processor_id(), false);
 }
@@ -863,36 +811,11 @@ static int fie_cpuhp_up(unsigned int cpu)
 	struct cpu_pmu *pmu = &per_cpu(cpu_pmu_evs, cpu);
 	struct sfd_data *sfd = &pmu->sfd;
 	struct htd_data *htd = &pmu->htd;
-	bool has_amu;
 	int ret;
 
-	/* Detect AMU capabilities at runtime */
-#if IS_ENABLED(CONFIG_ARM64_AMU_EXTN)
-	has_amu = read_sysreg_s(SYS_AMEVCNTR0_CORE_EL0);
-#else
-	has_amu = false;
-#endif
-	per_cpu(cpu_has_amu, cpu) = has_amu;
-
-	/*
-	 * Cortex-A510 is affected by ARM erratum 2457168 which causes the AMU
-	 * constant cycles counter to stop working after a CPU hotplug.
-	 */
-	if (has_amu) {
-		u32 midr = read_cpuid_id();
-
-		per_cpu(cpu_has_amu_const, cpu) =
-			!(MIDR_IMPLEMENTOR(midr) == ARM_CPU_IMP_ARM &&
-			  MIDR_PARTNUM(midr) == ARM_CPU_PART_CORTEX_A510);
-	} else {
-		per_cpu(cpu_has_amu_const, cpu) = false;
-	}
-
-	if (!has_amu) {
-		ret = create_perf_events(cpu);
-		if (ret)
-			return ret;
-	}
+	ret = create_perf_events(cpu);
+	if (ret)
+		return ret;
 
 	/* Initialize the pointers to the saved CPU stats */
 	pmu->cur_ptr[0] = &pmu->cur[0];
@@ -922,8 +845,7 @@ static int fie_cpuhp_down(unsigned int cpu)
 {
 	topology_clear_scale_freq_source(SCALE_FREQ_SOURCE_ARCH,
 					 cpumask_of(cpu));
-	if (!per_cpu(cpu_has_amu, cpu))
-		release_perf_events(cpu);
+	release_perf_events(cpu);
 
 	/*
 	 * Set the hardware throttle idle flag for this CPU, so this CPU is
@@ -973,9 +895,7 @@ static int __init fie_init(void)
 	/*
 	 * Delete the arch's scale_freq_data callback to get rid of the
 	 * duplicated work by the arch's callback, since we read the same
-	 * values. This also lets the frequency invariance engine work on cores
-	 * that lack the AMU const cycles counter, since we use a workaround for
-	 * such CPUs by using cpuidle callbacks to deduct time spent in WFE/WFI,
+	 * values. Time spent in WFI is deducted with the cpuidle callbacks,
 	 * which is good enough despite not tracking WFE/WFI usage outside of
 	 * cpuidle (such as WFE/WFI usage in __delay()).
 	 *
@@ -991,16 +911,6 @@ static int __init fie_init(void)
 
 	/* Precompute arithmetic to convert between ticks and nanoseconds */
 	calc_cntpct_arith();
-
-	/*
-	 * Register the cpuidle callback for frequency-invariant counting needed
-	 * to set the CPU frequency scale correctly in update_freq_scale().
-	 */
-	BUG_ON(register_trace_android_vh_cpu_idle_enter(fie_idle_enter, NULL));
-	BUG_ON(register_trace_android_vh_cpu_idle_exit(fie_idle_exit, NULL));
-
-	/* Install the scheduler tick entry hook to detect CPU HW throttling */
-	BUG_ON(register_trace_android_rvh_tick_entry(fie_tick_entry, NULL));
 
 	/* Begin updating CPU scheduler statistics from update_rq_clock() */
 	static_branch_enable(&fie_ready);
