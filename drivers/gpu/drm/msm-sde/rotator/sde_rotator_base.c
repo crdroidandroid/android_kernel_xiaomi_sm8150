@@ -922,7 +922,7 @@ int sde_rotator_base_init(struct sde_rot_data_type **pmdata,
 	/* if probe deferral happened, return early*/
 	if (sde_rot_res) {
 		SDEROT_ERR("Rotator data already initialized, skip init\n");
-		return 0;
+		return -EBUSY;
 	}
 
 	mdata = devm_kzalloc(&pdev->dev, sizeof(*mdata), GFP_KERNEL);
@@ -975,6 +975,7 @@ int sde_rotator_base_init(struct sde_rot_data_type **pmdata,
 
 	return 0;
 probe_done:
+	sde_rotator_base_destroy(mdata);
 	return rc;
 }
 
@@ -990,6 +991,7 @@ void sde_rotator_base_destroy(struct sde_rot_data_type *mdata)
 
 	pdev = mdata->pdev;
 
+	of_platform_depopulate(&pdev->dev);
 	sde_rot_res = NULL;
 	sde_mdp_bus_scale_unregister(mdata);
 	sde_mdp_destroy_dt_misc(pdev, mdata);
