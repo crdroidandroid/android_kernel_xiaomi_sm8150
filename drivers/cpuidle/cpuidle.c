@@ -26,6 +26,7 @@
 #include <linux/tick.h>
 #include <linux/mmu_context.h>
 #include <linux/context_tracking.h>
+#include <linux/fie.h>
 #include <trace/events/power.h>
 #include <trace/hooks/cpuidle.h>
 
@@ -229,6 +230,8 @@ noinstr int cpuidle_enter_state(struct cpuidle_device *dev,
 	if (index < 0)
 		return index;
 
+	fie_idle_enter();
+
 	target_state = &drv->states[index];
 	broadcast = !!(target_state->flags & CPUIDLE_FLAG_TIMER_STOP);
 
@@ -288,6 +291,7 @@ noinstr int cpuidle_enter_state(struct cpuidle_device *dev,
 	time_end = ns_to_ktime(local_clock_noinstr());
 	trace_cpu_idle(PWR_EVENT_EXIT, dev->cpu);
 	trace_android_vh_cpu_idle_exit(entered_state, dev);
+	fie_idle_exit();
 
 	/* The cpu is no longer idle or about to enter idle. */
 	sched_idle_set_state(NULL);
