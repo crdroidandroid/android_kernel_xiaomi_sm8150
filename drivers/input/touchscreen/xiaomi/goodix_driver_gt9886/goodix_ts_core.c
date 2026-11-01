@@ -1645,13 +1645,6 @@ static void goodix_ts_esd_work(struct work_struct *work)
 		if (hw_ops->reset)
 			hw_ops->reset(core->ts_dev);
 
-		/*init static esd*/
-		if (core->ts_dev->ic_type == IC_TYPE_NANJING) {
-			r = hw_ops->write(core->ts_dev, 0x8043, &data, 1);
-			if (r < 0)
-				ts_err("nanjing esd reset, init static esd FAILED, i2c wirte ERROR");
-		}
-
 		/*init dynamic esd*/
 		r = hw_ops->write_trans(core->ts_dev, core->ts_dev->reg.esd,
 					&data, 1);
@@ -1759,14 +1752,6 @@ int goodix_ts_esd_init(struct goodix_ts_core *core)
 	goodix_ts_register_notifier(&ts_esd->esd_notifier);
 
 	if (dev->hw_ops->check_hw && dev->reg.esd != 0) {
-		/*init static esd*/
-		if (dev->ic_type == IC_TYPE_NANJING) {
-			r = dev->hw_ops->write_trans(core->ts_dev, 0x8043,
-						     &data, 1);
-			if (r < 0)
-				ts_err("static ESD init ERROR, i2c write failed");
-		}
-
 		/*init dynamic esd*/
 		r = dev->hw_ops->write_trans(core->ts_dev,
 					     core->ts_dev->reg.esd, &data, 1);

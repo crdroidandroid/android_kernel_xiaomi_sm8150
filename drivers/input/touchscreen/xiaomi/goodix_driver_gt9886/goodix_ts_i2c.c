@@ -1028,21 +1028,7 @@ static int goodix_check_cfg_valid(struct goodix_ts_device *dev, u8 *cfg,
 		goto exit;
 	}
 
-	if (dev->ic_type == IC_TYPE_NANJING) {
-		/*check configuration head checksum*/
-		checksum = 0;
-		for (i = 0; i < 3; i++)
-			checksum += cfg[i];
-
-		if (checksum != 0) {
-			ts_err("cfg head checksum ERROR, ic type:nanjing, checksum:0x%02x",
-			       checksum);
-			ret = -EINVAL;
-			goto exit;
-		}
-		bag_num = cfg[1];
-		bag_start = 3;
-	} else if (dev->ic_type == IC_TYPE_NORMANDY) {
+	if (dev->ic_type == IC_TYPE_NORMANDY) {
 		checksum = 0;
 		for (i = 0; i < TS_CFG_HEAD_LEN; i++)
 			checksum += cfg[i];
@@ -1072,9 +1058,6 @@ static int goodix_check_cfg_valid(struct goodix_ts_device *dev, u8 *cfg,
 		}
 
 		bag_end = bag_start + cfg[bag_start + 1] + 3;
-		if ((j == 0) && (dev->ic_type == IC_TYPE_NANJING))
-			/*the first bag of nanjing cfg is different!*/
-			bag_end = 336;
 
 		checksum = 0;
 		if (bag_end > length) {
@@ -1127,9 +1110,7 @@ static int goodix_send_config(struct goodix_ts_device *dev,
 
 	mutex_lock(&config->lock);
 
-	if (dev->ic_type == IC_TYPE_NANJING)
-		r = goodix_send_large_config(dev, config);
-	else if (dev->ic_type == IC_TYPE_NORMANDY) {
+	if (dev->ic_type == IC_TYPE_NORMANDY) {
 		/*disable doze mode*/
 		goodix_set_i2c_doze_mode(dev, false);
 
@@ -1186,72 +1167,6 @@ exit:
 }
 #endif
 
-/**
- * goodix_close_hidi2c_mode
- *   Called by touch core module when bootup
- * @ts_dev: pointer to touch device
- * return: 0 - no error, <0 error
-*/
-static int goodix_close_hidi2c_mode(struct goodix_ts_device *ts_dev)
-{
-	int r = 0;
-	int try_times;
-	int j;
-	unsigned char buffer[1];
-	unsigned char reg_sta;
-	struct goodix_ts_cmd ts_cmd;
-
-	for (try_times = 0; try_times < 10; try_times++) {
-		if (goodix_i2c_read(ts_dev, 0x8040, &reg_sta, 1) != 0)
-			continue;
-		else if (reg_sta == 0xff)
-			break;
-		usleep_range(10000, 11000);
-	}
-	if (try_times >= 10) {
-		ts_info("goodix_close_hidi2c_mode FAILED, 0x8040 is not equal to 0xff");
-		return -EINVAL;
-	}
-
-	goodix_cmds_init(&ts_cmd, COMMAND_CLOSE_HID, 0, 0x8040);
-	for (try_times = 0; try_times < 3; try_times++) {
-		if (ts_cmd.initialized) {
-			r = goodix_send_command(ts_dev, &ts_cmd);
-			if (r)
-				continue;
-
-			usleep_range(100000, 110000);
-
-			/*read 0x8040, if it's not 0xFF,continue*/
-			for (j = 0; j < 3; j++) {
-				if (goodix_i2c_read(ts_dev, 0x8040, buffer,
-						    1) != 0)
-					continue;
-				else {
-					if (buffer[0] != 0xFF) {
-						ts_info("try_times:%d:%d, read 0x8040:0x%02x",
-							try_times, j,
-							buffer[0]);
-						usleep_range(10000, 11000);
-						continue;
-					} else
-						goto exit;
-				}
-			}
-		}
-	}
-
-exit:
-	if (try_times >= 3) {
-		ts_info("close hid_i2c mode FAILED");
-		r = -EINVAL;
-	} else {
-		ts_info("close hid_i2c mode SUCCESS");
-		r = 0;
-	}
-	return r;
-}
-
 /* success return config length else return -1 */
 static int _goodix_do_read_config(struct goodix_ts_device *dev, u32 base_addr,
 				  u8 *buf)
@@ -1271,15 +1186,9 @@ static int _goodix_do_read_config(struct goodix_ts_device *dev, u32 base_addr,
 	if (ret)
 		goto err_out;
 
-	if (dev->ic_type == IC_TYPE_NANJING) {
-		offset = 3;
-		sub_bags = buf[1];
-		checksum = checksum_u8(buf, 3);
-	} else {
-		offset = TS_CFG_BAG_START_INDEX;
-		sub_bags = buf[TS_CFG_BAG_NUM_INDEX];
-		checksum = checksum_u8(buf, TS_CFG_HEAD_LEN);
-	}
+	offset = TS_CFG_BAG_START_INDEX;
+	sub_bags = buf[TS_CFG_BAG_NUM_INDEX];
+	checksum = checksum_u8(buf, TS_CFG_HEAD_LEN);
 	if (checksum) {
 		ts_err("Config head checksum err:0x%x,data:%*ph", checksum,
 		       TS_CFG_HEAD_LEN, buf);
@@ -1295,10 +1204,7 @@ static int _goodix_do_read_config(struct goodix_ts_device *dev, u32 base_addr,
 			goto err_out;
 
 		/* read sub bag data */
-		if (dev->ic_type == IC_TYPE_NANJING && i == 0)
-			subbag_len = buf[offset + 1] + 256;
-		else
-			subbag_len = buf[offset + 1];
+		subbag_len = buf[offset + 1];
 
 		ts_info("sub bag num:%u,sub bag length:%u", buf[offset],
 			subbag_len);
@@ -1435,13 +1341,6 @@ static int goodix_hw_init(struct goodix_ts_device *ts_dev)
 		mutex_init(&ts_dev->highsense_cfg->lock);
 	}
 
-	/*for Nanjing IC, close HID_I2C mode when driver is probed*/
-	if (ts_dev->ic_type == IC_TYPE_NANJING) {
-		r = goodix_close_hidi2c_mode(ts_dev);
-		if (r < 0)
-			ts_info("close hid i2c mode FAILED");
-	}
-
 	/* read chip version: PID/VID/sensor ID,etc.*/
 	r = goodix_read_version(ts_dev, &ts_dev->chip_version);
 	if (r < 0)
@@ -1484,34 +1383,10 @@ int goodix_hw_reset(struct goodix_ts_device *dev)
 		udelay(2000);
 		gpio_direction_output(dev->board_data->reset_gpio, 1);
 		msleep(100);
-	} else if (dev->ic_type == IC_TYPE_NANJING) {
-		ts_info("nanjing reset");
-
-		/*close watch dog*/
-		data[0] = 0;
-		goodix_i2c_write(dev, 0x40b0, data, 1);
-		msleep(10);
-
-		/*soft reset*/
-		data[0] = 1;
-		goodix_i2c_write_trans_once(dev, 0x4180, data, 1);
-		msleep(250);
-		goodix_close_hidi2c_mode(dev);
-
-		/*clear coor_reg*/
-		data[0] = 0;
-		data[1] = 0;
-		goodix_i2c_write(dev, 0x824d, data, 2);
 	}
 
 	/*init static esd*/
 	data[0] = GOODIX_ESD_TICK_WRITE_DATA;
-	if (dev->ic_type == IC_TYPE_NANJING) {
-		r = goodix_i2c_write(dev, 0x8043, data, 1);
-		if (r < 0)
-			ts_err("nanjing reset, init static esd FAILED, i2c wirte ERROR");
-	}
-
 	/*init dynamic esd*/
 	if (dev->reg.esd) {
 		r = goodix_i2c_write_trans(dev, dev->reg.esd, data, 1);
@@ -1597,145 +1472,6 @@ static void goodix_swap_coords(struct goodix_ts_device *dev,
 	}
 }
 
-static int goodix_remap_trace_id(struct goodix_ts_device *dev, u8 *coor_buf,
-				 u32 coor_buf_len, int touch_num)
-{
-	static u8 remap_array[20] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-				      0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-				      0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
-	int i, j;
-	int offset = 0;
-	bool need_leave = false;
-	bool need_add = false;
-	u8 temp_buf[BYTES_PER_COORD] = { 0x00 };
-	u8 *small;
-	bool need_swap = false;
-	int max_touch_num = dev->board_data->panel_max_id;
-
-	if (touch_num > dev->board_data->panel_max_id) {
-		ts_err("touch num error, trace id no remap:%d", touch_num);
-		return 0;
-	}
-
-	if (!coor_buf || coor_buf_len > (2 + BYTES_PER_COORD * max_touch_num)) {
-		ts_err("touch data buff error, !coor_buf:%d, len:%d", !coor_buf,
-		       coor_buf_len);
-		return 0;
-	}
-
-	/*clear and reset remap_array*/
-	if (touch_num == 0) {
-		for (i = 0; i < sizeof(remap_array); i++)
-			remap_array[i] = 0xff;
-		return 0;
-	}
-
-	/*find and add new point*/
-	offset = 0;
-	for (i = 0; i < touch_num; i++) {
-		need_add = true;
-		for (j = 0; j < sizeof(remap_array); j++) {
-			if (coor_buf[offset] == remap_array[j]) {
-				need_add = false;
-				break;
-			}
-		}
-		if (need_add == true) {
-			for (j = 0; j < sizeof(remap_array); j++) {
-				if (remap_array[j] == 0xff) {
-					remap_array[j] = coor_buf[offset];
-					break;
-				}
-			}
-		}
-		offset += BYTES_PER_COORD;
-	}
-
-	/*scan remap_array, find and remove leave point*/
-	for (i = 0; i < sizeof(remap_array); i++) {
-		if (remap_array[i] == 0xff)
-			continue;
-		else {
-			need_leave = true;
-			offset = 0;
-			for (j = 0; j < touch_num; j++) {
-				if (remap_array[i] == coor_buf[offset]) {
-					need_leave = false;
-					break;
-				}
-				offset += BYTES_PER_COORD;
-			}
-			if (need_leave == true) {
-				/*ts_info("---leave, trace id:%d:%d", remap_array[i], i);*/
-				remap_array[i] = 0xff;
-			}
-		}
-	}
-
-	/*remap trace id*/
-	offset = 0;
-	for (i = 0; i < touch_num; i++) {
-		/*do not remap pen's trace ID*/
-		if (coor_buf[offset] >= 0x80) {
-			offset += BYTES_PER_COORD;
-			continue;
-		} else {
-			for (j = 0; j < sizeof(remap_array); j++) {
-				if (remap_array[j] == coor_buf[offset]) {
-					/*ts_info("***remap, %d--->%d", coor_buf[offset], j);*/
-					coor_buf[offset] = j;
-					break;
-				}
-			}
-			if (j >= sizeof(remap_array)) {
-				ts_err("remap ERROR!!trace id:%d",
-				       coor_buf[offset]);
-				ts_err("remap_array:%*ph",
-				       (int)sizeof(remap_array), remap_array);
-			}
-			offset += BYTES_PER_COORD;
-		}
-	}
-
-	/*for (i = 0; i < touch_num; i++) {
-		ts_info("remap data%d:0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x",
-				i, coor_buf[i * 8], coor_buf[i * 8 + 1],
-				coor_buf[i * 8 + 2], coor_buf[i * 8 + 3],
-				coor_buf[i * 8 + 4], coor_buf[i * 8 + 5],
-				coor_buf[i * 8 + 6], coor_buf[i * 8 + 7]);
-	}*/
-
-	/*realign coor data by new trace ID*/
-	for (i = 0; i < touch_num - 1; i++) {
-		small = &coor_buf[BYTES_PER_COORD * i];
-		need_swap = false;
-		for (j = i + 1; j < touch_num; j++) {
-			if (coor_buf[BYTES_PER_COORD * j] < *small) {
-				need_swap = true;
-				small = &coor_buf[BYTES_PER_COORD * j];
-			}
-		}
-		/*swap*/
-		if (need_swap) {
-			memcpy(temp_buf, small, BYTES_PER_COORD);
-			memcpy(small, &coor_buf[BYTES_PER_COORD * i],
-			       BYTES_PER_COORD);
-			memcpy(&coor_buf[BYTES_PER_COORD * i], temp_buf,
-			       BYTES_PER_COORD);
-		}
-	}
-
-	/*for (i = 0; i < touch_num; i++) {
-		ts_info("final data%d:0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x",
-				i, coor_buf[i * 8], coor_buf[i * 8 + 1],
-				coor_buf[i * 8 + 2], coor_buf[i * 8 + 3],
-				coor_buf[i * 8 + 4], coor_buf[i * 8 + 5],
-				coor_buf[i * 8 + 6], coor_buf[i * 8 + 7]);
-	}*/
-
-	return 0;
-}
-
 /**
  * goodix_event_handler - handle firmware event
  *
@@ -1786,13 +1522,7 @@ static int goodix_touch_handler(struct goodix_ts_device *dev,
 
 	/* touch_num * BYTES_PER_COORD + 1(touch event state)
 	 * + 1(checksum) + 1(key value) */
-	if (dev->ic_type == IC_TYPE_NANJING) {
-		chksum = checksum_u8(&buffer[1],
-				     touch_num * BYTES_PER_COORD + 3);
-	} else {
-		chksum = checksum_u8(&buffer[0],
-				     touch_num * BYTES_PER_COORD + 4);
-	}
+	chksum = checksum_u8(&buffer[0], touch_num * BYTES_PER_COORD + 4);
 	if (unlikely(chksum != 0)) {
 		ts_err("Checksum error:%X, ic_type:%d", chksum, dev->ic_type);
 		r = -EINVAL;
@@ -1822,12 +1552,6 @@ static int goodix_touch_handler(struct goodix_ts_device *dev,
 	}*/
 
 	/*add end*/
-
-	/*remap trace id*/
-	if (dev->ic_type == IC_TYPE_NANJING)
-		goodix_remap_trace_id(dev, &buffer[2],
-				      2 + BYTES_PER_COORD * max_touch_num,
-				      touch_num);
 
 	/*clear buffer*/
 	memset(touch_data->coords, 0x00, sizeof(touch_data->coords));
@@ -1977,39 +1701,13 @@ static int goodix_hw_suspend(struct goodix_ts_device *dev)
  */
 static int goodix_hw_resume(struct goodix_ts_device *dev)
 {
-	int r = 0, i, retry = GOODIX_BUS_RETRY_TIMES;
+	int r = 0, retry = GOODIX_BUS_RETRY_TIMES;
 	u8 temp_buf[256], checksum;
-	u8 data[2] = { 0x00 };
 
 	for (; retry > 0; retry--) {
 		/*resume IC*/
 		if (dev->ic_type == IC_TYPE_NORMANDY)
 			goodix_hw_reset(dev);
-		else if (dev->ic_type == IC_TYPE_NANJING) {
-			/*1. read 0x8000 to resume nanjing*/
-			goodix_i2c_read(dev, 0x8000, data, 1);
-			msleep(150);
-			/*2. check resume success or not*/
-			for (i = 0; i < 10; i++) {
-				r = goodix_i2c_read(dev, dev->reg.command, data,
-						    1);
-				if (!r && data[0] == 0xff)
-					break;
-				msleep(20);
-			}
-
-			if (i >= 10) {
-				ts_err("resume nanjing failed, after read 0x8000, 0x8040 not equal 0xff");
-				continue;
-			}
-			/*3. close hid i2c*/
-			goodix_close_hidi2c_mode(dev);
-
-			/*4. clear coor*/
-			data[0] = 0;
-			data[1] = 0;
-			goodix_i2c_write(dev, 0x824d, data, 2);
-		}
 
 		/*read version and check checksum*/
 		if (dev->reg.version_base && dev->reg.version_len < 256) {
@@ -2048,17 +1746,6 @@ static int goodix_esd_check(struct goodix_ts_device *dev)
 		ts_info("dynamic esd occur, r:%d, data:0x%02x", r, data);
 		r = -EINVAL;
 		goto exit;
-	}
-
-	/*check static esd*/
-	if (dev->ic_type == IC_TYPE_NANJING) {
-		r = dev->hw_ops->read_trans(dev, 0x8043, &data, 1);
-
-		if (r < 0 || (data != 0xaa)) {
-			ts_info("static esd occur, r:%d, data:0x%02x", r, data);
-			r = -EINVAL;
-			goto exit;
-		}
 	}
 
 exit:

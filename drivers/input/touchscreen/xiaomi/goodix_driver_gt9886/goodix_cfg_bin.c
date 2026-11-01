@@ -353,10 +353,7 @@ int goodix_get_reg_and_cfg(struct goodix_ts_device *ts_dev,
 	/*select suitable cfg packages*/
 	for (i = 0; i < cfg_bin->head.pkg_num; i++) {
 		/*get ic type*/
-		if (!strncmp(cfg_bin->cfg_pkgs[i].cnst_info.ic_type, "nanjing",
-			     sizeof(cfg_bin->cfg_pkgs[i].cnst_info.ic_type)))
-			ts_dev->ic_type = IC_TYPE_NANJING;
-		else if (!strncmp(
+		if (!strncmp(
 				 cfg_bin->cfg_pkgs[i].cnst_info.ic_type,
 				 "normandy",
 				 sizeof(cfg_bin->cfg_pkgs[i].cnst_info.ic_type)))
@@ -467,10 +464,7 @@ int goodix_get_reg_and_cfg(struct goodix_ts_device *ts_dev,
 		goto exit;
 	} else {
 		/*get ic type*/
-		if (!strncmp(normal_pkg->cnst_info.ic_type, "nanjing",
-			     sizeof(normal_pkg->cnst_info.ic_type)))
-			ts_dev->ic_type = IC_TYPE_NANJING;
-		else if (!strncmp(normal_pkg->cnst_info.ic_type, "normandy",
+		if (!strncmp(normal_pkg->cnst_info.ic_type, "normandy",
 				  sizeof(normal_pkg->cnst_info.ic_type)))
 			ts_dev->ic_type = IC_TYPE_NORMANDY;
 		else
