@@ -1376,6 +1376,17 @@ config CHECKPOINT_RESTORE
 
 	  If unsure, say N here.
 
+config SCHED_FIE
+	bool "PMU based frequency invariance engine"
+	depends on ARM64 && SMP && ARM_PMUV3 && PERF_EVENTS && GENERIC_ARCH_TOPOLOGY
+	help
+	  Measures each CPU's real frequency from the PMU cycle counter and
+	  reports it to the scheduler for frequency invariant load tracking,
+	  instead of assuming the frequency cpufreq requested. Also detects
+	  hardware throttling. For CPUs without the AMU.
+
+	  If unsure, say N here.
+
 config SCHED_CASS
 	bool "Capacity Aware Superset Scheduler"
 	depends on SMP
