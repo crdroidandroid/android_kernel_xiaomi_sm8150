@@ -1863,7 +1863,7 @@ static void wcd_mbhc_usbc_ana_work(struct work_struct *work)
 	case QTI_POWER_SUPPLY_TYPEC_NONE:
 		dev_dbg(component->dev,
 				"%s: usbc_mode: %d; psy_mode: %d\n",
-				__func__, mbhc->usbc_mode, mode);
+				__func__, atomic_read(&mbhc->usbc_mode), mode);
 
 		if (atomic_read(&(mbhc->usbc_mode)) == mode)
 			break; /* filter notifications received before */

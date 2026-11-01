@@ -2722,6 +2722,7 @@ static int tavil_codec_enable_lineout_pa(struct snd_soc_dapm_widget *w,
 		 */
 		usleep_range(5000, 5500);
 		tavil_codec_override(component, CLS_AB, event);
+		fallthrough;
 	default:
 		break;
 	};
