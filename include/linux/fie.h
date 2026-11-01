@@ -7,6 +7,7 @@
 #define _FIE_H_
 
 #include <linux/cpumask.h>
+#include <linux/topology.h>
 #include <linux/types.h>
 
 struct rq;
@@ -16,19 +17,27 @@ struct fie_rate_info {
 	unsigned int freq;
 };
 
-#ifdef CONFIG_ARM64
+#ifdef CONFIG_SCHED_FIE
 void fie_update_rq_clock(struct rq *rq);
 void fie_tick_entry(void);
 void fie_idle_enter(void);
 void fie_idle_exit(void);
+void fie_init_cpu_domain(const struct cpumask *cpus, unsigned int max_freq);
+void fie_cpufreq_pressure(const struct cpumask *cpus, unsigned int capped_freq);
+void fie_rate_set(int cpu, unsigned int freq);
 #else
 static inline void fie_update_rq_clock(struct rq *rq) { }
 static inline void fie_tick_entry(void) { }
 static inline void fie_idle_enter(void) { }
 static inline void fie_idle_exit(void) { }
+static inline void fie_init_cpu_domain(const struct cpumask *cpus,
+				       unsigned int max_freq) { }
+static inline void fie_cpufreq_pressure(const struct cpumask *cpus,
+					unsigned int capped_freq)
+{
+	arch_update_hw_pressure(cpus, capped_freq);
+}
+static inline void fie_rate_set(int cpu, unsigned int freq) { }
 #endif
-void fie_init_cpu_domain(const struct cpumask *cpus, unsigned int max_freq);
-void fie_cpufreq_pressure(int cpu, unsigned int capped_freq);
-void fie_rate_set(int cpu, unsigned int freq);
 
 #endif /* _FIE_H_ */

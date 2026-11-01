@@ -6,6 +6,7 @@
 
 #define pr_fmt(fmt) "%s:%s " fmt, KBUILD_MODNAME, __func__
 
+#include <linux/fie.h>
 #include <linux/cacheflush.h>
 #include <linux/module.h>
 #include <linux/slab.h>
@@ -171,7 +172,7 @@ static unsigned long limits_mitigation_notify(struct limits_dcvs_hw *hw)
 	if (max_cpu_ct == cpumask_weight(&hw->core_map))
 		lmh_max_limit = max_cpu_limit;
 
-	arch_update_hw_pressure(&hw->core_map, lmh_max_limit);
+	fie_cpufreq_pressure(&hw->core_map, lmh_max_limit);
 
 	pr_debug("CPU:%d lmh_limit:%lu cluster_fmax:%lu\n",
 			cpumask_first(&hw->core_map), lmh_max_limit,

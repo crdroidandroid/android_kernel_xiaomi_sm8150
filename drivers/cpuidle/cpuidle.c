@@ -230,7 +230,9 @@ noinstr int cpuidle_enter_state(struct cpuidle_device *dev,
 	if (index < 0)
 		return index;
 
+	instrumentation_begin();
 	fie_idle_enter();
+	instrumentation_end();
 
 	target_state = &drv->states[index];
 	broadcast = !!(target_state->flags & CPUIDLE_FLAG_TIMER_STOP);
@@ -291,7 +293,9 @@ noinstr int cpuidle_enter_state(struct cpuidle_device *dev,
 	time_end = ns_to_ktime(local_clock_noinstr());
 	trace_cpu_idle(PWR_EVENT_EXIT, dev->cpu);
 	trace_android_vh_cpu_idle_exit(entered_state, dev);
+	instrumentation_begin();
 	fie_idle_exit();
+	instrumentation_end();
 
 	/* The cpu is no longer idle or about to enter idle. */
 	sched_idle_set_state(NULL);
