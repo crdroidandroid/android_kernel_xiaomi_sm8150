@@ -251,7 +251,7 @@ static unsigned int get_next_freq(struct sugov_policy *sg_policy,
 }
 
 /* SM8150: cpu0-3 little, cpu4-6 gold, cpu7 prime */
-static inline unsigned int sugov_dvfs_headroom_factor(int cpu)
+static inline unsigned int sugov_dvfs_headroom_default(int cpu)
 {
 	if (cpu <= 3)
 		return SUGOV_DVFS_HEADROOM_FACTOR_LITTLE;
@@ -260,6 +260,16 @@ static inline unsigned int sugov_dvfs_headroom_factor(int cpu)
 		return SUGOV_DVFS_HEADROOM_FACTOR_PRIME;
 
 	return SUGOV_DVFS_HEADROOM_FACTOR_MID;
+}
+
+/* Per CPU override of the factor (0 = use the default), set from the sysfs tunable */
+static DEFINE_PER_CPU(unsigned int, sugov_dvfs_headroom_override);
+
+static inline unsigned int sugov_dvfs_headroom_factor(int cpu)
+{
+	unsigned int factor = READ_ONCE(per_cpu(sugov_dvfs_headroom_override, cpu));
+
+	return factor ?: sugov_dvfs_headroom_default(cpu);
 }
 
 static inline unsigned long sugov_apply_dvfs_headroom(unsigned long util, int cpu)
@@ -643,8 +653,44 @@ rate_limit_us_store(struct gov_attr_set *attr_set, const char *buf, size_t count
 
 static struct governor_attr rate_limit_us = __ATTR_RW(rate_limit_us);
 
+/*
+ * dvfs_headroom_factor: the DVFS headroom factor of this policy's CPUs in 1/1024
+ * units (1280 = 1.25x). Writing 0 restores the cluster default.
+ */
+static ssize_t dvfs_headroom_factor_show(struct gov_attr_set *attr_set, char *buf)
+{
+	struct sugov_policy *sg_policy;
+
+	sg_policy = list_first_entry(&attr_set->policy_list, struct sugov_policy,
+				     tunables_hook);
+	return sprintf(buf, "%u\n",
+		       sugov_dvfs_headroom_factor(sg_policy->policy->cpu));
+}
+
+static ssize_t
+dvfs_headroom_factor_store(struct gov_attr_set *attr_set, const char *buf,
+			   size_t count)
+{
+	struct sugov_policy *sg_policy;
+	unsigned int factor;
+	int cpu;
+
+	if (kstrtouint(buf, 10, &factor) ||
+	    (factor && (factor < SCHED_CAPACITY_SCALE || factor > 2 * SCHED_CAPACITY_SCALE)))
+		return -EINVAL;
+
+	list_for_each_entry(sg_policy, &attr_set->policy_list, tunables_hook)
+		for_each_cpu(cpu, sg_policy->policy->related_cpus)
+			WRITE_ONCE(per_cpu(sugov_dvfs_headroom_override, cpu), factor);
+
+	return count;
+}
+
+static struct governor_attr dvfs_headroom_factor = __ATTR_RW(dvfs_headroom_factor);
+
 static struct attribute *sugov_attrs[] = {
 	&rate_limit_us.attr,
+	&dvfs_headroom_factor.attr,
 	NULL
 };
 ATTRIBUTE_GROUPS(sugov);
