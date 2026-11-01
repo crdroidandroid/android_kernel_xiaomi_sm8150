@@ -17,8 +17,8 @@
 
 static unsigned int byte_table[] = {
 	4096, // 4KB
+	16384, // 16KB
 	32768, // 32KB
-	65536, // 64KB
 	131072, // 128KB
 	524288, // 512KB
 	1048576, // 1MB
@@ -31,11 +31,10 @@ static u64 nsec_table[] = {
 	500000, // 0.5ms
 	1000000, // 1ms
 	2000000, // 2ms
-	3000000, // 3ms
-	4000000, // 4ms
 	5000000, // 5ms
 	10000000, // 10ms
-	20000000, // 20ms
+	100000000, // 100ms
+	1000000000, // 1sec
 
 	ULLONG_MAX // should be last in this array
 };
