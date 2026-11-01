@@ -3477,6 +3477,7 @@ static int sde_rotator_probe(struct platform_device *pdev)
 	vdev = video_device_alloc();
 	if (!vdev) {
 		SDEDEV_ERR(&pdev->dev, "fail allocate video device\n");
+		ret = -ENOMEM;
 		goto error_alloc_video_device;
 	}
 
