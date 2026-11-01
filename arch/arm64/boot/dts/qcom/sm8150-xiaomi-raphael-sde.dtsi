@@ -299,6 +299,59 @@
 		};
 	};
 
+	/* msm-5.4 sm8150-sde.dtsi, with the SM8150 v2 SMMU stream IDs. */
+	sde_rotator: rotator@ae00000 {
+		compatible = "qcom,sde_rotator";
+		reg = <0x0 0xae00000 0x0 0xac000>,
+		      <0x0 0xaeb8000 0x0 0x3000>;
+		reg-names = "mdp_phys", "rot_vbif_phys";
+		#list-cells = <1>;
+
+		qcom,mdss-rot-mode = <1>;
+		qcom,mdss-highest-bank-bit = <2>;
+		qcom,msm-bus,active-only;
+		interconnects = <&mmss_noc MASTER_ROTATOR 0 &mc_virt SLAVE_EBI_CH0 0>,
+			       <&gem_noc MASTER_AMPSS_M0 0 &config_noc SLAVE_DISPLAY_CFG 0>;
+		interconnect-names = "qcom,rot-data-bus0", "qcom,sde-reg-bus";
+		qcom,sde-reg-bus,vectors-KBps = <0 0>, <0 76800>;
+
+		/* The SDE genpd keeps the shared MDSS power and clocks active. */
+		power-domains = <&sde_kms>;
+		clocks = <&gcc GCC_DISP_AHB_CLK>,
+			 <&gcc GCC_DISP_SF_AXI_CLK>,
+			 <&dispcc DISP_CC_MDSS_AHB_CLK>,
+			 <&dispcc DISP_CC_MDSS_ROT_CLK>;
+		clock-names = "gcc_iface", "gcc_bus", "iface_clk", "rot_clk";
+		interrupt-parent = <&sde_kms>;
+		interrupts = <2>;
+
+		qcom,mdss-rot-vbif-qos-setting = <3 3 3 3 3 3 3 3>;
+		qcom,mdss-rot-vbif-memtype = <3 3>;
+		qcom,mdss-rot-cdp-setting = <1 1>;
+		qcom,mdss-rot-qos-lut = <0 0 0 0>;
+		qcom,mdss-rot-danger-lut = <0 0>;
+		qcom,mdss-rot-safe-lut = <0xffff 0xffff>;
+		qcom,mdss-default-ot-rd-limit = <32>;
+		qcom,mdss-default-ot-wr-limit = <32>;
+		qcom,mdss-sbuf-headroom = <20>;
+		cache-slice-names = "rotator";
+
+		smmu_rot_unsec: iommu-unsecure {
+			compatible = "qcom,smmu_sde_rot_unsec";
+			iommus = <&apps_smmu 0x2040 0>;
+			qcom,iommu-dma-addr-pool = <0x20000 0xfffe0000>;
+			qcom,iommu-faults = "non-fatal";
+		};
+
+		smmu_rot_sec: iommu-secure {
+			compatible = "qcom,smmu_sde_rot_sec";
+			iommus = <&apps_smmu 0x2041 0>;
+			qcom,iommu-dma-addr-pool = <0x20000 0xfffe0000>;
+			qcom,iommu-faults = "non-fatal";
+			qcom,iommu-vmid = <0xa>;
+		};
+	};
+
 	sde_smmu_unsec: qcom,smmu_sde_unsec_cb {
 		compatible = "qcom,smmu_sde_unsec";
 		iommus = <&apps_smmu 0x800 0x420>;
