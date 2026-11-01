@@ -29,6 +29,19 @@ static int msm_restart_probe(struct platform_device *pdev)
 	if (IS_ERR(msm_ps_hold))
 		return PTR_ERR(msm_ps_hold);
 
+	/*
+	 * PSCI SYSTEM_RESET on some Qualcomm firmware is always a cold boot,
+	 * whatever the PMIC PS_HOLD reset type is. Dropping PS_HOLD directly,
+	 * before PSCI, lets the PMIC do the reset type it was set to (warm,
+	 * see qcom-pon). Power-off stays with PSCI then: with a warm reset
+	 * type, dropping PS_HOLD would restart instead of power off.
+	 */
+	if (of_property_read_bool(pdev->dev.of_node, "qcom,restart-before-psci")) {
+		devm_register_sys_off_handler(&pdev->dev, SYS_OFF_MODE_RESTART,
+					      130, do_msm_poweroff, NULL);
+		return 0;
+	}
+
 	devm_register_sys_off_handler(&pdev->dev, SYS_OFF_MODE_RESTART,
 				      128, do_msm_poweroff, NULL);
 
