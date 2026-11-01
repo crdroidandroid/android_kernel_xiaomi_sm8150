@@ -598,8 +598,13 @@
 		qcom,dba-bridge-chip = "adv7533";
 	};
 
+	/*
+	 * Disabled: drivers/remoteproc/raphael_dsp_boot.c already provides
+	 * /sys/kernel/boot_adsp, so this legacy loader only fails to probe
+	 * with -ENOMEM (duplicate sysfs name).
+	 */
 	qcom,msm-adsp-loader {
-		status = "ok";
+		status = "disabled";
 		compatible = "qcom,adsp-loader";
 		qcom,adsp-state = <0>;
 	};
