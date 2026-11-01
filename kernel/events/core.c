@@ -4910,10 +4910,19 @@ find_get_context(struct task_struct *task, struct perf_event *event)
 	int err;
 
 	if (!task) {
-		/* Must be root to operate on a CPU event: */
-		err = perf_allow_cpu(&event->attr);
-		if (err)
-			return ERR_PTR(err);
+		/*
+		 * Must be root to operate on a CPU event. Counters created by
+		 * the kernel itself (owner == TASK_TOMBSTONE) are not subject to
+		 * the check, which is meant for perf_event_open() users: an LSM
+		 * policy that doesn't expect a kernel thread to create one, such
+		 * as SELinux denying { cpu } to the kernel domain, would
+		 * otherwise break counters recreated on CPU hotplug.
+		 */
+		if (event->owner != TASK_TOMBSTONE) {
+			err = perf_allow_cpu(&event->attr);
+			if (err)
+				return ERR_PTR(err);
+		}
 
 		cpuctx = per_cpu_ptr(&perf_cpu_context, event->cpu);
 		ctx = &cpuctx->ctx;
