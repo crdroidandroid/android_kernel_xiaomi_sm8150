@@ -151,7 +151,7 @@ static void msm_pcm_route_event_handler(enum msm_pcm_routing_event event,
 		q6asm_cmd(prtd->audio_client, CMD_PAUSE);
 		q6asm_cmd(prtd->audio_client, CMD_FLUSH);
 		q6asm_run(prtd->audio_client, 0, 0, 0);
-		/* fallthrough */
+		fallthrough;
 	default:
 		break;
 	}
@@ -219,7 +219,7 @@ static int msm_pcm_soft_volume_ctl_get(struct snd_kcontrol *kcontrol,
 	ucontrol->value.integer.value[0] = soft_params.period;
 	ucontrol->value.integer.value[1] = soft_params.step;
 	ucontrol->value.integer.value[2] = soft_params.rampingcurve;
-	pr_debug("%s: period = %d, step = %d , ramping curve: %d",__func__,
+	pr_debug("%s: period = %ld, step = %ld , ramping curve: %ld",__func__,
 				ucontrol->value.integer.value[0],
 				ucontrol->value.integer.value[1],
 				ucontrol->value.integer.value[2]);
@@ -277,19 +277,19 @@ static int msm_pcm_soft_volume_ctl_put(struct snd_kcontrol *kcontrol,
 
 		if ( prtd) {
 			if ((ucontrol->value.integer.value[0] < 0) || (ucontrol->value.integer.value[0] > 15000)) {
-				pr_err("%s : Ramp period range (0 to 15000), input value is out of range: %d",__func__,ucontrol->value.integer.value[0]);
+				pr_err("%s : Ramp period range (0 to 15000), input value is out of range: %ld",__func__,ucontrol->value.integer.value[0]);
 				goto exit;
 			} else {
 				soft_params.period = ucontrol->value.integer.value[0];
 			}
 			if ((ucontrol->value.integer.value[1] < 0) || (ucontrol->value.integer.value[1] > 15000000)) {
-				pr_err("%s : Ramp step range (0 to 15000000), input value is out of range: %d",__func__,ucontrol->value.integer.value[1]);
+				pr_err("%s : Ramp step range (0 to 15000000), input value is out of range: %ld",__func__,ucontrol->value.integer.value[1]);
 				goto exit;
 			} else {
 				soft_params.step = ucontrol->value.integer.value[1];
 			}
 			if ((ucontrol->value.integer.value[2] < 0) || (ucontrol->value.integer.value[2] >= SOFT_VOLUME_CURVE_ENUM_MAX)) {
-				pr_err("%s : Ramping curve range (0 to 2), input value is out of range: %d",__func__,ucontrol->value.integer.value[2]);
+				pr_err("%s : Ramping curve range (0 to 2), input value is out of range: %ld",__func__,ucontrol->value.integer.value[2]);
 				goto exit;
 			} else {
 				soft_params.rampingcurve = ucontrol->value.integer.value[2];
@@ -2154,7 +2154,7 @@ static int msm_pcm_chmap_ctl_put(struct snd_kcontrol *kcontrol,
 	bool reset_override_out_ch_map = false;
 	bool reset_override_in_ch_map = false;
 
-	pr_debug("%s: chmap ctl for fe_id: %d, session_type: %d\n",
+	pr_debug("%s: chmap ctl for fe_id: %llu, session_type: %d\n",
 			__func__, fe_id, session_type);
 	substream = snd_pcm_chmap_substream(info, idx);
 	if (!substream)
@@ -2246,7 +2246,7 @@ static int msm_pcm_chmap_ctl_get(struct snd_kcontrol *kcontrol,
 	u64 fe_id = kcontrol->private_value & 0xFF;
 	int session_type = (kcontrol->private_value >> 8) & 0xFF;
 
-	pr_debug("%s: chmap ctl for fe_id: %d, session_type: %d\n",
+	pr_debug("%s: chmap ctl for fe_id: %llu, session_type: %d\n",
 			__func__, fe_id, session_type);
 
 	chmap = msm_pcm_get_chmap(fe_id, session_type);

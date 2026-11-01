@@ -72,6 +72,7 @@ static inline void do_gettimeofday(struct __kernel_old_timeval *tv)
 #define pm_qos_remove_request cpu_latency_qos_remove_request
 #define PM_QOS_CPU_DMA_LATENCY 0
 #define pm_qos_update_request cpu_latency_qos_update_request
+#undef PM_QOS_DEFAULT_VALUE
 #define PM_QOS_DEFAULT_VALUE PM_QOS_CPU_LATENCY_DEFAULT_VALUE
 #define pm_qos_add_request(req, cls, val) \
 	cpu_latency_qos_add_request(req, val)

@@ -1925,9 +1925,6 @@ static int msm_routing_get_adm_topology(int fedai_id, int session_type,
 	pr_debug("%s: fedai_id %d, session_type %d, be_id %d\n",
 	       __func__, fedai_id, session_type, be_id);
 
-	if (cal_data == NULL)
-		goto done;
-
 	app_type = fe_dai_app_type_cfg[fedai_id][session_type][be_id].app_type;
 	acdb_dev_id =
 		fe_dai_app_type_cfg[fedai_id][session_type][be_id].acdb_dev_id;
@@ -1950,7 +1947,6 @@ static int msm_routing_get_adm_topology(int fedai_id, int session_type,
 		if (topology < 0)
 			topology = NULL_COPP_TOPOLOGY;
 	}
-done:
 	pr_debug("%s: Using topology %d\n", __func__, topology);
 	return topology;
 }
@@ -6686,13 +6682,13 @@ static int msm_pcm_asm_format_put(struct snd_kcontrol *kcontrol,
 
 		if((fe_id < MSM_FRONTEND_DAI_MULTIMEDIA1) ||
 		   (fe_id >= MSM_FRONTEND_DAI_MAX)) {
-			pr_err("%s: Received invalid fe_id %lu\n", __func__, fe_id);
+			pr_err("%s: Received invalid fe_id %d\n", __func__, fe_id);
 			ret = -EINVAL;
 			goto done;
 		}
 		if((mode < MSM_ASM_PLAYBACK_MODE) ||
 		   (mode >= MSM_ASM_MAX_MODE)) {
-			pr_err("%s: Received invalid mode %lu\n", __func__, mode);
+			pr_err("%s: Received invalid mode %d\n", __func__, mode);
 			ret = -EINVAL;
 			goto done;
 		}
@@ -6713,7 +6709,7 @@ static int msm_pcm_asm_format_put(struct snd_kcontrol *kcontrol,
 					loopback_cfg[fe_id].bit_format = format;
 			}
 		}else {
-			pr_err("%s: Received invalid foramt %lu\n", __func__,
+			pr_err("%s: Received invalid foramt %d\n", __func__,
 					asm_cfg_params[2]);
 			ret = -EINVAL;
 			goto done;
@@ -6733,7 +6729,7 @@ static int msm_pcm_asm_format_get(struct snd_kcontrol *kcontrol,
 	ucontrol->value.integer.value[3] = 0;
 	mutex_unlock(&routing_lock);
 
-	pr_debug("%s: fe_id:%d, mode:%d, format:%d, set:%d\n",__func__,
+	pr_debug("%s: fe_id:%ld, mode:%ld, format:%ld, set:%ld\n",__func__,
 			ucontrol->value.integer.value[0],
 			ucontrol->value.integer.value[1],
 			ucontrol->value.integer.value[2],

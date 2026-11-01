@@ -1309,7 +1309,7 @@ static int voice_unmap_cal_block(struct voice_data *v, int cal_index)
 					 cal_block->map_data.map_size,
 					 source_vm, 2, dest_vm, dest_perms, 1);
 		if (result < 0) {
-			pr_err("%s: hyp_assign_phys failed result = %d addr = 0x%pK size = %d\n",
+			pr_err("%s: hyp_assign_phys failed result = %d addr = 0x%llx size = %zu\n",
 				__func__, result, cal_block->cal_data.paddr,
 				cal_block->map_data.map_size);
 			cal_block->map_data.q6map_handle = 0;
@@ -1546,7 +1546,7 @@ fail:
 					cal_block->map_data.map_size,
 					source_vm, 2, dest_vm, dest_perms, 1);
 			if (result < 0) {
-				pr_err("%s: hyp_assign_phys failed result = %d addr = 0x%pK size = %d\n",
+				pr_err("%s: hyp_assign_phys failed result = %d addr = 0x%llx size = %zu\n",
 					__func__, result,
 					cal_block->cal_data.paddr,
 					cal_block->map_data.map_size);
@@ -2792,7 +2792,7 @@ static int voice_get_cal(struct cal_block_data **cal_block,
 				      (*cal_block)->map_data.map_size,
 				      source_vm, 1, dest_vm, dest_perms, 2);
 		if (ret < 0) {
-			pr_err("%s: hyp_assign_phys failed ret = %d addr = 0x%pK size = %d\n",
+			pr_err("%s: hyp_assign_phys failed ret = %d addr = 0x%llx size = %zu\n",
 				__func__, ret, (*cal_block)->cal_data.paddr,
 				(*cal_block)->map_data.map_size);
 			ret = -EINVAL;
@@ -2862,7 +2862,7 @@ static int voice_send_cvs_register_cal_cmd(struct voice_data *v)
 	}
 
 	if (col_data->cal_data.size >= MAX_COL_INFO_SIZE) {
-		pr_err("%s: Invalid cal data size %d!\n",
+		pr_err("%s: Invalid cal data size %zu!\n",
 			__func__, col_data->cal_data.size);
 		ret = -EINVAL;
 		goto unlock;
@@ -3326,7 +3326,7 @@ static int voice_send_cvp_register_cal_cmd(struct voice_data *v)
 		 v->dev_rx.dev_id);
 
 	if (col_data->cal_data.size >= MAX_COL_INFO_SIZE) {
-		pr_err("%s: Invalid cal data size %d!\n",
+		pr_err("%s: Invalid cal data size %zu!\n",
 			__func__, col_data->cal_data.size);
 		ret = -EINVAL;
 		goto unlock;
@@ -3470,7 +3470,7 @@ static int voice_send_cvp_deregister_cal_cmd(struct voice_data *v)
 				      cal_block->map_data.map_size,
 				      source_vm, 2, dest_vm, dest_perms, 1);
 		if (ret < 0) {
-			pr_err("%s: hyp_assign_phys failed result = %d addr = 0x%pK size = %d\n",
+			pr_err("%s: hyp_assign_phys failed result = %d addr = 0x%llx size = %zu\n",
 				__func__, ret, cal_block->cal_data.paddr,
 				cal_block->map_data.map_size);
 			ret = -EINVAL;
@@ -3530,7 +3530,7 @@ static int voice_send_cvp_register_vol_cal_cmd(struct voice_data *v)
 	}
 
 	if (col_data->cal_data.size >= MAX_COL_INFO_SIZE) {
-		pr_err("%s: Invalid cal data size %d!\n",
+		pr_err("%s: Invalid cal data size %zu!\n",
 			__func__, col_data->cal_data.size);
 		ret = -EINVAL;
 		goto unlock;
@@ -7295,7 +7295,7 @@ fail:
 					cal_block->map_data.map_size,
 					source_vm, 2, dest_vm, dest_perms, 1);
 			if (result < 0) {
-				pr_err("%s: hyp_assign_phys failed result = %d addr = 0x%pK size = %d\n",
+				pr_err("%s: hyp_assign_phys failed result = %d addr = 0x%llx size = %zu\n",
 					__func__,
 					result,
 					cal_block->cal_data.paddr,

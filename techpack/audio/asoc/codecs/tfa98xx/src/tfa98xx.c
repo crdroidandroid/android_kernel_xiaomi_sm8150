@@ -17,6 +17,7 @@
  * limitations under the License.
  */
 
+#undef pr_fmt
 #define pr_fmt(fmt) "%s(): " fmt, __func__
 
 #include <linux/module.h>
