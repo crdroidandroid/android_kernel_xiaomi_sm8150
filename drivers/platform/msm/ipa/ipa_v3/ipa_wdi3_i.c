@@ -473,7 +473,7 @@ static int ipa3_wdi_gsi_db(phys_addr_t* db_addr, struct ipa3_ep_context *ep_ctx)
 	*db_addr = virt_to_phys((void *) mem.base);
 	mem.phys_base = dma_map_single(ipa3_ctx->pdev, mem.base, sizeof(int), DMA_BIDIRECTIONAL);
 	ep_ctx->tr_doorbel_phy = mem.phys_base;
-	IPADBG("db_addr 0x%x, mem.base = 0x%x, mem.phys_base = 0x%x\n", (*db_addr), mem.base, mem.phys_base);
+	IPADBG("db_addr 0x%llx, mem.base = %pK, mem.phys_base = 0x%llx\n", (*db_addr), mem.base, mem.phys_base);
 	if (dma_mapping_error(ipa3_ctx->pdev, mem.phys_base)) {
 		IPAERR("failed to do dma mapping\n");
 		kfree(mem.base);
@@ -641,7 +641,7 @@ int ipa3_conn_wdi3_pipes(struct ipa_wdi_conn_in_params *in,
 		/* only 32 bit lsb is used */
 		out->rx_uc_db_pa = (phys_addr_t)(gsi_db_addr_low);
 	}
-	IPADBG("out->rx_uc_db_pa 0x%x\n", out->rx_uc_db_pa);
+	IPADBG("out->rx_uc_db_pa 0x%llx\n", out->rx_uc_db_pa);
 
 	ipa3_install_dflt_flt_rules(ipa_ep_idx_rx);
 	IPADBG("client %d (ep: %d) connected\n", rx_client,
@@ -730,7 +730,7 @@ int ipa3_conn_wdi3_pipes(struct ipa_wdi_conn_in_params *in,
 	iowrite32(db_val, db_addr);
 	gsi_query_evt_ring_db_addr(ep_tx->gsi_evt_ring_hdl,
 		&evt_ring_db_addr_low, &evt_ring_db_addr_high);
-	IPADBG("RX base_addr 0x%x evt wp val: 0x%x\n",
+	IPADBG("RX base_addr 0x%llx evt wp val: 0x%x\n",
 		ep_rx->gsi_mem_info.evt_ring_base_addr, db_val);
 
 	/* only 32 bit lsb is used */
@@ -749,7 +749,7 @@ int ipa3_conn_wdi3_pipes(struct ipa_wdi_conn_in_params *in,
 	db_val += ((ipa3_ctx->ipa_hw_type >= IPA_HW_v4_9) ?
 		GSI_EVT_RING_RE_SIZE_32B : GSI_EVT_RING_RE_SIZE_16B);
 	iowrite32(db_val, db_addr);
-	IPADBG("db_addr %u  TX base_addr 0x%x evt wp val: 0x%x\n",
+	IPADBG("db_addr %u  TX base_addr 0x%llx evt wp val: 0x%x\n",
 		evt_ring_db_addr_low,
 		ep_tx->gsi_mem_info.evt_ring_base_addr, db_val);
 fail:
@@ -890,7 +890,7 @@ int ipa3_enable_wdi3_pipes(int ipa_ep_idx_tx, int ipa_ep_idx_rx)
 					HOLB_MONITOR_MASK, holb_max_cnt,
 					IPA_EE_AP);
 	if (result)
-		IPAERR("Add HOLB monitor failed for gsi ch %d\n",
+		IPAERR("Add HOLB monitor failed for gsi ch %lu\n",
 				ep_tx->gsi_chan_hdl);
 
 	/* start gsi rx channel */

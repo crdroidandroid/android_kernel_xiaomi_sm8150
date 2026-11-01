@@ -5848,10 +5848,10 @@ int ipa3_cfg_ep_ctrl(u32 clnt_hdl, const struct ipa_ep_cfg_ctrl *ep_ctrl)
 		result = gsi_flow_control_ee(ep->gsi_chan_hdl, 0,
 				ep_ctrl->ipa_ep_delay, primary_secondry, &code);
 		if (result == GSI_STATUS_SUCCESS) {
-			IPADBG("flow control sussess gsi ch %d with code %d\n",
+			IPADBG("flow control sussess gsi ch %lu with code %d\n",
 					ep->gsi_chan_hdl, code);
 		} else {
-			IPADBG("failed to flow control gsi ch %d code %d\n",
+			IPADBG("failed to flow control gsi ch %lu code %d\n",
 					ep->gsi_chan_hdl, code);
 		}
 		return 0;
@@ -8569,7 +8569,7 @@ static int __ipa3_stop_gsi_channel(u32 clnt_hdl)
 		res = ipa3_uc_client_del_holb_monitor(ep->gsi_chan_hdl,
 							IPA_EE_AP);
 		if (res)
-			IPAERR("Delete HOLB monitor failed for ch %d\n",
+			IPAERR("Delete HOLB monitor failed for ch %lu\n",
 					ep->gsi_chan_hdl);
 		/* Set HOLB back if it was set previously.
 		 * There is a possibility that uC will reset as part of HOLB
