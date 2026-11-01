@@ -65,3 +65,14 @@ msm_drm-y += dsi/dsi_phy.o dsi/dsi_pwr.o dsi/dsi_phy_hw_v2_0.o \
 msm_drm-$(CONFIG_THERMAL_OF) += msm_cooling_device.o
 
 msm_drm-y += ../compat/sde_hfi_stubs.o
+
+msm_drm-y += ../rotator/sde_rotator_dev.o \
+	../rotator/sde_rotator_core.o ../rotator/sde_rotator_base.o \
+	../rotator/sde_rotator_formats.o ../rotator/sde_rotator_util.o \
+	../rotator/sde_rotator_io_util.o ../rotator/sde_rotator_smmu.o \
+	../rotator/sde_rotator_r1_wb.o ../rotator/sde_rotator_r1_pipe.o \
+	../rotator/sde_rotator_r1_ctl.o ../rotator/sde_rotator_r1.o \
+	../rotator/sde_rotator_r3.o ../rotator/sde_rotator_sync.o
+
+msm_drm-$(CONFIG_DEBUG_FS) += ../rotator/sde_rotator_debug.o \
+	../rotator/sde_rotator_r1_debug.o ../rotator/sde_rotator_r3_debug.o

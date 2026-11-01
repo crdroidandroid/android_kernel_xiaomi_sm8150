@@ -424,6 +424,7 @@ source "drivers/gpu/drm/msm/Kconfig"
 config DRM_QCOM_SDE
 	bool "Qualcomm downstream SDE display driver (SM8150)"
 	depends on DRM && ARCH_QCOM && COMMON_CLK && IOMMU_SUPPORT
+	depends on VIDEO_DEV
 	depends on !DRM_MSM
 	select DRM_KMS_HELPER
 	select DRM_DISPLAY_HELPER
@@ -431,6 +432,8 @@ config DRM_QCOM_SDE
 	select DRM_PANEL
 	select SYNC_FILE
 	select SHMEM
+	select V4L2_MEM2MEM_DEV
+	select VIDEOBUF2_V4L2
 	help
 	  Qualcomm's SDE/DSI display driver from CLO display-drivers, for
 	  Android userspace that expects the downstream display uapi (SDM
