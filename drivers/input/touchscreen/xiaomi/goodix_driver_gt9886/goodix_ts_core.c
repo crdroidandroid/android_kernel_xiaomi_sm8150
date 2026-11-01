@@ -1102,6 +1102,12 @@ static irqreturn_t goodix_ts_threadirq_func(int irq, void *data)
 	r = ts_dev->hw_ops->event_handler(ts_dev, ts_event);
 	if (likely(r >= 0)) {
 		if (ts_event->event_type == EVENT_TOUCH) {
+			/* keep the CPUs out of deep idle while a finger is down */
+			cpu_latency_qos_update_request(
+				&core_data->pm_touch_req,
+				ts_event->event_data.touch_data.touch_num ?
+					GOODIX_TOUCH_QOS_US :
+					PM_QOS_DEFAULT_VALUE);
 			/* report touch */
 			goodix_ts_input_report(
 				core_data->input_dev,
@@ -1112,6 +1118,11 @@ static irqreturn_t goodix_ts_threadirq_func(int irq, void *data)
 	ts_dev->hw_ops->write_trans(ts_dev, ts_dev->reg.coor, &irq_flag,
 				    1); /*TS_REG_COORDS_BASE*/
 	return IRQ_HANDLED;
+}
+
+static void goodix_touch_qos_remove(void *req)
+{
+	cpu_latency_qos_remove_request(req);
 }
 
 /**
@@ -1132,6 +1143,16 @@ int goodix_ts_irq_setup(struct goodix_ts_core *core_data)
 	}
 
 	ts_info("IRQ:%u,flags:%d", core_data->irq, (int)ts_bdata->irq_flags);
+	if (!cpu_latency_qos_request_active(&core_data->pm_touch_req)) {
+		cpu_latency_qos_add_request(&core_data->pm_touch_req,
+					    PM_QOS_DEFAULT_VALUE);
+		/* registered before the irq, so devm drops it after the irq */
+		r = devm_add_action_or_reset(&core_data->pdev->dev,
+					     goodix_touch_qos_remove,
+					     &core_data->pm_touch_req);
+		if (r)
+			return r;
+	}
 	r = devm_request_threaded_irq(&core_data->pdev->dev, core_data->irq,
 				      NULL, goodix_ts_threadirq_func,
 				      ts_bdata->irq_flags | IRQF_ONESHOT,
@@ -1767,6 +1788,9 @@ int goodix_ts_suspend(struct goodix_ts_core *core_data)
 	int r = 0;
 
 	ts_info("Suspend start");
+	if (cpu_latency_qos_request_active(&core_data->pm_touch_req))
+		cpu_latency_qos_update_request(&core_data->pm_touch_req,
+					       PM_QOS_DEFAULT_VALUE);
 
 	mutex_lock(&core_data->work_stat);
 	if (atomic_read(&core_data->suspend_stat)) {
