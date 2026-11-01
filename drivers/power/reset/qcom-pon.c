@@ -12,7 +12,13 @@
 #include <linux/reboot-mode.h>
 #include <linux/regmap.h>
 
+#define PON_PS_HOLD_RST_CTL		0x5a
+#define PON_PS_HOLD_RST_CTL2		0x5b
 #define PON_SOFT_RB_SPARE		0x8f
+
+#define PON_RESET_EN			BIT(7)
+#define PON_RESET_TYPE_MASK		GENMASK(3, 0)
+#define PON_RESET_TYPE_WARM		0x1
 
 #define GEN1_REASON_SHIFT		2
 #define GEN2_REASON_SHIFT		1
@@ -42,6 +48,35 @@ static int pm8916_reboot_mode_write(struct reboot_mode_driver *reboot,
 		dev_err(pon->dev, "update reboot mode bits failed\n");
 
 	return ret;
+}
+
+/*
+ * The bootloader leaves the PS_HOLD reset type at hard reset, so every
+ * restart (also a panic) is a cold boot and RAM, ramoops included, is lost.
+ * A warm reset keeps DDR in self-refresh.
+ */
+static int pm8916_pon_set_warm_reset(struct pm8916_pon *pon)
+{
+	int ret;
+
+	ret = regmap_update_bits(pon->regmap,
+				 pon->baseaddr + PON_PS_HOLD_RST_CTL2,
+				 PON_RESET_EN, 0);
+	if (ret < 0)
+		return ret;
+
+	/* The PMIC needs ~3 sleep clock cycles to latch the disable. */
+	udelay(100);
+
+	ret = regmap_update_bits(pon->regmap,
+				 pon->baseaddr + PON_PS_HOLD_RST_CTL,
+				 PON_RESET_TYPE_MASK, PON_RESET_TYPE_WARM);
+	if (ret < 0)
+		return ret;
+
+	return regmap_update_bits(pon->regmap,
+				  pon->baseaddr + PON_PS_HOLD_RST_CTL2,
+				  PON_RESET_EN, PON_RESET_EN);
 }
 
 static int pm8916_pon_probe(struct platform_device *pdev)
@@ -78,6 +113,12 @@ static int pm8916_pon_probe(struct platform_device *pdev)
 			dev_err(&pdev->dev, "can't register reboot mode\n");
 			return error;
 		}
+	}
+
+	if (of_property_read_bool(pdev->dev.of_node, "qcom,ps-hold-warm-reset")) {
+		error = pm8916_pon_set_warm_reset(pon);
+		if (error)
+			dev_err(&pdev->dev, "can't set warm reset: %d\n", error);
 	}
 
 	platform_set_drvdata(pdev, pon);
