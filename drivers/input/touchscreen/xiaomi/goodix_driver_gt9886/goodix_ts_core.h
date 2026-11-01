@@ -41,6 +41,10 @@
 #include <linux/debugfs.h>
 #include <linux/of_irq.h>
 #include <linux/pm_wakeup.h>
+#include <linux/pm_qos.h>
+
+/* CPU wakeup latency limit while a finger is down */
+#define GOODIX_TOUCH_QOS_US 100
 #ifdef CONFIG_OF
 #include <linux/of_gpio.h>
 #include <linux/regulator/consumer.h>
@@ -424,6 +428,7 @@ struct goodix_ts_core {
 	struct platform_device *pdev;
 	struct goodix_ts_device *ts_dev;
 	struct input_dev *input_dev;
+	struct pm_qos_request pm_touch_req;
 
 	struct regulator *avdd;
 	struct regulator *vddio;
