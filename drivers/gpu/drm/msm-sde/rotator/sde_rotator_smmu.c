@@ -607,12 +607,17 @@ int sde_smmu_probe(struct platform_device *pdev)
 	sde_smmu->rot_domain = iommu_get_domain_for_dev(sde_smmu->dev);
 	if (!sde_smmu->rot_domain) {
 		dev_err(&pdev->dev, "iommu get domain failed\n");
-		return -EINVAL;
+		rc = -ENODEV;
+		goto disable_power;
 	}
 
 	if (!dev->dma_parms)
 		dev->dma_parms = devm_kzalloc(dev,
 				sizeof(*dev->dma_parms), GFP_KERNEL);
+	if (!dev->dma_parms) {
+		rc = -ENOMEM;
+		goto disable_power;
+	}
 
 	dma_set_max_seg_size(dev, (unsigned int)DMA_BIT_MASK(32));
 	dma_set_seg_boundary(dev, (unsigned long)DMA_BIT_MASK(64));
@@ -627,6 +632,10 @@ int sde_smmu_probe(struct platform_device *pdev)
 			smmu_domain.domain);
 	return 0;
 
+disable_power:
+	sde_smmu_enable_power(sde_smmu, false);
+	sde_smmu->dev = NULL;
+	sde_smmu->rot_domain = NULL;
 bus_client_destroy:
 	sde_reg_bus_vote_client_destroy(sde_smmu->reg_bus_clt);
 	sde_smmu->reg_bus_clt = NULL;
