@@ -257,6 +257,8 @@ static void *usbpd_ipc_log;
 #define SRC_TRANSITION_TIME	25
 #define SRC_RECOVER_TIME	750
 #define PS_HARD_RESET_TIME	25
+/* re-send an unchanged select_pdo request at most this often (< tPPSRequest) */
+#define SAME_REQUEST_REFRESH_TIME	5000
 #define PS_SOURCE_ON		400
 #define PS_SOURCE_OFF		750
 #define FIRST_SOURCE_CAP_TIME	100
@@ -430,6 +432,7 @@ struct usbpd {
 	enum usbpd_state	current_state;
 	bool			hard_reset_recvd;
 	ktime_t			hard_reset_recvd_time;
+	ktime_t			last_request_time;
 	struct list_head	rx_q;
 	spinlock_t		rx_lock;
 	struct rx_msg		*rx_ext_msg;
@@ -3061,6 +3064,8 @@ static void enter_state_snk_select_capability(struct usbpd *pd)
 		return;
 	}
 
+	pd->last_request_time = ktime_get();
+
 	/* wait for ACCEPT */
 	kick_sm(pd, SENDER_RESPONSE_TIME);
 }
@@ -4684,6 +4689,8 @@ static ssize_t select_pdo_store(struct device *dev,
 	struct usbpd *pd = dev_get_drvdata(dev);
 	int src_cap_id;
 	int pdo, uv = 0, ua = 0;
+	int old_pdo, old_uv, old_ma;
+	u32 old_rdo;
 	int ret;
 
 	mutex_lock(&pd->swap_lock);
@@ -4722,9 +4729,36 @@ static ssize_t select_pdo_store(struct device *dev,
 		goto out;
 	}
 
+	old_rdo = pd->rdo;
+	old_pdo = pd->requested_pdo;
+	old_uv = pd->requested_voltage;
+	old_ma = pd->requested_current;
+
 	ret = pd_select_pdo(pd, pdo, uv, ua);
 	if (ret)
 		goto out;
+
+	/*
+	 * hvdcp_opti keeps writing the same request, ~20 times a second
+	 * while a PPS request sits at pd_vbus_max_limit. Each one was a full
+	 * Request/Accept/PS_RDY exchange, which keeps the CC line busy and
+	 * collides with messages the source starts: Request then fails with
+	 * no GoodCRC (-EFAULT), Accept is discarded (-EBUSY), and the soft
+	 * and hard resets that follow drop VBUS. Report an unchanged request
+	 * for the contract already in place as done, and only re-send it
+	 * every few seconds so a PPS contract still gets refreshed well
+	 * inside tPPSRequest.
+	 */
+	if (pd->rdo == old_rdo && pd->requested_pdo == old_pdo &&
+	    pd->requested_voltage == old_uv &&
+	    pd->requested_current == old_ma &&
+	    pd->selected_pdo == pd->requested_pdo &&
+	    pd->current_voltage == pd->requested_voltage &&
+	    ktime_ms_delta(ktime_get(), pd->last_request_time) <
+			SAME_REQUEST_REFRESH_TIME) {
+		ret = 0;
+		goto out;
+	}
 
 	reinit_completion(&pd->is_ready);
 	pd->send_request = true;
