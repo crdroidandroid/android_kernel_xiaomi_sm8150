@@ -866,11 +866,21 @@ int goodix_ts_blocking_notify(enum ts_notify_event evt, void *v)
 }
 EXPORT_SYMBOL_GPL(goodix_ts_blocking_notify);
 
+/* Limit CPU wakeup latency while a finger is down; release it otherwise. */
+static void goodix_touch_qos(struct goodix_ts_core *core_data, bool down)
+{
+	if (cpu_latency_qos_request_active(&core_data->pm_touch_req))
+		cpu_latency_qos_update_request(&core_data->pm_touch_req,
+					       down ? GOODIX_TOUCH_QOS_US :
+						      PM_QOS_DEFAULT_VALUE);
+}
+
 static void release_all_touches(struct goodix_ts_core *core_data)
 {
 	unsigned int type = MT_TOOL_FINGER;
 	struct goodix_ts_device *ts_dev = core_data->ts_dev;
 	int i;
+	goodix_touch_qos(core_data, false);
 	mutex_lock(&ts_dev->report_mutex);
 
 	for (i = 0; i < GOODIX_MAX_TOUCH; i++) {
@@ -985,7 +995,7 @@ static int goodix_ts_input_report(struct input_dev *dev,
 		if (unlikely(!core_data->fod_test)) {
 			input_report_key(core_data->input_dev, BTN_INFO, 0);
 			/*input_report_key(core_data->input_dev, KEY_INFO, 0);*/
-			ts_info("BTN_INFO release");
+			ts_debug("BTN_INFO release");
 			core_data->fod_pressed = false;
 #ifdef CONFIG_TOUCHSCREEN_COMMON
 			core_data->fp_pressed = 0;
@@ -1064,6 +1074,7 @@ static void goodix_ts_sleep_work(struct work_struct *work)
 static irqreturn_t goodix_ts_threadirq_func(int irq, void *data)
 {
 	u8 irq_flag = 0;
+	bool down = false;
 	struct goodix_ts_core *core_data = data;
 	struct goodix_ts_device *ts_dev = core_data->ts_dev;
 	struct goodix_ext_module *ext_module;
@@ -1084,6 +1095,8 @@ static irqreturn_t goodix_ts_threadirq_func(int irq, void *data)
 		return IRQ_HANDLED;
 	}
 
+	/* before the first i2c read, so a touch after idle is not slowed by wakeup latency */
+	goodix_touch_qos(core_data, true);
 	mutex_lock(&goodix_modules.mutex);
 	list_for_each_entry(ext_module, &goodix_modules.head, list) {
 		if (!ext_module->funcs->irq_event)
@@ -1093,6 +1106,7 @@ static irqreturn_t goodix_ts_threadirq_func(int irq, void *data)
 		if (r == EVT_CANCEL_IRQEVT) {
 			ts_err("enter %s EVT_CANCEL_IRQEVT \n", __func__);
 			mutex_unlock(&goodix_modules.mutex);
+			goodix_touch_qos(core_data, false);
 			return IRQ_HANDLED;
 		}
 	}
@@ -1102,21 +1116,19 @@ static irqreturn_t goodix_ts_threadirq_func(int irq, void *data)
 	r = ts_dev->hw_ops->event_handler(ts_dev, ts_event);
 	if (likely(r >= 0)) {
 		if (ts_event->event_type == EVENT_TOUCH) {
-			/* keep the CPUs out of deep idle while a finger is down */
-			cpu_latency_qos_update_request(
-				&core_data->pm_touch_req,
-				ts_event->event_data.touch_data.touch_num ?
-					GOODIX_TOUCH_QOS_US :
-					PM_QOS_DEFAULT_VALUE);
 			/* report touch */
 			goodix_ts_input_report(
 				core_data->input_dev,
 				&ts_event->event_data.touch_data);
+			down = ts_event->event_data.touch_data.touch_num;
 		}
 	}
 	/* clean irq flag */
 	ts_dev->hw_ops->write_trans(ts_dev, ts_dev->reg.coor, &irq_flag,
 				    1); /*TS_REG_COORDS_BASE*/
+	/* a lost finger-up or a suspend in flight must not keep the limit */
+	if (!down || atomic_read(&core_data->suspended))
+		goodix_touch_qos(core_data, false);
 	return IRQ_HANDLED;
 }
 
@@ -1773,9 +1785,6 @@ int goodix_ts_suspend(struct goodix_ts_core *core_data)
 	int r = 0;
 
 	ts_info("Suspend start");
-	if (cpu_latency_qos_request_active(&core_data->pm_touch_req))
-		cpu_latency_qos_update_request(&core_data->pm_touch_req,
-					       PM_QOS_DEFAULT_VALUE);
 
 	mutex_lock(&core_data->work_stat);
 	if (atomic_read(&core_data->suspend_stat)) {
@@ -1873,6 +1882,8 @@ out:
 
 	mutex_unlock(&core_data->work_stat);
 
+	/* after the irq is off or gated by ->suspended, nothing can re-raise it */
+	goodix_touch_qos(core_data, false);
 	ts_info("Suspend end");
 	return 0;
 }
