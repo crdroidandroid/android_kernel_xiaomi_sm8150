@@ -927,7 +927,7 @@ static inline bool chk_sram_offset_alignment(
 	u32       mask)
 {
 	if (addr & (uintptr_t) mask) {
-		IPAERR("sram addr(%luK) is not properly aligned\n", addr);
+		IPAERR("sram addr(0x%lx) is not properly aligned\n", addr);
 		return false;
 	}
 	return true;
