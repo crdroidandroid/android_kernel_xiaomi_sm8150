@@ -4,10 +4,12 @@
  */
 
 #include <linux/cpufreq.h>
+#include <linux/debugfs.h>
 #include <linux/fie.h>
 #include <linux/perf/arm_pmuv3.h>
 #include <linux/perf_event.h>
 #include <linux/reboot.h>
+#include <linux/seq_file.h>
 #include <linux/sched/topology.h>
 #include <linux/units.h>
 #include <asm/arch_timer.h>
@@ -229,7 +231,7 @@ static int create_perf_events(int cpu)
 	for (i = 0; i < PMU_EVT_MAX; i++) {
 		attr.config = pmu_evt_id[i];
 		cpev->pev[i] = create_pev(&attr, cpu);
-		if (WARN_ON(IS_ERR(cpev->pev[i])))
+		if (IS_ERR(cpev->pev[i]))
 			goto release_pevs;
 	}
 
@@ -751,9 +753,16 @@ static int fie_cpuhp_up(unsigned int cpu)
 	struct htd_data *htd = &pmu->htd;
 	int ret;
 
+	/*
+	 * Failing to get the cycle counter must never keep the CPU offline:
+	 * leave it out of FIE, so cpufreq keeps estimating its frequency scale.
+	 */
 	ret = create_perf_events(cpu);
-	if (ret)
-		return ret;
+	if (ret) {
+		pr_err("fie: CPU%u has no cycle counter (%d), not measuring it\n",
+		       cpu, ret);
+		return 0;
+	}
 
 	/*
 	 * Update and reset the statistics for this CPU as it comes online. No
@@ -828,6 +837,20 @@ static struct notifier_block fie_reboot_nb = {
 	.priority = INT_MAX
 };
 
+#ifdef CONFIG_DEBUG_FS
+static int fie_scale_show(struct seq_file *m, void *v)
+{
+	int cpu;
+
+	for_each_possible_cpu(cpu)
+		seq_printf(m, "cpu%d scale=%lu max_freq=%u\n", cpu,
+			   per_cpu(arch_freq_scale, cpu),
+			   per_cpu(cpu_max_freq, cpu));
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(fie_scale);
+#endif
+
 static int __init fie_init(void)
 {
 	/*
@@ -858,6 +881,9 @@ static int __init fie_init(void)
 	static_branch_enable(&fie_ready);
 
 	register_reboot_notifier(&fie_reboot_nb);
+#ifdef CONFIG_DEBUG_FS
+	debugfs_create_file("fie_scale", 0444, NULL, NULL, &fie_scale_fops);
+#endif
 	return 0;
 }
 late_initcall(fie_init);
