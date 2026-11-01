@@ -279,3 +279,16 @@
 		power-domain-names = "cx", "gx";
 	};
 };
+
+/*
+ * sm8150.dtsi binds the gpuss thermal zones to the upstream &gpu, which is
+ * disabled here, so nothing in the kernel throttled the GPU on temperature.
+ * Bind them to KGSL as 5.4 did (msm_gpu, 85 C passive, step_wise).
+ */
+&{/thermal-zones/gpuss-max-step/cooling-maps/map0} {
+	cooling-device = <&kgsl_3d0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+};
+
+&{/thermal-zones/gpuss-1-step/cooling-maps/map0} {
+	cooling-device = <&kgsl_3d0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+};
