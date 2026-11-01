@@ -532,6 +532,19 @@
 	};
 };
 
+/* Warm restarts keep RAM, so ramoops survives a panic or reboot */
+&pon {
+	qcom,ps-hold-warm-reset;
+};
+
+&soc {
+	restart@c264000 {
+		compatible = "qcom,pshold";
+		reg = <0x0 0x0c264000 0x0 0x4>;
+		qcom,restart-before-psci;
+	};
+};
+
 &pon_pwrkey {
 	status = "okay";
 };
