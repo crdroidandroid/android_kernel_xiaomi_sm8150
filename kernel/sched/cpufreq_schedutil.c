@@ -10,9 +10,9 @@
 
 #define IOWAIT_BOOST_MIN	(SCHED_CAPACITY_SCALE / 8)
 
-/* DVFS headroom factors in 1/1024 units: 1280 = 1.25x, 1228 = 1.20x, 1126 = 1.10x */
+/* DVFS headroom factors in 1/1024 units: 1280 = 1.25x, 1178 = 1.15x, 1126 = 1.10x */
 #define SUGOV_DVFS_HEADROOM_FACTOR_LITTLE	1280
-#define SUGOV_DVFS_HEADROOM_FACTOR_MID		1228
+#define SUGOV_DVFS_HEADROOM_FACTOR_MID		1178
 #define SUGOV_DVFS_HEADROOM_FACTOR_PRIME	1126
 
 struct sugov_tunables {
