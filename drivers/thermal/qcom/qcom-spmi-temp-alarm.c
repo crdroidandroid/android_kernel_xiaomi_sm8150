@@ -190,6 +190,7 @@ static int qpnp_tm_get_temp(struct thermal_zone_device *tz, int *temp)
 {
 	struct qpnp_tm_chip *chip = thermal_zone_device_priv(tz);
 	int ret, mili_celsius;
+	long stage1;
 
 	if (!temp)
 		return -EINVAL;
@@ -209,6 +210,25 @@ static int qpnp_tm_get_temp(struct thermal_zone_device *tz, int *temp)
 		ret = iio_read_channel_processed(chip->adc, &mili_celsius);
 		if (ret < 0)
 			return ret;
+
+		/*
+		 * A die temperature at or above the first over-temperature
+		 * threshold must also show up in the alarm's own comparator.
+		 * While the comparator is still at stage 0 the ADC result is
+		 * bogus (seen right after resume from suspend), so retry later
+		 * instead of letting it reach the critical trip.
+		 */
+		mutex_lock(&chip->lock);
+		stage1 = qpnp_tm_decode_temp(chip, 1);
+		ret = stage1 && mili_celsius >= stage1 ?
+		      qpnp_tm_get_temp_stage(chip) : -1;
+		mutex_unlock(&chip->lock);
+		if (ret == 0) {
+			dev_warn_ratelimited(chip->dev,
+				"ignoring ADC die temp %d mC at stage 0\n",
+				mili_celsius);
+			return -EAGAIN;
+		}
 
 		chip->temp = mili_celsius;
 	}
