@@ -250,14 +250,20 @@ static unsigned int get_next_freq(struct sugov_policy *sg_policy,
 	return l_freq;
 }
 
-/* SM8150: cpu0-3 little, cpu4-6 gold, cpu7 prime */
+/*
+ * The CPU class comes from its capacity: the biggest CPUs (capacity 1024) are
+ * prime, CPUs at or below half of that are little, the rest are mid. On SM8150
+ * that is cpu7, cpu0-3 (306) and cpu4-6 (871).
+ */
 static inline unsigned int sugov_dvfs_headroom_default(int cpu)
 {
-	if (cpu <= 3)
-		return SUGOV_DVFS_HEADROOM_FACTOR_LITTLE;
+	unsigned long cap = arch_scale_cpu_capacity(cpu);
 
-	if (cpu == 7)
+	if (cap >= SCHED_CAPACITY_SCALE)
 		return SUGOV_DVFS_HEADROOM_FACTOR_PRIME;
+
+	if (cap <= SCHED_CAPACITY_SCALE / 2)
+		return SUGOV_DVFS_HEADROOM_FACTOR_LITTLE;
 
 	return SUGOV_DVFS_HEADROOM_FACTOR_MID;
 }
@@ -660,11 +666,17 @@ static struct governor_attr rate_limit_us = __ATTR_RW(rate_limit_us);
 static ssize_t dvfs_headroom_factor_show(struct gov_attr_set *attr_set, char *buf)
 {
 	struct sugov_policy *sg_policy;
+	ssize_t ret = -ENODEV;
 
-	sg_policy = list_first_entry(&attr_set->policy_list, struct sugov_policy,
-				     tunables_hook);
-	return sprintf(buf, "%u\n",
-		       sugov_dvfs_headroom_factor(sg_policy->policy->cpu));
+	/* governor_show() takes no lock; don't race with sugov_exit() */
+	mutex_lock(&attr_set->update_lock);
+	sg_policy = list_first_entry_or_null(&attr_set->policy_list,
+					     struct sugov_policy, tunables_hook);
+	if (sg_policy)
+		ret = sprintf(buf, "%u\n",
+			      sugov_dvfs_headroom_factor(sg_policy->policy->cpu));
+	mutex_unlock(&attr_set->update_lock);
+	return ret;
 }
 
 static ssize_t
@@ -918,11 +930,16 @@ static void sugov_exit(struct cpufreq_policy *policy)
 	struct sugov_policy *sg_policy = policy->governor_data;
 	struct sugov_tunables *tunables = sg_policy->tunables;
 	unsigned int count;
+	int cpu;
 
 	mutex_lock(&global_tunables_lock);
 
 	count = gov_attr_set_put(&tunables->attr_set, &sg_policy->tunables_hook);
 	policy->governor_data = NULL;
+
+	/* The headroom override is a tunable too: don't let it outlive them */
+	for_each_cpu(cpu, policy->related_cpus)
+		WRITE_ONCE(per_cpu(sugov_dvfs_headroom_override, cpu), 0);
 	if (!count)
 		sugov_clear_global_tunables();
 
