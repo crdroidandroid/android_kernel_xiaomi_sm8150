@@ -665,9 +665,18 @@ static const struct thermal_zone_device_ops adc_tm5_thermal_ops = {
 	.set_trips = adc_tm5_set_trips,
 };
 
+/*
+ * Further zones on a channel only read the temperature: the threshold
+ * interrupts keep following the first zone, so a second zone cannot move
+ * the window the first one relies on. The extra zones poll.
+ */
+static const struct thermal_zone_device_ops adc_tm5_extra_thermal_ops = {
+	.get_temp = adc_tm5_get_temp,
+};
+
 static int adc_tm5_register_tzd(struct adc_tm5_chip *adc_tm)
 {
-	unsigned int i;
+	unsigned int i, j;
 	struct thermal_zone_device *tzd;
 
 	for (i = 0; i < adc_tm->nchannels; i++) {
@@ -689,6 +698,15 @@ static int adc_tm5_register_tzd(struct adc_tm5_chip *adc_tm)
 		}
 		adc_tm->channels[i].tzd = tzd;
 		devm_thermal_add_hwmon_sysfs(adc_tm->dev, tzd);
+
+		for (j = 1; ; j++) {
+			tzd = devm_thermal_of_zone_register_nth(adc_tm->dev,
+						adc_tm->channels[i].channel, j,
+						&adc_tm->channels[i],
+						&adc_tm5_extra_thermal_ops);
+			if (IS_ERR(tzd))
+				break;
+		}
 	}
 
 	return 0;
