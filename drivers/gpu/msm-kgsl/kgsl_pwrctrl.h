@@ -16,6 +16,17 @@
 
 #define KGSL_MAX_PWRLEVELS 32
 
+/**
+ * enum kgsl_cooling_id - Sources of a thermal power level limit
+ * @KGSL_COOLING_USER: thermal-devfreq-0 (user space daemons, BCL zones)
+ * @KGSL_COOLING_GUARD: kgsl-thermal-guard (the kernel's GPU and skin zones)
+ */
+enum kgsl_cooling_id {
+	KGSL_COOLING_USER,
+	KGSL_COOLING_GUARD,
+	KGSL_COOLING_MAX,
+};
+
 #define KGSL_PWRFLAGS_POWER_ON 0
 #define KGSL_PWRFLAGS_CLK_ON   1
 #define KGSL_PWRFLAGS_AXI_ON   2
@@ -199,6 +210,12 @@ struct kgsl_pwrctrl {
 	u32 pmqos_max_pwrlevel;
 	/* cooling_dev: Handle to thermal cooling dev */
 	struct thermal_cooling_device *cooling_dev;
+	/** @guard_cdev: Cooling device for the kernel's own thermal zones */
+	struct thermal_cooling_device *guard_cdev;
+	/** @cooling_level: Power level limit asked for by each cooling device */
+	u32 cooling_level[KGSL_COOLING_MAX];
+	/** @cooling_lock: Serialises @cooling_level against @thermal_pwrlevel */
+	spinlock_t cooling_lock;
 	/* pmqos_max_freq: Handle to raise PMQOS MAX FREQUENCY request */
 	struct dev_pm_qos_request pmqos_max_freq;
 	/** @time_in_pwrlevel: Each pwrlevel active duration in usec */
