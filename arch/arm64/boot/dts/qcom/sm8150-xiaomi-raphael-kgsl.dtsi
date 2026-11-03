@@ -40,6 +40,7 @@
 		qcom,min-access-length = <32>;
 		qcom,ubwc-mode = <3>;
 		qcom,tzone-names = "gpuss-0-usr", "gpuss-1-usr";
+		/* thermal-devfreq-0: user space (mi_thermald) and BCL */
 		#cooling-cells = <2>;
 
 		clocks = <&gpucc GPU_CC_CXO_CLK>,
@@ -65,6 +66,16 @@
 
 		zap-shader {
 			memory-region = <&gpu_mem>;
+		};
+
+		/*
+		 * kgsl-thermal-guard: the kernel's GPU and skin zones. KGSL
+		 * applies the slower of the two cooling devices, so neither
+		 * side can undo the other's limit. State N caps the GPU at
+		 * power level N (0 = no limit, 6 = 257 MHz).
+		 */
+		kgsl_thermal_guard: kgsl-thermal-guard {
+			#cooling-cells = <2>;
 		};
 
 		qcom,gpu-mempools {
@@ -336,13 +347,78 @@
 
 /*
  * sm8150.dtsi binds the gpuss thermal zones to the upstream &gpu, which is
- * disabled here, so nothing in the kernel throttled the GPU on temperature.
- * Bind them to KGSL as 5.4 did (msm_gpu, 85 C passive, step_wise).
+ * disabled here. Bind them to KGSL's kernel guard with graduated steps, so
+ * a hot GPU loses its fastest levels first instead of falling off a cliff
+ * (step_wise, 250 ms passive polling, one step per poll while heating):
+ *   75 C: up to level 2, drops 770 then 715 MHz (cap 615 MHz). 770/715
+ *         are above the stock clocks and cost the most per frame.
+ *   85 C: up to level 5, on through 499.2 and 427 down to 345 MHz. The
+ *         trip is stock 5.4's (sm8150-thermal.dtsi gpuss-max-step, 85 C
+ *         passive, step_wise).
+ *   95 C: level 6, 257 MHz at once. Stock 4.14's GPU trip (gpuss-max-step
+ *         95 C passive); the zones' 110 C critical trip stays as is.
+ * The 75/85 C maps start at state 0: these zones only poll while a passive
+ * trip is crossed, and step_wise releases an instance whose lower state is
+ * above 0 in two passes, so the last trip to release would leave its lower
+ * state applied until the next crossing.
+ * Both GPU sensors (tsens0 15 top, tsens1 11 bottom) get the same steps.
  */
-&{/thermal-zones/gpuss-max-step/cooling-maps/map0} {
-	cooling-device = <&kgsl_3d0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+&{/thermal-zones/gpuss-max-step/trips} {
+	gpu_top_soft: gpu-soft {
+		temperature = <75000>;
+		hysteresis = <3000>;
+		type = "passive";
+	};
+
+	gpu_top_floor: gpu-floor {
+		temperature = <95000>;
+		hysteresis = <5000>;
+		type = "passive";
+	};
 };
 
-&{/thermal-zones/gpuss-1-step/cooling-maps/map0} {
-	cooling-device = <&kgsl_3d0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+&{/thermal-zones/gpuss-max-step/cooling-maps} {
+	map0 {
+		cooling-device = <&kgsl_thermal_guard 0 5>;
+	};
+
+	map1 {
+		trip = <&gpu_top_soft>;
+		cooling-device = <&kgsl_thermal_guard 0 2>;
+	};
+
+	map2 {
+		trip = <&gpu_top_floor>;
+		cooling-device = <&kgsl_thermal_guard 6 6>;
+	};
+};
+
+&{/thermal-zones/gpuss-1-step/trips} {
+	gpu_bottom_soft: gpu-soft {
+		temperature = <75000>;
+		hysteresis = <3000>;
+		type = "passive";
+	};
+
+	gpu_bottom_floor: gpu-floor {
+		temperature = <95000>;
+		hysteresis = <5000>;
+		type = "passive";
+	};
+};
+
+&{/thermal-zones/gpuss-1-step/cooling-maps} {
+	map0 {
+		cooling-device = <&kgsl_thermal_guard 0 5>;
+	};
+
+	map1 {
+		trip = <&gpu_bottom_soft>;
+		cooling-device = <&kgsl_thermal_guard 0 2>;
+	};
+
+	map2 {
+		trip = <&gpu_bottom_floor>;
+		cooling-device = <&kgsl_thermal_guard 6 6>;
+	};
 };
