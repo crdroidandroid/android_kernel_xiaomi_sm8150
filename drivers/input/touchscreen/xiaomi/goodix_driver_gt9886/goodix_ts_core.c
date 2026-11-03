@@ -1896,16 +1896,29 @@ int goodix_ts_resume(struct goodix_ts_core *core_data)
 {
 	struct goodix_ext_module *ext_module;
 	struct goodix_ts_device *ts_dev = core_data->ts_dev;
+	bool irq_masked = false;
+	u8 zero = 0;
 	int r = 0;
 
 	ts_info("Resume start");
-	/*goodix_ts_irq_enable(core_data, false);*/
 	mutex_lock(&core_data->work_stat);
 	if (!atomic_read(&core_data->suspend_stat)) {
 		ts_info("resumed, skip");
-		/*goodix_ts_irq_enable(core_data, true);*/
 		goto out;
 	}
+
+	/*
+	 * A gesture/FOD suspend leaves the irq on, and its threaded handler
+	 * (gsx_gesture_ist) re-sends the doze configuration on every gesture
+	 * event. When the panel blanks and unblanks within a few ms (doze to
+	 * on after a fingerprint wake) that handler ran in parallel with this
+	 * resume: the doze exit failed, the IC was hard-reset with an irq
+	 * being serviced, and it sometimes stopped reporting touches until
+	 * the next suspend. disable_irq() also waits for a running handler,
+	 * so mask it for the whole resume.
+	 */
+	goodix_ts_irq_enable(core_data, false);
+	irq_masked = true;
 
 	mutex_lock(&goodix_modules.mutex);
 	if (!list_empty(&goodix_modules.head)) {
@@ -1939,6 +1952,16 @@ int goodix_ts_resume(struct goodix_ts_core *core_data)
 	if (ts_dev && ts_dev->hw_ops->resume)
 		ts_dev->hw_ops->resume(ts_dev);
 
+	if (ts_dev) {
+		/* The reset took the IC out of doze: drop stale doze votes. */
+		mutex_lock(&ts_dev->doze_mode_lock);
+		ts_dev->doze_mode_set_count = 0;
+		mutex_unlock(&ts_dev->doze_mode_lock);
+		/* Re-arm the IC's interrupt: clear any status left by the reset. */
+		if (ts_dev->hw_ops->write_trans)
+			ts_dev->hw_ops->write_trans(ts_dev, ts_dev->reg.coor, &zero, 1);
+	}
+
 	atomic_set(&core_data->suspend_stat, TP_NO_SUSPEND);
 
 	mutex_lock(&goodix_modules.mutex);
@@ -1958,8 +1981,9 @@ int goodix_ts_resume(struct goodix_ts_core *core_data)
 		}
 	}
 	mutex_unlock(&goodix_modules.mutex);
-	goodix_ts_irq_enable(core_data, true);
 out:
+	if (irq_masked)
+		goodix_ts_irq_enable(core_data, true);
 	/*
 	 * notify resume event, inform the esd protector
 	 * and charger detector to turn on the work
