@@ -422,3 +422,56 @@
 		cooling-device = <&kgsl_thermal_guard 6 6>;
 	};
 };
+
+/*
+ * Skin guard. Sustained gameplay heat ends up in the case, which the GPU
+ * sensors do not see. Stock raphael leaves this to mi_thermald, which
+ * reads quiet_therm (3:1 with the battery) and writes thermal-devfreq-0
+ * by index: "normal" asks for levels 1/2 at 45/48 C, "tgame" for level 2
+ * at 51 C (clear 48 C). On the stock table those were 499.2 and 427 MHz;
+ * on ours, levels 1/2 are 715 and 615 MHz. Back that up in the kernel by
+ * clock, on quiet_therm alone (the daemon's main input, weight 3 of 4):
+ *   48 C (clear 45 C, stock "normal" last step): guard 1-3, stepping down
+ *        to 499.2 MHz, the fastest level on a stock-clock corner.
+ *   51 C (clear 48 C, stock "tgame"): guard 4, 427 MHz, the clock stock
+ *        mi_thermald picked at this temperature.
+ * quiet_therm stays the user-space zone mi_thermald reads; this second
+ * zone on the same ADC_TM channel polls the thermistor (5 s, 2 s once
+ * past a trip; skin temperature moves over minutes, mi_thermald polls at
+ * 1 s). There is no battery zone to bind: the battery temperature comes
+ * from the fuel gauge, whose power-supply zone has no trips.
+ */
+&{/thermal-zones} {
+	quiet-therm-step {
+		polling-delay-passive = <2000>;
+		polling-delay = <5000>;
+		thermal-governor = "step_wise";
+		thermal-sensors = <&pm8150_adc_tm 1>;
+
+		trips {
+			skin_gpu_soft: skin-gpu-soft {
+				temperature = <48000>;
+				hysteresis = <3000>;
+				type = "passive";
+			};
+
+			skin_gpu_hard: skin-gpu-hard {
+				temperature = <51000>;
+				hysteresis = <3000>;
+				type = "passive";
+			};
+		};
+
+		cooling-maps {
+			map0 {
+				trip = <&skin_gpu_soft>;
+				cooling-device = <&kgsl_thermal_guard 1 3>;
+			};
+
+			map1 {
+				trip = <&skin_gpu_hard>;
+				cooling-device = <&kgsl_thermal_guard 4 4>;
+			};
+		};
+	};
+};
