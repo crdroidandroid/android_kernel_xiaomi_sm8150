@@ -726,6 +726,7 @@ static int adreno_of_parse_pwrlevels(struct adreno_device *adreno_dev,
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
 	struct device_node *child;
+	u32 i;
 	int ret;
 
 	pwr->num_pwrlevels = 0;
@@ -798,6 +799,23 @@ static int adreno_of_parse_pwrlevels(struct adreno_device *adreno_dev,
 			"qcom,bus-max", &level->bus_max);
 	}
 
+	/*
+	 * Thermal cooling states, max/min_pwrlevel and the GMU DCVS table all
+	 * index this table and assume level 0 is the fastest. Refuse a table
+	 * with holes or one that is not strictly descending instead of
+	 * throttling to the wrong clock.
+	 */
+	for (i = 0; i < pwr->num_pwrlevels; i++) {
+		u32 freq = pwr->pwrlevels[i].gpu_freq;
+
+		if (!freq || (i && freq >= pwr->pwrlevels[i - 1].gpu_freq)) {
+			dev_err(device->dev,
+				"%pOF: power level %u (%u Hz) is missing or out of order\n",
+				node, i, freq);
+			return -EINVAL;
+		}
+	}
+
 	adreno_build_opp_table(&device->pdev->dev, pwr);
 	return 0;
 out:
@@ -810,10 +828,14 @@ static void adreno_of_get_initial_pwrlevels(struct kgsl_pwrctrl *pwr,
 {
 	int level;
 
-	/* Get and set the initial power level */
+	/*
+	 * Get and set the initial power level. If it is missing or out of
+	 * range, start at the lowest level rather than near the top: should
+	 * devfreq then fail to come up, the GPU stays at its coolest clock.
+	 */
 	if (WARN_ON(of_property_read_u32(node, "qcom,initial-pwrlevel", &level) ||
 		level < 0 || level >= pwr->num_pwrlevels))
-		level = 1;
+		level = pwr->num_pwrlevels - 1;
 
 	pwr->active_pwrlevel = level;
 	pwr->default_pwrlevel = level;
