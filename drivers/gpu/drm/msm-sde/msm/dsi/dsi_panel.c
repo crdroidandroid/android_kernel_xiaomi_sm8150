@@ -889,6 +889,9 @@ u32 dsi_panel_get_fod_dim_alpha(struct dsi_panel *panel)
 #define DSI_DC_CRC_LUT_CMD	6
 #define DSI_DC_CRC_LUT_LEN	21
 
+/* crc-dcip3-on without its sRGB bank write, as the stock HAL sends it */
+static const u8 dsi_dc_crc_seq[] = { 0, 1, 2, 5, DSI_DC_CRC_LUT_CMD, 7 };
+
 /* targets for R, G, B, C, M, Y, W: white scaled to the gain */
 static const u8 dsi_dc_crc_mask[DSI_DC_CRC_LUT_LEN] = {
 	1, 0, 0,  0, 1, 0,  0, 0, 1,  0, 1, 1,  1, 0, 1,  1, 1, 0,  1, 1, 1,
@@ -905,8 +908,10 @@ static u32 dsi_panel_dc_gain(u32 bl_lvl)
 static int dsi_panel_dc_set_gain(struct dsi_panel *panel, u32 gain)
 {
 	struct dsi_panel_cmd_set *set;
+	struct dsi_cmd_desc *cmd;
 	u8 *lut;
-	int i, rc;
+	ssize_t len;
+	int i;
 
 	if (panel->dc_applied && panel->dc_gain == gain)
 		return 0;
@@ -923,11 +928,25 @@ static int dsi_panel_dc_set_gain(struct dsi_panel *panel, u32 gain)
 	for (i = 0; i < DSI_DC_CRC_LUT_LEN; i++)
 		lut[i] = dsi_dc_crc_mask[i] ? gain : 0;
 
-	rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_DISP_CRC_DCIP3, false);
-	if (rc) {
-		DSI_ERR("[%s] failed to send DSI_CMD_SET_DISP_CRC_DCIP3 cmd, rc=%d\n",
-			panel->name, rc);
-		return rc;
+	/* one transfer per level: this runs on every brightness step */
+	for (i = 0; i < ARRAY_SIZE(dsi_dc_crc_seq); i++) {
+		bool last = i == ARRAY_SIZE(dsi_dc_crc_seq) - 1;
+
+		cmd = &set->cmds[dsi_dc_crc_seq[i]];
+		cmd->ctrl_flags = 0;
+		cmd->last_command = last;
+		cmd->msg.flags |= MIPI_DSI_MSG_USE_LPM;
+		if (last)
+			cmd->msg.flags &= ~MIPI_DSI_MSG_BATCH_COMMAND;
+		else
+			cmd->msg.flags |= MIPI_DSI_MSG_BATCH_COMMAND;
+
+		len = dsi_host_transfer_sub(panel->host, cmd, false);
+		if (len < 0) {
+			DSI_ERR("[%s] failed to send the DC CRC table, rc=%zd\n",
+				panel->name, len);
+			return len;
+		}
 	}
 
 	panel->dc_applied = true;
@@ -960,6 +979,7 @@ static int dsi_panel_dc_crc_off(struct dsi_panel *panel)
 static int dsi_panel_update_dc_backlight(struct dsi_panel *panel, u32 bl_lvl)
 {
 	struct dsi_backlight_config *bl = &panel->bl_config;
+	bool at_threshold = panel->dc_applied;
 	int rc;
 
 	panel->dc_bl = bl_lvl;
@@ -967,7 +987,8 @@ static int dsi_panel_update_dc_backlight(struct dsi_panel *panel, u32 bl_lvl)
 	if (panel->dc_user && bl_lvl && bl_lvl <= bl->dc_threshold &&
 	    !panel->hbm_user && !panel->hbm_auto && !panel->fod_hbm_active &&
 	    !dsi_panel_dc_set_gain(panel, dsi_panel_dc_gain(bl_lvl)))
-		return dsi_panel_update_backlight(panel, bl->dc_threshold);
+		return at_threshold ? 0 :
+		       dsi_panel_update_backlight(panel, bl->dc_threshold);
 
 	rc = dsi_panel_update_backlight(panel, bl_lvl);
 
