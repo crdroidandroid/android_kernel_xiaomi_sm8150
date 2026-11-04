@@ -642,3 +642,5 @@
 		qcom,guard-memory;
 	};
 };
+
+#include "sm7150-xiaomi-davinci-qsee.dtsi"

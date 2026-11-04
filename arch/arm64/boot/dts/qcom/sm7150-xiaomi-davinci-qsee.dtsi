@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * QSEECOM (/dev/qseecom, for the vendor keymaster, gatekeeper and
+ * qseecomd), SMCInvoke (/dev/smcinvoke), /dev/ion for the vendor blobs that
+ * still allocate through it, and TZ-unwrapped hardware-wrapped inline
+ * encryption keys. Same layout as sm8150-xiaomi-raphael-qsee.dtsi, with the
+ * values of the device tree davinci's downstream 4.14 kernel boots with.
+ */
+
+/ {
+	reserved-memory {
+		/* 4.14: qseecom_ta_region, for trusted-app buffers */
+		qseecom_ta_mem: qseecom-ta-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1000000>;
+		};
+
+		/*
+		 * 4.14 ION heaps. qsecom used qseecom_region there, shared with
+		 * QSEECOM itself; here it gets its own pool of the same size.
+		 */
+		ion_qsecom_mem: ion-qsecom-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1400000>;
+		};
+
+		/* 4.14: adsp_region (12 MiB) */
+		ion_adsp_mem: ion-adsp-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0xc00000>;
+		};
+
+		ion_user_contig_mem: ion-user-contig-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1000000>;
+		};
+
+		/* 4.14: sp_region, the "spss" HYP_CMA heap (8 MiB on davinci) */
+		ion_spss_mem: ion-spss-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			reusable;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x800000>;
+		};
+	};
+
+	/* /dev/ion; heap ids as on raphael, "spss" is the only secure heap */
+	ion {
+		compatible = "android,ion-compat";
+		memory-region = <&ion_qsecom_mem>, <&qseecom_ta_mem>,
+				<&ion_adsp_mem>, <&ion_user_contig_mem>,
+				<&ion_spss_mem>;
+		memory-region-names = "qsecom", "qsecom_ta", "adsp", "user_contig",
+				      "spss";
+	};
+
+	smcinvoke {
+		compatible = "qcom,smcinvoke";
+		qcom,support-legacy_smc;
+	};
+};
+
+/* sm7150.dtsi already reserves 4.14's qseecom_region here; QSEECOM allocates from it */
+&qseecom_mem {
+	compatible = "shared-dma-pool";
+};
+
+&soc {
+	qseecom@86d00000 {
+		compatible = "qcom,qseecom";
+		/* inside the TZ/"removed" ranges, which are no-map */
+		reg = <0x0 0x86d00000 0x0 0xe00000>;
+		reg-names = "secapp-region";
+		memory-region = <&qseecom_mem>;
+		qcom,hlos-num-ce-hw-instances = <1>;
+		qcom,hlos-ce-hw-instance = <0>;
+		qcom,qsee-ce-hw-instance = <0>;
+		qcom,disk-encrypt-pipe-pair = <2>;
+		qcom,support-fde;
+		qcom,no-clock-support;
+		qcom,fde-key-size;
+		qcom,appsbl-qseecom-support;
+		qcom,commonlib64-loaded-by-uefi;
+		qcom,qsee-reentrancy-support = <2>;
+	};
+};
+
+/* fstab: fileencryption=...+wrappedkey_v0, metadata_encryption=...:wrappedkey_v0 */
+&ufs_mem_hc {
+	qcom,ice-tz-wrapped-keys;
+};
