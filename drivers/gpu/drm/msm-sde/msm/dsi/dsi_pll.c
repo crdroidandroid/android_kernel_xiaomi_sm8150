@@ -35,6 +35,9 @@ static int dsi_pll_clock_register(struct platform_device *pdev,
 	case DSI_PLL_7NM_V4_1:
 		rc = dsi_pll_clock_register_7nm(pdev, pll_res);
 		break;
+	case DSI_PLL_10NM:
+		rc = dsi_pll_clock_register_10nm(pdev, pll_res);
+		break;
 	case DSI_PLL_14NM:
 		rc = dsi_pll_clock_register_14nm(pdev, pll_res);
 		break;
@@ -64,6 +67,9 @@ int dsi_pll_program_slave(struct dsi_pll_resource *pll_res, bool skip_op)
 	case DSI_PLL_7NM_V2:
 	case DSI_PLL_7NM_V4_1:
 		rc = dsi_pll_7nm_program_slave(pll_res, skip_op);
+		break;
+	case DSI_PLL_10NM:
+		rc = dsi_pll_10nm_program_slave(pll_res, skip_op);
 		break;
 	default:
 		rc = -EINVAL;
@@ -322,6 +328,8 @@ int dsi_pll_init(struct platform_device *pdev, struct dsi_pll_resource **pll)
 		pll_res->pll_revision = DSI_PLL_7NM_V2;
 	else if (!strcmp(label, "dsi_pll_7nm_v4_1"))
 		pll_res->pll_revision = DSI_PLL_7NM_V4_1;
+	else if (!strcmp(label, "dsi_pll_10nm"))
+		pll_res->pll_revision = DSI_PLL_10NM;
 	else if (!strcmp(label, "dsi_pll_14nm"))
 		pll_res->pll_revision = DSI_PLL_14NM;
 	else

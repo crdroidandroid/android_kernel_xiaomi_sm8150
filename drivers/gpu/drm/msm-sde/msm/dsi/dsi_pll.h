@@ -228,6 +228,9 @@ int dsi_pll_clock_register_3nm(struct platform_device *pdev, struct dsi_pll_reso
 int dsi_pll_clock_register_7nm(struct platform_device *pdev,
 				struct dsi_pll_resource *pll_res);
 
+int dsi_pll_clock_register_10nm(struct platform_device *pdev,
+				struct dsi_pll_resource *pll_res);
+
 int dsi_pll_clock_register_14nm(struct platform_device *pdev,
 				struct dsi_pll_resource *pll_res);
 
@@ -243,4 +246,6 @@ int dsi_pll_5nm_program_slave(struct dsi_pll_resource *pll_res, bool skip_op);
 int dsi_pll_4nm_program_slave(struct dsi_pll_resource *pll_res, bool skip_op);
 
 int dsi_pll_7nm_program_slave(struct dsi_pll_resource *pll_res, bool skip_op);
+
+int dsi_pll_10nm_program_slave(struct dsi_pll_resource *pll, bool skip_op);
 #endif
