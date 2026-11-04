@@ -73,9 +73,14 @@
 			no-map;
 		};
 
-		rmtfs_mem: rmtfs@f2e01000 {
+		/*
+		 * The downstream kernel allocates its 2 MiB rmtfs buffer at runtime;
+		 * on davinci it lands at 0xf2901000. Use the same buffer plus two
+		 * guard pages, so the modem sees the address it is used to.
+		 */
+		rmtfs_mem: rmtfs@f2900000 {
 			compatible = "qcom,rmtfs-mem";
-			reg = <0 0xf2e01000 0 0x600000>;
+			reg = <0 0xf2900000 0 0x202000>;
 			no-map;
 
 			qcom,client-id = <1>;
@@ -620,5 +625,20 @@
 		compatible = "qcom,pshold";
 		reg = <0x0 0x0c264000 0x0 0x4>;
 		qcom,restart-before-psci;
+	};
+};
+
+/*
+ * UIO view of the rmtfs buffer for the vendor rmt_storage daemon, as
+ * msm_sharedmem published it on the downstream kernel.
+ */
+/ {
+	qcom,rmtfs_sharedmem@0 {
+		compatible = "qcom,sharedmem-uio";
+		reg = <0x0 0x0 0x0 0x200000>;
+		reg-names = "rmtfs";
+		memory-region = <&rmtfs_mem>;
+		qcom,client-id = <1>;
+		qcom,guard-memory;
 	};
 };
