@@ -79,6 +79,13 @@ properties:
   interconnect-names:
     const: memory
 
+  qcom,shared-with-secure-world:
+    type: boolean
+    description:
+      The secure world programs this engine as well and arbitrates access
+      with BAM pipe locks. The operating system must then not use the
+      engine itself; it only keeps the interconnect vote.
+
   dmas:
     items:
       - description: DMA specifiers for rx dma channel.
