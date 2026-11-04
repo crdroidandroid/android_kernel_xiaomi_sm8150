@@ -112,3 +112,14 @@
 &ufs_mem_hc {
 	qcom,ice-tz-wrapped-keys;
 };
+
+/*
+ * CE0 is also used by the TrustZone apps (keymaster, fingerprint, ...).
+ * Linux cannot take the BAM pipe locks they arbitrate with, so it must not
+ * run its own jobs on it: concurrent use either faults the register writes
+ * or wedges both jobs, leaving the TA spinning in its SMC. Keep the
+ * bandwidth vote only; the kernel crypto API uses the ARMv8 CE instead.
+ */
+&crypto {
+	qcom,shared-with-secure-world;
+};
