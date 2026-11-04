@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Adreno 618 for Qualcomm's KGSL driver (instead of upstream msm/freedreno),
+ * so Android's Adreno and SDM blobs can run. Same structure as
+ * sm8150-xiaomi-raphael-kgsl.dtsi; the values follow davinci's downstream
+ * 4.14 device tree (sdmmagpie-gpu.dtsi), rewritten for the upstream
+ * providers: gpucc (sc7180 bindings) / gcc clocks, the CX/GX GDSCs as power
+ * domains, the gem_noc->EBI interconnect and the upstream adreno_smmu.
+ *
+ * Power levels: speed bin 128 (SM7150-AA, 610 MHz), the bin davinci ships
+ * with, with the RPMh corners of sm7150.dtsi's GPU OPP table.
+ */
+
+#include <dt-bindings/clock/qcom,gpucc-sc7180.h>
+#include <dt-bindings/interconnect/qcom,sm7150-rpmh.h>
+
+&gpu {
+	status = "disabled";
+};
+
+&gmu {
+	status = "disabled";
+};
+
+&soc {
+	kgsl_3d0: qcom,kgsl-3d0@5000000 {
+		compatible = "qcom,kgsl-3d0", "qcom,kgsl-3d";
+		label = "kgsl-3d0";
+		reg = <0x0 0x05000000 0x0 0x40000>,
+		      <0x0 0x05061000 0x0 0x800>;
+		reg-names = "kgsl_3d0_reg_memory", "cx_dbgc";
+		interrupts = <GIC_SPI 300 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "kgsl_3d0_irq";
+
+		qcom,id = <0>;
+		qcom,chipid = <0x06010800>;
+		qcom,gpu-quirk-hfi-use-reg;
+		qcom,gpu-quirk-secvid-set-once;
+		qcom,no-nap;
+		qcom,highest-bank-bit = <14>;
+		qcom,min-access-length = <32>;
+		qcom,ubwc-mode = <2>;
+		qcom,tzone-names = "gpuss0", "gpuss1";
+		#cooling-cells = <2>;
+
+		clocks = <&gpucc GPU_CC_CXO_CLK>,
+			 <&gcc GCC_DDRSS_GPU_AXI_CLK>,
+			 <&gcc GCC_GPU_MEMNOC_GFX_CLK>,
+			 <&gpucc GPU_CC_CX_GMU_CLK>,
+			 <&gpucc GPU_CC_AHB_CLK>;
+		clock-names = "rbbmtimer_clk", "mem_clk", "mem_iface_clk",
+			      "gmu_clk", "ahb_clk";
+		qcom,isense-clk-on-level = <1>;
+		nvmem-cells = <&gpu_speed_bin>;
+		nvmem-cell-names = "speed_bin";
+
+		/* GDSCs: on the GMU node, where a6xx_gmu_probe() attaches them */
+
+		interconnects = <&gem_noc MASTER_GRAPHICS_3D 0 &mc_virt SLAVE_EBI_CH0 0>;
+		interconnect-names = "gpu_icc_path";
+		/* DDR bandwidth table (KBps) from davinci's 4.14 DT (grp3d) */
+		qcom,bus-table-ddr = <0 400000 800000 1200000 1804000 2188000
+				      2724000 3300000 4068000 5412000 6220000 7216000>;
+		/* GMU CNOC votes (off, on) as on msm-4.14 */
+		qcom,bus-table-cnoc = <0 100>;
+
+		zap-shader {
+			memory-region = <&gpu_mem>;
+		};
+
+		qcom,gpu-mempools {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			compatible = "qcom,gpu-mempools";
+
+			qcom,gpu-mempool@0 {
+				reg = <0>;
+				qcom,mempool-page-size = <0x1000>;
+				qcom,mempool-allocate;
+			};
+
+			qcom,gpu-mempool@1 {
+				reg = <1>;
+				qcom,mempool-page-size = <0x2000>;
+				qcom,mempool-allocate;
+			};
+
+			qcom,gpu-mempool@2 {
+				reg = <2>;
+				qcom,mempool-page-size = <0x10000>;
+				qcom,mempool-reserved = <0x100>;
+			};
+
+			qcom,gpu-mempool@3 {
+				reg = <3>;
+				qcom,mempool-page-size = <0x100000>;
+				qcom,mempool-reserved = <0x20>;
+			};
+		};
+
+		qcom,gpu-pwrlevel-bins {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			compatible = "qcom,gpu-pwrlevel-bins";
+
+			/* 4.14 qcom,gpu-pwrlevels-3: SM7150-AA, 610 MHz */
+			qcom,gpu-pwrlevels-0 {
+				#address-cells = <1>;
+				#size-cells = <0>;
+				qcom,speed-bin = <128>;
+				/* Start at the lowest level, 180 MHz */
+				qcom,initial-pwrlevel = <5>;
+				qcom,throttle-pwrlevel = <0>;
+
+				/* 610 MHz: NOM_L1 */
+				qcom,gpu-pwrlevel@0 {
+					reg = <0>;
+					qcom,gpu-freq = <610000000>;
+					qcom,level = <RPMH_REGULATOR_LEVEL_NOM_L1>;
+					qcom,bus-freq = <11>;
+					qcom,bus-min = <10>;
+					qcom,bus-max = <11>;
+				};
+
+				/* 565 MHz: NOM */
+				qcom,gpu-pwrlevel@1 {
+					reg = <1>;
+					qcom,gpu-freq = <565000000>;
+					qcom,level = <RPMH_REGULATOR_LEVEL_NOM>;
+					qcom,bus-freq = <9>;
+					qcom,bus-min = <8>;
+					qcom,bus-max = <10>;
+				};
+
+				/* 430 MHz: SVS_L1 */
+				qcom,gpu-pwrlevel@2 {
+					reg = <2>;
+					qcom,gpu-freq = <430000000>;
+					qcom,level = <RPMH_REGULATOR_LEVEL_SVS_L1>;
+					qcom,bus-freq = <8>;
+					qcom,bus-min = <7>;
+					qcom,bus-max = <10>;
+				};
+
+				/* 355 MHz: SVS */
+				qcom,gpu-pwrlevel@3 {
+					reg = <3>;
+					qcom,gpu-freq = <355000000>;
+					qcom,level = <RPMH_REGULATOR_LEVEL_SVS>;
+					qcom,bus-freq = <7>;
+					qcom,bus-min = <5>;
+					qcom,bus-max = <8>;
+				};
+
+				/* 267 MHz: LOW_SVS */
+				qcom,gpu-pwrlevel@4 {
+					reg = <4>;
+					qcom,gpu-freq = <267000000>;
+					qcom,level = <RPMH_REGULATOR_LEVEL_LOW_SVS>;
+					qcom,bus-freq = <6>;
+					qcom,bus-min = <4>;
+					qcom,bus-max = <7>;
+				};
+
+				/* 180 MHz: MIN_SVS */
+				qcom,gpu-pwrlevel@5 {
+					reg = <5>;
+					qcom,gpu-freq = <180000000>;
+					qcom,level = <RPMH_REGULATOR_LEVEL_MIN_SVS>;
+					qcom,bus-freq = <4>;
+					qcom,bus-min = <3>;
+					qcom,bus-max = <4>;
+				};
+
+				qcom,gpu-pwrlevel@6 {
+					reg = <6>;
+					qcom,gpu-freq = <0>;
+					qcom,level = <0>;
+					qcom,bus-freq = <0>;
+					qcom,bus-min = <0>;
+					qcom,bus-max = <0>;
+				};
+			};
+		};
+	};
+
+	kgsl_iommu: qcom,kgsl-iommu@5040000 {
+		compatible = "qcom,kgsl-smmu-v2";
+		/* The upstream adreno_smmu owns this block; KGSL only reads it */
+		reg = <0x0 0x05040000 0x0 0x10000>;
+
+		gfx3d_user: gfx3d_user {
+			compatible = "qcom,smmu-kgsl-cb";
+			label = "gfx3d_user";
+			iommus = <&adreno_smmu 0>;
+			qcom,gpu-offset = <0x48000>;
+		};
+	};
+
+	gmu_kgsl: qcom,gmu@506a000 {
+		compatible = "qcom,gpu-gmu";
+		reg = <0x0 0x0506a000 0x0 0x31000>,
+		      <0x0 0x0b290000 0x0 0x10000>,
+		      <0x0 0x0b490000 0x0 0x10000>;
+		reg-names = "kgsl_gmu_reg", "kgsl_gmu_pdc_cfg",
+			    "kgsl_gmu_pdc_seq";
+		interrupts = <GIC_SPI 304 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 305 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "kgsl_hfi_irq", "kgsl_gmu_irq";
+		iommus = <&adreno_smmu 5>;
+
+		clocks = <&gpucc GPU_CC_CX_GMU_CLK>,
+			 <&gpucc GPU_CC_CXO_CLK>,
+			 <&gcc GCC_DDRSS_GPU_AXI_CLK>,
+			 <&gcc GCC_GPU_MEMNOC_GFX_CLK>,
+			 <&gpucc GPU_CC_AHB_CLK>;
+		clock-names = "gmu_clk", "cxo_clk", "axi_clk", "memnoc_clk",
+			      "gpu_cc_ahb";
+
+		power-domains = <&gpucc CX_GDSC>, <&gpucc GX_GDSC>;
+		power-domain-names = "cx", "gx";
+	};
+};
+
+/* sm7150.dtsi binds the gpuss zones to the upstream &gpu, disabled here */
+&{/thermal-zones/gpuss0-thermal/cooling-maps/map0} {
+	cooling-device = <&kgsl_3d0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+};
+
+&{/thermal-zones/gpuss1-thermal/cooling-maps/map0} {
+	cooling-device = <&kgsl_3d0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+};
