@@ -8,6 +8,7 @@
 #include <linux/interconnect.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/mod_devicetable.h>
 #include <linux/platform_device.h>
 #include <linux/pm.h>
@@ -233,6 +234,23 @@ static int qce_crypto_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	/*
+	 * The secure world drives this engine too (TrustZone apps such as
+	 * the keymaster and fingerprint TAs) and arbitrates with other users
+	 * through BAM pipe locks, which this driver does not implement. If
+	 * Linux programs the engine while a TA is using it, the register
+	 * writes fault (SError) or leave both jobs wedged, with the TA
+	 * spinning inside its SMC forever. Keep only the bandwidth vote that
+	 * the secure world and inline encryption rely on; do not register
+	 * algorithms, request DMA channels or touch the registers.
+	 */
+	if (of_property_read_bool(dev->of_node, "qcom,shared-with-secure-world")) {
+		qce->vote_only = true;
+		spin_lock_init(&qce->lock);
+		dev_info(dev, "engine shared with the secure world: bandwidth vote only, no algorithms\n");
+		return 0;
+	}
+
 	ret = clk_prepare_enable(qce->core);
 	if (ret)
 		goto err_mem_path_disable;
@@ -284,6 +302,11 @@ err_mem_path_disable:
 static void qce_crypto_remove(struct platform_device *pdev)
 {
 	struct qce_device *qce = platform_get_drvdata(pdev);
+
+	if (qce->vote_only) {
+		icc_set_bw(qce->mem_path, 0, 0);
+		return;
+	}
 
 	tasklet_kill(&qce->done_tasklet);
 	qce_unregister_algs(qce);
