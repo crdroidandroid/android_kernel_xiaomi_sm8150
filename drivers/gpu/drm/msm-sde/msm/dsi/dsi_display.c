@@ -6612,6 +6612,69 @@ unlock:
 	return rc ? rc : count;
 }
 
+/*
+ * dc_dimming (0644): DC dimming switch, kept across screen off. The panel
+ * follows at the next brightness update if it is off or dozing now.
+ */
+static ssize_t dc_dimming_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	struct dsi_display *display = dev_get_drvdata(dev);
+
+	if (!display || !display->panel)
+		return -EINVAL;
+
+	return sysfs_emit(buf, "%d\n", display->panel->dc_user);
+}
+
+static ssize_t dc_dimming_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	struct dsi_display *display = dev_get_drvdata(dev);
+	struct dsi_panel *panel;
+	bool val;
+	int rc;
+
+	if (!display || !display->panel)
+		return -EINVAL;
+	panel = display->panel;
+
+	if (!panel->bl_config.dc_threshold)
+		return -EOPNOTSUPP;
+
+	rc = kstrtobool(buf, &val);
+	if (rc)
+		return rc;
+
+	dsi_panel_acquire_panel_lock(panel);
+	if (val == panel->dc_user)
+		goto unlock;
+
+	if (!panel->panel_initialized ||
+	    panel->power_mode == SDE_MODE_DPMS_LP1 ||
+	    panel->power_mode == SDE_MODE_DPMS_LP2) {
+		panel->dc_user = val;
+		goto unlock;
+	}
+
+	rc = dsi_display_clk_ctrl(display->dsi_clk_handle,
+				  DSI_CORE_CLK | DSI_LINK_CLK, DSI_CLK_ON);
+	if (rc) {
+		DSI_ERR("dc_dimming: failed to enable DSI clocks: %d\n", rc);
+		goto unlock;
+	}
+
+	rc = dsi_panel_set_dc(panel, val);
+
+	dsi_display_clk_ctrl(display->dsi_clk_handle,
+			     DSI_CORE_CLK | DSI_LINK_CLK, DSI_CLK_OFF);
+unlock:
+	dsi_panel_release_panel_lock(panel);
+
+	return rc ? rc : count;
+}
+
 /* doze_mode (0444): AOD panel mode, see dsi_panel_get_doze_mode() */
 static ssize_t doze_mode_show(struct device *dev, struct device_attribute *attr,
 			      char *buf)
@@ -6632,12 +6695,14 @@ static ssize_t doze_mode_show(struct device *dev, struct device_attribute *attr,
 static DEVICE_ATTR(fod_ui, 0444, fod_ui_show, NULL);
 static DEVICE_ATTR(fod_hbm, 0220, NULL, fod_hbm_store);
 static DEVICE_ATTR_RW(hbm);
+static DEVICE_ATTR_RW(dc_dimming);
 static DEVICE_ATTR_RO(doze_mode);
 
 static struct attribute *dsi_display_fod_attrs[] = {
 	&dev_attr_fod_ui.attr,
 	&dev_attr_fod_hbm.attr,
 	&dev_attr_hbm.attr,
+	&dev_attr_dc_dimming.attr,
 	&dev_attr_doze_mode.attr,
 	NULL,
 };

@@ -876,11 +876,135 @@ u32 dsi_panel_get_fod_dim_alpha(struct dsi_panel *panel)
 			panel->fod_dim_lut[i].alpha);
 }
 
+/*
+ * DC dimming, as the stock displayfeature HAL does it: at or below
+ * dc_threshold the panel stays at the threshold level, which avoids the low
+ * duty PWM, and the DDIC's CRC colour LUT scales the pixels instead. The LUT
+ * is the DCI-P3 bank of the crc-dcip3-on command set, rewritten per level.
+ * HBM, HBM-FOD and doze run without it.
+ */
+#define DSI_DC_GAIN_MIN		7
+#define DSI_DC_GAIN_MAX		254
+#define DSI_DC_CRC_CMDS		8
+#define DSI_DC_CRC_LUT_CMD	6
+#define DSI_DC_CRC_LUT_LEN	21
+
+/* targets for R, G, B, C, M, Y, W: white scaled to the gain */
+static const u8 dsi_dc_crc_mask[DSI_DC_CRC_LUT_LEN] = {
+	1, 0, 0,  0, 1, 0,  0, 0, 1,  0, 1, 1,  1, 0, 1,  1, 1, 0,  1, 1, 1,
+};
+
+/* stock DCBLCoeff0/1: (bl + 2.82365) / 2.40323 + 0.5 */
+static u32 dsi_panel_dc_gain(u32 bl_lvl)
+{
+	u32 gain = (bl_lvl * 100000 + 282365 + 120161) / 240323;
+
+	return clamp_t(u32, gain, DSI_DC_GAIN_MIN, DSI_DC_GAIN_MAX);
+}
+
+static int dsi_panel_dc_set_gain(struct dsi_panel *panel, u32 gain)
+{
+	struct dsi_panel_cmd_set *set;
+	u8 *lut;
+	int i, rc;
+
+	if (panel->dc_applied && panel->dc_gain == gain)
+		return 0;
+
+	if (!panel->cur_mode || !panel->cur_mode->priv_info)
+		return -EINVAL;
+
+	set = &panel->cur_mode->priv_info->cmd_sets[DSI_CMD_SET_DISP_CRC_DCIP3];
+	if (set->count != DSI_DC_CRC_CMDS ||
+	    set->cmds[DSI_DC_CRC_LUT_CMD].msg.tx_len != DSI_DC_CRC_LUT_LEN + 1)
+		return -EOPNOTSUPP;
+
+	lut = (u8 *)set->cmds[DSI_DC_CRC_LUT_CMD].msg.tx_buf + 1;
+	for (i = 0; i < DSI_DC_CRC_LUT_LEN; i++)
+		lut[i] = dsi_dc_crc_mask[i] ? gain : 0;
+
+	rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_DISP_CRC_DCIP3, false);
+	if (rc) {
+		DSI_ERR("[%s] failed to send DSI_CMD_SET_DISP_CRC_DCIP3 cmd, rc=%d\n",
+			panel->name, rc);
+		return rc;
+	}
+
+	panel->dc_applied = true;
+	panel->dc_gain = gain;
+	return 0;
+}
+
+static int dsi_panel_dc_crc_off(struct dsi_panel *panel)
+{
+	int rc;
+
+	if (!panel->dc_applied)
+		return 0;
+
+	rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_DISP_CRC_OFF, false);
+	if (rc) {
+		DSI_ERR("[%s] failed to send DSI_CMD_SET_DISP_CRC_OFF cmd, rc=%d\n",
+			panel->name, rc);
+		return rc;
+	}
+
+	panel->dc_applied = false;
+	return 0;
+}
+
+/*
+ * CRC goes first on the way in and last on the way out, so a change of mode
+ * at low brightness never shows the threshold level unscaled.
+ */
+static int dsi_panel_update_dc_backlight(struct dsi_panel *panel, u32 bl_lvl)
+{
+	struct dsi_backlight_config *bl = &panel->bl_config;
+	int rc;
+
+	panel->dc_bl = bl_lvl;
+
+	if (panel->dc_user && bl_lvl && bl_lvl <= bl->dc_threshold &&
+	    !panel->hbm_user && !panel->hbm_auto && !panel->fod_hbm_active &&
+	    !dsi_panel_dc_set_gain(panel, dsi_panel_dc_gain(bl_lvl)))
+		return dsi_panel_update_backlight(panel, bl->dc_threshold);
+
+	rc = dsi_panel_update_backlight(panel, bl_lvl);
+
+	return rc ? rc : dsi_panel_dc_crc_off(panel);
+}
+
+/* Re-evaluate DC dimming after something other than the brightness changed */
+static int dsi_panel_refresh_dc(struct dsi_panel *panel)
+{
+	if ((!panel->dc_user && !panel->dc_applied) || !panel->dc_bl ||
+	    panel->doze_enabled)
+		return 0;
+
+	return dsi_panel_update_dc_backlight(panel, panel->dc_bl);
+}
+
+int dsi_panel_set_dc(struct dsi_panel *panel, bool status)
+{
+	bool old = panel->dc_user;
+	int rc;
+
+	panel->dc_user = status;
+	rc = dsi_panel_refresh_dc(panel);
+	if (rc)
+		panel->dc_user = old;
+
+	return rc;
+}
+
 int dsi_panel_set_fod_hbm(struct dsi_panel *panel, bool status)
 {
 	int rc;
 
 	panel->fod_hbm_active = status;
+	if (status)
+		dsi_panel_refresh_dc(panel);
+
 	rc = dsi_panel_tx_cmd_set(panel, status ? DSI_CMD_SET_DISP_HBM_FOD_ON :
 				  DSI_CMD_SET_DISP_HBM_FOD_OFF, false);
 	if (rc)
@@ -892,6 +1016,8 @@ int dsi_panel_set_fod_hbm(struct dsi_panel *panel, bool status)
 		panel->hbm_enabled = panel->hbm_user || panel->hbm_auto;
 		if (panel->hbm_enabled)
 			rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_DISP_HBM_ON, false);
+		else
+			rc = dsi_panel_refresh_dc(panel);
 	}
 
 	return rc;
@@ -937,6 +1063,8 @@ int dsi_panel_set_hbm(struct dsi_panel *panel, bool status)
 	rc = dsi_panel_apply_hbm(panel);
 	if (rc)
 		panel->hbm_user = old;
+	else
+		rc = dsi_panel_refresh_dc(panel);
 
 	return rc;
 }
@@ -1008,7 +1136,7 @@ int dsi_panel_set_backlight(struct dsi_panel *panel, u32 bl_lvl)
 		rc = backlight_device_set_brightness(bl->raw_bd, bl_lvl);
 		break;
 	case DSI_BACKLIGHT_DCS:
-		rc = dsi_panel_update_backlight(panel, bl_lvl);
+		rc = dsi_panel_update_dc_backlight(panel, bl_lvl);
 		break;
 	case DSI_BACKLIGHT_EXTERNAL:
 		break;
@@ -2719,6 +2847,8 @@ const char *cmd_set_prop_map[DSI_CMD_SET_MAX] = {
 	"qcom,mdss-dsi-dispparam-hbm-off-command",
 	"qcom,mdss-dsi-doze-hbm-command",
 	"qcom,mdss-dsi-doze-lbm-command",
+	"qcom,mdss-dsi-dispparam-crc-dcip3-on-command",
+	"qcom,mdss-dsi-dispparam-crc-off-command",
 };
 
 /**
@@ -2786,6 +2916,8 @@ const char *cmd_set_state_map[DSI_CMD_SET_MAX] = {
 	"qcom,mdss-dsi-dispparam-hbm-off-command-state",
 	"qcom,mdss-dsi-doze-hbm-command-state",
 	"qcom,mdss-dsi-doze-lbm-command-state",
+	"qcom,mdss-dsi-dispparam-crc-dcip3-on-command-state",
+	"qcom,mdss-dsi-dispparam-crc-off-command-state",
 };
 
 /**
@@ -3687,6 +3819,11 @@ static int dsi_panel_parse_bl_config(struct dsi_panel *panel)
 		panel->bl_config.hbm_threshold = 0;
 	else
 		panel->bl_config.hbm_threshold = val;
+
+	/* 0: no DC dimming */
+	if (utils->read_u32(utils->data, "qcom,mdss-dsi-panel-dc-threshold",
+			    &panel->bl_config.dc_threshold))
+		panel->bl_config.dc_threshold = 0;
 	rc = 0;
 
 	rc = utils->read_u32(utils->data, "qcom,mdss-dsi-bl-ctrl-dcs-subtype",
@@ -6130,6 +6267,9 @@ int dsi_panel_set_lp1(struct dsi_panel *panel)
 	panel->hbm_user = false;
 	panel->hbm_auto = false;
 
+	/* doze ignores the brightness: the CRC would only darken it */
+	dsi_panel_dc_crc_off(panel);
+
 	/*
 	 * Consider LP1->LP2->LP1.
 	 * If the panel is already in LP mode, do not need to
@@ -7754,6 +7894,7 @@ int dsi_panel_disable(struct dsi_panel *panel)
 
 	/* Avoid sending panel off commands when ESD recovery is underway */
 	if (!atomic_read(&panel->esd_recovery_pending)) {
+		dsi_panel_dc_crc_off(panel);
 		/*
 		 * Need to set IBB/AB regulator mode to STANDBY,
 		 * if panel is going off from AOD mode.
@@ -7776,6 +7917,7 @@ int dsi_panel_disable(struct dsi_panel *panel)
 			rc = 0;
 		}
 	}
+	panel->dc_applied = false;
 	panel->panel_initialized = false;
 	panel->power_mode = SDE_MODE_DPMS_OFF;
 

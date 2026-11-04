@@ -628,6 +628,7 @@ sde_dsi_phy1: qcom,mdss_dsi_phy1@ae96400 {
 		qcom,mdss-dsi-panel-peak-brightness = <0x419ce0>;
 		qcom,mdss-dsi-panel-blackness-level = <0xc9e>;
 		qcom,dispparam-enabled;
+		qcom,mdss-dsi-panel-dc-threshold = <0x262>;
 		qcom,mdss-panel-on-dimming-delay = <0x78>;
 		qcom,disp-doze-backlight-threshold = <0x08>;
 		qcom,disp-fod-off-dimming-delay = <0x55>;
@@ -763,6 +764,7 @@ sde_dsi_phy1: qcom,mdss_dsi_phy1@ae96400 {
 		qcom,mdss-dsi-panel-peak-brightness = <0x419ce0>;
 		qcom,mdss-dsi-panel-blackness-level = <0xc9e>;
 		qcom,dispparam-enabled;
+		qcom,mdss-dsi-panel-dc-threshold = <0x262>;
 		qcom,mdss-panel-on-dimming-delay = <0x78>;
 		qcom,disp-doze-backlight-threshold = <0x08>;
 		qcom,disp-fod-off-dimming-delay = <0x55>;

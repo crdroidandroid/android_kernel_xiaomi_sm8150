@@ -152,6 +152,8 @@ struct dsi_backlight_config {
 	 * onto bl_min_level..bl_max_level.
 	 */
 	u32 hbm_threshold;
+	/* panel level at or below which DC dimming applies (0: no DC dimming) */
+	u32 dc_threshold;
 	/* current brightness value */
 	u32 brightness;
 	u32 bl_level;
@@ -395,6 +397,11 @@ struct dsi_panel {
 	bool doze_applied;
 	bool doze_hbm;
 	u32 doze_bl;
+	/* DC dimming: user switch survives screen off, dc_applied is CRC state */
+	bool dc_user;
+	bool dc_applied;
+	u32 dc_gain;
+	u32 dc_bl;
 	struct drm_panel drm_panel;
 	struct mipi_dsi_host *host;
 	struct device *parent;
@@ -651,6 +658,8 @@ int dsi_panel_i2c_tx_cmd_set(struct dsi_panel *panel);
 int dsi_panel_set_fod_hbm(struct dsi_panel *panel, bool status);
 
 int dsi_panel_set_hbm(struct dsi_panel *panel, bool status);
+
+int dsi_panel_set_dc(struct dsi_panel *panel, bool status);
 
 int dsi_panel_get_doze_mode(struct dsi_panel *panel);
 
