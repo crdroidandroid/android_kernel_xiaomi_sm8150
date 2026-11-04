@@ -6,10 +6,10 @@
  * upstream providers: gpucc/gcc clocks, the GPU_CX/GPU_GX GDSCs as power
  * domains, the gem_noc->EBI interconnect and the upstream adreno_smmu.
  *
- * GPU levels: stock voltage corners and bus votes from 257 MHz up, with
- * the top two levels of the MoZoiD v2 table from kondors1995's 4.14 kernel
- * (see qcom,gpu-pwrlevel-bins). ACD stays off (no AOP mailbox), so no
- * acd-level values, and L3 voting is off (no DCVS backend).
+ * GPU levels: the MoZoiD v2 table from kondors1995's 4.14 kernel on bin 0,
+ * stock corners on bin 1 (see qcom,gpu-pwrlevel-bins). ACD stays off (no
+ * AOP mailbox), so no acd-level values, and L3 voting is off (no DCVS
+ * backend).
  */
 
 #include <dt-bindings/clock/qcom,gpucc-sm8150.h>
@@ -72,7 +72,7 @@
 		 * kgsl-thermal-guard: the kernel's GPU and skin zones. KGSL
 		 * applies the slower of the two cooling devices, so neither
 		 * side can undo the other's limit. State N caps the GPU at
-		 * power level N (0 = no limit, 6 = 257 MHz).
+		 * power level N (0 = no limit, 4 = the lowest level).
 		 */
 		kgsl_thermal_guard: kgsl-thermal-guard {
 			#cooling-cells = <2>;
@@ -112,16 +112,24 @@
 
 		/*
 		 * Power levels per qfprom speed bin: 0 = SM8150, 1 = SM8150-AC
-		 * (855+/860). Both bins have 7 levels with the same four
-		 * lowest clocks, so index-based users (thermal cooling states,
-		 * BCL maps, the power HAL) mean the same clock on both; keep it
-		 * that way. qcom,level is the raw gfx.lvl arc the GMU votes
-		 * (64 LOW_SVS ... 320 NOM_L1). The bus votes index
-		 * qcom,bus-table-ddr. "Stock" is Xiaomi's 4.14 sm8150-v2.dtsi
-		 * for bin 0 and the raphael 5.4 DT for bin 1, which 4.14 lacks.
-		 * The voltage must not fall with rising clock: 715 MHz runs at
-		 * SVS_L2, so bin 0 has no 585 MHz level (stock NOM, above it)
-		 * and 615 MHz moves up to SVS_L2, the corner of stock 499.2 MHz.
+		 * (855+/860). Both bins have 5 levels, so index-based users
+		 * (thermal cooling states, BCL maps, the power HAL) see the same
+		 * shape on both: 0 is the top clock, 4 the lowest; keep it that
+		 * way. The bus votes index qcom,bus-table-ddr.
+		 *
+		 * Bin 0 (the phone) is MoZoiD's v2 table from kondors1995's 4.14
+		 * kernel, as shipped and tested here before. qcom,level is his
+		 * 4.14 vote; the GMU rounds it up to the next gfx.lvl arc (shown
+		 * per level), which puts each level about two arcs below stock
+		 * for its clock: 515 MHz runs at SVS, where stock runs 345 MHz,
+		 * and 340 MHz at MIN_SVS, one arc below stock's slowest level
+		 * (257 MHz at LOW_SVS). Stock levels at or below 585 MHz would
+		 * sit on higher corners than faster levels here, so there are
+		 * none.
+		 *
+		 * Bin 1 cannot be tested here and keeps stock corners and votes
+		 * (raphael's 5.4 DT; Xiaomi's 4.14 DT has no bin 1), trimmed to
+		 * 5 levels: 692 MHz (same corner as 675) and 257 MHz are left out.
 		 */
 		qcom,gpu-pwrlevel-bins {
 			#address-cells = <1>;
@@ -132,82 +140,62 @@
 				#address-cells = <1>;
 				#size-cells = <0>;
 				qcom,speed-bin = <0>;
-				/* Start at the lowest level, as stock (4.14 initial-pwrlevel 4 = 257 MHz) */
-				qcom,initial-pwrlevel = <6>;
+				/* Start at the lowest level, 340 MHz */
+				qcom,initial-pwrlevel = <4>;
 				qcom,throttle-pwrlevel = <0>;
 
-				/* 770 MHz: MoZoiD top, kept; NOM_L1 (was 297, same arc) */
+				/* 770 MHz: 297 -> NOM_L1 (320), bus 11/10/11 */
 				qcom,gpu-pwrlevel@0 {
 					reg = <0>;
 					qcom,gpu-freq = <770000000>;
-					qcom,level = <320>;
+					qcom,level = <297>;
 					qcom,bus-freq = <11>;
 					qcom,bus-min = <10>;
 					qcom,bus-max = <11>;
 				};
 
-				/* 715 MHz: MoZoiD, kept; SVS_L2 (was 201, same arc) */
+				/* 715 MHz: 201 -> SVS_L2 (224), bus 10/9/11 */
 				qcom,gpu-pwrlevel@1 {
 					reg = <1>;
 					qcom,gpu-freq = <715000000>;
-					qcom,level = <224>;
+					qcom,level = <201>;
 					qcom,bus-freq = <10>;
 					qcom,bus-min = <9>;
 					qcom,bus-max = <11>;
 				};
 
-				/* 615 MHz: SVS_L2 (was 192), votes of stock 499.2 MHz */
+				/* 615 MHz: 135 -> SVS_L1 (192), bus 9/8/10 */
 				qcom,gpu-pwrlevel@2 {
 					reg = <2>;
 					qcom,gpu-freq = <615000000>;
-					qcom,level = <224>;
+					qcom,level = <135>;
 					qcom,bus-freq = <9>;
 					qcom,bus-min = <8>;
-					qcom,bus-max = <11>;
+					qcom,bus-max = <10>;
 				};
 
-				/* 499.2 MHz: stock SVS_L2, bus 9/8/11 */
+				/* 515 MHz: 75 -> SVS (128), bus 8/8/9 */
 				qcom,gpu-pwrlevel@3 {
 					reg = <3>;
-					qcom,gpu-freq = <499200000>;
-					qcom,level = <224>;
-					qcom,bus-freq = <9>;
+					qcom,gpu-freq = <515000000>;
+					qcom,level = <75>;
+					qcom,bus-freq = <8>;
 					qcom,bus-min = <8>;
-					qcom,bus-max = <11>;
+					qcom,bus-max = <9>;
 				};
 
-				/* 427 MHz: stock SVS_L1, bus 6/5/7 */
+				/* 340 MHz: 25 -> MIN_SVS (48), bus 1/1/1 */
 				qcom,gpu-pwrlevel@4 {
 					reg = <4>;
-					qcom,gpu-freq = <427000000>;
-					qcom,level = <192>;
-					qcom,bus-freq = <6>;
-					qcom,bus-min = <5>;
-					qcom,bus-max = <7>;
+					qcom,gpu-freq = <340000000>;
+					qcom,level = <25>;
+					qcom,bus-freq = <1>;
+					qcom,bus-min = <1>;
+					qcom,bus-max = <1>;
 				};
 
-				/* 345 MHz: stock SVS, bus 3/3/5 */
 				qcom,gpu-pwrlevel@5 {
 					reg = <5>;
-					qcom,gpu-freq = <345000000>;
-					qcom,level = <128>;
-					qcom,bus-freq = <3>;
-					qcom,bus-min = <3>;
-					qcom,bus-max = <5>;
-				};
-
-				/* 257 MHz: stock LOW_SVS, bus 3/2/4 */
-				qcom,gpu-pwrlevel@6 {
-					reg = <6>;
-					qcom,gpu-freq = <257000000>;
-					qcom,level = <64>;
-					qcom,bus-freq = <3>;
-					qcom,bus-min = <2>;
-					qcom,bus-max = <4>;
-				};
-
-				qcom,gpu-pwrlevel@7 {
-					reg = <7>;
 					qcom,gpu-freq = <0>;
 					qcom,level = <0>;
 					qcom,bus-freq = <0>;
@@ -220,23 +208,13 @@
 				#address-cells = <1>;
 				#size-cells = <0>;
 				qcom,speed-bin = <1>;
-				/* Start at the lowest level, as stock (4.14 initial-pwrlevel 4 = 257 MHz) */
-				qcom,initial-pwrlevel = <6>;
+				/* Start at the lowest level, 345 MHz */
+				qcom,initial-pwrlevel = <4>;
 				qcom,throttle-pwrlevel = <0>;
 
-				/* 692 MHz: NOM_L1 (was 201), votes of stock 675 MHz */
+				/* 675 MHz: stock NOM_L1, bus 11/11/11 */
 				qcom,gpu-pwrlevel@0 {
 					reg = <0>;
-					qcom,gpu-freq = <692000000>;
-					qcom,level = <320>;
-					qcom,bus-freq = <11>;
-					qcom,bus-min = <11>;
-					qcom,bus-max = <11>;
-				};
-
-				/* 675 MHz: stock NOM_L1, bus 11/11/11 */
-				qcom,gpu-pwrlevel@1 {
-					reg = <1>;
 					qcom,gpu-freq = <675000000>;
 					qcom,level = <320>;
 					qcom,bus-freq = <11>;
@@ -245,8 +223,8 @@
 				};
 
 				/* 585 MHz: stock NOM, bus 10/9/11 */
-				qcom,gpu-pwrlevel@2 {
-					reg = <2>;
+				qcom,gpu-pwrlevel@1 {
+					reg = <1>;
 					qcom,gpu-freq = <585000000>;
 					qcom,level = <256>;
 					qcom,bus-freq = <10>;
@@ -255,8 +233,8 @@
 				};
 
 				/* 499.2 MHz: stock SVS_L2, bus 9/8/11 */
-				qcom,gpu-pwrlevel@3 {
-					reg = <3>;
+				qcom,gpu-pwrlevel@2 {
+					reg = <2>;
 					qcom,gpu-freq = <499200000>;
 					qcom,level = <224>;
 					qcom,bus-freq = <9>;
@@ -265,8 +243,8 @@
 				};
 
 				/* 427 MHz: stock SVS_L1, bus 6/5/9 */
-				qcom,gpu-pwrlevel@4 {
-					reg = <4>;
+				qcom,gpu-pwrlevel@3 {
+					reg = <3>;
 					qcom,gpu-freq = <427000000>;
 					qcom,level = <192>;
 					qcom,bus-freq = <6>;
@@ -275,8 +253,8 @@
 				};
 
 				/* 345 MHz: stock SVS, bus 4/3/5 */
-				qcom,gpu-pwrlevel@5 {
-					reg = <5>;
+				qcom,gpu-pwrlevel@4 {
+					reg = <4>;
 					qcom,gpu-freq = <345000000>;
 					qcom,level = <128>;
 					qcom,bus-freq = <4>;
@@ -284,18 +262,8 @@
 					qcom,bus-max = <5>;
 				};
 
-				/* 257 MHz: stock LOW_SVS, bus 3/2/4 */
-				qcom,gpu-pwrlevel@6 {
-					reg = <6>;
-					qcom,gpu-freq = <257000000>;
-					qcom,level = <64>;
-					qcom,bus-freq = <3>;
-					qcom,bus-min = <2>;
-					qcom,bus-max = <4>;
-				};
-
-				qcom,gpu-pwrlevel@7 {
-					reg = <7>;
+				qcom,gpu-pwrlevel@5 {
+					reg = <5>;
 					qcom,gpu-freq = <0>;
 					qcom,level = <0>;
 					qcom,bus-freq = <0>;
@@ -350,13 +318,15 @@
  * disabled here. Bind them to KGSL's kernel guard with graduated steps, so
  * a hot GPU loses its fastest levels first instead of falling off a cliff
  * (step_wise, 250 ms passive polling, one step per poll while heating):
- *   75 C: up to level 2, drops 770 then 715 MHz (cap 615 MHz). 770/715
- *         are above the stock clocks and cost the most per frame.
- *   85 C: up to level 5, on through 499.2 and 427 down to 345 MHz. The
- *         trip is stock 5.4's (sm8150-thermal.dtsi gpuss-max-step, 85 C
- *         passive, step_wise).
- *   95 C: level 6, 257 MHz at once. Stock 4.14's GPU trip (gpuss-max-step
- *         95 C passive); the zones' 110 C critical trip stays as is.
+ *   75 C: up to level 2, drops 770 then 715 MHz (cap 615 MHz). 770 MHz
+ *         needs NOM_L1 and 715 MHz SVS_L2, the two most expensive
+ *         corners; 615 MHz and below stay at SVS_L1 or lower.
+ *   85 C: up to level 4, on through 515 down to 340 MHz. The trip is
+ *         stock 5.4's (sm8150-thermal.dtsi gpuss-max-step, 85 C passive,
+ *         step_wise).
+ *   95 C: level 4, the lowest (340 MHz on bin 0) at once. Stock 4.14's GPU
+ *         trip (gpuss-max-step 95 C passive); the zones' 110 C critical
+ *         trip stays as is.
  * The 75/85 C maps start at state 0: these zones only poll while a passive
  * trip is crossed, and step_wise releases an instance whose lower state is
  * above 0 in two passes, so the last trip to release would leave its lower
@@ -379,7 +349,7 @@
 
 &{/thermal-zones/gpuss-max-step/cooling-maps} {
 	map0 {
-		cooling-device = <&kgsl_thermal_guard 0 5>;
+		cooling-device = <&kgsl_thermal_guard 0 4>;
 	};
 
 	map1 {
@@ -389,7 +359,7 @@
 
 	map2 {
 		trip = <&gpu_top_floor>;
-		cooling-device = <&kgsl_thermal_guard 6 6>;
+		cooling-device = <&kgsl_thermal_guard 4 4>;
 	};
 };
 
@@ -409,7 +379,7 @@
 
 &{/thermal-zones/gpuss-1-step/cooling-maps} {
 	map0 {
-		cooling-device = <&kgsl_thermal_guard 0 5>;
+		cooling-device = <&kgsl_thermal_guard 0 4>;
 	};
 
 	map1 {
@@ -419,7 +389,7 @@
 
 	map2 {
 		trip = <&gpu_bottom_floor>;
-		cooling-device = <&kgsl_thermal_guard 6 6>;
+		cooling-device = <&kgsl_thermal_guard 4 4>;
 	};
 };
 
@@ -432,9 +402,12 @@
  * on ours, levels 1/2 are 715 and 615 MHz. Back that up in the kernel by
  * clock, on quiet_therm alone (the daemon's main input, weight 3 of 4):
  *   48 C (clear 45 C, stock "normal" last step): guard 1-3, stepping down
- *        to 499.2 MHz, the fastest level on a stock-clock corner.
- *   51 C (clear 48 C, stock "tgame"): guard 4, 427 MHz, the clock stock
- *        mi_thermald picked at this temperature.
+ *        to 515 MHz, at SVS: about stock's 499.2 MHz clock, two arcs
+ *        cheaper.
+ *   51 C (clear 48 C, stock "tgame"): guard 4, the lowest level (340 MHz,
+ *        MIN_SVS). Stock asked for 427 MHz here; with no level between
+ *        515 and 340 MHz, take the cooler one, since 515 MHz is already
+ *        the 48 C cap.
  * quiet_therm stays the user-space zone mi_thermald reads; this second
  * zone on the same ADC_TM channel polls the thermistor (5 s, 2 s once
  * past a trip; skin temperature moves over minutes, mi_thermald polls at

@@ -8,8 +8,8 @@
  * msm-5.4 isolated cpu4/5 (lvl0) and cpu6/7 (lvl1); 6.12 has no core
  * isolation, so the big clusters are capped through cpufreq cooling instead:
  *   lvl0: gold (CPU4-6) capped at 1401.6 MHz, GPU level 2 (615 MHz)
- *   lvl1: gold and prime (CPU7) at their lowest OPP, GPU level 6, the
- *         lowest (257 MHz, as on 5.4 where level 4 was the lowest)
+ *   lvl1: gold and prime (CPU7) at their lowest OPP, GPU level 4, the
+ *         lowest (340 MHz; 5.4 also dropped to its lowest level here)
  *   lvl2: GPU at its lowest level
  * The level zones use hysteresis 0: the 6.12 core releases a passive trip
  * only once temp < trip - hysteresis, so 5.4's trip 1 / hysteresis 1 would
@@ -112,7 +112,7 @@
 
 				vbat_gpu1 {
 					trip = <&b_bcl_lvl1>;
-					cooling-device = <&kgsl_3d0 6 6>;
+					cooling-device = <&kgsl_3d0 4 4>;
 				};
 			};
 		};
