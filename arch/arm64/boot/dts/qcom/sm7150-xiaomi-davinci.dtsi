@@ -593,3 +593,32 @@
 &wifi {
 	qcom,ath10k-calibration-variant = "xiaomi_davinci";
 };
+
+/*
+ * ramoops in the layout of the downstream 4.14 kernel (2 MiB dmesg record
+ * with ECC + 2 MiB pmsg, no console), so the stock kernel can read back a
+ * panic of this kernel from /sys/fs/pstore.
+ */
+/ {
+	reserved-memory {
+		ramoops@9d800000 {
+			record-size = <0x200000>;
+			pmsg-size = <0x200000>;
+			ecc-size = <16>;
+			/delete-property/ console-size;
+		};
+	};
+};
+
+/* Warm restarts keep RAM, so ramoops survives a panic or reboot */
+&pm6150_pon {
+	qcom,ps-hold-warm-reset;
+};
+
+&soc {
+	restart@c264000 {
+		compatible = "qcom,pshold";
+		reg = <0x0 0x0c264000 0x0 0x4>;
+		qcom,restart-before-psci;
+	};
+};
