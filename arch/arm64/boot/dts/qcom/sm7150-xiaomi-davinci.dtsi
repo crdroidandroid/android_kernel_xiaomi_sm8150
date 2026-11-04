@@ -645,3 +645,4 @@
 
 #include "sm7150-xiaomi-davinci-qsee.dtsi"
 #include "sm7150-xiaomi-davinci-kgsl.dtsi"
+#include "sm7150-xiaomi-davinci-sde.dtsi"
