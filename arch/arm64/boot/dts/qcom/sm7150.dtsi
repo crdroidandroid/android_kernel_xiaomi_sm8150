@@ -910,7 +910,7 @@
 		};
 	};
 
-	soc: soc@0 {
+	soc: soc {
 		compatible = "simple-bus";
 
 		#address-cells = <2>;
