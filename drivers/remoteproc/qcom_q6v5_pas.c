@@ -267,7 +267,7 @@ release_dtb_firmware:
 	return ret;
 }
 
-static int adsp_start(struct rproc *rproc)
+static int __adsp_start(struct rproc *rproc)
 {
 	struct qcom_adsp *adsp = rproc->priv;
 	int ret;
@@ -366,6 +366,25 @@ disable_irqs:
 
 	/* Remove pointer to the loaded firmware, only valid in adsp_load() & adsp_start() */
 	adsp->firmware = NULL;
+
+	return ret;
+}
+
+/*
+ * Load and authenticate one remote at a time: two concurrent PAS
+ * init/load/auth_and_reset sequences (Android boots the ADSP and CDSP
+ * from parallel threads) reset sm7150 in TZ. msm-4.14 PIL loaded the
+ * subsystems one after another as well.
+ */
+static DEFINE_MUTEX(adsp_start_lock);
+
+static int adsp_start(struct rproc *rproc)
+{
+	int ret;
+
+	mutex_lock(&adsp_start_lock);
+	ret = __adsp_start(rproc);
+	mutex_unlock(&adsp_start_lock);
 
 	return ret;
 }
@@ -1566,6 +1585,9 @@ static const struct of_device_id adsp_of_match[] = {
 	{ .compatible = "qcom,sm6375-adsp-pas", .data = &sm6350_adsp_resource},
 	{ .compatible = "qcom,sm6375-cdsp-pas", .data = &sm8150_cdsp_resource},
 	{ .compatible = "qcom,sm6375-mpss-pas", .data = &sm6375_mpss_resource},
+	{ .compatible = "qcom,sm7150-adsp-pas", .data = &sm6350_adsp_resource},
+	{ .compatible = "qcom,sm7150-cdsp-pas", .data = &sm6350_cdsp_resource},
+	{ .compatible = "qcom,sm7150-mpss-pas", .data = &mpss_resource_init},
 	{ .compatible = "qcom,sm8150-adsp-pas", .data = &sm8150_adsp_resource},
 	{ .compatible = "qcom,sm8150-cdsp-pas", .data = &sm8150_cdsp_held_resource},
 	{ .compatible = "qcom,sm8150-mpss-pas", .data = &mpss_resource_init},
