@@ -640,6 +640,8 @@
 	qcom,ath10k-calibration-variant = "xiaomi_davinci";
 };
 
+#include "sm7150-xiaomi-davinci-icnss.dtsi"
+
 /*
  * ramoops in the layout of the downstream 4.14 kernel (2 MiB dmesg record
  * with ECC + 2 MiB pmsg, no console), so the stock kernel can read back a

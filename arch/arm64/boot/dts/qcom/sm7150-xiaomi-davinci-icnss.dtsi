@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * WCN3990 Wi-Fi through icnss2 and the CLO qcacld-3.0, as on raphael
+ * (sm8150-xiaomi-raphael-icnss.dtsi): the node is the msm-4.14 qcom,icnss
+ * one from davinci's sdmmagpie DT (SMMU SID 0x240, the 4.14 rails and
+ * CX/MX level) on the upstream sm7150 labels. The firmware runs on the
+ * modem; the ath10k wifi node stays disabled.
+ */
+
+&wifi {
+	status = "disabled";
+};
+
+&{/smp2p-modem} {
+	smp2p_wlan_1_in: qcom,smp2p-wlan-1-in {
+		qcom,entry-name = "wlan";
+		interrupt-controller;
+		#interrupt-cells = <2>;
+	};
+};
+
+&soc {
+	icnss: qcom,icnss@18800000 {
+		compatible = "qcom,icnss";
+		/* marks the Wi-Fi node for wlan_firmware_service, cnss_utils, cnss_nl and cnss_prealloc */
+		qcom,wlan;
+		reg = <0 0x18800000 0 0x800000>,
+		      <0 0xb0000000 0 0x10000>;
+		reg-names = "membase", "smmu_iova_ipa";
+		iommus = <&apps_smmu 0x240 0x1>;
+		qcom,iommu-dma-addr-pool = <0x0 0xa0000000 0x0 0x10000000>;
+		qcom,iommu-dma = "fastmap";
+		qcom,iommu-faults = "stall-disable", "non-fatal";
+		interrupts = <GIC_SPI 414 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 415 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 416 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 417 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 418 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 419 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 420 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 421 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 422 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 423 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 424 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 425 IRQ_TYPE_LEVEL_HIGH>;
+		/* QDSS on while WLAN is powered, as on raphael */
+		clocks = <&aoss_qmp>;
+		clock-names = "qdss";
+		qcom,hyp_enabled;
+		qcom,wlan-msa-memory = <0x100000>;
+		qcom,wlan-msa-fixed-region = <&wlan_msa_mem>;
+
+		vdd-cx-mx-supply = <&vreg_l9a_0p8>;
+		vdd-1.8-xo-supply = <&vreg_l1c_1p8>;
+		vdd-1.3-rfa-supply = <&vreg_l2c_1p3>;
+		vdd-3.3-ch0-supply = <&vreg_l10c_3p3>;
+		vdd-3.3-ch1-supply = <&vreg_l11c_3p3>;
+		qcom,vdd-cx-mx-config = <640000 640000>;
+
+		/* icnss looks this node up by name */
+		qcom,smp2p_map_wlan_1_in {
+			interrupts-extended = <&smp2p_wlan_1_in 0 IRQ_TYPE_LEVEL_HIGH>,
+					      <&smp2p_wlan_1_in 1 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "qcom,smp2p-force-fatal-error",
+					  "qcom,smp2p-early-crash-ind";
+		};
+	};
+};
