@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * davinci touchscreen: Goodix GT9886 on QUP i2c7 (i2c@a84000), for Xiaomi's
+ * GT9886 driver (CONFIG_TOUCHSCREEN_XIAOMI_GT9886, as on raphael) instead of
+ * the upstream GTx8 one. Values from the device tree davinci's 4.14 kernel
+ * boots with: IRQ gpio9, reset gpio8, AVDD switch gpio5, vtouch = L6C, and
+ * the f10 configuration/firmware (built in, firmware/davinci).
+ */
+
+#include <dt-bindings/interrupt-controller/irq.h>
+
+/delete-node/ &touchscreen;
+
+&i2c7 {
+	touchscreen: touchscreen@5d {
+		compatible = "goodix,gt9889";
+		reg = <0x5d>;
+
+		interrupts-extended = <&tlmm 9 IRQ_TYPE_EDGE_FALLING>;
+
+		goodix,reset-gpio = <&tlmm 8 GPIO_ACTIVE_HIGH>;
+		goodix,irq-gpio = <&tlmm 9 GPIO_ACTIVE_HIGH>;
+		goodix,irq-flags = <IRQ_TYPE_EDGE_FALLING>;
+		goodix,avdd-gpio = <&tlmm 5 GPIO_ACTIVE_HIGH>;
+		goodix,power-on-delay-us = <300000>;
+		goodix,power-off-delay-us = <5000>;
+		vtouch-supply = <&vreg_l6c_3p0>;
+		vtouch-load = <600000>;
+
+		goodix,cfg-name = "goodix_gt9886_cfg_f10.bin";
+		normal-cfg;
+
+		goodix,panel-max-id = <10>;
+		goodix,panel-max-x = <1079>;
+		goodix,panel-max-y = <2339>;
+		goodix,panel-max-w = <127>;
+		goodix,panel-max-p = <127>;
+		goodix,panel-max-fod = <127>;
+
+		pinctrl-0 = <&ts_active>;
+		pinctrl-1 = <&ts_int_suspend &ts_reset_suspend>;
+		pinctrl-names = "pmx_ts_active", "pmx_ts_suspend";
+
+		sensor0 {
+			goodix,fw-name = "goodix_gt9886_fw_f10.bin";
+			goodix,limit-name = "goodix_gt9886_limit_f10_second.tporder";
+			goodix,x2x;
+			goodix,y2y;
+		};
+
+		sensor1 {
+			goodix,fw-name = "goodix_gt9886_fw_f10.bin";
+			goodix,limit-name = "goodix_gt9886_limit_f10_first.tporder";
+		};
+	};
+};
+
+&tlmm {
+	ts_active: ts-active-state {
+		pins = "gpio9", "gpio8";
+		function = "gpio";
+		drive-strength = <16>;
+		bias-pull-up;
+	};
+
+	ts_int_suspend: ts-int-suspend-state {
+		pins = "gpio9";
+		function = "gpio";
+		drive-strength = <16>;
+		bias-pull-up;
+	};
+
+	ts_reset_suspend: ts-reset-suspend-state {
+		pins = "gpio8";
+		function = "gpio";
+		drive-strength = <16>;
+		bias-disable;
+		output-high;
+	};
+};
