@@ -679,4 +679,5 @@
 #include "sm7150-xiaomi-davinci-battery.dtsi"
 #include "sm7150-xiaomi-davinci-charging.dtsi"
 #include "sm7150-xiaomi-davinci-touch.dtsi"
+#include "sm7150-xiaomi-davinci-nfc.dtsi"
 #include "sm7150-xiaomi-davinci-sde.dtsi"

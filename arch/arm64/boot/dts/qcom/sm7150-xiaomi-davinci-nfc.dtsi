@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * NFC for the vendor NFC HAL: davinci's NXP NQ controller on the Qualcomm
+ * NCI driver (drivers/nfc/qti, /dev/nq-nci) instead of upstream nxp-nci.
+ * Same node as sm8150-xiaomi-raphael.dts; the GPIOs follow the device tree
+ * davinci's downstream 4.14 kernel boots with (qcom,nq-nci on i2c@888000:
+ * irq 37, ven 67, firm 36, clkreq 31).
+ */
+
+/delete-node/ &nxp;
+
+&i2c2 {
+	nq@28 {
+		compatible = "qcom,sn-nci";
+		reg = <0x28>;
+		qcom,sn-irq = <&tlmm 37 0x00>;
+		qcom,sn-ven = <&tlmm 67 0x00>;
+		qcom,sn-firm = <&tlmm 36 0x00>;
+		qcom,sn-clkreq = <&tlmm 31 0x00>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <37 0>;
+		interrupt-names = "nfc_irq";
+		/* Not selected by the driver, as on msm-5.4 */
+		pinctrl-names = "nfc_active", "nfc_suspend";
+		pinctrl-0 = <&nfc_int_active &nfc_default>;
+		pinctrl-1 = <&nfc_int_suspend &nfc_sleep>;
+	};
+};
+
+/* 4.14 sdmmagpie-pinctrl.dtsi nfc_int states; ven/firm/clkreq: nfc_default/nfc_sleep */
+&tlmm {
+	nfc_int_active: nfc-int-active-state {
+		pins = "gpio37";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	nfc_int_suspend: nfc-int-suspend-state {
+		pins = "gpio37";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+};
