@@ -411,16 +411,57 @@
 	};
 };
 
+/*
+ * DSPs and the modem, loaded through TZ (PAS) from the modem partition's
+ * image/ directory with the stock firmware names (as raphael). sm7150 has
+ * no SLPI: the sensors run on the ADSP.
+ */
 &remoteproc_adsp {
-	firmware-name = "qcom/sm7150/xiaomi/davinci/adsp.mbn";
+	firmware-name = "adsp.mdt";
+	status = "okay";
+
+	/*
+	 * As the 4.14 sdmmagpie DT: the adsprpc pool is not hyp-assigned
+	 * (restrict-access; TZ rejects it here), and the audio PD's remote
+	 * heap goes to LPASS + ADSP_HEAP (qcom,adsp-remoteheap-vmid = <22 37>).
+	 */
+	glink-edge {
+		fastrpc {
+			qcom,vmids = <QCOM_SCM_VMID_LPASS QCOM_SCM_VMID_ADSP_HEAP>;
+		};
+	};
 };
 
 &remoteproc_cdsp {
-	firmware-name = "qcom/sm7150/xiaomi/davinci/cdsp.mbn";
+	firmware-name = "cdsp.mdt";
+	status = "okay";
 };
 
 &remoteproc_mpss {
-	firmware-name = "qcom/sm7150/xiaomi/davinci/modem.mbn";
+	firmware-name = "modem.mdt";
+	status = "okay";
+};
+
+/ {
+	/* Android's msm-4.14/5.4 DSP boot triggers (/sys/kernel/boot_<dsp>/boot) */
+	davinci-dsp-boot {
+		compatible = "xiaomi,raphael-dsp-boot";
+		qcom,adsp = <&remoteproc_adsp>;
+		qcom,cdsp = <&remoteproc_cdsp>;
+	};
+
+	/*
+	 * msm subsystem-restart interface for the vendor stack: pm-service
+	 * holds /dev/subsys_modem open, libmdmdetect finds the modem at
+	 * 4080000.qcom,mss/subsys0.
+	 */
+	subsys-compat {
+		compatible = "raphael,msm-subsys-compat";
+		rprocs = <&remoteproc_mpss>;
+		subsys-names = "modem";
+		subsys-ids = <0>;
+		ssr-names = "mpss";
+	};
 };
 
 &tlmm {
