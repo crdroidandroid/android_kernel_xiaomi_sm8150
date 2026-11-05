@@ -27,8 +27,10 @@
 		compatible = "qcom,kgsl-3d0", "qcom,kgsl-3d";
 		label = "kgsl-3d0";
 		reg = <0x0 0x05000000 0x0 0x40000>,
-		      <0x0 0x05061000 0x0 0x800>;
-		reg-names = "kgsl_3d0_reg_memory", "cx_dbgc";
+		      <0x0 0x05061000 0x0 0x800>,
+		      <0x0 0x0509e000 0x0 0x1000>;
+		/* cx_misc: the GPU's LLCC system cache control, as on 4.14 */
+		reg-names = "kgsl_3d0_reg_memory", "cx_dbgc", "cx_misc";
 		interrupts = <GIC_SPI 300 IRQ_TYPE_LEVEL_HIGH>;
 		interrupt-names = "kgsl_3d0_irq";
 
