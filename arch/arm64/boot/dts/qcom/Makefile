@@ -8,3 +8,4 @@ DTC_FLAGS_sm7150-xiaomi-davinci-samsung := -@
 DTC_FLAGS_sm7150-xiaomi-davinci-visionox := -@
 dtb-$(CONFIG_ARCH_QCOM)	+= sm7150-xiaomi-davinci-samsung.dtb
 dtb-$(CONFIG_ARCH_QCOM)	+= sm7150-xiaomi-davinci-visionox.dtb
+dtb-$(CONFIG_ARCH_QCOM)	+= sm7150-xiaomi-davinci-overlay.dtbo

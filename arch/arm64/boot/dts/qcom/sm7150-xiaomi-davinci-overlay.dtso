@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Device tree overlay for the dtbo partition of the Xiaomi Mi 9T (davinci).
+ *
+ * ABL applies the dtbo entry whose qcom,board-id matches the board on top
+ * of the kernel's dtb and refuses to boot without one. ABL also merges the
+ * overlay's root properties into the dtb (the downstream dtbo turned the
+ * root compatible into qcom,sdmmagpie). All of davinci's configuration
+ * lives in the sm7150-xiaomi-davinci-*.dts files, so the overlay carries
+ * only the board-id and changes nothing, as raphael's does.
+ *
+ * ABL's libufdt fails an overlay without a __fixups__ node, so the overlay
+ * references one label of the dtb, which is built with -@.
+ */
+
+/dts-v1/;
+/plugin/;
+
+/ {
+	qcom,board-id = <0x28 0x00>;
+};
+
+&soc {
+};
