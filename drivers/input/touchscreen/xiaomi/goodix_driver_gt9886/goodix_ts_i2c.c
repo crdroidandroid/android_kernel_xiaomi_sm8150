@@ -164,10 +164,11 @@ static int goodix_parse_dt(struct device_node *node,
 		board_data->reset_gpio = r;
 	}
 
+	/* Optional: davinci powers VDD from the vtouch regulator instead */
 	r = of_get_named_gpio(node, "goodix,vdd-gpio", 0);
 	if (r < 0) {
-		ts_err("Invalid vdd-gpio in dt: %d", r);
-		return -EINVAL;
+		ts_info("No vdd-gpio in dt: %d", r);
+		board_data->vdd_gpio = -1;
 	} else {
 		ts_info("Parse vdd-gpio[%d] from dt", r);
 		board_data->vdd_gpio = r;

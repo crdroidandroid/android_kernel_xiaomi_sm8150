@@ -1211,6 +1211,15 @@ static int goodix_ts_power_init(struct goodix_ts_core *core_data)
 	gpio_direction_output(ts_bdata->reset_gpio, 0);
 	gpio_direction_output(ts_bdata->irq_gpio, 1);
 
+	/* Optional AVDD regulator (davinci: L6C); raphael switches GPIOs only */
+	core_data->avdd = devm_regulator_get_optional(core_data->ts_dev->dev,
+						      ts_bdata->avdd_name);
+	if (IS_ERR(core_data->avdd)) {
+		if (PTR_ERR(core_data->avdd) != -ENODEV)
+			return PTR_ERR(core_data->avdd);
+		core_data->avdd = NULL;
+	}
+
 	return 0;
 }
 
@@ -1227,7 +1236,17 @@ int goodix_ts_power_on(struct goodix_ts_core *core_data)
 	ts_err("enter::%s\n", __func__);
 	if (core_data->power_on)
 		return 0;
-	gpio_direction_output(ts_bdata->vdd_gpio, 1);
+	if (core_data->avdd) {
+		if (ts_bdata->avdd_load)
+			regulator_set_load(core_data->avdd, ts_bdata->avdd_load);
+		r = regulator_enable(core_data->avdd);
+		if (r) {
+			ts_err("Failed to enable avdd regulator, r:%d", r);
+			return r;
+		}
+	}
+	if (gpio_is_valid((int)ts_bdata->vdd_gpio))
+		gpio_direction_output(ts_bdata->vdd_gpio, 1);
 	gpio_direction_output(ts_bdata->avdd_gpio, 1);
 	core_data->power_on = 1;
 	return r;
@@ -1246,8 +1265,11 @@ int goodix_ts_power_off(struct goodix_ts_core *core_data)
 	ts_info("Device power off");
 	if (!core_data->power_on)
 		return 0;
-	gpio_direction_output(ts_bdata->vdd_gpio, 0);
+	if (gpio_is_valid((int)ts_bdata->vdd_gpio))
+		gpio_direction_output(ts_bdata->vdd_gpio, 0);
 	gpio_direction_output(ts_bdata->avdd_gpio, 0);
+	if (core_data->avdd)
+		regulator_disable(core_data->avdd);
 	core_data->power_on = 0;
 	return r;
 }
@@ -1332,11 +1354,14 @@ static int goodix_ts_gpio_setup(struct goodix_ts_core *core_data)
 	}
 
 	/* the supplies are switched by GPIOs; goodix_ts_power_on() set them */
-	r = devm_gpio_request_one(&core_data->pdev->dev, ts_bdata->vdd_gpio,
-				  GPIOF_OUT_INIT_HIGH, "ts_vdd_gpio");
-	if (r < 0) {
-		ts_err("Failed to request vdd gpio, r:%d", r);
-		return r;
+	if (gpio_is_valid((int)ts_bdata->vdd_gpio)) {
+		r = devm_gpio_request_one(&core_data->pdev->dev,
+					  ts_bdata->vdd_gpio,
+					  GPIOF_OUT_INIT_HIGH, "ts_vdd_gpio");
+		if (r < 0) {
+			ts_err("Failed to request vdd gpio, r:%d", r);
+			return r;
+		}
 	}
 
 	r = devm_gpio_request_one(&core_data->pdev->dev, ts_bdata->avdd_gpio,
