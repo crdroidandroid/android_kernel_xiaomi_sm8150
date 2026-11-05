@@ -249,6 +249,17 @@ int a6xx_receive_ack_cmd(struct a6xx_gmu_device *gmu, void *rcvd,
 		return 0;
 	}
 
+	/*
+	 * The A615/A618 GMU firmware (msm-4.14 era) echoes the request header
+	 * with the size field cleared; msm-4.14 matched acks by sequence
+	 * number only. Accept a matching id and sequence number.
+	 */
+	if (MSG_HDR_GET_SEQNUM(ret_cmd->sent_hdr) == MSG_HDR_GET_SEQNUM(req_hdr) &&
+	    MSG_HDR_GET_ID(ret_cmd->sent_hdr) == MSG_HDR_GET_ID(req_hdr)) {
+		memcpy(&ret_cmd->results, ack, MSG_HDR_GET_SIZE(hdr) << 2);
+		return 0;
+	}
+
 	/* Didn't find the sender, list the waiter */
 	dev_err_ratelimited(GMU_PDEV_DEV(device),
 		"HFI ACK: Cannot find sender for 0x%8.8x Waiter: 0x%8.8x\n",
