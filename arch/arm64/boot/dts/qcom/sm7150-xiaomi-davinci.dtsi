@@ -671,9 +671,11 @@
 
 /*
  * UIO view of the rmtfs buffer for the vendor rmt_storage daemon, as
- * msm_sharedmem published it on the downstream kernel.
+ * msm_sharedmem published it on the downstream kernel. Under soc, so the
+ * vendor SELinux label (/devices/platform/soc/0.qcom,rmtfs_sharedmem/uio)
+ * applies and rmt_storage can find it (as raphael).
  */
-/ {
+&soc {
 	qcom,rmtfs_sharedmem@0 {
 		compatible = "qcom,sharedmem-uio";
 		reg = <0x0 0x0 0x0 0x200000>;
