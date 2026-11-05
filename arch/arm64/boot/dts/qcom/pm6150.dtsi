@@ -34,13 +34,13 @@
 };
 
 &spmi_bus {
-	pm6150_lsid0: pmic@0 {
+	pm6150_lsid0: qcom,pm6150@0 {
 		compatible = "qcom,pm6150", "qcom,spmi-pmic";
 		reg = <0x0 SPMI_USID>;
 		#address-cells = <1>;
 		#size-cells = <0>;
 
-		pm6150_pon: pon@800 {
+		pm6150_pon: qcom,power-on@800 {
 			compatible = "qcom,pm8998-pon";
 			reg = <0x800>;
 			mode-bootloader = <0x2>;
@@ -192,7 +192,7 @@
 			status = "disabled";
 		};
 
-		pm6150_rtc: rtc@6000 {
+		pm6150_rtc: qcom,pm6150_rtc {
 			compatible = "qcom,pm8941-rtc";
 			reg = <0x6000>, <0x6100>;
 			reg-names = "rtc", "alarm";
@@ -219,13 +219,13 @@
 		};
 	};
 
-	pm6150_lsid1: pmic@1 {
+	pm6150_lsid1: qcom,pm6150@1 {
 		compatible = "qcom,pm6150", "qcom,spmi-pmic";
 		reg = <0x1 SPMI_USID>;
 		#address-cells = <1>;
 		#size-cells = <0>;
 
-		pm6150_vib: vibrator@5300 {
+		pm6150_vib: qcom,vibrator@5300 {
 			compatible = "qcom,pm6150-vib", "qcom,pmi632-vib";
 			reg = <0x5300>;
 			status = "disabled";
