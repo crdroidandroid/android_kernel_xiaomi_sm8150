@@ -408,7 +408,7 @@ int qg_adjust_sys_soc(struct qpnp_qg *chip)
 		rc = qg_get_vbat_avg(chip, &vbat_uv);
 		if (!rc && (vbat_uv >= (vcutoff_uv + VBAT_LOW_HYST_UV))) {
 			soc = 1;
-			qg_dbg(chip, QG_DEBUG_SOC, "vbat_uv=%duV holding SOC to 1%\n",
+			qg_dbg(chip, QG_DEBUG_SOC, "vbat_uv=%duV holding SOC to 1%%\n",
 						vbat_uv);
 		}
 	}
@@ -462,7 +462,7 @@ static void get_next_update_time(struct qpnp_qg *chip)
 
 static bool is_scaling_required(struct qpnp_qg *chip)
 {
-	bool input_present = is_input_present(chip);
+	bool input_present = qg_is_input_present(chip);
 
 	if (!chip->profile_loaded)
 		return false;
@@ -521,7 +521,7 @@ static bool maint_soc_timeout(struct qpnp_qg *chip)
 static void update_msoc(struct qpnp_qg *chip)
 {
 	int rc = 0, sdam_soc, batt_temp = 0;
-	bool input_present = is_input_present(chip);
+	bool input_present = qg_is_input_present(chip);
 
 	if (chip->catch_up_soc > chip->msoc) {
 		/* SOC increased */

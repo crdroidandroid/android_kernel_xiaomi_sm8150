@@ -6,7 +6,9 @@
 #ifndef __QG_UTIL_H__
 #define __QG_UTIL_H__
 
+#ifndef MAX_STEP_CHG_ENTRIES
 #define MAX_STEP_CHG_ENTRIES	8
+#endif
 
 int qg_read(struct qpnp_qg *chip, u32 addr, u8 *val, int len);
 int qg_write(struct qpnp_qg *chip, u32 addr, u8 *val, int len);
@@ -19,9 +21,9 @@ int get_fifo_done_time(struct qpnp_qg *chip, bool rt, int *time_ms);
 int get_rtc_time(unsigned long *rtc_time);
 bool is_usb_present(struct qpnp_qg *chip);
 bool is_dc_present(struct qpnp_qg *chip);
-bool is_input_present(struct qpnp_qg *chip);
+bool qg_is_input_present(struct qpnp_qg *chip);
 bool is_parallel_enabled(struct qpnp_qg *chip);
-bool is_cp_available(struct qpnp_qg *chip);
+bool qg_is_cp_available(struct qpnp_qg *chip);
 bool is_parallel_available(struct qpnp_qg *chip);
 int qg_write_monotonic_soc(struct qpnp_qg *chip, int msoc);
 int qg_get_battery_temp(struct qpnp_qg *chip, int *batt_temp);
@@ -30,7 +32,7 @@ int qg_get_battery_voltage(struct qpnp_qg *chip, int *vbat_uv);
 int qg_get_vbat_avg(struct qpnp_qg *chip, int *vbat_uv);
 s64 qg_iraw_to_ua(struct qpnp_qg *chip, int iraw);
 int qg_get_ibat_avg(struct qpnp_qg *chip, int *ibat_ua);
-bool is_chan_valid(struct qpnp_qg *chip, enum qg_ext_iio_channels chan);
+bool qg_is_chan_valid(struct qpnp_qg *chip, enum qg_ext_iio_channels chan);
 int qg_read_iio_chan(struct qpnp_qg *chip,
 	enum qg_ext_iio_channels chan, int *val);
 int qg_write_iio_chan(struct qpnp_qg *chip,
