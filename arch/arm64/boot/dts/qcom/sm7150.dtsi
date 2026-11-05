@@ -3405,7 +3405,12 @@
 
 			status = "disabled";
 
-			usb_1_dwc3: usb@a600000 {
+			/*
+			 * dwc3@, not usb@: the UDC is then "a600000.dwc3", the name the
+			 * downstream vendor init and USB gadget HAL write to
+			 * /config/usb_gadget/g1/UDC (vendor.usb.controller).
+			 */
+			usb_1_dwc3: dwc3@a600000 {
 				compatible = "snps,dwc3";
 				reg = <0x0 0x0a600000 0x0 0xe000>;
 
