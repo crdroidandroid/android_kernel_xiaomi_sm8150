@@ -2131,6 +2131,227 @@ static struct msm_vidc_platform_data sm8150_data = {
 	.max_inst_count = MAX_SUPPORTED_INSTANCES,
 };
 
+/*
+ * sdmmagpie (SM7150, davinci): VPU5/IRIS1 like sm8150, from msm-4.14's
+ * sdmmagpie_data. Codec data equals sm8150's; the common data differs in
+ * decode batching (off), max-hw-load (4K30 + 1080p30) and three secure
+ * instances. The codec capabilities are sm8150's with the overall limits
+ * cut to sdmmagpie's 4096x2304 frame and its hw load (2x, as sm8150).
+ */
+static struct msm_vidc_codec_capability sdmmagpie_capabilities[] = {
+	/* {cap_type, domains, codecs, min, max, step_size, default_value,} */
+	{CAP_FRAME_WIDTH, DOMAINS_ALL, CODECS_ALL, 128, 4096, 1, 1920},
+	{CAP_FRAME_HEIGHT, DOMAINS_ALL, CODECS_ALL, 128, 4096, 1, 1080},
+	/* (8192 * 4320) / 256 */
+	{CAP_MBS_PER_FRAME, DOMAINS_ALL, CODECS_ALL, 64, 36864, 1, 36864},
+	/* ((1920 * 1088) / 256) * 960 fps */
+	{CAP_MBS_PER_SECOND, DOMAINS_ALL, CODECS_ALL, 64, 6220800, 1, 6220800},
+	{CAP_FRAMERATE, DOMAINS_ALL, CODECS_ALL, 1, 960, 1, 30},
+	{CAP_OPERATINGRATE, DOMAINS_ALL, CODECS_ALL, 1, INT_MAX, 1, 30},
+	{CAP_BITRATE, DOMAINS_ALL, CODECS_ALL, 1, 220000000, 1, 20000000},
+	{CAP_BITRATE, ENC, HEVC, 1, 160000000, 1, 20000000},
+	{CAP_CABAC_BITRATE, ENC, H264, 1, 160000000, 1, 20000000},
+	{CAP_SCALE_X, ENC, CODECS_ALL, 8192, 65536, 1, 8192},
+	{CAP_SCALE_Y, ENC, CODECS_ALL, 8192, 65536, 1, 8192},
+	{CAP_SCALE_X, DEC, CODECS_ALL, 65536, 65536, 1, 65536},
+	{CAP_SCALE_Y, DEC, CODECS_ALL, 65536, 65536, 1, 65536},
+	{CAP_BFRAME, ENC, H264|HEVC, 0, 1, 1, 0},
+	{CAP_HIER_P_NUM_ENH_LAYERS, ENC, H264|HEVC, 0, 6, 1, 0},
+	{CAP_LTR_COUNT, ENC, H264|HEVC, 0, 2, 1, 0},
+	/* ((4096 * 2304) / 256) * 60 fps */
+	{CAP_MBS_PER_SECOND_POWER_SAVE, ENC, CODECS_ALL,
+		0, 2211840, 1, 2211840},
+	{CAP_I_FRAME_QP, ENC, H264|HEVC, 0, 51, 1, 10},
+	{CAP_P_FRAME_QP, ENC, H264|HEVC, 0, 51, 1, 20},
+	{CAP_B_FRAME_QP, ENC, H264|HEVC, 0, 51, 1, 20},
+	{CAP_I_FRAME_QP, ENC, VP8|VP9, 0, 127, 1, 20},
+	{CAP_P_FRAME_QP, ENC, VP8|VP9, 0, 127, 1, 40},
+	{CAP_B_FRAME_QP, ENC, VP8|VP9, 0, 127, 1, 40},
+	/* 128 slices */
+	{CAP_SLICE_BYTE, ENC, H264|HEVC, 1, 128, 1, 10},
+	{CAP_SLICE_MB, ENC, H264|HEVC, 1, 128, 1, 10},
+	{CAP_MAX_VIDEOCORES, DOMAINS_ALL, CODECS_ALL, 0, 1, 1, 1},
+
+	/* VP8 specific */
+	{CAP_FRAME_WIDTH, ENC|DEC, VP8, 128, 4096, 1, 1920},
+	{CAP_FRAME_HEIGHT, ENC|DEC, VP8, 128, 4096, 1, 1080},
+	/* (4096 * 2304) / 256 */
+	{CAP_MBS_PER_FRAME, ENC|DEC, VP8, 64, 36864, 1, 8160},
+	/* ((4096 * 2304) / 256) * 120 */
+	{CAP_MBS_PER_SECOND, ENC|DEC, VP8, 64, 4423680, 1, 244800},
+	{CAP_BFRAME, ENC, VP8, 0, 0, 1, 0},
+	{CAP_FRAMERATE, ENC, VP8, 1, 60, 1, 30},
+	{CAP_FRAMERATE, DEC, VP8, 1, 120, 1, 30},
+	{CAP_BITRATE, ENC, VP8, 1, 74000000, 1, 20000000},
+	{CAP_BITRATE, DEC, VP8, 1, 100000000, 1, 20000000},
+
+	/* Mpeg2 decoder specific */
+	{CAP_FRAME_WIDTH, DEC, MPEG2, 128, 1920, 1, 1920},
+	{CAP_FRAME_HEIGHT, DEC, MPEG2, 128, 1920, 1, 1080},
+	/* (1920 * 1088) / 256 */
+	{CAP_MBS_PER_FRAME, DEC, MPEG2, 64, 8160, 1, 8160},
+	/* ((1920 * 1088) / 256) * 30*/
+	{CAP_MBS_PER_SECOND, DEC, MPEG2, 64, 244800, 1, 244800},
+	{CAP_FRAMERATE, DEC, MPEG2, 1, 30, 1, 30},
+	{CAP_BITRATE, DEC, MPEG2, 1, 40000000, 1, 20000000},
+
+	/* Secure usecase specific */
+	{CAP_SECURE_FRAME_WIDTH, DOMAINS_ALL, CODECS_ALL, 128, 4096, 1, 1920},
+	{CAP_SECURE_FRAME_HEIGHT, DOMAINS_ALL, CODECS_ALL, 128, 4096, 1, 1080},
+	/* (4096 * 2304) / 256 */
+	{CAP_SECURE_MBS_PER_FRAME, DOMAINS_ALL, CODECS_ALL, 64, 36864, 1, 36864},
+	{CAP_SECURE_BITRATE, DOMAINS_ALL, CODECS_ALL, 1, 40000000, 1, 20000000},
+
+	/* Batch Mode Decode */
+	{CAP_BATCH_MAX_MB_PER_FRAME, DEC, CODECS_ALL, 64, 34816, 1, 34816},
+	/* (4096 * 2176) / 256 */
+	{CAP_BATCH_MAX_FPS, DEC, CODECS_ALL, 1, 120, 1, 120},
+
+	/* Lossless encoding usecase specific */
+	{CAP_LOSSLESS_FRAME_WIDTH, ENC, H264|HEVC, 128, 4096, 1, 1920},
+	{CAP_LOSSLESS_FRAME_HEIGHT, ENC, H264|HEVC, 128, 4096, 1, 1080},
+	/* (4096 * 2304) / 256 */
+	{CAP_LOSSLESS_MBS_PER_FRAME, ENC, H264|HEVC, 64, 36864, 1, 36864},
+
+	/* All intra encoding usecase specific */
+	{CAP_ALLINTRA_MAX_FPS, ENC, H264|HEVC, 1, 240, 1, 30},
+
+	/* Image specific */
+	{CAP_HEVC_IMAGE_FRAME_WIDTH, ENC, HEVC, 128, 512, 1, 512},
+	{CAP_HEVC_IMAGE_FRAME_HEIGHT, ENC, HEVC, 128, 512, 1, 512},
+	{CAP_HEIC_IMAGE_FRAME_WIDTH, ENC, HEVC, 512, 16384, 1, 16384},
+	{CAP_HEIC_IMAGE_FRAME_HEIGHT, ENC, HEVC, 512, 16384, 1, 16384},
+
+	/* Level for AVC and HEVC encoder specific.
+	   Default for levels is UNKNOWN value. But if we use unknown
+	   value here to set as default, max value needs to be set to
+	   unknown as well, which creates a problem of allowing client
+	   to set higher level than supported */
+	{CAP_H264_LEVEL, ENC, H264, V4L2_MPEG_VIDEO_H264_LEVEL_1_0,
+	                            V4L2_MPEG_VIDEO_H264_LEVEL_6_0, 1,
+	                            V4L2_MPEG_VIDEO_H264_LEVEL_6_0},
+	{CAP_HEVC_LEVEL, ENC, HEVC, V4L2_MPEG_VIDEO_HEVC_LEVEL_1,
+	                            V4L2_MPEG_VIDEO_HEVC_LEVEL_6, 1,
+	                            V4L2_MPEG_VIDEO_HEVC_LEVEL_6},
+
+	/* Level for AVC and HEVC decoder specific */
+	{CAP_H264_LEVEL, DEC, H264, V4L2_MPEG_VIDEO_H264_LEVEL_1_0,
+	                            V4L2_MPEG_VIDEO_H264_LEVEL_6_1, 1,
+	                            V4L2_MPEG_VIDEO_H264_LEVEL_5_0},
+	{CAP_HEVC_LEVEL, DEC, HEVC, V4L2_MPEG_VIDEO_HEVC_LEVEL_1,
+	                            V4L2_MPEG_VIDEO_HEVC_LEVEL_6_1, 1,
+	                            V4L2_MPEG_VIDEO_HEVC_LEVEL_5},
+};
+
+static struct msm_vidc_common_data sdmmagpie_common_data[] = {
+	{
+		.key = "qcom,never-unload-fw",
+		.value = 1,
+	},
+	{
+		.key = "qcom,sw-power-collapse",
+		.value = 1,
+	},
+	{
+		.key = "qcom,domain-attr-non-fatal-faults",
+		.value = 1,
+	},
+	{
+		.key = "qcom,max-secure-instances",
+		.value = 3,             /*
+					 * As per design driver allows 3rd
+					 * instance as well since the secure
+					 * flags were updated later for the
+					 * current instance. Hence total
+					 * secure sessions would be
+					 * max-secure-instances + 1.
+					 */
+	},
+	{
+		.key = "qcom,max-hw-load",
+		.value = 3110400,       /*
+					 * 1920x1088/256 MBs@480fps. It is less
+					 * any other usecases (ex:
+					 * 3840x2176@120fps, 4096x2176@96ps,
+					 * 7680x4320@30fps)
+					 */
+	},
+	{
+		.key = "qcom,max-hq-mbs-per-frame",
+		.value = 8160,
+	},
+	{
+		.key = "qcom,max-hq-mbs-per-sec",
+		.value = 244800,  /* 1920 x 1088 @ 30 fps */
+	},
+	{
+		.key = "qcom,max-b-frame-mbs-per-frame",
+		.value = 8160,
+	},
+	{
+		.key = "qcom,max-b-frame-mbs-per-sec",
+		.value = 489600,
+	},
+	{
+		.key = "qcom,power-collapse-delay",
+		.value = 1500,
+	},
+	{
+		.key = "qcom,hw-resp-timeout",
+		.value = 1000,
+	},
+	{
+		.key = "qcom,debug-timeout",
+		.value = 0,
+	},
+	{
+		/* FastCVP transport and its DMA device are not ported. */
+		.key = "qcom,cvp-internal",
+		.value = 0,
+	},
+	{
+		.key = "qcom,decode-batching",
+		.value = 0,
+	},
+	{
+		.key = "qcom,batch-timeout",
+		.value = 200,
+	},
+	{
+		.key = "qcom,dcvs",
+		.value = 1,
+	},
+	{
+		.key = "qcom,fw-cycles",
+		.value = 760000,
+	},
+	{
+		.key = "qcom,fw-vpp-cycles",
+		.value = 166667,
+	},
+};
+
+static struct msm_vidc_platform_data sdmmagpie_data = {
+	.codec_data = sm8150_codec_data,
+	.codec_data_length =  ARRAY_SIZE(sm8150_codec_data),
+	.common_data = sdmmagpie_common_data,
+	.common_data_length =  ARRAY_SIZE(sdmmagpie_common_data),
+	.csc_data.vpe_csc_custom_bias_coeff = vpe_csc_custom_bias_coeff,
+	.csc_data.vpe_csc_custom_matrix_coeff = vpe_csc_custom_matrix_coeff,
+	.csc_data.vpe_csc_custom_limit_coeff = vpe_csc_custom_limit_coeff,
+	.efuse_data = NULL,
+	.efuse_data_length = 0,
+	.sku_version = 0,
+	.vpu_ver = VPU_VERSION_IRIS1,
+	.num_vpp_pipes = 0x1,
+	.ubwc_config = 0x0,
+	.codecs = default_codecs,
+	.codecs_count = ARRAY_SIZE(default_codecs),
+	.codec_caps = sdmmagpie_capabilities,
+	.codec_caps_count = ARRAY_SIZE(sdmmagpie_capabilities),
+	.max_inst_count = MAX_SUPPORTED_INSTANCES,
+};
+
 static struct msm_vidc_platform_data sdm845_data = {
 	.codec_data = sdm845_codec_data,
 	.codec_data_length =  ARRAY_SIZE(sdm845_codec_data),
@@ -2185,6 +2406,10 @@ static const struct of_device_id msm_vidc_platform_dt_match[] = {
 	{
 		.compatible = "qcom,sm8150-vidc",
 		.data = &sm8150_data,
+	},
+	{
+		.compatible = "qcom,sdmmagpie-vidc",
+		.data = &sdmmagpie_data,
 	},
 	{
 		.compatible = "qcom,sdm845-vidc",
