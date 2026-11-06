@@ -154,7 +154,26 @@
 	};
 };
 
-/* PRI MI2S to the TFA9874 (davinci's msm-4.14 sdmmagpie-pinctrl.dtsi) */
+/*
+ * PRI MI2S data lines as davinci's msm-4.14 davinci-audio-overlay.dtsi: the
+ * speaker signal leaves on SD0 (rx lines 1), the TFA9874's V/I feedback comes
+ * back on SD1 (tx lines 2). The shared msm-5.4 lpass nodes are raphael's
+ * (rx SD0+SD1, no tx).
+ */
+&dai_mi2s0_rx {
+	qcom,msm-mi2s-lines = <1>;
+};
+
+&dai_mi2s0_tx {
+	qcom,msm-mi2s-lines = <2>;
+};
+
+/*
+ * PRI MI2S to the TFA9874 (davinci's msm-4.14 sdmmagpie-pinctrl.dtsi). Without
+ * msm-4.14's output-high on the active states: 6.12's pinctrl-msm applies it
+ * to the pad (output enable) even in the I2S function, which holds the bit
+ * clock and word select high.
+ */
 &tlmm {
 	pri_i2s_sck_sleep: pri-i2s-sck-sleep-state {
 		pins = "gpio49";
@@ -168,7 +187,6 @@
 		function = "pri_mi2s";
 		drive-strength = <8>;
 		bias-disable;
-		output-high;
 	};
 
 	pri_i2s_ws_sleep: pri-i2s-ws-sleep-state {
@@ -183,7 +201,6 @@
 		function = "pri_mi2s_ws";
 		drive-strength = <8>;
 		bias-disable;
-		output-high;
 	};
 
 	pri_i2s_data0_sleep: pri-i2s-data0-sleep-state {
@@ -212,6 +229,5 @@
 		function = "pri_mi2s";
 		drive-strength = <8>;
 		bias-disable;
-		output-high;
 	};
 };
