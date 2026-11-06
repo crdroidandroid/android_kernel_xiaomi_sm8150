@@ -685,3 +685,15 @@
 #include "sm7150-xiaomi-davinci-touch.dtsi"
 #include "sm7150-xiaomi-davinci-nfc.dtsi"
 #include "sm7150-xiaomi-davinci-sde.dtsi"
+
+/*
+ * No serial console: ABL puts the common dtsi's bootargs in front of the
+ * cmdline, and console=ttyMSM0,115200 makes every printk wait for an UART
+ * at ~11 KB/s with interrupts off (slow UI, RCU stalls, hard lockups and
+ * ADSP timeouts under log bursts). raphael-6.12 has no serial console
+ * either; pstore keeps the kernel log.
+ */
+&{/chosen} {
+	/delete-property/ bootargs;
+	/delete-property/ stdout-path;
+};
