@@ -896,6 +896,8 @@ struct smb_charger {
 	bool			use_extcon;
 	bool			otg_present;
 	bool			hvdcp_disable;
+	bool			prefer_hvdcp;
+	bool			hvdcp_before_pd;
 	int			hw_max_icl_ua;
 	int			auto_recharge_soc;
 #if defined(CONFIG_MACH_XIAOMI_VAYU)
@@ -1373,7 +1375,7 @@ int smblib_set_prop_battery_charging_enabled(struct smb_charger *chg,
 #endif
 #endif
 int smblib_toggle_smb_en(struct smb_charger *chg, int toggle);
-void smblib_hvdcp_detect_enable(struct smb_charger *chg, bool enable);
+int smblib_hvdcp_detect_enable(struct smb_charger *chg, bool enable);
 void smblib_hvdcp_hw_inov_enable(struct smb_charger *chg, bool enable);
 void smblib_hvdcp_exit_config(struct smb_charger *chg);
 void smblib_apsd_enable(struct smb_charger *chg, bool enable);

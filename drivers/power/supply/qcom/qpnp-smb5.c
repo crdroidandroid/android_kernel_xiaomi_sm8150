@@ -576,6 +576,8 @@ static int smb5_parse_dt_misc(struct smb5 *chip, struct device_node *node)
 
 	chg->qc_class_ab = of_property_read_bool(node,
 				"qcom,distinguish-qc-class-ab");
+	chg->prefer_hvdcp = of_property_read_bool(node,
+				"qcom,prefer-hvdcp");
 
 	chg->support_wireless = of_property_read_bool(node,
 				"qcom,support-wireless");
