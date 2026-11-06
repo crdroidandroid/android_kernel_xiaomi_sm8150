@@ -172,7 +172,12 @@
 		qcom,sde-sspp-linewidth = <2880>;
 		qcom,sde-wb-linewidth = <4096>;
 		qcom,sde-mixer-blendstages = <0xb>;
-		qcom,sde-highest-bank-bit = <0x1>;
+		/*
+		 * <ddr-type bank-bit> pairs in msm-5.x+ SDE (ddr-type 0: any);
+		 * a single cell is ignored and leaves the default 0x2 (bit 15),
+		 * while the GPU encodes UBWC with bank bit 14.
+		 */
+		qcom,sde-highest-bank-bit = <0x0 0x1>;
 		/* 4.14 <0x200> = UBWC 2.0, SDE_HW_VER-coded here */
 		qcom,sde-ubwc-version = <0x20000000>;
 		qcom,sde-panic-per-pipe;
