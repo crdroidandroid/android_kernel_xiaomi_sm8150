@@ -84,8 +84,13 @@ CDEFINES +=	-DANI_LITTLE_BYTE_ENDIAN \
 		-DPTT_SOCK_SVC_ENABLE \
 		-Wall\
 		\
-		-D__linux__ \
-		-DDEBUG
+		-D__linux__
+
+# The 5.4 import logs every TFA I2C transfer (pr_debug): on davinci that
+# delays the amplifier start by seconds and floods logd. Keep it on raphael.
+ifneq (y,$(CONFIG_MACH_XIAOMI_DAVINCI))
+	CDEFINES += -DDEBUG
+endif
 
 
 ifeq (y,$(filter y,$(CONFIG_MACH_XIAOMI_RAPHAEL)))
