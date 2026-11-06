@@ -220,6 +220,19 @@ SND_SOC_DAILINK_DEFS(cpe_listen_service_ecpp,
 	DAILINK_COMP_ARRAY(COMP_CODEC("tasha_codec", "tasha_cpe")),
 	DAILINK_COMP_ARRAY(COMP_PLATFORM("msm-cpe-lsm.3")));
 
+#ifdef CONFIG_SND_SOC_TFA9874_FOR_DAVI
+/* davinci (msm-4.14): PRI MI2S hostless links of the TFA9874 */
+SND_SOC_DAILINK_DEFS(pri_mi2s_rx_hostless,
+	DAILINK_COMP_ARRAY(COMP_CPU("PRI_MI2S_RX_HOSTLESS")),
+	DAILINK_COMP_ARRAY(COMP_CODEC("snd-soc-dummy", "snd-soc-dummy-dai")),
+	DAILINK_COMP_ARRAY(COMP_PLATFORM("msm-pcm-hostless")));
+
+SND_SOC_DAILINK_DEFS(pri_mi2s_tx_hostless,
+	DAILINK_COMP_ARRAY(COMP_CPU("PRI_MI2S_TX_HOSTLESS")),
+	DAILINK_COMP_ARRAY(COMP_CODEC("snd-soc-dummy", "snd-soc-dummy-dai")),
+	DAILINK_COMP_ARRAY(COMP_PLATFORM("msm-pcm-hostless")));
+#endif
+
 SND_SOC_DAILINK_DEFS(tert_mi2s_tx_hostless,
 	DAILINK_COMP_ARRAY(COMP_CPU("TERT_MI2S_TX_HOSTLESS")),
 	DAILINK_COMP_ARRAY(COMP_CODEC("snd-soc-dummy", "snd-soc-dummy-dai")),
@@ -1059,7 +1072,12 @@ SND_SOC_DAILINK_DEFS(display_port1,
 
 SND_SOC_DAILINK_DEFS(pri_mi2s_rx,
 	DAILINK_COMP_ARRAY(COMP_CPU("msm-dai-q6-mi2s.0")),
+#ifdef CONFIG_MACH_XIAOMI_DAVINCI
+	/* davinci: the TFA9874 on i2c4 0x34 (its DAI starts and stops the amp) */
+	DAILINK_COMP_ARRAY(COMP_CODEC("tfa98xx.4-0034", "tfa98xx-aif-4-34")),
+#else
 	DAILINK_COMP_ARRAY(COMP_CODEC("msm-stub-codec.1", "msm-stub-rx")),
+#endif
 	DAILINK_COMP_ARRAY(COMP_PLATFORM("msm-pcm-routing")));
 
 SND_SOC_DAILINK_DEFS(pri_mi2s_tx,
