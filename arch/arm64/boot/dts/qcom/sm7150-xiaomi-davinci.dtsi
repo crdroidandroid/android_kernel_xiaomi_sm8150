@@ -88,35 +88,6 @@
 		};
 	};
 
-	sound {
-		compatible = "qcom,sm8250-sndcard";
-		pinctrl-0 = <&pri_mi2s_active &pri_mi2s_ws_active>;
-		pinctrl-names = "default";
-		model = "Xiaomi Mi 9T";
-
-		mm1-dai-link {
-			link-name = "MultiMedia1";
-			cpu {
-				sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA1>;
-			};
-		};
-
-		speaker_playback_dai {
-			link-name = "Primary Spkr Playback";
-			cpu {
-				sound-dai = <&q6afedai PRIMARY_MI2S_RX>;
-			};
-
-			platform {
-				sound-dai = <&q6routing>;
-			};
-
-			codec {
-				sound-dai = <&tfa9874>;
-			};
-		};
-	};
-
 	camt_avdd_2p8: regulator-camt-avdd-2p8 {
 		compatible = "regulator-fixed";
 		regulator-name = "camt_avdd_2p8";
@@ -398,19 +369,6 @@
 	};
 };
 
-&q6afedai {
-	qi2s@16 {
-		reg = <PRIMARY_MI2S_RX>;
-		qcom,sd-lines = <0>;
-	};
-};
-
-&q6asmdai {
-	dai@0 {
-		reg = <MSM_FRONTEND_DAI_MULTIMEDIA1>;
-	};
-};
-
 /*
  * DSPs and the modem, loaded through TZ (PAS) from the modem partition's
  * image/ directory with the stock firmware names (as raphael). sm7150 has
@@ -641,6 +599,7 @@
 };
 
 #include "sm7150-xiaomi-davinci-icnss.dtsi"
+#include "sm7150-xiaomi-davinci-audio.dtsi"
 
 /*
  * ramoops in the layout of the downstream 4.14 kernel (2 MiB dmesg record
