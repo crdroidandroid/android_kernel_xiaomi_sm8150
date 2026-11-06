@@ -1,5 +1,7 @@
 # auto-detect subdirs
-ifeq ($(CONFIG_RAPHAEL_AUDIO_TECHPACK), y)
+ifeq ($(CONFIG_DAVINCI_AUDIO_TECHPACK), y)
+include $(srctree)/techpack/audio/config/davinci612auto.conf
+else ifeq ($(CONFIG_RAPHAEL_AUDIO_TECHPACK), y)
 include $(srctree)/techpack/audio/config/raphael612auto.conf
 endif
 ifneq ($(CONFIG_ARCH_QTI_VM), y)
@@ -47,7 +49,10 @@ LINUXINCLUDE    += \
                 -I$(srctree)/techpack/audio/include \
                 -I$(srctree)/techpack/audio/compat/include
 
-ifeq ($(CONFIG_RAPHAEL_AUDIO_TECHPACK), y)
+ifeq ($(CONFIG_DAVINCI_AUDIO_TECHPACK), y)
+LINUXINCLUDE    += \
+                -include $(srctree)/techpack/audio/config/davinci612autoconf.h
+else ifeq ($(CONFIG_RAPHAEL_AUDIO_TECHPACK), y)
 LINUXINCLUDE    += \
                 -include $(srctree)/techpack/audio/config/raphael612autoconf.h
 endif

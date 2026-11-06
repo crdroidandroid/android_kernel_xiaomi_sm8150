@@ -249,4 +249,13 @@ config RAPHAEL_AUDIO_TECHPACK
 	  PCM devices and mixer controls that the msm-5.4 based vendor audio
 	  HAL of the raphael Android build expects.
 
+config DAVINCI_AUDIO_TECHPACK
+	bool "Build techpack/audio with davinci's sm6150 set"
+	depends on RAPHAEL_AUDIO_TECHPACK
+	help
+	  Use techpack/audio/config/davinci612auto.conf instead of the
+	  raphael set: the sm6150 machine driver with the Bolero digital
+	  codec (VA/TX/RX/WSA macros), the WCD937x on SoundWire and the
+	  TFA9874 speaker amplifier of the Mi 9T (davinci).
+
 endif #SND_SOC_QCOM
