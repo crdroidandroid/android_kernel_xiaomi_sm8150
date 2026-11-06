@@ -600,6 +600,7 @@
 
 #include "sm7150-xiaomi-davinci-icnss.dtsi"
 #include "sm7150-xiaomi-davinci-audio.dtsi"
+#include "sm7150-xiaomi-davinci-vidc.dtsi"
 
 /*
  * ramoops in the layout of the downstream 4.14 kernel (2 MiB dmesg record

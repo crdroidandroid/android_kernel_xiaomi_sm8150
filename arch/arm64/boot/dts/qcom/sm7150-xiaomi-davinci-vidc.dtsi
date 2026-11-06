@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * msm_vidc (msm-5.4 video_kona ABI) for the vendor Codec2 HAL, as raphael
+ * (sm8150-xiaomi-raphael-vidc.dtsi) with davinci's msm-4.14
+ * sdmmagpie-vidc.dtsi values (Copyright (c) 2018-2019, The Linux Foundation):
+ * SMMU stream 0x1080, the videocc AXI clocks, clock plan 240..365 MHz, no
+ * LLCC slices. sdmmagpie's video sits on CX (sm8150: MMCX); the rail and
+ * the GDSCs are upstream power domains wrapped as the regulators msm_vidc
+ * expects (raphael,genpd-supply).
+ */
+
+/ {
+	vidc_cx: vidc-cx-supply {
+		compatible = "raphael,genpd-supply";
+		regulator-name = "vidc_cx";
+		power-domains = <&rpmhpd RPMHPD_CX>;
+		required-opps = <&rpmhpd_opp_svs_l1>;
+	};
+
+	vidc_iris_ctl: vidc-iris-ctl-supply {
+		compatible = "raphael,genpd-supply";
+		regulator-name = "vidc_iris_ctl";
+		power-domains = <&videocc VENUS_GDSC>;
+	};
+
+	vidc_vcodec: vidc-vcodec-supply {
+		compatible = "raphael,genpd-supply";
+		regulator-name = "vidc_vcodec";
+		power-domains = <&videocc VCODEC0_GDSC>;
+		qcom,support-hw-trigger;
+	};
+
+	vidc_cvp: vidc-cvp-supply {
+		compatible = "raphael,genpd-supply";
+		regulator-name = "vidc_cvp";
+		power-domains = <&videocc VCODEC1_GDSC>;
+		qcom,support-hw-trigger;
+	};
+};
+
+&soc {
+	msm_vidc: qcom,vidc@aa00000 {
+		compatible = "qcom,msm-vidc", "qcom,sdmmagpie-vidc";
+		reg = <0x0 0xaa00000 0x0 0x200000>;
+		interrupts = <GIC_SPI 174 IRQ_TYPE_LEVEL_HIGH>;
+
+		memory-region = <&venus_mem>;
+
+		/* Supply: rail first, then the GDSCs in msm-4.14 order */
+		cx-supply = <&vidc_cx>;
+		iris-ctl-supply = <&vidc_iris_ctl>;
+		vcodec-supply = <&vidc_vcodec>;
+		cvp-supply = <&vidc_cvp>;
+
+		/* Clocks (sdmmagpie-vidc.dtsi) */
+		clock-names = "video_cc_mvsc_ctl_axi", "video_cc_mvs0_ctl_axi",
+			"video_cc_mvs1_ctl_axi", "core_clk", "vcodec_clk",
+			"cvp_clk", "iface_clk";
+		clocks = <&videocc VIDEOCC_MVSC_CTL_AXI_CLK>,
+			<&videocc VIDEOCC_MVS0_AXI_CLK>,
+			<&videocc VIDEOCC_MVS1_AXI_CLK>,
+			<&videocc VIDEOCC_MVSC_CORE_CLK>,
+			<&videocc VIDEOCC_MVS0_CORE_CLK>,
+			<&videocc VIDEOCC_MVS1_CORE_CLK>,
+			<&videocc VIDEOCC_VENUS_AHB_CLK>;
+		qcom,proxy-clock-names = "video_cc_mvsc_ctl_axi",
+			"video_cc_mvs0_ctl_axi", "video_cc_mvs1_ctl_axi",
+			"core_clk", "vcodec_clk", "cvp_clk", "iface_clk";
+		qcom,clock-configs = <0x0 0x0 0x0 0x1 0x1 0x1 0x0>;
+		qcom,allowed-clock-rates = <240000000 338000000 365000000>;
+
+		/* Bus Interconnects */
+		interconnect-names = "venus-cnoc", "venus-ddr",
+				"venus-arm9-ddr";
+		interconnects = <&gem_noc MASTER_AMPSS_M0 0 &config_noc SLAVE_VENUS_CFG 0>,
+				<&mmss_noc MASTER_VIDEO_P0 0 &mc_virt SLAVE_EBI_CH0 0>,
+				<&mmss_noc MASTER_VIDEO_P0 0 &mc_virt SLAVE_EBI_CH0 0>;
+
+		/* Bus BW range (low, high) for each bus */
+		qcom,bus-range-kbps = <1000 1000
+					1000 6533000
+					1000 1000>;
+
+		venus_pil: venus-pil {
+			clocks = <&videocc VIDEOCC_IRIS_AHB_CLK>;
+			clock-names = "ahb";
+		};
+
+		/* MMUs */
+		secure_non_pixel_cb {
+			compatible = "qcom,msm-vidc,context-bank";
+			label = "venus_sec_non_pixel";
+			iommus = <&apps_smmu 0x1084 0x60>;
+			qcom,iommu-vmid = <0xb>;
+			qcom,iommu-dma-addr-pool = <0x1000000 0x24800000>;
+			buffer-types = <0x480>;
+			virtual-addr-pool = <0x1000000 0x24800000>;
+			qcom,secure-context-bank;
+		};
+
+		secure_bitstream_cb {
+			compatible = "qcom,msm-vidc,context-bank";
+			label = "venus_sec_bitstream";
+			iommus = <&apps_smmu 0x1081 0x4>;
+			qcom,iommu-vmid = <0x9>;
+			qcom,iommu-dma-addr-pool = <0x500000 0xdfb00000>;
+			buffer-types = <0x241>;
+			virtual-addr-pool = <0x500000 0xdfb00000>;
+			qcom,secure-context-bank;
+		};
+
+		secure_pixel_cb {
+			compatible = "qcom,msm-vidc,context-bank";
+			label = "venus_sec_pixel";
+			iommus = <&apps_smmu 0x1083 0x20>;
+			qcom,iommu-vmid = <0xa>;
+			qcom,iommu-dma-addr-pool = <0x500000 0xdfb00000>;
+			buffer-types = <0x106>;
+			virtual-addr-pool = <0x500000 0xdfb00000>;
+			qcom,secure-context-bank;
+		};
+
+		non_secure_cb {
+			compatible = "qcom,msm-vidc,context-bank";
+			label = "venus_ns";
+			iommus = <&apps_smmu 0x1080 0x60>;
+			qcom,iommu-dma-addr-pool = <0x25800000 0xba800000>;
+			qcom,iommu-faults = "non-fatal";
+			buffer-types = <0xfff>;
+			virtual-addr-pool = <0x25800000 0xba800000>;
+		};
+	};
+};
