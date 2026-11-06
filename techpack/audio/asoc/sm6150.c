@@ -7835,9 +7835,24 @@ static int msm_snd_card_late_probe(struct snd_soc_card *card)
 	int ret = 0;
 	void *mbhc_calibration;
 
-	/* no WCD937x: no headset detection to start */
-	if (msm_wcd_absent(card->dev))
-		return 0;
+	/*
+	 * No WCD937x: no headset detection to start. The machine controls
+	 * (MI2S/CDC DMA sample rate, format, channels...) are normally added
+	 * by the Bolero link's init, which the stub links skip: add them to
+	 * the card, the vendor HAL sets PRIM_MI2S_RX Format etc. through them.
+	 */
+	if (msm_wcd_absent(card->dev)) {
+		ret = snd_soc_add_card_controls(card, msm_int_snd_controls,
+						ARRAY_SIZE(msm_int_snd_controls));
+		if (!ret)
+			ret = snd_soc_add_card_controls(card,
+					msm_common_snd_controls,
+					ARRAY_SIZE(msm_common_snd_controls));
+		if (ret)
+			dev_err(card->dev, "%s: machine controls failed: %d\n",
+				__func__, ret);
+		return ret;
+	}
 
 	rtd = snd_soc_get_pcm_runtime(card, be_dl_name);
 	if (!rtd) {
