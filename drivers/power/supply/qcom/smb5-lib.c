@@ -1386,7 +1386,7 @@ void smblib_apsd_enable(struct smb_charger *chg, bool enable)
 				rc);
 }
 
-void smblib_hvdcp_detect_enable(struct smb_charger *chg, bool enable)
+int smblib_hvdcp_detect_enable(struct smb_charger *chg, bool enable)
 {
 	int rc;
 	u8 mask;
@@ -1397,6 +1397,8 @@ void smblib_hvdcp_detect_enable(struct smb_charger *chg, bool enable)
 	if (rc < 0)
 		smblib_err(chg, "failed to write USBIN_OPTIONS_1_CFG rc=%d\n",
 				rc);
+
+	return rc;
 }
 
 static void smblib_hvdcp_detect_try_enable(struct smb_charger *chg, bool enable)
@@ -5802,7 +5804,32 @@ int smblib_get_prop_pd_in_hard_reset(struct smb_charger *chg,
 int smblib_get_pe_start(struct smb_charger *chg,
 			       int *val)
 {
-	*val = chg->ok_to_pd;
+	int rc;
+	u8 stat, result;
+
+	/* Pairs with typec_src_insertion() to see the HVDCP detection policy. */
+	*val = smp_load_acquire(&chg->ok_to_pd);
+	if (!*val || !chg->hvdcp_before_pd || chg->pd_active)
+		return 0;
+
+	/* PD disables APSD, so let QC detection finish before starting PE. */
+	rc = smblib_read(chg, APSD_STATUS_REG, &stat);
+	if (rc < 0)
+		return rc;
+
+	if (!(stat & APSD_DTC_STATUS_DONE_BIT) || (stat & QC_CHARGER_BIT)) {
+		*val = 0;
+		return 0;
+	}
+
+	rc = smblib_read(chg, APSD_RESULT_STATUS_REG, &result);
+	if (rc < 0)
+		return rc;
+
+	/* Non-QC DCPs fall back to PD at the hardware detection timeout. */
+	if ((result & DCP_CHARGER_BIT) && !(stat & HVDCP_CHECK_TIMEOUT_BIT))
+		*val = 0;
+
 	return 0;
 }
 
@@ -8317,6 +8344,9 @@ static void smblib_handle_hvdcp_check_timeout(struct smb_charger *chg,
 static void smblib_handle_hvdcp_detect_done(struct smb_charger *chg,
 					    bool rising)
 {
+	if (rising && chg->hvdcp_before_pd)
+		chg->ok_to_pd = false;
+
 	smblib_dbg(chg, PR_INTERRUPT, "IRQ: hvdcp-detect-done %s\n",
 		   rising ? "rising" : "falling");
 }
@@ -8741,6 +8771,7 @@ static void typec_sink_insertion(struct smb_charger *chg)
 static void typec_src_insertion(struct smb_charger *chg)
 {
 	int rc = 0;
+	bool ok_to_pd;
 	u8 stat;
 
 	if (chg->pr_swap_in_progress) {
@@ -8756,8 +8787,17 @@ static void typec_src_insertion(struct smb_charger *chg)
 	}
 
 	chg->typec_legacy = stat & TYPEC_LEGACY_CABLE_STATUS_BIT;
-	chg->ok_to_pd = (!(chg->typec_legacy || chg->pd_disabled)
+	ok_to_pd = (!(chg->typec_legacy || chg->pd_disabled)
 			|| chg->early_usb_attach) && !chg->pd_not_supported;
+
+	chg->hvdcp_before_pd = false;
+	if (ok_to_pd && chg->prefer_hvdcp && !chg->hvdcp_disable) {
+		rc = smblib_hvdcp_detect_enable(chg, true);
+		if (!rc)
+			chg->hvdcp_before_pd = true;
+	}
+	/* Publish the detection policy before the PE can observe permission. */
+	smp_store_release(&chg->ok_to_pd, ok_to_pd);
 
 	/* allow apsd proceed to detect QC2/3 */
 	if (!chg->ok_to_pd)
@@ -9144,6 +9184,7 @@ static void typec_src_removal(struct smb_charger *chg)
 #endif
 
 	chg->typec_legacy = false;
+	chg->hvdcp_before_pd = false;
 
 	del_timer_sync(&chg->apsd_timer);
 	chg->apsd_ext_timeout = false;

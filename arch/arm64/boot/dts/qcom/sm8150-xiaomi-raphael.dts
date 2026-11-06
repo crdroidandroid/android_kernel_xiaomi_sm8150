@@ -1047,6 +1047,7 @@
 		qcom,auto-recharge-soc = <99>;
 		qcom,wd-bark-time-secs = <16>;
 		qcom,distinguish-qc-class-ab;
+		qcom,prefer-hvdcp;
 		qcom,lpd-disable;
 		qcom,sw-jeita-enable;
 		qcom,step-charging-enable;
