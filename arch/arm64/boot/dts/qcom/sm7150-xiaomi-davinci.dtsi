@@ -724,3 +724,5 @@
 &uart3 {
 	/delete-node/ bluetooth;
 };
+
+#include "sm7150-xiaomi-davinci-camera.dtsi"
