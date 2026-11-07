@@ -558,8 +558,9 @@
 			"csi1phytimer_clk";
 		src-clock-name = "csi1phytimer_clk_src";
 		clock-cntl-level = "svs", "svs_l1", "turbo";
+		/* S5K3T2 preview overruns the CSID RX FIFOs at 384 MHz. */
 		clock-rates =
-			<384000000 0 0 300000000 0>,
+			<400000000 0 0 300000000 0>,
 			<400000000 0 0 300000000 0>,
 			<400000000 0 0 300000000 0>;
 		status = "ok";
