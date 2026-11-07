@@ -13,6 +13,26 @@ config SPECTRA_CAMERA
 
 if SPECTRA_CAMERA
 
+config SPECTRA_CRM_MAX_HANDLES
+	int "Request manager handles (CamX ABI)"
+	depends on SPECTRA_CAMERA
+	range 64 255
+	default 128
+	help
+	  CAM_REQ_MGR_MAX_HANDLES, which sizes the CAM_REQ_MGR_LINK ioctl
+	  argument and must match the vendor CamX HAL: 128 for raphael,
+	  182 for the msm-4.14 sdmmagpie (davinci) HAL. A mismatch fails
+	  every link with -EINVAL and no camera opens.
+
+config SPECTRA_MEM_BUFQ_MAX
+	int "Maximum camera memory manager buffers"
+	depends on SPECTRA_CAMERA
+	range 1024 32767
+	default 1024
+	help
+	  CAM_MEM_BUFQ_MAX. The msm-4.14 sdmmagpie (davinci) kernel allowed
+	  1536 buffers.
+
 config SPECTRA_ISP
 	bool "Spectra IFE/CSID (ISP)"
 	default y

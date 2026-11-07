@@ -35,9 +35,16 @@
  * Max handles supported by cam_req_mgr
  * It includes both session and device handles
  */
-/* mi8150 change start*/
-#define CAM_REQ_MGR_MAX_HANDLES           128 /* orig: 64*/
-/* mi8150 change end*/
+/*
+ * Part of the CamX ABI (size of struct cam_req_mgr_link_info): the vendor
+ * HAL decides. raphael's (mi8150) CamX uses 128 (orig: 64), davinci's
+ * msm-4.14 sdmmagpie CamX 182.
+ */
+#ifdef CONFIG_SPECTRA_CRM_MAX_HANDLES
+#define CAM_REQ_MGR_MAX_HANDLES           CONFIG_SPECTRA_CRM_MAX_HANDLES
+#else
+#define CAM_REQ_MGR_MAX_HANDLES           128
+#endif
 #define CAM_REQ_MGR_MAX_HANDLES_V2        128
 #define MAX_LINKS_PER_SESSION             2
 
@@ -275,8 +282,12 @@ struct cam_req_mgr_link_control {
 
 #define CAM_MEM_MMU_MAX_HANDLE                  16
 
-/* Maximum allowed buffers in existence */
+/* Maximum allowed buffers in existence (davinci's msm-4.14: 1536) */
+#ifdef CONFIG_SPECTRA_MEM_BUFQ_MAX
+#define CAM_MEM_BUFQ_MAX                        CONFIG_SPECTRA_MEM_BUFQ_MAX
+#else
 #define CAM_MEM_BUFQ_MAX                        1024
+#endif
 
 #define CAM_MEM_MGR_SECURE_BIT_POS              15
 #define CAM_MEM_MGR_HDL_IDX_SIZE                15
