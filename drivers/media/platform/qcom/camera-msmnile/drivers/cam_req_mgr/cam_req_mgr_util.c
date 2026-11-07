@@ -46,7 +46,7 @@ int cam_req_mgr_util_init(void)
 		goto hdl_tbl_alloc_failed;
 	}
 
-	bitmap_size = BITS_TO_LONGS(CAM_REQ_MGR_MAX_HANDLES_V2) * sizeof(long);
+	bitmap_size = BITS_TO_LONGS(CAM_REQ_MGR_MAX_HANDLES) * sizeof(long);
 	hdl_tbl_local->bitmap = kzalloc(bitmap_size, GFP_KERNEL);
 	if (!hdl_tbl_local->bitmap) {
 		rc = -ENOMEM;
@@ -97,10 +97,10 @@ static void cam_dump_tbl_info(void)
 {
 	int i;
 
-	for (i = 0; i < CAM_REQ_MGR_MAX_HANDLES_V2; i++)
+	for (i = 0; i < CAM_REQ_MGR_MAX_HANDLES; i++)
 		CAM_INFO_RATE_LIMIT_CUSTOM(CAM_CRM,
 			CAM_RATE_LIMIT_INTERVAL_5SEC,
-			CAM_REQ_MGR_MAX_HANDLES_V2,
+			CAM_REQ_MGR_MAX_HANDLES,
 			"ses_hdl=%x hdl_value=%x type=%d state=%d dev_id=%lld",
 			hdl_tbl->hdl[i].session_hdl, hdl_tbl->hdl[i].hdl_value,
 			hdl_tbl->hdl[i].type, hdl_tbl->hdl[i].state,
