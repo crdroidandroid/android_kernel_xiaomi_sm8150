@@ -39,6 +39,7 @@ struct qcom_glink_smem {
 	struct device dev;
 
 	int irq;
+	bool irq_wake;
 	struct qcom_glink *glink;
 
 	struct mbox_client mbox_client;
@@ -305,8 +306,23 @@ struct qcom_glink_smem *qcom_glink_smem_register(struct device *parent,
 	}
 
 	smem->irq = of_irq_get(smem->dev.of_node, 0);
+
+	/*
+	 * An edge whose remote must be able to wake the applications
+	 * processor out of suspend -- e.g. the modem signalling an incoming
+	 * call -- is marked "wakeup-source" in DT. Its RX doorbell is a plain
+	 * GIC SPI (not routed through the PDC), so in suspend-to-idle it only
+	 * resumes the AP when armed with enable_irq_wake(); without it the
+	 * handler still runs but the frozen system returns to idle and the
+	 * event never reaches (thawed) userspace. Mirror what ipa and smp2p
+	 * do for their IRQs. IRQF_NO_SUSPEND and enable_irq_wake() are
+	 * mutually exclusive (Documentation/power/suspend-and-interrupts.rst),
+	 * so such an edge drops IRQF_NO_SUSPEND.
+	 */
+	smem->irq_wake = of_property_read_bool(smem->dev.of_node, "wakeup-source");
+
 	ret = devm_request_irq(&smem->dev, smem->irq, qcom_glink_smem_intr,
-			       IRQF_NO_SUSPEND | IRQF_NO_AUTOEN,
+			       (smem->irq_wake ? 0 : IRQF_NO_SUSPEND) | IRQF_NO_AUTOEN,
 			       "glink-smem", smem);
 	if (ret) {
 		dev_err(&smem->dev, "failed to request IRQ\n");
@@ -348,6 +364,11 @@ struct qcom_glink_smem *qcom_glink_smem_register(struct device *parent,
 
 	enable_irq(smem->irq);
 
+	if (smem->irq_wake && enable_irq_wake(smem->irq)) {
+		dev_warn(dev, "failed to arm glink edge as a wakeup source\n");
+		smem->irq_wake = false;
+	}
+
 	return smem;
 
 err_free_mbox:
@@ -363,6 +384,9 @@ EXPORT_SYMBOL_GPL(qcom_glink_smem_register);
 void qcom_glink_smem_unregister(struct qcom_glink_smem *smem)
 {
 	struct qcom_glink *glink = smem->glink;
+
+	if (smem->irq_wake)
+		disable_irq_wake(smem->irq);
 
 	disable_irq(smem->irq);
 
