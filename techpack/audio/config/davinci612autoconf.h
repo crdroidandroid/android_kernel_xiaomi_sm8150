@@ -39,6 +39,9 @@
 /* stage 2: #define CONFIG_SND_SOC_WCD937X_SLAVE 1 */
 #define CONFIG_SND_EVENT 1
 /* stage 2: #define CONFIG_DIGITAL_CDC_RSC_MGR 1 */
+/* BT A2DP offload: msm-5.4 SLIMbus client API + WCN399x btfm_slim (raphael) */
+#define CONFIG_RAPHAEL_SLIM_COMPAT 1
+#define CONFIG_RAPHAEL_BTFM_SLIM 1
 /* TFA algorithm on the ADSP (send_tfa_cal_apr), as davinci's msm-4.14 config/xiaomi/davinciauto.conf */
 #define TFA_NON_DSP_SOLUTION 1
 #include "../compat/include/audio_compat.h"
