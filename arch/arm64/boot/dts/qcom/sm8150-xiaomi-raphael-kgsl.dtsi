@@ -423,13 +423,13 @@
 
 		trips {
 			skin_gpu_soft: skin-gpu-soft {
-				temperature = <48000>;
+				temperature = <56000>;
 				hysteresis = <3000>;
 				type = "passive";
 			};
 
 			skin_gpu_hard: skin-gpu-hard {
-				temperature = <51000>;
+				temperature = <62000>;
 				hysteresis = <3000>;
 				type = "passive";
 			};
