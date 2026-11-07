@@ -3111,6 +3111,12 @@
 				label = "modem";
 				qcom,remote-pid = <1>;
 				mboxes = <&apss_shared 12>;
+				/*
+				 * Let the modem's RX doorbell wake the AP from
+				 * suspend so incoming VoLTE calls ring during
+				 * deep sleep (qcom_glink_smem arms enable_irq_wake).
+				 */
+				wakeup-source;
 			};
 		};
 
