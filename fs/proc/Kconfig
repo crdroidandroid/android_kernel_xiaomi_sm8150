@@ -108,3 +108,19 @@ config PROC_PID_ARCH_STATUS
 config PROC_CPU_RESCTRL
 	def_bool n
 	depends on PROC_FS
+
+config CMDLINE_HWC_IS_SKU
+	bool "Expose androidboot.hwc as androidboot.hardware.sku in /proc/cmdline"
+	depends on PROC_FS
+	help
+	  Xiaomi bootloaders pass the hardware variant as androidboot.hwc.
+	  Append it as androidboot.hardware.sku to /proc/cmdline, as the
+	  msm-4.14 vendor kernels did.
+
+config CMDLINE_HWC_IS_PRODUCT_SKU
+	bool "Expose androidboot.hwc as androidboot.product.hardware.sku in /proc/cmdline"
+	depends on PROC_FS
+	help
+	  Append androidboot.hwc as androidboot.product.hardware.sku to
+	  /proc/cmdline, so Android selects the matching ODM VINTF SKU
+	  manifest, as the msm-4.14 vendor kernels did.
