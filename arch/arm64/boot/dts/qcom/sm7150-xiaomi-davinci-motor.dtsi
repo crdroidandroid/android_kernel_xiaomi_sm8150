@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Davinci 4.14 motor/Hall wiring, using the raphael-6.12 LPG motor setup. */
+
+&pm6150l_gpios {
+	motor_pwm_default: motor-pwm-default-state {
+		pins = "gpio10";
+		function = "func1";
+		bias-disable;
+		power-source = <1>;
+		output-low;
+		qcom,drive-strength = <3>;
+		drive-push-pull;
+	};
+};
+
+&tlmm {
+	motor_gpio_default: motor-gpio-default-state {
+		pins = "gpio55", "gpio91", "gpio66", "gpio88", "gpio90";
+		function = "gpio";
+		bias-pull-up;
+		drive-strength = <2>;
+	};
+
+	motor_gpio_fault: motor-gpio-fault-state {
+		pins = "gpio43";
+		function = "gpio";
+		bias-pull-up;
+		drive-strength = <2>;
+	};
+
+	akm_irq_active: akm-irq-active-state {
+		pins = "gpio93";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	akm_irq_suspend: akm-irq-suspend-state {
+		pins = "gpio93";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	akm_reset_active: akm-reset-active-state {
+		pins = "gpio64";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+		output-low;
+	};
+
+	akm_reset_suspend: akm-reset-suspend-state {
+		pins = "gpio64";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+};
+
+&i2c9 {
+	akm09970@c {
+		compatible = "akm,akm09970";
+		reg = <0xc>;
+		/* The driver requests its IRQ from akm,gpio-irq (GPIO93). */
+		akm,gpio-reset = <&tlmm 64 0>;
+		akm,gpio-irq = <&tlmm 93 0>;
+		akm,measure-freq-hz = <100>;
+		vdd-supply = <&vreg_l8c_1p8>;
+		pinctrl-names = "akm09970_gpio_active", "akm09970_gpio_suspend";
+		pinctrl-0 = <&akm_irq_active &akm_reset_active>;
+		pinctrl-1 = <&akm_irq_suspend &akm_reset_suspend>;
+	};
+};
+
+&soc {
+	motor {
+		compatible = "ti,drv8846";
+		/* 4.14 PWM @bc00 index 1 = LPG @bd00, upstream index 4. */
+		pwms = <&pm6150l_lpg 4 1000000>;
+		motor,gpio-mode0 = <&tlmm 91 0>;
+		motor,gpio-mode1 = <&tlmm 66 0>;
+		motor,gpio-sleep = <&tlmm 88 0>;
+		motor,gpio-dir = <&tlmm 55 0>;
+		motor,gpio-pwren = <&tlmm 90 0>;
+
+		/* Match the periods actually produced by the 4.14 PWM driver. */
+		motor,rampup-pwm-period-ns = <638750>;
+		motor,rampup-duration-ms = <50>;
+		motor,high-pwm-period-ns = <53230>;
+		motor,high-duration-ms = <720>;
+		motor,rampdown-pwm-period-ns = <638750>;
+		motor,rampdown-duration-ms = <50>;
+		motor,step-mode = <2>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&motor_pwm_default &motor_gpio_default &motor_gpio_fault>;
+	};
+};

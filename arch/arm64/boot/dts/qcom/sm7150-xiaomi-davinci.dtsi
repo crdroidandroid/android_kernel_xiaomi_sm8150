@@ -726,3 +726,5 @@
 };
 
 #include "sm7150-xiaomi-davinci-camera.dtsi"
+
+#include "sm7150-xiaomi-davinci-motor.dtsi"
