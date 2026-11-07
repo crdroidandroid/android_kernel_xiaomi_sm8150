@@ -20,9 +20,12 @@
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/pm_qos.h>
+#include <linux/power_supply.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/sysfs.h>
+#include <linux/thermal.h>
+#include <linux/err.h>
 
 #include "thermal_core.h"
 
@@ -92,6 +95,29 @@ static ssize_t temp_state_store(struct device *dev,
 }
 static DEVICE_ATTR(temp_state, 0664, temp_state_show, temp_state_store);
 
+/*
+ * Skin temperature at or above which the performance-cluster floor below is
+ * dropped, so mi_thermald can throttle the device back down (and it stays
+ * safe). mi_thermald only reads the quiet_therm zone for its skin profiles.
+ */
+#define SKIN_SENSOR		"quiet_therm"
+#define SKIN_FLOOR_CEIL_MDEG	58000
+
+static bool skin_below_floor_ceiling(void)
+{
+	struct thermal_zone_device *tz;
+	int temp;
+
+	tz = thermal_zone_get_zone_by_name(SKIN_SENSOR);
+	if (IS_ERR(tz))
+		return false;
+
+	if (thermal_zone_get_temp(tz, &temp))
+		return false;
+
+	return temp < SKIN_FLOOR_CEIL_MDEG;
+}
+
 static int cpu_limits_set_level(unsigned int cpu, unsigned int max_freq)
 {
 	struct cpufreq_policy *policy;
@@ -117,6 +143,26 @@ static int cpu_limits_set_level(unsigned int cpu, unsigned int max_freq)
 		return -ENODEV;
 
 	idx = cpumask_first(policy->related_cpus);
+
+	/*
+	 * mi_thermald's quiet_therm (skin) profiles clamp the gold and prime
+	 * clusters to ~1.3-1.8 GHz once the skin passes ~50 C, which is normal
+	 * under a sustained game and cripples CPU-bound work (CoD Mobile shader
+	 * preload took 10-15 min against ~1 min on stock). Die temperature and
+	 * battery current are limited autonomously by LMH DCVS and BCL, so while
+	 * on battery, and while skin is still below the ceiling, refuse a skin
+	 * cap that would pull a performance cluster below a usable floor. Above
+	 * the ceiling, yield so mi_thermald can throttle the device back down --
+	 * otherwise a hot chassis cannot cool while any load keeps a fast cluster
+	 * available. On external power the charge-thermal profile is left intact.
+	 */
+	if (idx >= 4 && !power_supply_is_system_supplied() &&
+	    skin_below_floor_ceiling()) {
+		unsigned int floor = policy->cpuinfo.max_freq * 80 / 100;
+
+		if (max_freq < floor)
+			max_freq = floor;
+	}
 
 	mutex_lock(&cpu_limit_lock);
 	req = cpu_limit_req[idx];
