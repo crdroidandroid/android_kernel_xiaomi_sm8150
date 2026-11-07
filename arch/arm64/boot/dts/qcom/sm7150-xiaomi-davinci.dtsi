@@ -699,3 +699,28 @@
 	/delete-property/ bootargs;
 	/delete-property/ stdout-path;
 };
+
+/*
+ * Bluetooth (WCN3990) for the Qualcomm Bluetooth HAL, as raphael-6.12 and
+ * msm-4.14: the HAL runs HCI itself over the raw UART /dev/ttyHS0 (QUP
+ * uart3, alias hsuart0) and switches the chip through the "bt_power"
+ * rfkill device and /dev/btpower. No hci_qca serdev child, so the tty
+ * stays free for the HAL. Supplies as davinci's msm-4.14 bt_wcn3990.
+ */
+/ {
+	aliases {
+		/delete-property/ bluetooth0;
+	};
+
+	bt_wcn3990: bt-wcn3990 {
+		compatible = "qcom,wcn3990";
+		qcom,bt-vdd-io-supply = <&vreg_l10a_1p8>;
+		qcom,bt-vdd-core-supply = <&vreg_l2c_1p3>;
+		qcom,bt-vdd-pa-supply = <&vreg_l10c_3p3>;
+		qcom,bt-vdd-xtal-supply = <&vreg_l1c_1p8>;
+	};
+};
+
+&uart3 {
+	/delete-node/ bluetooth;
+};
