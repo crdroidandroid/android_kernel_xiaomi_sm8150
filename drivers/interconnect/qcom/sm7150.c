@@ -1734,7 +1734,14 @@ static struct platform_driver qnoc_driver = {
 	.driver = {
 		.name = "qnoc-sm7150",
 		.of_match_table = qnoc_of_match,
-		.sync_state = icc_sync_state,
+		/*
+		 * No .sync_state: the msm-4.14/5.4 multimedia drivers (SDE,
+		 * KGSL, Spectra camera) and remoteprocs do not vote all their
+		 * paths, and the SoC resets once the boot-time votes drop. Keep
+		 * them, as davinci always ran (the never-probing mainline camss
+		 * held sync_state back), until the BCMs that need a floor have
+		 * keepalive set (raphael's sm8150 series).
+		 */
 	},
 };
 
