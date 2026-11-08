@@ -652,6 +652,32 @@ int slim_connect_sink(struct slim_device *sb, u32 *sinkh, int nsink,
 }
 EXPORT_SYMBOL(slim_connect_sink);
 
+/* with dslim_ch_lock held */
+static void dslim_stop_if_idle(struct dslim_ch *ch)
+{
+	struct dslim_grp *g;
+	int i;
+
+	if (!ch->grph)
+		return;
+	g = &dslim_grps[ch->grph & ~DSLIM_GRP];
+	if (!g->stream)
+		return;
+	for (i = 0; i < g->nchans; i++)
+		if (dslim_chs[g->chans[i]].connected)
+			return;
+	rslim_stream_stop(g->stream);
+	g->stream = NULL;
+}
+
+/*
+ * In msm-5.4 disconnecting a port is an immediate bus operation, and the
+ * codec drivers depend on it: wcd934x disconnects its ports and then waits
+ * up to a second for their PORT_CLOSED interrupt before it removes the
+ * channel. On the upstream core the ports only go away when the stream is
+ * disabled, so stop the stream here once no port of its group is still
+ * connected, instead of on the later SLIM_CH_REMOVE.
+ */
 int slim_disconnect_ports(struct slim_device *sb, u32 *ph, int nph)
 {
 	int i, c;
@@ -660,8 +686,10 @@ int slim_disconnect_ports(struct slim_device *sb, u32 *ph, int nph)
 	for (i = 0; i < nph; i++)
 		for (c = 0; c < DSLIM_MAX_CH; c++)
 			if (dslim_chs[c].connected &&
-			    dslim_chs[c].port_h == ph[i])
+			    dslim_chs[c].port_h == ph[i]) {
 				dslim_chs[c].connected = false;
+				dslim_stop_if_idle(&dslim_chs[c]);
+			}
 	mutex_unlock(&dslim_ch_lock);
 	return 0;
 }
