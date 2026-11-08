@@ -33,6 +33,16 @@
 / {
 	qcom,board-id = <40 0>;
 
+	/* The Goodix TA owns SPI; Linux supplies power/reset and netlink IRQs.
+	 * Pins match davinci's live msm-4.14 tree, not raphael's wiring.
+	 */
+	fingerprint-goodix {
+		compatible = "goodix,fingerprint";
+		reset-gpios = <&tlmm 65 GPIO_ACTIVE_LOW>;
+		irq-gpios = <&tlmm 69 GPIO_ACTIVE_HIGH>;
+		power-gpios = <&tlmm 63 GPIO_ACTIVE_HIGH>;
+	};
+
 	vreg_ibb: regulator-ibb {
 		compatible = "regulator-fixed";
 		regulator-name = "ibb";

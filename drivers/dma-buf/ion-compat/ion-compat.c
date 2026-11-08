@@ -107,6 +107,7 @@ struct ion_heap_query {
 #define ION_SYSTEM_HEAP		25
 /* QSEECOM's id in older ION headers; msm-5.4 aliases it to bit 7 */
 #define ION_LEGACY_QSECOM_HEAP	27
+#define ION_LEGACY_QSECOM_TA_HEAP	19
 
 struct ion_compat_heap {
 	const char *name;	/* heap and memory-region name */
@@ -979,6 +980,12 @@ static struct dma_buf *ion_compat_alloc(size_t len, u32 heap_id_mask, u32 flags)
 			return ERR_PTR(-EOPNOTSUPP);
 		}
 	}
+
+	/* msm-4.14 QSEEComAPI (davinci) loads trusted apps from heap 19.
+	 * Reuse the same TA CMA pool as msm-5.4 heap 1.
+	 */
+	if (heap_id_mask & BIT(ION_LEGACY_QSECOM_TA_HEAP))
+		heap_id_mask |= BIT(ION_QSECOM_TA_HEAP);
 
 	/* the generic ION system heap; msm-5.4 has no heap there, pick ours */
 	if (heap_id_mask & BIT(ION_GENERIC_SYSTEM_HEAP))
