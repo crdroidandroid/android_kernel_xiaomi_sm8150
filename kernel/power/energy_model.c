@@ -255,6 +255,7 @@ static int em_compute_costs(struct device *dev, struct em_perf_state *table,
 		}
 
 		table[i].cost = cost;
+		table[i].flags &= ~EM_PERF_STATE_INEFFICIENT;
 
 		if (table[i].cost >= prev_cost) {
 			table[i].flags = EM_PERF_STATE_INEFFICIENT;
@@ -451,6 +452,7 @@ em_cpufreq_update_efficiencies(struct device *dev, struct em_perf_state *table)
 {
 	struct em_perf_domain *pd = dev->em_pd;
 	struct cpufreq_policy *policy;
+	struct cpufreq_frequency_table *pos;
 	int found = 0;
 	int i, cpu;
 
@@ -469,6 +471,11 @@ em_cpufreq_update_efficiencies(struct device *dev, struct em_perf_state *table)
 		dev_warn(dev, "EM: Access to CPUFreq policy failed\n");
 		return;
 	}
+
+	/* Rebuild efficiency flags after capacity or power costs change. */
+	cpufreq_for_each_valid_entry(pos, policy->freq_table)
+		pos->flags &= ~CPUFREQ_INEFFICIENT_FREQ;
+	policy->efficiencies_available = false;
 
 	for (i = 0; i < pd->nr_perf_states; i++) {
 		if (!(table[i].flags & EM_PERF_STATE_INEFFICIENT))
