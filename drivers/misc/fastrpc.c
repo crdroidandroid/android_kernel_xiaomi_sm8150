@@ -217,6 +217,9 @@ struct fastrpc_buf {
 	void *virt;
 	u64 phys;
 	u64 size;
+	/* Dynamic remote heaps must be reclaimed before their pages are freed. */
+	u64 assigned_vmids;
+	bool ownership_unknown;
 	/* Lock for dma buf attachments */
 	struct mutex lock;
 	struct list_head attachments;
@@ -482,8 +485,56 @@ static int fastrpc_map_lookup(struct fastrpc_user *fl, int fd,
 	return ret;
 }
 
+/* TZ can retain static-PD heap ownership even after the DSP unmaps it. */
+static DEFINE_MUTEX(fastrpc_remote_heap_lock);
+static LIST_HEAD(fastrpc_parked_remote_heaps);
+
+static struct fastrpc_buf *fastrpc_remote_heap_reuse(struct fastrpc_user *fl,
+						   u64 size)
+{
+	struct fastrpc_buf *buf;
+
+	mutex_lock(&fastrpc_remote_heap_lock);
+	list_for_each_entry(buf, &fastrpc_parked_remote_heaps, node) {
+		if (buf->dev != &fl->cctx->rpdev->dev || buf->size != size)
+			continue;
+		list_del_init(&buf->node);
+		buf->fl = fl;
+		buf->raddr = 0;
+		mutex_unlock(&fastrpc_remote_heap_lock);
+		return buf;
+	}
+	mutex_unlock(&fastrpc_remote_heap_lock);
+	return NULL;
+}
+
 static void fastrpc_buf_free(struct fastrpc_buf *buf)
 {
+	struct qcom_scm_vmperm dest = {
+		.vmid = QCOM_SCM_VMID_HLOS,
+		.perm = QCOM_SCM_PERM_RWX,
+	};
+	int err;
+
+	/* Never put DSP-owned (or indeterminate) pages back into CMA. */
+	if (buf->ownership_unknown) {
+		dev_err(buf->dev, "Retaining remote heap with unknown ownership: %llx+%llx\n",
+			buf->phys, buf->size);
+		return;
+	}
+	if (buf->assigned_vmids) {
+		err = qcom_scm_assign_mem(FASTRPC_PHYS(buf->phys), buf->size,
+					  &buf->assigned_vmids, &dest, 1);
+		if (err) {
+			dev_warn(buf->dev, "Remote heap reclaim failed (%d), parking %llx+%llx for reuse\n",
+				 err, buf->phys, buf->size);
+			mutex_lock(&fastrpc_remote_heap_lock);
+			list_add_tail(&buf->node, &fastrpc_parked_remote_heaps);
+			mutex_unlock(&fastrpc_remote_heap_lock);
+			return;
+		}
+	}
+
 	dma_free_coherent(buf->dev, buf->size, buf->virt,
 			  FASTRPC_PHYS(buf->phys));
 	/* the device may have been removed by a DSP restart meanwhile */
@@ -2181,10 +2232,12 @@ static int fastrpc_req_mmap_k(struct fastrpc_user *fl, struct fastrpc_req_mmap *
 		return -EINVAL;
 	}
 
-	if (req.flags == ADSP_MMAP_REMOTE_HEAP_ADDR)
-		err = fastrpc_remote_heap_alloc(fl, dev, req.size, &buf);
-	else
+	if (req.flags == ADSP_MMAP_REMOTE_HEAP_ADDR) {
+		buf = fastrpc_remote_heap_reuse(fl, req.size);
+		err = buf ? 0 : fastrpc_remote_heap_alloc(fl, dev, req.size, &buf);
+	} else {
 		err = fastrpc_buf_alloc(fl, dev, req.size, &buf);
+	}
 
 	if (err) {
 		dev_err(dev, "failed to allocate buffer\n");
@@ -2225,16 +2278,19 @@ static int fastrpc_req_mmap_k(struct fastrpc_user *fl, struct fastrpc_req_mmap *
 
 	/* Add memory to static PD pool, protection thru hypervisor */
 	if (req.flags == ADSP_MMAP_REMOTE_HEAP_ADDR && fl->cctx->vmcount &&
-	    !fl->cctx->pool_assigned) {
+	    !fl->cctx->pool_assigned && !buf->assigned_vmids) {
 		u64 src_perms = BIT(QCOM_SCM_VMID_HLOS);
 
 		err = qcom_scm_assign_mem(buf->phys, (u64)buf->size,
 			&src_perms, fl->cctx->vmperms, fl->cctx->vmcount);
 		if (err) {
+			buf->ownership_unknown = true;
 			dev_err(fl->sctx->dev, "Failed to assign memory phys 0x%llx size 0x%llx err %d",
 					buf->phys, buf->size, err);
 			goto err_assign;
 		}
+		/* assign_mem updates src_perms to the new owners on success. */
+		buf->assigned_vmids = src_perms;
 	}
 
 	spin_lock(&fl->lock);
