@@ -957,6 +957,10 @@ static int qcom_slim_calc_coef(struct slim_stream_runtime *rt, int *exp)
 	coef = rt->ratem;
 	*exp = 0;
 
+	/* a zero rate would never reduce to an odd coefficient below */
+	if (!coef)
+		return -EINVAL;
+
 	/*
 	 * CRM = Cx(2^E) is the formula we are using.
 	 * Here C is the coffecient and E is the exponent.
