@@ -123,6 +123,17 @@ int btfm_slim_read_inf(struct btfmslim *btfmslim,
 static bool btfm_slim_is_sb_reset_needed(int chip_ver)
 {
 	switch (chip_ver) {
+	/*
+	 * WCN399x too: a 44.1 kHz A2DP Rx open within ~70 ms of closing the
+	 * SCO Rx port on the same SLIMbus port leaves A2DP silent.
+	 */
+	case QCA_CHEROKEE_SOC_ID_0200:
+	case QCA_CHEROKEE_SOC_ID_0201:
+	case QCA_CHEROKEE_SOC_ID_0210:
+	case QCA_CHEROKEE_SOC_ID_0211:
+	case QCA_CHEROKEE_SOC_ID_0310:
+	case QCA_CHEROKEE_SOC_ID_0320:
+	case QCA_CHEROKEE_SOC_ID_0320_UMC:
 	case QCA_APACHE_SOC_ID_0100:
 	case QCA_APACHE_SOC_ID_0110:
 	case QCA_APACHE_SOC_ID_0120:
