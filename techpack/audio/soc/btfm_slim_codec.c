@@ -91,8 +91,10 @@ static void btfm_slim_codec_remove(struct snd_soc_component *codec)
  * active leaves the call silent in the headset until the next eSCO setup. The
  * audio HAL does exactly that when it reroutes the in-band ringtone. So close
  * the SCO Rx channel lazily, and keep it when it is reopened at the same rate.
+ * The HAL reopens it within ~100 ms; a user moving the call off the headset
+ * and back takes longer and should get a fresh port, so keep the window short.
  */
-#define BTFM_SCO_RX_CLOSE_DELAY_MS 2000
+#define BTFM_SCO_RX_CLOSE_DELAY_MS 500
 
 static struct {
 	struct mutex lock;
