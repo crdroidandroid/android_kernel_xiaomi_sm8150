@@ -763,6 +763,11 @@ static int dslim_activate(struct slim_device *sb, struct dslim_grp *g)
 	mutex_unlock(&dslim_lock);
 
 	playback = DSLIM_PH_FLOW(first->port_h) == SLIM_SINK;
+	if (!dslim_rate(&first->prop)) {
+		WARN_ONCE(1, "slim_compat: %s port %u ch %u activated with rate 0\n",
+			  playback ? "rx" : "tx", pc[0].port, g->chans[0]);
+		return -EINVAL;
+	}
 	stream = rslim_stream_start(port_dev->compat_up, dslim_rate(&first->prop),
 				    first->prop.sampleszbits, g->nchans, chs,
 				    port_mask, playback);
