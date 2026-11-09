@@ -85,6 +85,69 @@ static void btfm_slim_codec_remove(struct snd_soc_component *codec)
 
 }
 
+/*
+ * The WCN399x keeps routing eSCO audio to its SLIMbus Rx port only if that port
+ * stays up for the whole call: closing and reopening it while the eSCO link is
+ * active leaves the call silent in the headset until the next eSCO setup. The
+ * audio HAL does exactly that when it reroutes the in-band ringtone. So close
+ * the SCO Rx channel lazily, and keep it when it is reopened at the same rate.
+ */
+#define BTFM_SCO_RX_CLOSE_DELAY_MS 2000
+
+static struct {
+	struct mutex lock;
+	struct delayed_work work;
+	struct btfmslim *btfmslim;
+	struct btfmslim_ch *ch;
+	uint32_t rate;
+	bool pending;
+} sco_rx_close;
+
+static void btfm_slim_sco_rx_close_locked(void)
+{
+	struct btfmslim *btfmslim = sco_rx_close.btfmslim;
+	uint32_t rate;
+
+	if (!sco_rx_close.pending)
+		return;
+	sco_rx_close.pending = false;
+
+	BTFMSLIM_INFO("closing SCO Rx port %d", sco_rx_close.ch->port);
+	/* tear down with the SCO rate the channel was opened at */
+	rate = btfmslim->sample_rate;
+	btfmslim->sample_rate = sco_rx_close.rate;
+	btfm_slim_disable_ch(btfmslim, sco_rx_close.ch, 1, false, 1);
+	btfmslim->sample_rate = rate;
+	btfm_slim_hw_deinit(btfmslim);
+}
+
+static void btfm_slim_sco_rx_close(struct work_struct *work)
+{
+	mutex_lock(&sco_rx_close.lock);
+	btfm_slim_sco_rx_close_locked();
+	mutex_unlock(&sco_rx_close.lock);
+}
+
+/* Settle a pending SCO Rx close: keep the channel for @ch at @rate, else close */
+static bool btfm_slim_sco_rx_reuse(struct btfmslim_ch *ch, uint32_t rate)
+{
+	bool keep;
+
+	cancel_delayed_work_sync(&sco_rx_close.work);
+	mutex_lock(&sco_rx_close.lock);
+	keep = sco_rx_close.pending && sco_rx_close.ch == ch &&
+	       sco_rx_close.rate == rate;
+	if (keep) {
+		sco_rx_close.pending = false;
+		BTFMSLIM_INFO("keeping SCO Rx port %d open (%u Hz)", ch->port,
+			      rate);
+	} else {
+		btfm_slim_sco_rx_close_locked();
+	}
+	mutex_unlock(&sco_rx_close.lock);
+	return keep;
+}
+
 static int btfm_slim_dai_startup(struct snd_pcm_substream *substream,
 		struct snd_soc_dai *dai)
 {
@@ -138,6 +201,19 @@ static void btfm_slim_dai_shutdown(struct snd_pcm_substream *substream,
 	if ((ch->port == BTFM_SLIM_PGD_PORT_LAST) ||
 		(ch->id == BTFM_SLIM_NUM_CODEC_DAIS)) {
 		BTFMSLIM_ERR("ch is invalid!!");
+		return;
+	}
+
+	if (dai->id == BTFM_BT_SCO_A2DP_SLIM_RX &&
+	    (btfmslim->sample_rate == 8000 || btfmslim->sample_rate == 16000)) {
+		mutex_lock(&sco_rx_close.lock);
+		sco_rx_close.btfmslim = btfmslim;
+		sco_rx_close.ch = ch;
+		sco_rx_close.rate = btfmslim->sample_rate;
+		sco_rx_close.pending = true;
+		mutex_unlock(&sco_rx_close.lock);
+		schedule_delayed_work(&sco_rx_close.work,
+			msecs_to_jiffies(BTFM_SCO_RX_CLOSE_DELAY_MS));
 		return;
 	}
 
@@ -203,6 +279,13 @@ static int btfm_slim_dai_prepare(struct snd_pcm_substream *substream,
 		(ch->id == BTFM_SLIM_NUM_CODEC_DAIS)) {
 		BTFMSLIM_ERR("ch is invalid!!");
 		return ret;
+	}
+
+	/* Any Rx open (SCO or A2DP) first settles a pending SCO Rx close */
+	if (rxport && btfm_slim_sco_rx_reuse(ch, dai->rate) &&
+	    dai->id == BTFM_BT_SCO_A2DP_SLIM_RX) {
+		bt_soc_enable_status = 1;
+		return 0;
 	}
 
 	ret = btfm_slim_enable_ch(btfmslim, ch, rxport, dai->rate, grp, nchan);
@@ -445,6 +528,8 @@ int btfm_slim_register_codec(struct device *dev)
 	int ret = 0;
 
 	BTFMSLIM_DBG("");
+	mutex_init(&sco_rx_close.lock);
+	INIT_DELAYED_WORK(&sco_rx_close.work, btfm_slim_sco_rx_close);
 	/* Register Codec driver */
 	ret = snd_soc_register_component(dev, &btfmslim_codec,
 		btfmslim_dai, ARRAY_SIZE(btfmslim_dai));
