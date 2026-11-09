@@ -2008,10 +2008,11 @@ static void status_change_work(struct work_struct *work)
 			struct pl_data, status_change_work.work);
 
 	/*
-	 * re-run election for FCC/FV/ICL to ensure all
+	 * re-run election for FCC/FV to ensure all
 	 * votes are reflected on hardware
+	 * ICL is replayed by smb5_post_init(); replaying it here restarts
+	 * AICL and feeds back through battery notifications.
 	 */
-	rerun_election(chip->usb_icl_votable);
 	rerun_election(chip->fcc_votable);
 	rerun_election(chip->fv_votable);
 
