@@ -738,3 +738,11 @@
 #include "sm7150-xiaomi-davinci-camera.dtsi"
 
 #include "sm7150-xiaomi-davinci-motor.dtsi"
+
+/* Stock Davinci uses the PM6150 LDO at 3 V, without overdrive. */
+&pm6150_vib {
+	compatible = "qcom,qpnp-vibrator-ldo";
+	qcom,vib-ldo-volt-uv = <3000000>;
+	qcom,disable-overdrive;
+	status = "okay";
+};
