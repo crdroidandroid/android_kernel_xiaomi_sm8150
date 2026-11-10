@@ -2713,6 +2713,138 @@ static int qg_notifier_cb(struct notifier_block *nb,
 	return NOTIFY_OK;
 }
 
+/* Legacy QG userspace uses bms attributes even when charger IIO is present. */
+struct qg_legacy_attr {
+	struct device_attribute dev_attr;
+	int channel;
+};
+
+static ssize_t qg_legacy_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct power_supply *psy = dev_get_drvdata(dev);
+	struct qpnp_qg *chip = power_supply_get_drvdata(psy);
+	struct qg_legacy_attr *entry = container_of(attr,
+			struct qg_legacy_attr, dev_attr);
+	struct iio_chan_spec chan = { .channel = entry->channel };
+	int val, val2, rc;
+
+	rc = qg_iio_read_raw(chip->indio_dev, &chan, &val, &val2,
+			IIO_CHAN_INFO_PROCESSED);
+	if (rc < 0)
+		return rc;
+
+	return sysfs_emit(buf, "%d\n", val);
+}
+
+static ssize_t qg_legacy_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct power_supply *psy = dev_get_drvdata(dev);
+	struct qpnp_qg *chip = power_supply_get_drvdata(psy);
+	struct qg_legacy_attr *entry = container_of(attr,
+			struct qg_legacy_attr, dev_attr);
+	struct iio_chan_spec chan = { .channel = entry->channel };
+	int val, rc;
+
+	rc = kstrtoint(buf, 0, &val);
+	if (rc)
+		return rc;
+
+	rc = qg_iio_write_raw(chip->indio_dev, &chan, val, 0,
+			IIO_CHAN_INFO_PROCESSED);
+	return rc < 0 ? rc : count;
+}
+
+#define QG_LEGACY_RO(_name, _channel) \
+	static struct qg_legacy_attr qg_legacy_##_name = { \
+		.dev_attr = __ATTR(_name, 0444, qg_legacy_show, NULL), \
+		.channel = _channel, \
+	}
+#define QG_LEGACY_RW(_name, _channel) \
+	static struct qg_legacy_attr qg_legacy_##_name = { \
+		.dev_attr = __ATTR(_name, 0644, qg_legacy_show, qg_legacy_store), \
+		.channel = _channel, \
+	}
+
+QG_LEGACY_RO(capacity, PSY_IIO_CAPACITY);
+QG_LEGACY_RO(capacity_raw, PSY_IIO_CAPACITY_RAW);
+QG_LEGACY_RO(real_capacity, PSY_IIO_REAL_CAPACITY);
+QG_LEGACY_RO(temp, PSY_IIO_TEMP);
+QG_LEGACY_RO(voltage_now, PSY_IIO_VOLTAGE_NOW);
+QG_LEGACY_RO(voltage_ocv, PSY_IIO_VOLTAGE_OCV);
+QG_LEGACY_RO(current_now, PSY_IIO_CURRENT_NOW);
+QG_LEGACY_RO(charge_counter, PSY_IIO_CHARGE_COUNTER);
+QG_LEGACY_RO(resistance, PSY_IIO_RESISTANCE);
+QG_LEGACY_RO(resistance_id, PSY_IIO_RESISTANCE_ID);
+QG_LEGACY_RO(soc_reporting_ready, PSY_IIO_SOC_REPORTING_READY);
+QG_LEGACY_RO(resistance_capacitive, PSY_IIO_RESISTANCE_CAPACITIVE);
+QG_LEGACY_RO(debug_battery, PSY_IIO_DEBUG_BATTERY);
+QG_LEGACY_RO(voltage_min, PSY_IIO_VOLTAGE_MIN);
+QG_LEGACY_RO(voltage_max, PSY_IIO_VOLTAGE_MAX);
+QG_LEGACY_RO(batt_full_current, PSY_IIO_BATT_FULL_CURRENT);
+QG_LEGACY_RO(batt_profile_version, PSY_IIO_BATT_PROFILE_VERSION);
+QG_LEGACY_RO(cycle_count, PSY_IIO_CYCLE_COUNT);
+QG_LEGACY_RW(charge_full, PSY_IIO_CHARGE_FULL);
+QG_LEGACY_RO(charge_full_design, PSY_IIO_CHARGE_FULL_DESIGN);
+QG_LEGACY_RO(time_to_full_avg, PSY_IIO_TIME_TO_FULL_AVG);
+QG_LEGACY_RO(time_to_full_now, PSY_IIO_TIME_TO_FULL_NOW);
+QG_LEGACY_RO(time_to_empty_avg, PSY_IIO_TIME_TO_EMPTY_AVG);
+QG_LEGACY_RW(esr_actual, PSY_IIO_ESR_ACTUAL);
+QG_LEGACY_RW(esr_nominal, PSY_IIO_ESR_NOMINAL);
+QG_LEGACY_RW(soh, PSY_IIO_SOH);
+QG_LEGACY_RW(clear_soh, PSY_IIO_CLEAR_SOH);
+QG_LEGACY_RO(cc_soc, PSY_IIO_CC_SOC);
+QG_LEGACY_RW(fg_reset, PSY_IIO_FG_RESET);
+QG_LEGACY_RO(voltage_avg, PSY_IIO_VOLTAGE_AVG);
+QG_LEGACY_RO(current_avg, PSY_IIO_CURRENT_AVG);
+QG_LEGACY_RO(power_avg, PSY_IIO_POWER_AVG);
+QG_LEGACY_RO(power_now, PSY_IIO_POWER_NOW);
+QG_LEGACY_RO(scale_mode_en, PSY_IIO_SCALE_MODE_EN);
+QG_LEGACY_RW(batt_age_level, PSY_IIO_BATT_AGE_LEVEL);
+QG_LEGACY_RO(fg_type, PSY_IIO_FG_TYPE);
+
+static struct attribute *qg_legacy_attrs[] = {
+	&qg_legacy_capacity.dev_attr.attr,
+	&qg_legacy_capacity_raw.dev_attr.attr,
+	&qg_legacy_real_capacity.dev_attr.attr,
+	&qg_legacy_temp.dev_attr.attr,
+	&qg_legacy_voltage_now.dev_attr.attr,
+	&qg_legacy_voltage_ocv.dev_attr.attr,
+	&qg_legacy_current_now.dev_attr.attr,
+	&qg_legacy_charge_counter.dev_attr.attr,
+	&qg_legacy_resistance.dev_attr.attr,
+	&qg_legacy_resistance_id.dev_attr.attr,
+	&qg_legacy_soc_reporting_ready.dev_attr.attr,
+	&qg_legacy_resistance_capacitive.dev_attr.attr,
+	&qg_legacy_debug_battery.dev_attr.attr,
+	&qg_legacy_voltage_min.dev_attr.attr,
+	&qg_legacy_voltage_max.dev_attr.attr,
+	&qg_legacy_batt_full_current.dev_attr.attr,
+	&qg_legacy_batt_profile_version.dev_attr.attr,
+	&qg_legacy_cycle_count.dev_attr.attr,
+	&qg_legacy_charge_full.dev_attr.attr,
+	&qg_legacy_charge_full_design.dev_attr.attr,
+	&qg_legacy_time_to_full_avg.dev_attr.attr,
+	&qg_legacy_time_to_full_now.dev_attr.attr,
+	&qg_legacy_time_to_empty_avg.dev_attr.attr,
+	&qg_legacy_esr_actual.dev_attr.attr,
+	&qg_legacy_esr_nominal.dev_attr.attr,
+	&qg_legacy_soh.dev_attr.attr,
+	&qg_legacy_clear_soh.dev_attr.attr,
+	&qg_legacy_cc_soc.dev_attr.attr,
+	&qg_legacy_fg_reset.dev_attr.attr,
+	&qg_legacy_voltage_avg.dev_attr.attr,
+	&qg_legacy_current_avg.dev_attr.attr,
+	&qg_legacy_power_avg.dev_attr.attr,
+	&qg_legacy_power_now.dev_attr.attr,
+	&qg_legacy_scale_mode_en.dev_attr.attr,
+	&qg_legacy_batt_age_level.dev_attr.attr,
+	&qg_legacy_fg_type.dev_attr.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(qg_legacy);
+
 static int qg_psy_get_property(struct power_supply *psy,
 			       enum power_supply_property psp,
 			       union power_supply_propval *pval)
@@ -2741,6 +2873,7 @@ static int qg_init_psy(struct qpnp_qg *chip)
 	int rc;
 
 	qg_psy_cfg.drv_data = chip;
+	qg_psy_cfg.attr_grp = qg_legacy_groups;
 	chip->qg_psy = devm_power_supply_register(chip->dev,
 				&qg_psy_desc, &qg_psy_cfg);
 	if (IS_ERR_OR_NULL(chip->qg_psy)) {
