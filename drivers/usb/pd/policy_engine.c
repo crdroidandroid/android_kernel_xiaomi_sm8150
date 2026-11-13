@@ -3,6 +3,7 @@
  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
+#include <linux/alarmtimer.h>
 #include <linux/completion.h>
 #include <linux/delay.h>
 #include <linux/hrtimer.h>
@@ -259,6 +260,13 @@ static void *usbpd_ipc_log;
 #define PS_HARD_RESET_TIME	25
 /* re-send an unchanged select_pdo request at most this often (< tPPSRequest) */
 #define SAME_REQUEST_REFRESH_TIME	5000
+
+/*
+ * A PPS source drops the contract (hard reset, VBUS off) when it has not seen
+ * a Request for tPPSTimeout, 12-15 s. Refresh it well inside that, also while
+ * the system is suspended.
+ */
+#define PPS_KEEPALIVE_TIME		8000
 #define PS_SOURCE_ON		400
 #define PS_SOURCE_OFF		750
 #define FIRST_SOURCE_CAP_TIME	100
@@ -426,6 +434,8 @@ struct usbpd {
 	struct work_struct	psy_chg_work;
 	struct hrtimer		timer;
 	bool			sm_queued;
+	struct alarm		pps_keepalive_alarm;
+	struct work_struct	pps_keepalive_work;
 
 	struct extcon_dev	*extcon;
 
@@ -3064,7 +3074,7 @@ static void enter_state_snk_select_capability(struct usbpd *pd)
 		return;
 	}
 
-	pd->last_request_time = ktime_get();
+	pd->last_request_time = ktime_get_boottime();
 
 	/* wait for ACCEPT */
 	kick_sm(pd, SENDER_RESPONSE_TIME);
@@ -3178,9 +3188,60 @@ static bool pd_source_has_pps(struct usbpd *pd)
 	return false;
 }
 
+/* Sink with an explicit contract on a PPS APDO: it must be refreshed */
+static bool pd_pps_contract(struct usbpd *pd)
+{
+	return pd->current_pr == PR_SINK && pd->in_explicit_contract &&
+		pd->selected_pdo &&
+		pd->selected_pdo <= ARRAY_SIZE(pd->received_pdos) &&
+		PD_SRC_PDO_TYPE(pd->received_pdos[pd->selected_pdo - 1]) ==
+			PD_SRC_PDO_TYPE_AUGMENTED;
+}
+
+/*
+ * Userspace (hvdcp_opti) refreshes a PPS contract by writing select_pdo while
+ * it runs, but its timer stops while the system is suspended, and the source
+ * then resets the contract every tPPSTimeout: on a wall charger the phone
+ * suspends as soon as the screen is off, so charging kept dropping out. Arm a
+ * wakeup alarm on every entry to SNK_READY with a PPS contract; when no
+ * Request went out for PPS_KEEPALIVE_TIME it wakes the system and re-sends the
+ * current Request.
+ */
+static enum alarmtimer_restart pd_pps_keepalive_alarm(struct alarm *alarm,
+						      ktime_t now)
+{
+	struct usbpd *pd = container_of(alarm, struct usbpd,
+					pps_keepalive_alarm);
+
+	/* keep the system up until the Request has gone out */
+	pm_wakeup_event(&pd->dev, 1000);
+	schedule_work(&pd->pps_keepalive_work);
+	return ALARMTIMER_NORESTART;
+}
+
+static void pd_pps_keepalive_work(struct work_struct *w)
+{
+	struct usbpd *pd = container_of(w, struct usbpd, pps_keepalive_work);
+
+	/* not alongside a select_pdo write, which re-sends it anyway */
+	mutex_lock(&pd->swap_lock);
+	if (pd->current_state == PE_SNK_READY && pd_pps_contract(pd)) {
+		usbpd_dbg(&pd->dev, "PPS keepalive: re-sending the Request\n");
+		pd->send_request = true;
+		kick_sm(pd, 0);
+	}
+	mutex_unlock(&pd->swap_lock);
+}
+
 static void enter_state_snk_ready(struct usbpd *pd)
 {
 	pd->in_explicit_contract = true;
+
+	if (pd_pps_contract(pd))
+		alarm_start_relative(&pd->pps_keepalive_alarm,
+				     ms_to_ktime(PPS_KEEPALIVE_TIME));
+	else
+		alarm_try_to_cancel(&pd->pps_keepalive_alarm);
 
 	if (pd->vdm_tx)
 		kick_sm(pd, 0);
@@ -3798,6 +3859,7 @@ static void handle_disconnect(struct usbpd *pd)
 	pd->requested_voltage = 0;
 	pd->requested_current = 0;
 	pd->selected_pdo = pd->requested_pdo = 0;
+	alarm_cancel(&pd->pps_keepalive_alarm);
 	cancel_delayed_work_sync(&pd->request_9v_after_verify_work);
 	pd->peer_usb_comm = pd->peer_pr_swap = pd->peer_dr_swap = false;
 	memset(&pd->received_pdos, 0, sizeof(pd->received_pdos));
@@ -3890,6 +3952,7 @@ static void handle_hard_reset(struct usbpd *pd)
 
 	pd->in_explicit_contract = false;
 	pd->selected_pdo = pd->requested_pdo = 0;
+	alarm_cancel(&pd->pps_keepalive_alarm);
 	cancel_delayed_work_sync(&pd->request_9v_after_verify_work);
 	pd->rdo = 0;
 	rx_msg_cleanup(pd);
@@ -4754,7 +4817,7 @@ static ssize_t select_pdo_store(struct device *dev,
 	    pd->requested_current == old_ma &&
 	    pd->selected_pdo == pd->requested_pdo &&
 	    pd->current_voltage == pd->requested_voltage &&
-	    ktime_ms_delta(ktime_get(), pd->last_request_time) <
+	    ktime_ms_delta(ktime_get_boottime(), pd->last_request_time) <
 			SAME_REQUEST_REFRESH_TIME) {
 		ret = 0;
 		goto out;
@@ -5716,6 +5779,9 @@ struct usbpd *usbpd_create(struct device *parent,
 	INIT_DELAYED_WORK(&pd->request_9v_after_verify_work, request_9v_after_verify_work);
 	hrtimer_init(&pd->timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	pd->timer.function = pd_timeout;
+	alarm_init(&pd->pps_keepalive_alarm, ALARM_BOOTTIME,
+		   pd_pps_keepalive_alarm);
+	INIT_WORK(&pd->pps_keepalive_work, pd_pps_keepalive_work);
 	mutex_init(&pd->swap_lock);
 	mutex_init(&pd->svid_handler_lock);
 
@@ -5955,6 +6021,8 @@ void usbpd_destroy(struct usbpd *pd)
 		return;
 
 	list_del(&pd->instance);
+	alarm_cancel(&pd->pps_keepalive_alarm);
+	cancel_work_sync(&pd->pps_keepalive_work);
 	power_supply_unreg_notifier(&pd->psy_nb);
 	power_supply_put(pd->usb_psy);
 	if (pd->bat_psy)
