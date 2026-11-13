@@ -220,6 +220,12 @@ struct drm_panel_esd_config {
 	u8 *return_buf;
 	u8 *status_buf;
 	u32 groups;
+
+	/* Xiaomi error flag pin, pulled low by the panel on ESD: -1 if none */
+	int err_irq_gpio;
+	int err_irq;
+	bool err_irq_requested;
+	bool err_irq_enabled;
 };
 
 struct dsi_panel_spr_info {

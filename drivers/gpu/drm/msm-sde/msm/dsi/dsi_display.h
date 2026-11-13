@@ -618,6 +618,13 @@ int dsi_display_enable(struct dsi_display *display);
 int dsi_display_post_enable(struct dsi_display *display);
 
 /**
+ * dsi_display_esd_err_irq_ctrl() - arm or disarm the panel's ESD error flag IRQ
+ * @display:         Handle to display.
+ * @enable:          true once the panel is on, false before it goes off.
+ */
+void dsi_display_esd_err_irq_ctrl(struct dsi_display *display, bool enable);
+
+/**
  * dsi_display_pre_disable() - perform pre disable operations.
  * @display:          Handle to display.
  *

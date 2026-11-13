@@ -323,6 +323,7 @@ static void dsi_bridge_enable(struct drm_bridge *bridge)
 		       c_bridge->id, rc);
 
 	display->enabled = true;
+	dsi_display_esd_err_irq_ctrl(display, true);
 
 	if (display->drm_conn) {
 		sde_connector_helper_bridge_enable(display->drm_conn);
@@ -350,6 +351,7 @@ static void dsi_bridge_disable(struct drm_bridge *bridge)
 	disp_op = display->ctrl[0].ctrl->disp_op;
 
 	display->enabled = false;
+	dsi_display_esd_err_irq_ctrl(display, false);
 
 	if (display->drm_conn) {
 		conn_state = to_sde_connector_state(display->drm_conn->state);

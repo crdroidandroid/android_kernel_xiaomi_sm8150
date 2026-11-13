@@ -4848,6 +4848,11 @@ static int dsi_panel_parse_esd_config(struct dsi_panel *panel)
 
 	esd_config = &panel->esd_config;
 	esd_config->status_mode = ESD_MODE_MAX;
+
+	/* stock's ESD error flag; dsi_display_esd_err_irq_ctrl() claims the pin */
+	esd_config->err_irq_gpio = utils->get_named_gpio(utils->data,
+						"qcom,esd-err-irq-gpio", 0);
+
 	esd_config->esd_enabled = utils->read_bool(utils->data,
 		"qcom,esd-check-enabled");
 
