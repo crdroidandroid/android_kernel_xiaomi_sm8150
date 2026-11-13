@@ -752,21 +752,33 @@ done:
 
 
 
-static int realloc_memory(struct cal_block_data *cal_block)
+static int realloc_memory(struct cal_block_data *cal_block,
+			  struct audio_cal_type_alloc *alloc_data)
 {
 	int ret = 0;
 
-	if (cal_block->cma_mem)
-		msm_audio_ion_free_cma(cal_block->map_data.dma_buf);
-	else
-		msm_audio_ion_free(cal_block->map_data.dma_buf);
-	cal_block->map_data.dma_buf = NULL;
-	cal_block->cal_data.size = 0;
+	if (cal_block->map_data.dma_buf) {
+		if (cal_block->cma_mem)
+			ret = msm_audio_ion_free_cma(cal_block->map_data.dma_buf);
+		else
+			ret = msm_audio_ion_free(cal_block->map_data.dma_buf);
+		if (ret < 0)
+			return ret;
+	}
+
+	memset(&cal_block->cal_data, 0, sizeof(cal_block->cal_data));
+	memset(&cal_block->map_data, 0, sizeof(cal_block->map_data));
+	cal_block->map_data.ion_map_handle = alloc_data->cal_data.mem_handle;
+	cal_block->cma_mem = alloc_data->cal_data.cma_mem;
 
 	ret = cal_block_ion_alloc(cal_block);
-	if (ret < 0)
+	if (ret < 0) {
+		memset(&cal_block->cal_data, 0, sizeof(cal_block->cal_data));
+		memset(&cal_block->map_data, 0, sizeof(cal_block->map_data));
+		cal_block->map_data.ion_map_handle = -1;
 		pr_err("%s: realloc_memory failed!\n",
 			__func__);
+	}
 	return ret;
 }
 
@@ -877,11 +889,10 @@ int cal_utils_alloc_cal(size_t data_size, void *data,
 	cal_block = get_matching_cal_block(cal_type,
 		data);
 	if (cal_block != NULL) {
-		cal_block->cma_mem = alloc_data->cal_data.cma_mem;
 		ret = unmap_memory(cal_type, cal_block);
 		if (ret < 0)
 			goto err;
-		ret = realloc_memory(cal_block);
+		ret = realloc_memory(cal_block, alloc_data);
 		if (ret < 0)
 			goto err;
 	} else {
