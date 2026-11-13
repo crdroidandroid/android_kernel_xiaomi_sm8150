@@ -2257,6 +2257,13 @@ static const struct dev_pm_ops msm_pm_ops = {
 	.freeze = msm_pm_freeze,
 	.restore = msm_pm_restore,
 #endif /* CONFIG_HIBERNATE */
+	/*
+	 * genpd cuts mdss_gdsc in suspend_noirq even with the CRTC held active
+	 * (AOD, LP2): go through runtime PM so SDE sees the power cycle and
+	 * restores its registers, as upstream msm does.
+	 */
+	SET_LATE_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
+				     pm_runtime_force_resume)
 	SET_RUNTIME_PM_OPS(msm_runtime_suspend, msm_runtime_resume, NULL)
 };
 
