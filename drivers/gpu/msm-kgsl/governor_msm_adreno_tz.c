@@ -430,8 +430,7 @@ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
 	 * busier than MIN_BUSY.
 	 */
 	if ((stats->total_time == 0) ||
-		(priv->bin.total_time < FLOOR) ||
-		(unsigned int) priv->bin.busy_time < MIN_BUSY) {
+		(priv->bin.total_time < FLOOR)) {
 		/* Drop or resize a boost the HAL changed while the GPU was light */
 		if (priv->boost_freq)
 			*freq = tz_add_headroom(devfreq, priv, priv->base_level);
@@ -442,6 +441,22 @@ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
 	if (level < 0) {
 		pr_err(TAG "bad freq %ld\n", stats->current_frequency);
 		return level;
+	}
+
+	/*
+	 * A whole window with less than MIN_BUSY of work: step down one level
+	 * without asking TZ. Holding the level here left the GPU at whatever
+	 * a short floor (e.g. the power HAL's) had raised it to for as long as
+	 * it stayed lightly loaded.
+	 */
+	if ((unsigned int) priv->bin.busy_time < MIN_BUSY) {
+		priv->bin.total_time = 0;
+		priv->bin.busy_time = 0;
+		if (priv->boost_freq)
+			level = max(level, priv->base_level);
+		level = min_t(int, level + 1, devfreq->profile->max_state - 1);
+		*freq = tz_add_headroom(devfreq, priv, level);
+		return 0;
 	}
 
 	/*
