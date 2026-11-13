@@ -12,6 +12,9 @@
 #include "kgsl_pwrscale.h"
 #include "kgsl_trace.h"
 
+/* drivers/devfreq: devfreq_update_status() */
+#include "governor.h"
+
 static struct devfreq_msm_adreno_tz_data adreno_tz_data = {
 	.bus = {
 		.max = 350,
@@ -904,9 +907,28 @@ static void do_devfreq_suspend(struct work_struct *work)
 {
 	struct kgsl_pwrscale *pwrscale = container_of(work,
 			struct kgsl_pwrscale, devfreq_suspend_ws);
+	struct kgsl_device *device = container_of(pwrscale,
+			struct kgsl_device, pwrscale);
+	struct devfreq *devfreq = pwrscale->devfreqptr;
+	unsigned long freq;
 
-	devfreq_suspend_device(pwrscale->devfreqptr);
+	devfreq_suspend_device(devfreq);
 	devfreq_suspend_device(pwrscale->bus_devfreq);
+
+	/*
+	 * Book the time the GPU is off at the level it reports while off
+	 * (kgsl_pwrctrl_report_slumber_level()), not at the last active one.
+	 * Statistics only: no target is set, so nothing is replayed on resume.
+	 */
+	if (!devfreq)
+		return;
+	mutex_lock(&devfreq->lock);
+	freq = kgsl_pwrctrl_active_freq(&device->pwrctrl);
+	if (freq != devfreq->previous_freq) {
+		devfreq_update_status(devfreq, freq);
+		devfreq->previous_freq = freq;
+	}
+	mutex_unlock(&devfreq->lock);
 }
 
 static void do_devfreq_resume(struct work_struct *work)

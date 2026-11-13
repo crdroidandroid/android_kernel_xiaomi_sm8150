@@ -2880,6 +2880,31 @@ _aware(struct kgsl_device *device)
 	return status;
 }
 
+/*
+ * Every wake from SLUMBER starts the GPU at the default level
+ * (a6xx_hfi_start() -> kgsl_pwrctrl_setup_default_votes()), but the last
+ * active level stayed in gpuclk and devfreq while the GPU was off, so a
+ * powered-off GPU showed whatever a short boost (e.g. the power HAL's
+ * touch floor) had left behind, and devfreq's time_in_state booked the
+ * whole off time there. Report the level the next wake starts at. No clock
+ * or bus vote is cast here; the wake path sets the real level.
+ */
+static void kgsl_pwrctrl_report_slumber_level(struct kgsl_device *device)
+{
+	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
+	u32 level;
+
+	if (!device->host_based_dcvs)
+		return;
+
+	level = kgsl_pwrctrl_adjust_pwrlevel(device, pwr->default_pwrlevel);
+	if (level == pwr->active_pwrlevel)
+		return;
+
+	pwr->previous_pwrlevel = pwr->active_pwrlevel;
+	pwr->active_pwrlevel = level;
+}
+
 static int
 _slumber(struct kgsl_device *device)
 {
@@ -2898,6 +2923,7 @@ _slumber(struct kgsl_device *device)
 		device->ftbl->check_idle(device);
 		device->ftbl->stop(device);
 		kgsl_pwrctrl_disable(device);
+		kgsl_pwrctrl_report_slumber_level(device);
 		kgsl_pwrscale_sleep(device);
 		KGSL_TRACE_GPU_FREQ(0, 0, 0);
 		kgsl_pwrctrl_set_state(device, KGSL_STATE_SLUMBER);
@@ -2909,6 +2935,7 @@ _slumber(struct kgsl_device *device)
 		break;
 	case KGSL_STATE_AWARE:
 		kgsl_pwrctrl_disable(device);
+		kgsl_pwrctrl_report_slumber_level(device);
 		KGSL_TRACE_GPU_FREQ(0, 0, 0);
 		kgsl_pwrctrl_set_state(device, KGSL_STATE_SLUMBER);
 		break;
