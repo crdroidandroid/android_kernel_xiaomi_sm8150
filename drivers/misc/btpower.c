@@ -295,8 +295,16 @@ static long bt_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 				bt_src_set(v->idx_crash,
 					   regulator_get_voltage(v->reg));
 		}
+		/*
+		 * Copy only what the QTI HAL's buffer holds: its
+		 * PowerManager::GetAndLogPwrRsrcStates passes 28 ints on the
+		 * stack (14 sources at init, then the same 14 at crash, up to
+		 * BT_VDD_RFACMN_CURRENT). The whole 32-entry array wrote 16
+		 * bytes over its stack protector, so the HAL aborted at the
+		 * start of every SoC crash recovery and left the chip stuck.
+		 */
 		if (copy_to_user((void __user *)arg, btp->src_status,
-				 sizeof(btp->src_status)))
+				 BT_VDD_IPA_2p2 * sizeof(btp->src_status[0])))
 			return -EFAULT;
 		return 0;
 	case BT_CMD_SET_IPA_TCS_INFO:
