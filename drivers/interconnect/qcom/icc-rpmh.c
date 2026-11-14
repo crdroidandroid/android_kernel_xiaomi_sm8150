@@ -98,7 +98,14 @@ int qcom_icc_aggregate(struct icc_node *node, u32 tag, u32 avg_bw,
 			qn->max_peak[i] = max_t(u32, qn->max_peak[i], peak_bw);
 		}
 
-		if (node->init_avg || node->init_peak) {
+		/*
+		 * The boot-time floor only covers the active buckets: without
+		 * sync_state it never goes away, and in the sleep set it keeps
+		 * DDR and the NoCs at INT_MAX through system sleep, so the SoC
+		 * never reaches AOSD/CXSD.
+		 */
+		if ((node->init_avg || node->init_peak) &&
+		    i != QCOM_ICC_BUCKET_SLEEP) {
 			qn->sum_avg[i] = max_t(u64, qn->sum_avg[i], node->init_avg);
 			qn->max_peak[i] = max_t(u64, qn->max_peak[i], node->init_peak);
 		}
@@ -289,6 +296,15 @@ int qcom_icc_rpmh_probe(struct platform_device *pdev)
 		node->name = qn->name;
 		node->data = qn;
 		icc_node_add(node, provider);
+
+		/*
+		 * icc_node_add() aggregates the boot-time INT_MAX with tag 0
+		 * (ALWAYS). A node nobody requests is never aggregated again,
+		 * so its sleep bucket would hold INT_MAX for good (QUP0 via
+		 * qhm_qup_north). Keep the boot floor out of the sleep set.
+		 */
+		qn->sum_avg[QCOM_ICC_BUCKET_SLEEP] = 0;
+		qn->max_peak[QCOM_ICC_BUCKET_SLEEP] = 0;
 
 		for (j = 0; j < qn->num_links; j++)
 			icc_link_create(node, qn->links[j]);
