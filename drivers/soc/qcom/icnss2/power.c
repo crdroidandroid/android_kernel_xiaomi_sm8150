@@ -638,6 +638,21 @@ static int icnss_clk_off(struct list_head *clk_list)
 	return 0;
 }
 
+/*
+ * The WLAN firmware needs QDSS only while it boots (it unlocks the QDSS
+ * CoreSight blocks). Holding the AOSS qdss clock afterwards keeps AOSS out
+ * of AOSD for as long as WLAN is on; msm-4.14 never voted it for adrastea.
+ */
+void icnss_qdss_clk_off(struct icnss_priv *priv)
+{
+	struct icnss_clk_info *clk_info;
+
+	list_for_each_entry(clk_info, &priv->clk_list, list) {
+		if (!strcmp(clk_info->cfg.name, "qdss"))
+			icnss_clk_off_single(clk_info);
+	}
+}
+
 int icnss_hw_power_on(struct icnss_priv *priv)
 {
 	int ret = 0;
@@ -661,6 +676,9 @@ int icnss_hw_power_on(struct icnss_priv *priv)
 	ret = icnss_clk_on(&priv->clk_list);
 	if (ret)
 		goto vreg_off;
+
+	if (test_bit(ICNSS_FW_READY, &priv->state))
+		icnss_qdss_clk_off(priv);
 
 	return ret;
 

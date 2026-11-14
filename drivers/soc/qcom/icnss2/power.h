@@ -7,6 +7,7 @@
 #ifndef __ICNSS_POWER_H__
 #define __ICNSS_POWER_H__
 
+void icnss_qdss_clk_off(struct icnss_priv *priv);
 int icnss_hw_power_on(struct icnss_priv *priv);
 int icnss_hw_power_off(struct icnss_priv *priv);
 int icnss_power_on_chain1_reg(struct icnss_priv *priv);

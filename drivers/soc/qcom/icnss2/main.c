@@ -1909,6 +1909,7 @@ static int icnss_driver_event_fw_ready_ind(struct icnss_priv *priv, void *data)
 	icnss_pr_info("WLAN FW is ready: 0x%lx\n", priv->state);
 
 	icnss_hw_power_off(priv);
+	icnss_qdss_clk_off(priv);
 
 	if (!priv->pdev) {
 		icnss_pr_err("Device is not ready\n");
