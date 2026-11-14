@@ -28,6 +28,16 @@
 
 #define MAX_EMSYNC_FPS_LIST_LEN 8
 
+/*
+ * Highest refresh rate offered to userspace, 0 for no limit. Some panels
+ * show only stripes in their 90 Hz mode, so start at 60 Hz and let init
+ * raise the limit before the composer reads the modes.
+ */
+static unsigned int dsi_max_refresh_rate = 60;
+module_param(dsi_max_refresh_rate, uint, 0644);
+MODULE_PARM_DESC(dsi_max_refresh_rate,
+	"highest refresh rate offered to userspace, 0 for no limit");
+
 static struct dsi_display_mode_priv_info default_priv_info = {
 	.panel_jitter_numer = DEFAULT_PANEL_JITTER_NUMERATOR,
 	.panel_jitter_denom = DEFAULT_PANEL_JITTER_DENOMINATOR,
@@ -1426,6 +1436,10 @@ enum drm_mode_status dsi_conn_mode_valid(struct drm_connector *connector,
 		DSI_ERR("Invalid params\n");
 		return MODE_ERROR;
 	}
+
+	if (dsi_max_refresh_rate &&
+	    drm_mode_vrefresh(mode) > dsi_max_refresh_rate)
+		return MODE_BAD;
 
 	convert_to_dsi_mode(mode, &dsi_mode);
 	drm_to_dsi_update_overlap(display, &dsi_mode);
