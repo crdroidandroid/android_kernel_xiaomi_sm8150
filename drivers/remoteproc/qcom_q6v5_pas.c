@@ -863,9 +863,15 @@ static int adsp_probe(struct platform_device *pdev)
 	 * underneath it; on sm8150 the running modem does not survive that
 	 * (PS_HOLD reset within a few suspends).
 	 */
+	/*
+	 * Only the modem's own MSS rail: CX is shared, the modem votes it
+	 * through its own RSC, and a syscore device on CX keeps genpd from
+	 * ever powering CX off in system suspend (no CXSD/AOSD at all).
+	 */
 	if (desc->proxy_pds_syscore && adsp->proxy_pd_count > 1) {
 		for (i = 0; i < adsp->proxy_pd_count; i++)
-			dev_pm_syscore_device(adsp->proxy_pds[i], true);
+			if (!strcmp(desc->proxy_pd_names[i], "mss"))
+				dev_pm_syscore_device(adsp->proxy_pds[i], true);
 	}
 
 	ret = qcom_q6v5_init(&adsp->q6v5, pdev, rproc, desc->crash_reason_smem, desc->load_state,
