@@ -2478,17 +2478,6 @@ static int adreno_prop_device_info(struct kgsl_device *device,
 	return copy_prop(param, &devinfo, sizeof(devinfo));
 }
 
-static int adreno_prop_gpu_model(struct kgsl_device *device,
-		struct kgsl_device_getproperty *param)
-{
-	struct kgsl_gpu_model model = {0};
-
-	strscpy(model.gpu_model, adreno_get_gpu_model(device),
-			sizeof(model.gpu_model));
-
-	return copy_prop(param, &model, sizeof(model));
-}
-
 static int adreno_prop_device_shadow(struct kgsl_device *device,
 		struct kgsl_device_getproperty *param)
 {
@@ -2657,7 +2646,15 @@ static const struct {
 	{ KGSL_PROP_DEVICE_BITNESS, adreno_prop_u32 },
 	{ KGSL_PROP_SPEED_BIN, adreno_prop_u32 },
 	{ KGSL_PROP_GAMING_BIN, adreno_prop_gaming_bin },
-	{ KGSL_PROP_GPU_MODEL, adreno_prop_gpu_model},
+	/*
+	 * KGSL_PROP_GPU_MODEL is not offered. When it is, the userspace
+	 * driver names the GPU from this string and skips its own chip ID
+	 * table, which is what the A640 driver packages raphael ships with
+	 * patch to present the GPU under another name. Without the property
+	 * the driver falls back to that table, which names an A640
+	 * "Adreno (TM) 640" when it is unpatched. The model stays readable in
+	 * /sys/kernel/gpu/gpu_model.
+	 */
 	{ KGSL_PROP_VK_DEVICE_ID, adreno_prop_u32},
 	{ KGSL_PROP_IS_LPAC_ENABLED, adreno_prop_u32 },
 	{ KGSL_PROP_IS_RAYTRACING_ENABLED, adreno_prop_u32},
