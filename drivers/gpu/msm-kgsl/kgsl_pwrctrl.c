@@ -145,6 +145,8 @@ static void kgsl_pwrctrl_pwrlevel_change_settings(struct kgsl_device *device,
  * @device: Pointer to the kgsl_device struct
  * @new_level: Requested powerlevel, an index into the pwrlevel array
  */
+static bool kgsl_pwrctrl_report_slumber_level(struct kgsl_device *device);
+
 static u32 kgsl_pwrctrl_adjust_pwrlevel(struct kgsl_device *device, u32 new_level)
 {
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
@@ -218,6 +220,19 @@ void kgsl_pwrctrl_pwrlevel_change(struct kgsl_device *device,
 {
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
 	unsigned int old_level = pwr->active_pwrlevel;
+
+	/*
+	 * In SLUMBER nothing is clocked and the next wake starts at the
+	 * default level, adjusted for the limits in force then. A limit that
+	 * changes while the GPU is off (e.g. the power HAL dropping a touch
+	 * floor that was still held when the GPU went down) would otherwise
+	 * clamp the stale level and leave it reported until the next wake.
+	 */
+	if (device->host_based_dcvs && device->state == KGSL_STATE_SLUMBER) {
+		if (kgsl_pwrctrl_report_slumber_level(device))
+			kgsl_pwrscale_book_slumber_level(device);
+		return;
+	}
 
 	new_level = kgsl_pwrctrl_adjust_pwrlevel(device, new_level);
 
@@ -2889,20 +2904,21 @@ _aware(struct kgsl_device *device)
  * whole off time there. Report the level the next wake starts at. No clock
  * or bus vote is cast here; the wake path sets the real level.
  */
-static void kgsl_pwrctrl_report_slumber_level(struct kgsl_device *device)
+static bool kgsl_pwrctrl_report_slumber_level(struct kgsl_device *device)
 {
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
 	u32 level;
 
 	if (!device->host_based_dcvs)
-		return;
+		return false;
 
 	level = kgsl_pwrctrl_adjust_pwrlevel(device, pwr->default_pwrlevel);
 	if (level == pwr->active_pwrlevel)
-		return;
+		return false;
 
 	pwr->previous_pwrlevel = pwr->active_pwrlevel;
 	pwr->active_pwrlevel = level;
+	return true;
 }
 
 static int

@@ -37,6 +37,7 @@ struct kgsl_power_stats {
  * @devfreq_wq - Main devfreq workqueue
  * @devfreq_suspend_ws - Pass device suspension to devfreq
  * @devfreq_resume_ws - Pass device resume to devfreq
+ * @devfreq_book_ws - Book a level change made while the GPU is in slumber
  * @next_governor_call - Timestamp after which the governor may be notified of
  * a new sample
  * @ctxt_aware_enable - Whether or not ctxt aware DCVS feature is enabled
@@ -57,6 +58,7 @@ struct kgsl_pwrscale {
 	struct workqueue_struct *devfreq_wq;
 	struct work_struct devfreq_suspend_ws;
 	struct work_struct devfreq_resume_ws;
+	struct work_struct devfreq_book_ws;
 	/** @devfreq_notify_worker: kthread worker to handle devfreq notify event */
 	struct kthread_worker *devfreq_notify_worker;
 	/** @devfreq_notify_work: work struct to update devfreq as per request */
@@ -89,6 +91,7 @@ void kgsl_pwrscale_update(struct kgsl_device *device);
 void kgsl_pwrscale_update_stats(struct kgsl_device *device);
 void kgsl_pwrscale_sleep(struct kgsl_device *device);
 void kgsl_pwrscale_wake(struct kgsl_device *device);
+void kgsl_pwrscale_book_slumber_level(struct kgsl_device *device);
 void kgsl_pwrscale_tz_enable(struct kgsl_device *device);
 void kgsl_pwrscale_tz_disable(struct kgsl_device *device, bool turbo);
 void kgsl_pwrscale_fast_bus_hint(bool on);

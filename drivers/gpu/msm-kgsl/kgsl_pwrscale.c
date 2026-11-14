@@ -25,6 +25,7 @@ static struct devfreq_msm_adreno_tz_data adreno_tz_data = {
 
 static void do_devfreq_suspend(struct work_struct *work);
 static void do_devfreq_resume(struct work_struct *work);
+static void do_devfreq_book(struct work_struct *work);
 static void do_devfreq_notify(struct kthread_work *work);
 
 /*
@@ -822,6 +823,7 @@ static void kgsl_pwrscale_tz_init(struct kgsl_device *device, struct platform_de
 
 	INIT_WORK(&pwrscale->devfreq_suspend_ws, do_devfreq_suspend);
 	INIT_WORK(&pwrscale->devfreq_resume_ws, do_devfreq_resume);
+	INIT_WORK(&pwrscale->devfreq_book_ws, do_devfreq_book);
 	kthread_init_work(&pwrscale->devfreq_notify_work, do_devfreq_notify);
 	sched_set_fifo(pwrscale->devfreq_notify_worker->task);
 	pwrscale->next_governor_call = ktime_add_us(ktime_get(),
@@ -903,32 +905,60 @@ void kgsl_pwrscale_close(struct kgsl_device *device)
 	return kgsl_pwrscale_passive_close(device);
 }
 
-static void do_devfreq_suspend(struct work_struct *work)
+/*
+ * Book the time the GPU is off at the level it reports while off
+ * (kgsl_pwrctrl_report_slumber_level()), not at the last active one.
+ * Statistics only: no target is set, so nothing is replayed on resume.
+ * Only while devfreq is suspended; once resumed the governor owns it.
+ */
+static void kgsl_devfreq_book_slumber_level(struct kgsl_pwrscale *pwrscale)
 {
-	struct kgsl_pwrscale *pwrscale = container_of(work,
-			struct kgsl_pwrscale, devfreq_suspend_ws);
 	struct kgsl_device *device = container_of(pwrscale,
 			struct kgsl_device, pwrscale);
 	struct devfreq *devfreq = pwrscale->devfreqptr;
 	unsigned long freq;
 
-	devfreq_suspend_device(devfreq);
-	devfreq_suspend_device(pwrscale->bus_devfreq);
-
-	/*
-	 * Book the time the GPU is off at the level it reports while off
-	 * (kgsl_pwrctrl_report_slumber_level()), not at the last active one.
-	 * Statistics only: no target is set, so nothing is replayed on resume.
-	 */
 	if (!devfreq)
 		return;
+
 	mutex_lock(&devfreq->lock);
-	freq = kgsl_pwrctrl_active_freq(&device->pwrctrl);
-	if (freq != devfreq->previous_freq) {
-		devfreq_update_status(devfreq, freq);
-		devfreq->previous_freq = freq;
+	if (atomic_read(&devfreq->suspend_count) > 0) {
+		freq = kgsl_pwrctrl_active_freq(&device->pwrctrl);
+		if (freq != devfreq->previous_freq) {
+			devfreq_update_status(devfreq, freq);
+			devfreq->previous_freq = freq;
+		}
 	}
 	mutex_unlock(&devfreq->lock);
+}
+
+static void do_devfreq_suspend(struct work_struct *work)
+{
+	struct kgsl_pwrscale *pwrscale = container_of(work,
+			struct kgsl_pwrscale, devfreq_suspend_ws);
+
+	devfreq_suspend_device(pwrscale->devfreqptr);
+	devfreq_suspend_device(pwrscale->bus_devfreq);
+	kgsl_devfreq_book_slumber_level(pwrscale);
+}
+
+static void do_devfreq_book(struct work_struct *work)
+{
+	kgsl_devfreq_book_slumber_level(container_of(work,
+			struct kgsl_pwrscale, devfreq_book_ws));
+}
+
+/*
+ * The caller holds device->mutex, and the devfreq target path takes
+ * devfreq->lock before device->mutex, so the booking runs from a work item.
+ */
+void kgsl_pwrscale_book_slumber_level(struct kgsl_device *device)
+{
+	if (!device->pwrscale.enabled)
+		return;
+
+	queue_work(device->pwrscale.devfreq_wq,
+		&device->pwrscale.devfreq_book_ws);
 }
 
 static void do_devfreq_resume(struct work_struct *work)
