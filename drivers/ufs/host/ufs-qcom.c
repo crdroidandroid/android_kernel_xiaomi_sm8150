@@ -713,6 +713,9 @@ static void ufs_qcom_device_reset_ctrl(struct ufs_hba *hba, bool asserted)
 	gpiod_set_value_cansleep(host->device_reset, asserted);
 }
 
+int qcom_qmp_ufs_phy_hibern8_suspend(struct phy *phy);
+int qcom_qmp_ufs_phy_hibern8_resume(struct phy *phy);
+
 static int ufs_qcom_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
 	enum ufs_notify_change_status status)
 {
@@ -736,6 +739,8 @@ static int ufs_qcom_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
 
 	} else if (!ufs_qcom_is_link_active(hba)) {
 		ufs_qcom_disable_lane_clks(host);
+		if (pm_op == UFS_SYSTEM_PM)
+			qcom_qmp_ufs_phy_hibern8_suspend(phy);
 	}
 
 	return ufs_qcom_ice_suspend(host);
@@ -760,6 +765,13 @@ static int ufs_qcom_resume(struct ufs_hba *hba, enum ufs_pm_op pm_op)
 			return err;
 
 	} else if (!ufs_qcom_is_link_active(hba)) {
+		err = qcom_qmp_ufs_phy_hibern8_resume(phy);
+		if (err) {
+			dev_err(hba->dev, "%s: PHY hibern8 resume: %d\n",
+				__func__, err);
+			return err;
+		}
+
 		err = ufs_qcom_enable_lane_clks(host);
 		if (err)
 			return err;

@@ -1011,6 +1011,7 @@ struct qmp_ufs {
 	void __iomem *rx2;
 
 	struct clk_bulk_data *clks;
+	bool hibern8_off;
 	int num_clks;
 	struct regulator_bulk_data *vregs;
 	struct reset_control *ufs_reset;
@@ -1761,6 +1762,51 @@ static int qmp_ufs_disable(struct phy *phy)
 		return ret;
 	return qmp_ufs_exit(phy);
 }
+
+/*
+ * Low-power hibern8 suspend, as msm-4.14 ufs_qcom_phy_power_off/on did:
+ * power the analog PHY down and gate its reference clocks (CXO, aux,
+ * qref) while the link sits in HIBERN8, without re-running the SerDes
+ * programming on the way back. The PHY registers keep their contents
+ * (the UFS PHY GDSC stays on). Holding these clocks keeps CXO voted in
+ * the RPMh sleep set, so the SoC never reaches AOSD.
+ */
+int qcom_qmp_ufs_phy_hibern8_suspend(struct phy *phy)
+{
+	struct qmp_ufs *qmp = phy_get_drvdata(phy);
+	const struct qmp_phy_cfg *cfg = qmp->cfg;
+
+	if (qmp->hibern8_off)
+		return 0;
+
+	qphy_clrbits(qmp->pcs, cfg->regs[QPHY_PCS_POWER_DOWN_CONTROL],
+		     SW_PWRDN);
+	clk_bulk_disable_unprepare(qmp->num_clks, qmp->clks);
+	qmp->hibern8_off = true;
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(qcom_qmp_ufs_phy_hibern8_suspend);
+
+int qcom_qmp_ufs_phy_hibern8_resume(struct phy *phy)
+{
+	struct qmp_ufs *qmp = phy_get_drvdata(phy);
+	const struct qmp_phy_cfg *cfg = qmp->cfg;
+	int ret;
+
+	if (!qmp->hibern8_off)
+		return 0;
+
+	ret = clk_bulk_prepare_enable(qmp->num_clks, qmp->clks);
+	if (ret)
+		return ret;
+	qphy_setbits(qmp->pcs, cfg->regs[QPHY_PCS_POWER_DOWN_CONTROL],
+		     SW_PWRDN);
+	qmp->hibern8_off = false;
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(qcom_qmp_ufs_phy_hibern8_resume);
 
 static int qmp_ufs_set_mode(struct phy *phy, enum phy_mode mode, int submode)
 {
