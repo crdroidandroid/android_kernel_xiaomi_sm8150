@@ -1588,7 +1588,6 @@ static int fastrpc_init_create_static_process_k(struct fastrpc_user *fl,
 	struct fastrpc_phy_page pages[1];
 	char *name;
 	int err;
-	bool scm_done = false;
 	struct {
 		int pgid;
 		u32 namelen;
@@ -1629,11 +1628,13 @@ static int fastrpc_init_create_static_process_k(struct fastrpc_user *fl,
 							&src_perms,
 							fl->cctx->vmperms, fl->cctx->vmcount);
 			if (err) {
+				fl->cctx->remote_heap->ownership_unknown = true;
 				dev_err(fl->sctx->dev, "Failed to assign memory with phys 0x%llx size 0x%llx err %d\n",
 					fl->cctx->remote_heap->phys, fl->cctx->remote_heap->size, err);
 				goto err_map;
 			}
-			scm_done = true;
+			/* The heap must remain DSP-owned until buf_free reclaims it. */
+			fl->cctx->remote_heap->assigned_vmids = src_perms;
 		}
 	}
 
@@ -1669,23 +1670,6 @@ static int fastrpc_init_create_static_process_k(struct fastrpc_user *fl,
 
 	return 0;
 err_invoke:
-	if (fl->cctx->vmcount && scm_done) {
-		u64 src_perms = 0;
-		struct qcom_scm_vmperm dst_perms;
-		u32 i;
-
-		for (i = 0; i < fl->cctx->vmcount; i++)
-			src_perms |= BIT(fl->cctx->vmperms[i].vmid);
-
-		dst_perms.vmid = QCOM_SCM_VMID_HLOS;
-		dst_perms.perm = QCOM_SCM_PERM_RWX;
-		err = qcom_scm_assign_mem(fl->cctx->remote_heap->phys,
-						(u64)fl->cctx->remote_heap->size,
-						&src_perms, &dst_perms, 1);
-		if (err)
-			dev_err(fl->sctx->dev, "Failed to assign memory phys 0x%llx size 0x%llx err %d\n",
-				fl->cctx->remote_heap->phys, fl->cctx->remote_heap->size, err);
-	}
 err_map:
 	fastrpc_buf_free(fl->cctx->remote_heap);
 	fl->cctx->remote_heap = NULL;
