@@ -1027,7 +1027,13 @@ static irqreturn_t qcom_geni_serial_isr(int isr, void *dev)
 	struct tty_port *tport = &uport->state->port;
 	struct qcom_geni_serial_port *port = to_dev_port(uport);
 
-	if (uport->suspended)
+	/*
+	 * uart_suspend_port() sets ->suspended before it stops TX/RX and
+	 * calls ->shutdown(), and stopping RX raises an interrupt. The SE
+	 * is still powered then, so ack it; returning IRQ_NONE leaves the
+	 * level interrupt asserted until the core disables it for good.
+	 */
+	if (uport->suspended && uport->state->pm_state != UART_PM_STATE_ON)
 		return IRQ_NONE;
 
 	uart_port_lock(uport);
