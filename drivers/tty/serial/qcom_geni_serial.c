@@ -598,13 +598,26 @@ static unsigned int qcom_geni_serial_tx_empty(struct uart_port *uport)
 	return !readl(uport->membase + SE_GENI_TX_FIFO_STATUS);
 }
 
+static void qcom_geni_serial_complete_tx_dma(struct uart_port *uport);
+
 static void qcom_geni_serial_stop_tx_dma(struct uart_port *uport)
 {
 	struct qcom_geni_serial_port *port = to_dev_port(uport);
 	bool done;
 
-	if (!qcom_geni_serial_main_active(uport))
+	if (!qcom_geni_serial_main_active(uport)) {
+		/*
+		 * The sequencer is idle, so a transfer that is still mapped has
+		 * finished but its TX_DMA_DONE interrupt has not been handled
+		 * yet (->shutdown() disables the IRQ before stopping TX). Leaving
+		 * tx_dma_addr set would make every later start_tx_dma() return
+		 * early: the xmit buffer never drains and a TCSADRAIN tcsetattr()
+		 * on the next open waits forever.
+		 */
+		if (port->tx_dma_addr)
+			qcom_geni_serial_complete_tx_dma(uport);
 		return;
+	}
 
 	if (port->tx_dma_addr) {
 		geni_se_tx_dma_unprep(&port->se, port->tx_dma_addr,
@@ -984,7 +997,7 @@ out_write_wakeup:
 		uart_write_wakeup(uport);
 }
 
-static void qcom_geni_serial_handle_tx_dma(struct uart_port *uport)
+static void qcom_geni_serial_complete_tx_dma(struct uart_port *uport)
 {
 	struct qcom_geni_serial_port *port = to_dev_port(uport);
 	struct tty_port *tport = &uport->state->port;
@@ -1005,6 +1018,18 @@ static void qcom_geni_serial_handle_tx_dma(struct uart_port *uport)
 	geni_se_tx_dma_unprep(&port->se, port->tx_dma_addr, port->tx_remaining);
 	port->tx_dma_addr = 0;
 	port->tx_remaining = 0;
+}
+
+static void qcom_geni_serial_handle_tx_dma(struct uart_port *uport)
+{
+	struct qcom_geni_serial_port *port = to_dev_port(uport);
+	struct tty_port *tport = &uport->state->port;
+
+	/* stop_tx_dma() may already have completed this transfer */
+	if (!port->tx_dma_addr)
+		return;
+
+	qcom_geni_serial_complete_tx_dma(uport);
 
 	if (!kfifo_is_empty(&tport->xmit_fifo))
 		qcom_geni_serial_start_tx_dma(uport);
