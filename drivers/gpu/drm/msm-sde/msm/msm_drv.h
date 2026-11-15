@@ -1351,6 +1351,16 @@ enum msm_mdp_batch_type {
 	MSM_MDP_BATCH_TYPE_LSR  = 1,
 };
 
+/* Display idle notification for the power HAL (idle_state sysfs node) */
+struct msm_idle {
+	u32 timeout_ms;
+	u32 encoder_mask;
+	u32 active_mask;
+
+	spinlock_t lock;
+	struct delayed_work work;
+};
+
 struct msm_drm_private {
 
 	struct drm_device *dev;
@@ -1488,6 +1498,8 @@ struct msm_drm_private {
 
 	enum msm_disp_op disp_op;
 	struct msm_drm_hfi_private *hfi_priv;
+
+	struct msm_idle idle;
 };
 
 /* get struct msm_kms * from drm_device * */
@@ -1986,6 +1998,8 @@ int msm_get_dsc_count(struct msm_drm_private *priv,
 		u32 hdisplay, u32 *num_dsc);
 
 int msm_get_src_bpc(int chroma_format, int bpc);
+
+void msm_idle_set_state(struct drm_encoder *encoder, bool active);
 
 /**
  * enum msm_component_event - type of component events
