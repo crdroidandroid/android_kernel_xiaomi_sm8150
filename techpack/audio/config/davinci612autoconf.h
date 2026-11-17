@@ -21,24 +21,24 @@
 #define CONFIG_SND_SOC_TFA9874_FOR_DAVI 1
 #define CONFIG_MSM_CDC_PINCTRL 1
 #define CONFIG_WCD9XXX_CODEC_CORE_V2 1
-/* stage 2: #define CONFIG_PINCTRL_LPI 1 */
+#define CONFIG_PINCTRL_LPI 1
 #define CONFIG_AUDIO_EXT_CLK 1
-/* stage 2: #define CONFIG_SND_SOC_WCD9XXX_V2 1 */
-/* stage 2: #define CONFIG_SND_SOC_WCD_MBHC 1 */
-/* stage 2: #define CONFIG_SND_SOC_WCD_MBHC_ADC 1 */
-/* stage 2: #define CONFIG_REGMAP_SWR 1 */
-/* stage 2: #define CONFIG_SOUNDWIRE 1 */
-/* stage 2: #define CONFIG_SOUNDWIRE_MSTR_CTRL 1 */
-/* stage 2: #define CONFIG_SND_SOC_BOLERO 1 */
-/* stage 2: #define CONFIG_WSA_MACRO 1 */
-/* stage 2: #define CONFIG_VA_MACRO 1 */
-/* stage 2: #define CONFIG_RX_MACRO 1 */
-/* stage 2: #define CONFIG_TX_MACRO 1 */
-/* stage 2: #define CONFIG_SND_SOC_WCD_IRQ 1 */
-/* stage 2: #define CONFIG_SND_SOC_WCD937X 1 */
-/* stage 2: #define CONFIG_SND_SOC_WCD937X_SLAVE 1 */
+#define CONFIG_SND_SOC_WCD9XXX_V2 1
+#define CONFIG_SND_SOC_WCD_MBHC 1
+#define CONFIG_SND_SOC_WCD_MBHC_ADC 1
+#define CONFIG_REGMAP_SWR 1
+#define CONFIG_SOUNDWIRE 1
+#define CONFIG_SOUNDWIRE_MSTR_CTRL 1
+#define CONFIG_SND_SOC_BOLERO 1
+#define CONFIG_WSA_MACRO 1
+#define CONFIG_VA_MACRO 1
+#define CONFIG_RX_MACRO 1
+#define CONFIG_TX_MACRO 1
+#define CONFIG_SND_SOC_WCD_IRQ 1
+#define CONFIG_SND_SOC_WCD937X 1
+#define CONFIG_SND_SOC_WCD937X_SLAVE 1
 #define CONFIG_SND_EVENT 1
-/* stage 2: #define CONFIG_DIGITAL_CDC_RSC_MGR 1 */
+#define CONFIG_DIGITAL_CDC_RSC_MGR 1
 /* BT A2DP offload: msm-5.4 SLIMbus client API + WCN399x btfm_slim (raphael) */
 #define CONFIG_RAPHAEL_SLIM_COMPAT 1
 #define CONFIG_RAPHAEL_BTFM_SLIM 1

@@ -289,3 +289,5 @@
 		bias-disable;
 	};
 };
+
+#include "sm7150-xiaomi-davinci-audio-wcd9375.dtsi"

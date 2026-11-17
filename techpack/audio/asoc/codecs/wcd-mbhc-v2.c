@@ -2090,6 +2090,9 @@ int wcd_mbhc_start(struct wcd_mbhc *mbhc, struct wcd_mbhc_config *mbhc_cfg)
 
 #ifndef CONFIG_MACH_XIAOMI_SM8150
 	if (mbhc_cfg->enable_usbc_analog_legacy) {
+#elif defined(CONFIG_MACH_XIAOMI_DAVINCI)
+	/* The 3.5 mm jack needs no USB-C power-supply IIO channels. */
+	if (mbhc_cfg->enable_usbc_analog) {
 #endif
 		for (i = 0; i < WCD_MBHC_PSY_IIO_MAX; i++) {
 			mbhc->ext_iio_channels[i] = devm_iio_channel_get(card->dev,
@@ -2102,7 +2105,7 @@ int wcd_mbhc_start(struct wcd_mbhc *mbhc, struct wcd_mbhc_config *mbhc_cfg)
 				return rc;
 			}
 		}
-#ifndef CONFIG_MACH_XIAOMI_SM8150
+#if !defined(CONFIG_MACH_XIAOMI_SM8150) || defined(CONFIG_MACH_XIAOMI_DAVINCI)
 	}
 #endif
 
@@ -2220,7 +2223,8 @@ int wcd_mbhc_start(struct wcd_mbhc *mbhc, struct wcd_mbhc_config *mbhc_cfg)
 							   PSY_EVENT_PROP_CHANGED,
 							   NULL);
 		} // git
-	}  else {
+	} else if (!IS_ENABLED(CONFIG_MACH_XIAOMI_DAVINCI)) {
+		/* Davinci has a mechanical jack, not a power-supply-driven switch. */
 		mbhc->fsa_nb.notifier_call = wcd_mbhc_non_usb_c_event_changed;
 		mbhc->fsa_nb.priority = 0;
 		rc = power_supply_reg_notifier(&mbhc->fsa_nb);

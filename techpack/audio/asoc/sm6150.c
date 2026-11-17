@@ -7827,6 +7827,25 @@ static void msm_replace_absent_wcd(struct snd_soc_card *card)
 		 __func__, n);
 }
 
+/* Davinci uses TFA9874 on MI2S, not a WSA macro or WSA SoundWire amps. */
+static void msm_replace_absent_wsa_macro(struct snd_soc_card *card)
+{
+	struct snd_soc_dai_link *link;
+	int i, j;
+
+	for_each_card_prelinks(card, i, link) {
+		for (j = 0; j < link->num_codecs; j++) {
+			struct snd_soc_dai_link_component *c = &link->codecs[j];
+
+			if (!c->dai_name || strncmp(c->dai_name, "wsa_macro_", 10))
+				continue;
+			c->name = "msm-stub-codec.1";
+			c->dai_name = msm_absent_codec_is_tx(c->dai_name, link) ?
+				"msm-stub-tx" : "msm-stub-rx";
+		}
+	}
+}
+
 static int msm_snd_card_late_probe(struct snd_soc_card *card)
 {
 	struct snd_soc_component *component = NULL;
@@ -8696,6 +8715,8 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
 
 	if (msm_wcd_absent(&pdev->dev))
 		msm_replace_absent_wcd(card);
+	else if (of_property_read_bool(pdev->dev.of_node, "qcom,wsa-macro-absent"))
+		msm_replace_absent_wsa_macro(card);
 
 	/* the routes are to codec widgets: none without the codecs */
 	if (of_property_present(pdev->dev.of_node, "qcom,audio-routing") &&

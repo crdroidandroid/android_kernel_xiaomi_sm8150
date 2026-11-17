@@ -1,0 +1,566 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Davinci WCD9375/Bolero/SoundWire graph recovered from the local stage-2
+ * DTB of 6 November. Registers, supplies and pin mappings match stock 4.14.
+ * Keep the LPASS bus one-cell wide for the msm-5.4 audio drivers.
+ */
+
+&soc {
+	lpass_core_hw_vote: lpass-core-hw-vote {
+		compatible = "qcom,audio-ref-clk";
+		qcom,codec-ext-clk-src = <0x09>;
+		#clock-cells = <0x01>;
+	};
+
+	clock_audio_va: va-core-clk {
+		compatible = "qcom,audio-ref-clk";
+		qcom,codec-ext-clk-src = <0x02>;
+		qcom,codec-lpass-ext-clk-freq = <0x124f800>;
+		qcom,codec-lpass-clk-id = <0x30b>;
+		#clock-cells = <0x01>;
+	};
+
+	clock_audio_rx_1: rx-core-clk {
+		compatible = "qcom,audio-ref-clk";
+		qcom,codec-ext-clk-src = <0x05>;
+		qcom,codec-lpass-ext-clk-freq = <0x1588800>;
+		qcom,codec-lpass-clk-id = <0x30e>;
+		#clock-cells = <0x01>;
+	};
+
+	clock_audio_rx_2: rx-npl-clk {
+		compatible = "qcom,audio-ref-clk";
+		qcom,codec-ext-clk-src = <0x06>;
+		qcom,codec-lpass-ext-clk-freq = <0x1588800>;
+		qcom,codec-lpass-clk-id = <0x30f>;
+		#clock-cells = <0x01>;
+	};
+
+	clock_audio_tx_1: tx-core-clk {
+		compatible = "qcom,audio-ref-clk";
+		qcom,codec-ext-clk-src = <0x07>;
+		qcom,codec-lpass-ext-clk-freq = <0x124f800>;
+		qcom,codec-lpass-clk-id = <0x30c>;
+		#clock-cells = <0x01>;
+	};
+
+	clock_audio_tx_2: tx-npl-clk {
+		compatible = "qcom,audio-ref-clk";
+		qcom,codec-ext-clk-src = <0x08>;
+		qcom,codec-lpass-ext-clk-freq = <0x124f800>;
+		qcom,codec-lpass-clk-id = <0x30d>;
+		#clock-cells = <0x01>;
+	};
+
+	davinci-audio-lpi-bus {
+		compatible = "simple-bus";
+		#address-cells = <0x01>;
+		#size-cells = <0x01>;
+		ranges = <0x00 0x00 0x00 0xffffffff>;
+	
+		lpi_tlmm: lpi-pinctrl@62b52000 {
+			compatible = "qcom,lpi-pinctrl";
+			reg = <0x62b52000 0x00>;
+			qcom,gpios-count = <14>;
+			gpio-controller;
+			#gpio-cells = <0x02>;
+			qcom,lpi-offset-tbl = <0x0 0x1000 0x2000 0x3000 0x4000 0x5000 0x6000 0x7000 0x8000 0x9000 0xa000 0xb000 0xc000 0xd000>;
+			/* SM7150 needs a real macro clock for LPI register accesses.
+             * The hw-island vote alone acknowledges without powering this bus.
+             * The LPI driver brackets each access with this clock, so it is
+             * released after pin changes rather than held across idle.
+             */
+            clock-names = "lpass_core_hw_vote";
+            clocks = <&clock_audio_tx_1 0>;
+	
+			lpi_wcd937x_reset_active: lpi-wcd937x-reset-active {
+	
+				mux {
+					pins = "gpio6";
+					function = "func2";
+				};
+	
+				config {
+					pins = "gpio6";
+					drive-strength = <0x10>;
+					output-high;
+				};
+			};
+	
+			lpi_wcd937x_reset_sleep: lpi-wcd937x-reset-sleep {
+	
+				mux {
+					pins = "gpio6";
+					function = "func2";
+				};
+	
+				config {
+					pins = "gpio6";
+					drive-strength = <0x10>;
+					bias-disable;
+					output-low;
+				};
+			};
+	
+			cdc_dmic01_clk_active: dmic01-clk-active {
+	
+				mux {
+					pins = "gpio8";
+					function = "func1";
+				};
+	
+				config {
+					pins = "gpio8";
+					drive-strength = <0x08>;
+					output-high;
+				};
+			};
+	
+			cdc_dmic01_clk_sleep: dmic01-clk-sleep {
+	
+				mux {
+					pins = "gpio8";
+					function = "func1";
+				};
+	
+				config {
+					pins = "gpio8";
+					drive-strength = <0x02>;
+					bias-disable;
+					output-low;
+				};
+			};
+	
+			cdc_dmic01_data_active: dmic01-data-active {
+	
+				mux {
+					pins = "gpio9";
+					function = "func1";
+				};
+	
+				config {
+					pins = "gpio9";
+					drive-strength = <0x08>;
+				};
+			};
+	
+			cdc_dmic01_data_sleep: dmic01-data-sleep {
+	
+				mux {
+					pins = "gpio9";
+					function = "func1";
+				};
+	
+				config {
+					pins = "gpio9";
+					drive-strength = <0x02>;
+				};
+			};
+	
+			cdc_dmic23_clk_active: dmic23-clk-active {
+	
+				mux {
+					pins = "gpio10";
+					function = "func1";
+				};
+	
+				config {
+					pins = "gpio10";
+					drive-strength = <0x08>;
+					output-high;
+				};
+			};
+	
+			cdc_dmic23_clk_sleep: dmic23-clk-sleep {
+	
+				mux {
+					pins = "gpio10";
+					function = "func1";
+				};
+	
+				config {
+					pins = "gpio10";
+					drive-strength = <0x02>;
+					bias-disable;
+					output-low;
+				};
+			};
+	
+			cdc_dmic23_data_active: dmic23-data-active {
+	
+				mux {
+					pins = "gpio11";
+					function = "func1";
+				};
+	
+				config {
+					pins = "gpio11";
+					drive-strength = <0x08>;
+				};
+			};
+	
+			cdc_dmic23_data_sleep: dmic23-data-sleep {
+	
+				mux {
+					pins = "gpio11";
+					function = "func1";
+				};
+	
+				config {
+					pins = "gpio11";
+					drive-strength = <0x02>;
+				};
+			};
+	
+			tx_swr_clk_sleep: tx-swr-clk-sleep {
+	
+				mux {
+					pins = "gpio0";
+					function = "func2";
+				};
+	
+				config {
+					pins = "gpio0";
+					drive-strength = <0x02>;
+					bias-bus-hold;
+				};
+			};
+	
+			tx_swr_clk_active: tx-swr-clk-active {
+	
+				mux {
+					pins = "gpio0";
+					function = "func2";
+				};
+	
+				config {
+					pins = "gpio0";
+					drive-strength = <0x08>;
+					bias-bus-hold;
+				};
+			};
+	
+			tx_swr_data1_sleep: tx-swr-data1-sleep {
+	
+				mux {
+					pins = "gpio1";
+					function = "func3";
+				};
+	
+				config {
+					pins = "gpio1";
+					drive-strength = <0x02>;
+					bias-bus-hold;
+				};
+			};
+	
+			tx_swr_data1_active: tx-swr-data1-active {
+	
+				mux {
+					pins = "gpio1";
+					function = "func3";
+				};
+	
+				config {
+					pins = "gpio1";
+					drive-strength = <0x08>;
+					bias-bus-hold;
+				};
+			};
+	
+			tx_swr_data2_sleep: tx-swr-data2-sleep {
+	
+				mux {
+					pins = "gpio2";
+					function = "func2";
+				};
+	
+				config {
+					pins = "gpio2";
+					drive-strength = <0x02>;
+					bias-bus-hold;
+				};
+			};
+	
+			tx_swr_data2_active: tx-swr-data2-active {
+	
+				mux {
+					pins = "gpio2";
+					function = "func2";
+				};
+	
+				config {
+					pins = "gpio2";
+					drive-strength = <0x08>;
+					bias-bus-hold;
+				};
+			};
+	
+			rx_swr_clk_sleep: rx-swr-clk-sleep {
+	
+				mux {
+					pins = "gpio3";
+					function = "func2";
+				};
+	
+				config {
+					pins = "gpio3";
+					drive-strength = <0x02>;
+					bias-bus-hold;
+				};
+			};
+	
+			rx_swr_clk_active: rx-swr-clk-active {
+	
+				mux {
+					pins = "gpio3";
+					function = "func2";
+				};
+	
+				config {
+					pins = "gpio3";
+					drive-strength = <0x08>;
+					bias-bus-hold;
+				};
+			};
+	
+			rx_swr_data_sleep: rx-swr-data-sleep {
+	
+				mux {
+					pins = "gpio4", "gpio5";
+					function = "func2";
+				};
+	
+				config {
+					pins = "gpio4", "gpio5";
+					drive-strength = <0x02>;
+					bias-bus-hold;
+				};
+			};
+	
+			rx_swr_data_active: rx-swr-data-active {
+	
+				mux {
+					pins = "gpio4", "gpio5";
+					function = "func2";
+				};
+	
+				config {
+					pins = "gpio4", "gpio5";
+					drive-strength = <0x08>;
+					bias-bus-hold;
+				};
+			};
+		};
+	};
+
+	cdc_dmic01_gpios: cdc-dmic01-pinctrl {
+		compatible = "qcom,msm-cdc-pinctrl";
+		pinctrl-names = "aud_active", "aud_sleep";
+		pinctrl-0 = <&cdc_dmic01_clk_active &cdc_dmic01_data_active>;
+		pinctrl-1 = <&cdc_dmic01_clk_sleep &cdc_dmic01_data_sleep>;
+		qcom,lpi-gpios;
+	};
+
+	cdc_dmic23_gpios: cdc-dmic23-pinctrl {
+		compatible = "qcom,msm-cdc-pinctrl";
+		pinctrl-names = "aud_active", "aud_sleep";
+		pinctrl-0 = <&cdc_dmic23_clk_active &cdc_dmic23_data_active>;
+		pinctrl-1 = <&cdc_dmic23_clk_sleep &cdc_dmic23_data_sleep>;
+		qcom,lpi-gpios;
+	};
+
+	rx_swr_gpios: rx-swr-clk-data-pinctrl {
+		compatible = "qcom,msm-cdc-pinctrl";
+		pinctrl-names = "aud_active", "aud_sleep";
+		pinctrl-0 = <&rx_swr_clk_active &rx_swr_data_active>;
+		pinctrl-1 = <&rx_swr_clk_sleep &rx_swr_data_sleep>;
+		qcom,lpi-gpios;
+	};
+
+	tx_swr_gpios: tx-swr-clk-data-pinctrl {
+		compatible = "qcom,msm-cdc-pinctrl";
+		pinctrl-names = "aud_active", "aud_sleep";
+		pinctrl-0 = <&tx_swr_clk_active &tx_swr_data1_active &tx_swr_data2_active>;
+		pinctrl-1 = <&tx_swr_clk_sleep &tx_swr_data1_sleep &tx_swr_data2_sleep>;
+		qcom,lpi-gpios;
+	};
+
+	wcd937x_rst_gpio: msm-cdc-pinctrl-24 {
+		compatible = "qcom,msm-cdc-pinctrl";
+		pinctrl-names = "aud_active", "aud_sleep";
+		pinctrl-0 = <&lpi_wcd937x_reset_active>;
+		pinctrl-1 = <&lpi_wcd937x_reset_sleep>;
+		qcom,lpi-gpios;
+	};
+
+};
+
+&q6core {
+	bolero: bolero-cdc {
+		compatible = "qcom,bolero-codec";
+		#address-cells = <0x01>;
+		#size-cells = <0x01>;
+		qcom,num-macros = <0x03>;
+		qcom,va-without-decimation;
+		slew_rate_reg1 = <0x62b6f000 0x00>;
+		slew_rate_reg2 = <0x62b6f004 0x00>;
+		slew_rate_val1 = <0x3333 0x00>;
+		slew_rate_val2 = <0x0f 0x00>;
+	
+		bolero-clk-rsc-mngr {
+			compatible = "qcom,bolero-clk-rsc-mngr";
+			qcom,fs-gen-sequence = <0x3000 0x01 0x3004 0x01 0x3080 0x02>;
+			qcom,rx_mclk_mode_muxsel = <0x62c25020>;
+			clock-names = "tx_core_clk", "tx_npl_clk", "rx_core_clk", "rx_npl_clk", "va_core_clk";
+			clocks = <&clock_audio_tx_1 0x00 &clock_audio_tx_2 0x00 &clock_audio_rx_1 0x00 &clock_audio_rx_2 0x00 &clock_audio_va 0x00>;
+		};
+	
+		tx_macro: tx-macro@62ec0000 {
+			compatible = "qcom,tx-macro";
+			reg = <0x62ec0000 0x00>;
+			qcom,default-clk-id = <0x00>;
+			clock-names = "tx_core_clk", "tx_npl_clk";
+			clocks = <&clock_audio_tx_1 0x00 &clock_audio_tx_2 0x00>;
+			qcom,tx-swr-gpios = <&tx_swr_gpios>;
+			qcom,tx-dmic-sample-rate = <0x249f00>;
+	
+			swr2: tx_swr_master {
+				compatible = "qcom,swr-mstr";
+				#address-cells = <0x02>;
+				#size-cells = <0x00>;
+				qcom,swr_master_id = <0x03>;
+				qcom,swr-master-version = <0x1050000>;
+				swrm-io-base = <0x62ed0000 0x00>;
+				interrupts = <0x00 0x128 0x04 0x00 0x1f4 0x04>;
+				interrupt-names = "swr_master_irq", "swr_wake_irq";
+				qcom,swr-wakeup-required = <0x00>;
+				qcom,swr-num-ports = <0x05>;
+				qcom,swr-port-mapping = <0x01 0x21 0x0f 0x02 0x12 0x01 0x02 0x13 0x02 0x03 0x14 0x01 0x03 0x15 0x02 0x04 0x16 0x01 0x04 0x17 0x02 0x04 0x18 0x04 0x04 0x19 0x08 0x05 0x1a 0x01 0x05 0x1b 0x02 0x05 0x1c 0x04 0x05 0x1d 0x08>;
+				qcom,swr-num-dev = <0x01>;
+				qcom,swr-clock-stop-mode0 = <0x01>;
+				qcom,swr-mstr-irq-wakeup-capable = <0x01>;
+	
+				wcd937x_tx_slave: wcd937x-tx-slave {
+					compatible = "qcom,wcd937x-slave";
+					reg = <0x00 0x1170223>;
+				};
+			};
+		};
+	
+		rx_macro: rx-macro@62ee0000 {
+			compatible = "qcom,rx-macro";
+			reg = <0x62ee0000 0x00>;
+			qcom,default-clk-id = <0x00>;
+			clock-names = "rx_core_clk", "rx_npl_clk";
+			clocks = <&clock_audio_rx_1 0x00 &clock_audio_rx_2 0x00>;
+			qcom,rx-swr-gpios = <&rx_swr_gpios>;
+			qcom,rx_mclk_mode_muxsel = <0x62c25020>;
+			qcom,rx-bcl-pmic-params = [00 00 1e];
+	
+			swr1: rx_swr_master {
+				compatible = "qcom,swr-mstr";
+				#address-cells = <0x02>;
+				#size-cells = <0x00>;
+				qcom,swr_master_id = <0x02>;
+				qcom,swr-master-version = <0x1050000>;
+				swrm-io-base = <0x62ef0000 0x00>;
+				interrupts = <0x00 0x129 0x04>;
+				interrupt-names = "swr_master_irq";
+				qcom,swr-num-ports = <0x05>;
+				qcom,swr-port-mapping = <0x01 0x09 0x01 0x01 0x0a 0x02 0x02 0x0d 0x01 0x03 0x0b 0x01 0x03 0x0c 0x02 0x04 0x0e 0x01 0x05 0x0f 0x01 0x05 0x10 0x02>;
+				qcom,swr-num-dev = <0x01>;
+				qcom,swr-clock-stop-mode0 = <0x01>;
+	
+				wcd937x_rx_slave: wcd937x-rx-slave {
+					compatible = "qcom,wcd937x-slave";
+					reg = <0x00 0x1170224>;
+				};
+			};
+		};
+	
+		va_macro: va-macro@62f20000 {
+			compatible = "qcom,va-macro";
+			reg = <0x62f20000 0x00>;
+			qcom,default-clk-id = <0x00>;
+			clock-names = "va_core_clk";
+			clocks = <&clock_audio_va 0x00>;
+		};
+	
+		wcd937x_codec: wcd937x-codec {
+			compatible = "qcom,wcd937x-codec";
+			qcom,split-codec;
+			qcom,rx_swr_ch_map = <0x00 0x09 0x01 0x00 0x09 0x00 0x0a 0x02 0x00 0x0a 0x01 0x0d 0x01 0x00 0x0d 0x02 0x0b 0x01 0x00 0x0b 0x02 0x0c 0x02 0x00 0x0c 0x03 0x0e 0x01 0x00 0x0e 0x04 0x0f 0x01 0x00 0x0f 0x04 0x10 0x02 0x00 0x10>;
+			qcom,tx_swr_ch_map = <0x00 0x12 0x01 0x00 0x12 0x01 0x13 0x01 0x00 0x14 0x01 0x14 0x02 0x00 0x15 0x02 0x16 0x01 0x00 0x16 0x02 0x17 0x02 0x00 0x17 0x02 0x11 0x04 0x00 0x18 0x03 0x18 0x01 0x00 0x1a 0x03 0x19 0x02 0x00 0x1b 0x03 0x1a 0x04 0x00 0x1c 0x03 0x1b 0x08 0x00 0x1d>;
+			qcom,wcd-rst-gpio-node = <&wcd937x_rst_gpio>;
+			qcom,rx-slave = <&wcd937x_rx_slave>;
+			qcom,tx-slave = <&wcd937x_tx_slave>;
+			cdc-vdd-ldo-rxtx-supply = <&vreg_l10a_1p8>;
+			qcom,cdc-vdd-ldo-rxtx-voltage = <0x1b7740 0x1b7740>;
+			qcom,cdc-vdd-ldo-rxtx-current = <0x61a8>;
+			cdc-vddpx-1-supply = <&vreg_l10a_1p8>;
+			qcom,cdc-vddpx-1-voltage = <0x1b7740 0x1b7740>;
+			qcom,cdc-vddpx-1-current = <0x2710>;
+			cdc-vdd-buck-supply = <&vreg_l15a_1p8>;
+			qcom,cdc-vdd-buck-voltage = <0x1b7740 0x1b7740>;
+			qcom,cdc-vdd-buck-current = <0x9eb10>;
+			cdc-vdd-mic-bias-supply = <&vreg_bob>;
+			qcom,cdc-vdd-mic-bias-voltage = <0x324b00 0x33e140>;
+			qcom,cdc-vdd-mic-bias-current = <0x61a8>;
+			qcom,cdc-micbias1-mv = <0xabe>;
+			qcom,cdc-micbias2-mv = <0x708>;
+			qcom,cdc-micbias3-mv = <0xabe>;
+			qcom,cdc-static-supplies = "cdc-vdd-ldo-rxtx", "cdc-vddpx-1", "cdc-vdd-mic-bias";
+			qcom,cdc-on-demand-supplies = "cdc-vdd-buck";
+		};
+	};
+};
+
+&sm6150_snd {
+    /delete-property/ qcom,wcd-codec-absent;
+    asoc-codec = <&stub_codec>, <&bolero>, <&wcd937x_codec>, <&tfa9874>;
+    asoc-codec-names = "msm-stub-codec.1", "bolero_codec", "wcd937x_codec", "tfa98xx.4-0034";
+    qcom,msm_audio_ssr_devs = <&audio_apr>, <&q6core>, <&lpi_tlmm>, <&bolero>;
+    qcom,wsa-macro-absent;
+    qcom,cdc-dmic01-gpios = <&cdc_dmic01_gpios>;
+    qcom,cdc-dmic23-gpios = <&cdc_dmic23_gpios>;
+    qcom,audio-routing =
+        "AMIC2", "Analog Mic2",
+        "Analog Mic2", "MIC BIAS2",
+        "AMIC1", "Analog Mic1",
+        "Analog Mic1", "MIC BIAS1",
+        "AMIC3", "Analog Mic3",
+        "Analog Mic3", "MIC BIAS3",
+        "TX_AIF1 CAP", "VA_MCLK",
+        "TX_AIF2 CAP", "VA_MCLK",
+        "RX AIF1 PB", "VA_MCLK",
+        "RX AIF2 PB", "VA_MCLK",
+        "RX AIF3 PB", "VA_MCLK",
+        "RX AIF4 PB", "VA_MCLK",
+        "HPHL_OUT", "VA_MCLK",
+        "HPHR_OUT", "VA_MCLK",
+        "AUX_OUT", "VA_MCLK",
+        "IN1_HPHL", "HPHL_OUT",
+        "IN2_HPHR", "HPHR_OUT",
+        "IN3_AUX", "AUX_OUT",
+        "TX SWR_ADC0", "ADC1_OUTPUT",
+        "TX SWR_ADC2", "ADC2_OUTPUT",
+        /* The newer codec map only wires these mixers to WCD_TX_OUTPUT. */
+        "ADC1_OUTPUT", "ADC1_MIXER",
+        "ADC2_OUTPUT", "ADC2_MIXER",
+        "RX_TX DEC0_INP", "TX DEC0 MUX",
+        "RX_TX DEC1_INP", "TX DEC1 MUX",
+        "RX_TX DEC2_INP", "TX DEC2 MUX",
+        "RX_TX DEC3_INP", "TX DEC3 MUX";
+};
+
+/ {
+	aliases {
+		swr1 = &swr1;
+		swr2 = &swr2;
+	};
+};
+
+/* The legacy codec driver owns LPASS pins; the SSC bank is not exposed. */
+&lpass_tlmm {
+	status = "disabled";
+};
