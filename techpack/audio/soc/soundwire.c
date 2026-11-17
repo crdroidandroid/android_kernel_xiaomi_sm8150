@@ -168,7 +168,7 @@ int of_register_swr_devices(struct swr_master *master)
 
 		dev_dbg(&master->dev, "of_swr:register %s\n", node->full_name);
 
-		if (of_modalias_node(node, info.name, sizeof(info.name)) < 0) {
+		if (of_alias_from_compatible(node, info.name, sizeof(info.name)) < 0) {
 			dev_err(&master->dev, "of_swr:modalias failure %s\n",
 				node->full_name);
 			continue;
@@ -943,7 +943,7 @@ int swr_register_master(struct swr_master *master)
 
 	master->bus_num = id;
 	/* Can't register until driver model init */
-	if (WARN_ON(!soundwire_type.p)) {
+	if (WARN_ON(!bus_get_kset(&soundwire_type))) {
 		status = -EAGAIN;
 		goto done;
 	}
@@ -986,10 +986,10 @@ static const struct swr_device_id *swr_match(const struct swr_device_id *id,
 	return NULL;
 }
 
-static int swr_device_match(struct device *dev, struct device_driver *driver)
+static int swr_device_match(struct device *dev, const struct device_driver *driver)
 {
 	struct swr_device *swr_dev;
-	struct swr_driver *drv = to_swr_driver(driver);
+	const struct swr_driver *drv = container_of_const(driver, struct swr_driver, driver);
 
 	if (!drv)
 		return -EINVAL;

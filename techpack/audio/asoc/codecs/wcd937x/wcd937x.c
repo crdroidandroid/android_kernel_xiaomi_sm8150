@@ -94,6 +94,10 @@ static const struct regmap_irq wcd937x_irqs[WCD937X_NUM_IRQS] = {
 	REGMAP_IRQ_REG(WCD937X_IRQ_HPHR_SURGE_DET_INT, 2, 0x08),
 };
 
+static const unsigned int wcd937x_config_regs[] = {
+	WCD937X_DIGITAL_INTR_LEVEL_0,
+};
+
 static struct regmap_irq_chip wcd937x_regmap_irq_chip = {
 	.name = "wcd937x",
 	.irqs = wcd937x_irqs,
@@ -106,7 +110,9 @@ static struct regmap_irq_chip wcd937x_regmap_irq_chip = {
 #if IS_ENABLED(CONFIG_AUDIO_QGKI)
 	.clear_ack = 1,
 #endif
-	.type_base = WCD937X_DIGITAL_INTR_LEVEL_0,
+	.config_base = wcd937x_config_regs,
+	.num_config_bases = ARRAY_SIZE(wcd937x_config_regs),
+	.num_config_regs = 1,
 	.runtime_pm = false,
 	.handle_post_irq = wcd937x_handle_post_irq,
 	.irq_drv_data = NULL,
