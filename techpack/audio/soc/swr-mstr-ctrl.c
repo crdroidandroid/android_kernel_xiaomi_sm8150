@@ -2397,12 +2397,18 @@ static int swrm_get_logical_dev_num(struct swr_master *mstr, u64 dev_id,
 		 * update logical device number for all slaves.
 		 */
 		list_for_each_entry(swr_dev, &mstr->devices, dev_list) {
-			if (swr_dev->addr == (id & SWR_DEV_ID_MASK)) {
+			/* Older DTs describe only the low 32 bits of the device ID.
+			 * Preserve full matching when a 48-bit address is supplied.
+			 */
+			u64 id_mask = upper_32_bits(swr_dev->addr) ?
+				SWR_DEV_ID_MASK : GENMASK_ULL(31, 0);
+
+			if (swr_dev->addr == (id & id_mask)) {
 				u32 status = swrm_get_device_status(swrm, i);
 
 				if ((status == 0x01) || (status == 0x02)) {
 					swr_dev->dev_num = i;
-					if ((id & SWR_DEV_ID_MASK) == dev_id) {
+					if ((id & id_mask) == dev_id) {
 						*dev_num = i;
 						ret = 0;
 						dev_info(swrm->dev,
