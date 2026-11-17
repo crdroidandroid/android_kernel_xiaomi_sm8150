@@ -368,6 +368,21 @@ static int selinux_hide_feature_set(u64 value)
     return ret;
 }
 
+/*
+ * Called once the KernelSU rules are in and the pre-KernelSU policy is backed
+ * up. ksud applies the saved feature configuration later at post-fs-data, so
+ * this is only the default; forced features are applied after this and win.
+ */
+void ksu_selinux_hide_apply_default()
+{
+#ifdef CONFIG_KSU_SELINUX_HIDE_DEFAULT_ON
+    if (ksu_feature_is_forced(KSU_FEATURE_SELINUX_HIDE))
+        return;
+    if (selinux_hide_feature_set(1))
+        pr_warn("selinux_hide: default enable failed\n");
+#endif
+}
+
 static const struct ksu_feature_handler selinux_hide_handler = {
     .feature_id = KSU_FEATURE_SELINUX_HIDE,
     .name = "selinux_hide",

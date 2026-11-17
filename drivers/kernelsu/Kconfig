@@ -34,6 +34,17 @@ config KSU_DISABLE_POLICY
 	  Escalation will always use the default full root profile, and
 	  non-root handling will follow the global umount policy only.
 
+config KSU_SELINUX_HIDE_DEFAULT_ON
+	bool "Enable SELinux hide by default"
+	depends on KSU
+	default n
+	help
+	  Turn the selinux_hide feature on at boot, so app UIDs cannot tell
+	  from /sys/fs/selinux/{context,access} that the KernelSU domains and
+	  types (u:r:ksu:s0, u:object_r:ksu_file:s0) are in the policy. Unlike
+	  forcing it with kernelsu.force_feature, ksud and the manager can still
+	  switch it off, and a saved feature configuration still applies.
+
 menu "KernelSU - SUSFS"
 config KSU_SUSFS
 	bool "KernelSU addon - SUSFS"
