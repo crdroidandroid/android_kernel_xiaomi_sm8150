@@ -931,6 +931,10 @@ static void arm_smmu_destroy_domain_context(struct arm_smmu_domain *smmu_domain)
 static struct iommu_domain *arm_smmu_domain_alloc_paging(struct device *dev)
 {
 	struct arm_smmu_domain *smmu_domain;
+	struct arm_smmu_master_cfg *cfg;
+	struct iommu_resv_region *region;
+	LIST_HEAD(regions);
+	int ret = 0;
 
 	/*
 	 * Allocate the domain and initialise some of its data structures.
@@ -943,6 +947,31 @@ static struct iommu_domain *arm_smmu_domain_alloc_paging(struct device *dev)
 
 	mutex_init(&smmu_domain->init_mutex);
 	spin_lock_init(&smmu_domain->cb_lock);
+
+	if (!dev)
+		return &smmu_domain->domain;
+
+	/* Firmware scanout needs its direct mappings before stream attachment. */
+	iommu_get_resv_regions(dev, &regions);
+	list_for_each_entry(region, &regions, list) {
+		if (region->type != IOMMU_RESV_DIRECT &&
+		    region->type != IOMMU_RESV_DIRECT_RELAXABLE)
+			continue;
+
+		cfg = dev_iommu_priv_get(dev);
+		ret = arm_smmu_rpm_get(cfg->smmu);
+		if (ret < 0)
+			break;
+
+		ret = arm_smmu_init_domain_context(smmu_domain, cfg->smmu, dev);
+		arm_smmu_rpm_put(cfg->smmu);
+		break;
+	}
+	iommu_put_resv_regions(dev, &regions);
+	if (ret) {
+		kfree(smmu_domain);
+		return ERR_PTR(ret);
+	}
 
 	return &smmu_domain->domain;
 }
