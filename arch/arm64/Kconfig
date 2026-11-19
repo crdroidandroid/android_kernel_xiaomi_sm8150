@@ -2420,6 +2420,15 @@ config ARM64_ACPI_PARKING_PROTOCOL
 	  protocol even if the corresponding data is present in the ACPI
 	  MADT table.
 
+config BUILD_ARM64_APPENDED_DTB_IMAGE_NAMES
+	string "DTBs appended to Image.gz-dtb"
+	default ""
+	help
+	  Space-separated DTB names, relative to arch/arm64/boot/dts and
+	  without the .dtb suffix (e.g. "qcom/sm8150-xiaomi-raphael"), that
+	  "make Image.gz-dtb" appends to Image.gz. For bootloaders that take
+	  the DTB appended to the kernel (boot image header v0/v1).
+
 config CMDLINE
 	string "Default kernel command string"
 	default ""

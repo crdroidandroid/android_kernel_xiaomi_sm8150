@@ -43,6 +43,18 @@ $(obj)/Image.zst: $(obj)/Image FORCE
 $(obj)/Image.xz: $(obj)/Image FORCE
 	$(call if_changed,xzkern)
 
+# Image.gz with DTBs appended, for bootloaders that need it (boot image v0/v1)
+APPENDED_DTB_NAMES := $(subst $\",,$(CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE_NAMES))
+APPENDED_DTBS := $(addprefix $(obj)/dts/,$(addsuffix .dtb,$(APPENDED_DTB_NAMES)))
+targets += Image.gz-dtb
+
+quiet_cmd_cat_dtb = CAT     $@
+      cmd_cat_dtb = $(if $(APPENDED_DTBS),,echo "CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE_NAMES is empty" >&2; false;) \
+		    cat $(real-prereqs) > $@
+
+$(obj)/Image.gz-dtb: $(obj)/Image.gz $(APPENDED_DTBS) FORCE
+	$(call if_changed,cat_dtb)
+
 $(obj)/image.fit: $(obj)/Image $(obj)/dts/dtbs-list FORCE
 	$(call if_changed,fit)
 

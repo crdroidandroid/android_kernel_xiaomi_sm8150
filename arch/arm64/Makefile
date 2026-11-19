@@ -189,6 +189,9 @@ vmlinuz.efi image.fit: Image
 $(BOOT_TARGETS): vmlinux
 	$(Q)$(MAKE) $(build)=$(boot) $(boot)/$@
 
+# Image.gz-dtb (Image.gz + CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE_NAMES) needs the DTBs
+Image.gz-dtb: dtbs
+
 Image.%: Image
 	$(Q)$(MAKE) $(build)=$(boot) $(boot)/$@
 
