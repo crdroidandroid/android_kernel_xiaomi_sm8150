@@ -127,7 +127,7 @@ static void tgt_mc_cp_stats_extract_tx_power(struct wlan_objmgr_psoc *psoc,
 		return;
 
 	if (ev->mac_seq_num >= MAX_MAC) {
-		cp_stats_err("invalid mac seq num");
+		cp_stats_debug("invalid mac seq num");
 		return;
 	}
 
