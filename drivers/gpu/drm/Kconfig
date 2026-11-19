@@ -432,6 +432,7 @@ config DRM_QCOM_SDE
 	select DRM_PANEL
 	select SYNC_FILE
 	select SHMEM
+	select VIDEOBUF2_CORE
 	select V4L2_MEM2MEM_DEV
 	select VIDEOBUF2_V4L2
 	help
