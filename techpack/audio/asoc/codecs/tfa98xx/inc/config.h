@@ -35,7 +35,11 @@
 	printk(KERN_ERR "PrintAssert:%s (%s:%d) error code:%d\n",              \
 	       __FUNCTION__, __FILE__, __LINE__, e)
 
-#if defined(CONFIG_TRACING) && defined(DEBUG)
+/*
+ * Not on DEBUG: dbgprint.h always defines it, and any trace_printk() in
+ * vmlinux makes the kernel print the "DEBUG kernel" banner at boot.
+ */
+#if defined(CONFIG_TRACING) && defined(TFA98XX_TRACE_PRINTK)
 #define tfa98xx_trace_printk(...) trace_printk(__VA_ARGS__)
 #else
 #define tfa98xx_trace_printk(...)
