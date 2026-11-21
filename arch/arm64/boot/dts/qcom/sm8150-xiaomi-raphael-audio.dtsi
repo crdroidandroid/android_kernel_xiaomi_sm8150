@@ -28,8 +28,8 @@
 &soc {
 	qcom,avtimer@170f7000 {
 		compatible = "qcom,avtimer";
-		reg = <0x170f700c 0x4>,
-		      <0x170f7010 0x4>;
+		reg = <0x0 0x170f700c 0x0 0x4>,
+		      <0x0 0x170f7010 0x0 0x4>;
 		reg-names = "avtimer_lsb_addr", "avtimer_msb_addr";
 		qcom,clk-div = <192>;
 		qcom,clk-mult = <10>;
