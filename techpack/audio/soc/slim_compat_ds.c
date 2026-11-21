@@ -203,6 +203,18 @@ int dslim_up_probe(void *up, struct device *up_dev, void *up_ctrl,
 	if (!name)
 		return 0;
 
+	/*
+	 * slim_device_probe() defers if logical address allocation fails
+	 * before the codec powers up, without calling remove(). Reuse the
+	 * already-registered downstream device on deferred probe retries.
+	 */
+	mutex_lock(&dslim_lock);
+	if (dslim_find_up(up)) {
+		mutex_unlock(&dslim_lock);
+		return 0;
+	}
+	mutex_unlock(&dslim_lock);
+
 	sb = kzalloc(sizeof(*sb), GFP_KERNEL);
 	d = kzalloc(sizeof(*d), GFP_KERNEL);
 	if (!sb || !d) {
