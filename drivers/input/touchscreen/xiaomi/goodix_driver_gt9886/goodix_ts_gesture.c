@@ -419,10 +419,20 @@ static int gsx_gesture_ist(struct goodix_ts_core *core_data,
 					 GSX_REG_GESTURE_DATA, temp_data,
 					 sizeof(temp_data));
 	/*ts_err("enter %s temp_data[0]=0x%x ret=%d\n", __func__, temp_data[0], ret);*/
-	if (ret < 0 || ((temp_data[0] & GOODIX_GESTURE_EVENT) == 0)) {
-		ts_err("Read gesture data faild, ret=%d, temp_data[0]=0x%x",
-		       ret, temp_data[0]);
+	if (ret < 0) {
+		ts_err("Read gesture data failed, ret=%d", ret);
 		goto re_send_ges_cmd;
+	}
+
+	/*
+	 * The IC also raises the interrupt in gesture mode without a gesture
+	 * event (temp_data[0] == 0). That is not an error: clear the status
+	 * and return instead of logging an error and resending the gesture
+	 * command for every such interrupt.
+	 */
+	if ((temp_data[0] & GOODIX_GESTURE_EVENT) == 0) {
+		ts_debug("No gesture event, temp_data[0]=0x%x", temp_data[0]);
+		goto gesture_ist_exit;
 	}
 
 	if ((temp_data[0] & 0x08) != 0) {

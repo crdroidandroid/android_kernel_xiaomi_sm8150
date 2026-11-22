@@ -1104,7 +1104,7 @@ static irqreturn_t goodix_ts_threadirq_func(int irq, void *data)
 		r = ext_module->funcs->irq_event(core_data, ext_module);
 		/*ts_err("enter %s r=%d\n", __func__, r);*/
 		if (r == EVT_CANCEL_IRQEVT) {
-			ts_err("enter %s EVT_CANCEL_IRQEVT \n", __func__);
+			ts_debug("%s: event handled by a module", __func__);
 			mutex_unlock(&goodix_modules.mutex);
 			goodix_touch_qos(core_data, false);
 			return IRQ_HANDLED;
