@@ -240,7 +240,7 @@
 			ftrace-size = <0x40000>;
 			pmsg-size = <0x100000>;
 			record-size = <0x40000>;
-			ecc-size = <0>;
+			ecc-size = <16>;
 			no-map;
 		};
 
