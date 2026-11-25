@@ -435,9 +435,15 @@
 				min-residency-us = <6118>;
 			};
 
+			/*
+			 * sdmmagpie TZ system modes, as msm-4.14 (psci-mode-shift 4):
+			 * 0x224 cx-off and 0xc24 llcc-off. The sc7180 values 0x124
+			 * (CX retention) and 0xb24 never let CX collapse; 0xb24 only
+			 * reached AOSS sleep.
+			 */
 			cluster_sleep_cx_ret: cluster-sleep-1 {
 				compatible = "domain-idle-state";
-				arm,psci-suspend-param = <0x41001244>;
+				arm,psci-suspend-param = <0x41002244>;
 				entry-latency-us = <3638>;
 				exit-latency-us = <4562>;
 				min-residency-us = <8467>;
@@ -445,7 +451,7 @@
 
 			cluster_aoss_sleep: cluster-sleep-2 {
 				compatible = "domain-idle-state";
-				arm,psci-suspend-param = <0x4100b244>;
+				arm,psci-suspend-param = <0x4100c244>;
 				entry-latency-us = <3263>;
 				exit-latency-us = <6562>;
 				min-residency-us = <9826>;
