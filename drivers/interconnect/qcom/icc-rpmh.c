@@ -312,6 +312,18 @@ int qcom_icc_rpmh_probe(struct platform_device *pdev)
 		data->nodes[i] = node;
 	}
 
+	/*
+	 * icc_node_add() already committed every BCM with the boot-time
+	 * INT_MAX in all buckets. A BCM whose nodes nobody requests is never
+	 * committed again, so its wake and sleep votes stay equal, it gets no
+	 * sleep command, and its active INT_MAX vote holds through system
+	 * sleep (SH3/SH8/SH10 on sm7150 keep SHUB up, blocking AOSS and DDR
+	 * sleep). Commit all BCMs again now that the sleep buckets are clear.
+	 */
+	for (i = 0; i < qp->num_bcms; i++)
+		qcom_icc_bcm_voter_add(qp->voter, qp->bcms[i]);
+	qcom_icc_bcm_voter_commit(qp->voter);
+
 	if (desc->config) {
 		struct resource *res;
 		void __iomem *base;
