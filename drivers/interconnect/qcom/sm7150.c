@@ -1234,7 +1234,7 @@ static struct qcom_icc_bcm bcm_sh2 = {
 
 static struct qcom_icc_bcm bcm_sh3 = {
 	.name = "SH3",
-	.keepalive = false,
+	.keepalive = true,
 	.num_nodes = 1,
 	.nodes = { &acm_sys_tcu },
 };
@@ -1276,14 +1276,14 @@ static struct qcom_icc_bcm bcm_sn0 = {
 
 static struct qcom_icc_bcm bcm_sh8 = {
 	.name = "SH8",
-	.keepalive = false,
+	.keepalive = true,
 	.num_nodes = 1,
 	.nodes = { &qns_cdsp_gemnoc },
 };
 
 static struct qcom_icc_bcm bcm_sh10 = {
 	.name = "SH10",
-	.keepalive = false,
+	.keepalive = true,
 	.num_nodes = 1,
 	.nodes = { &qnm_npu },
 };
@@ -1358,7 +1358,7 @@ static struct qcom_icc_bcm bcm_cn0 = {
 
 static struct qcom_icc_bcm bcm_qup0 = {
 	.name = "QUP0",
-	.keepalive = false,
+	.keepalive = true,
 	.num_nodes = 2,
 	.nodes = { &qhm_qup_center,
 		   &qhm_qup_north
@@ -1374,7 +1374,7 @@ static struct qcom_icc_bcm bcm_sn1 = {
 
 static struct qcom_icc_bcm bcm_sn2 = {
 	.name = "SN2",
-	.keepalive = false,
+	.keepalive = true,
 	.num_nodes = 1,
 	.nodes = { &qns_gemnoc_gc },
 };
@@ -1422,7 +1422,7 @@ static struct qcom_icc_bcm bcm_sn14 = {
 
 static struct qcom_icc_bcm bcm_sn15 = {
 	.name = "SN15",
-	.keepalive = false,
+	.keepalive = true,
 	.num_nodes = 1,
 	.nodes = { &qnm_gemnoc },
 };
