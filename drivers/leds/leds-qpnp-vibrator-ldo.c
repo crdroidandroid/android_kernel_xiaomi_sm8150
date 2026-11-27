@@ -65,6 +65,10 @@ struct vib_ldo_chip {
 	u64			vib_play_ms;
 	bool			vib_enabled;
 	bool			disable_overdrive;
+	/* Optional: shorter, softer plays for haptic feedback (see parse_dt) */
+	u32			short_play_ms;
+	int			short_volt_uV;
+	bool			play_short;
 };
 
 static inline int qpnp_vib_ldo_poll_status(struct vib_ldo_chip *chip)
@@ -155,7 +159,9 @@ static int qpnp_vibrator_play_on(struct vib_ldo_chip *chip)
 	int ret;
 
 	volt_uV = chip->vmax_uV;
-	if (!chip->disable_overdrive)
+	if (chip->play_short && chip->short_volt_uV)
+		volt_uV = chip->short_volt_uV;
+	else if (!chip->disable_overdrive)
 		volt_uV = chip->overdrive_volt_uV ? chip->overdrive_volt_uV
 				: min(chip->vmax_uV * 2, QPNP_VIB_LDO_VMAX_UV);
 
@@ -305,7 +311,12 @@ static ssize_t qpnp_vib_store_duration(struct device *dev,
 		val = QPNP_VIB_MAX_PLAY_MS;
 
 	mutex_lock(&chip->lock);
-	chip->vib_play_ms = val;
+	/*
+	 * Requests at the minimum are haptic feedback: userspace raises every
+	 * shorter effect to QPNP_VIB_MIN_PLAY_MS. Play those as a short pulse.
+	 */
+	chip->play_short = chip->short_play_ms && val <= QPNP_VIB_MIN_PLAY_MS;
+	chip->vib_play_ms = chip->play_short ? chip->short_play_ms : val;
 	mutex_unlock(&chip->lock);
 
 	return count;
@@ -399,6 +410,22 @@ static int qpnp_vib_parse_dt(struct device *dev, struct vib_ldo_chip *chip)
 
 	chip->disable_overdrive = of_property_read_bool(dev->of_node,
 					"qcom,disable-overdrive");
+
+	/*
+	 * qcom,vib-short-play-ms: play length used instead of the minimum play
+	 * time, i.e. for haptic feedback. qcom,vib-short-volt-uv: LDO voltage
+	 * for those plays (default qcom,vib-ldo-volt-uv).
+	 */
+	if (!of_property_read_u32(dev->of_node, "qcom,vib-short-play-ms",
+				  &chip->short_play_ms))
+		chip->short_play_ms = clamp_t(u32, chip->short_play_ms, 1,
+					      QPNP_VIB_MIN_PLAY_MS);
+
+	if (!of_property_read_u32(dev->of_node, "qcom,vib-short-volt-uv",
+				  &chip->short_volt_uV))
+		chip->short_volt_uV = clamp(chip->short_volt_uV,
+					    QPNP_VIB_LDO_VMIN_UV,
+					    QPNP_VIB_LDO_VMAX_UV);
 
 	if (of_find_property(dev->of_node, "qcom,vib-overdrive-volt-uv",
 			     NULL)) {
