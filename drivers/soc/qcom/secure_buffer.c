@@ -512,7 +512,8 @@ static inline int _hyp_assign_table(struct sg_table *table, unsigned int sg_nent
 #if IS_ENABLED(CONFIG_HYP_ASSIGN_DEBUG)
 	if (!track) {
 		ret = -ENOMEM;
-		goto out_free_dest;
+		kfree(dest_vm_copy);
+		goto out_free_source;
 	}
 #endif /* CONFIG_HYP_ASSIGN_DEBUG */
 

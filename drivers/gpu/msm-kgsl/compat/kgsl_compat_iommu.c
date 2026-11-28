@@ -34,7 +34,8 @@ int qcom_iommu_set_fault_model(struct iommu_domain *domain, int fault_model)
  * The secure VMID of a context bank comes from its qcom,iommu-vmid DT
  * property: arm-smmu-qcom shares the bank's page tables with that VMID when
  * the domain is attached. It does not tag the context bank itself, so there
- * is nothing to program here; just check the caller and the DT agree.
+ * is nothing to program here. KGSL checks the DT VMID against the one it
+ * assigns buffers to in iommu_probe_secure_context().
  */
 int qcom_iommu_set_secure_vmid(struct iommu_domain *domain, enum vmid vmid)
 {
