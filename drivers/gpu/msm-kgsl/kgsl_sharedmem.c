@@ -591,12 +591,26 @@ done:
 
 #include <soc/qcom/secure_buffer.h>
 
+/*
+ * Hand secure GPU memory over to VMID_CP_PIXEL through TZ. Only useful once
+ * the secure context bank runs with the matching VMID; without that the GPU
+ * and the CPU would both fault on the pages, so it is off by default and the
+ * secure memory stays HLOS-owned (functional, not protected).
+ */
+static bool kgsl_secure_hyp_assign;
+module_param_named(secure_hyp_assign, kgsl_secure_hyp_assign, bool, 0444);
+MODULE_PARM_DESC(secure_hyp_assign,
+		 "Reassign secure GPU buffers to VMID_CP_PIXEL (needs a secure context bank VMID)");
+
 int kgsl_lock_sgt(struct sg_table *sgt, u64 size)
 {
 	int dest_perms = PERM_READ | PERM_WRITE;
 	int source_vm = VMID_HLOS;
 	int dest_vm = VMID_CP_PIXEL;
 	int ret;
+
+	if (!kgsl_secure_hyp_assign)
+		return 0;
 
 	do {
 		ret = hyp_assign_table(sgt, &source_vm, 1, &dest_vm,
@@ -627,6 +641,9 @@ int kgsl_unlock_sgt(struct sg_table *sgt)
 	int source_vm = VMID_CP_PIXEL;
 	int dest_vm = VMID_HLOS;
 	int ret;
+
+	if (!kgsl_secure_hyp_assign)
+		return 0;
 
 	do {
 		ret = hyp_assign_table(sgt, &source_vm, 1, &dest_vm,

@@ -53,19 +53,6 @@ struct qcom_scm {
 	struct qcom_tzmem_pool *mempool;
 };
 
-struct qcom_scm_current_perm_info {
-	__le32 vmid;
-	__le32 perm;
-	__le64 ctx;
-	__le32 ctx_size;
-	__le32 unused;
-};
-
-struct qcom_scm_mem_map_info {
-	__le64 mem_addr;
-	__le64 mem_size;
-};
-
 /**
  * struct qcom_scm_qseecom_resp - QSEECOM SCM call response.
  * @result:    Result or status of the SCM call. See &enum qcom_scm_qseecom_result.
@@ -1100,6 +1087,57 @@ int qcom_scm_assign_mem(phys_addr_t mem_addr, size_t mem_sz,
 	return 0;
 }
 EXPORT_SYMBOL_GPL(qcom_scm_assign_mem);
+
+/**
+ * qcom_scm_assign_mem_regions() - reassign ownership of several regions
+ * @mem_regions:    array of struct qcom_scm_mem_map_info
+ * @mem_regions_sz: size of @mem_regions in bytes
+ * @srcvms:         current owner VMIDs
+ * @src_sz:         size of @srcvms in bytes
+ * @newvms:         new owners and their permissions
+ * @newvms_sz:      size of @newvms in bytes
+ *
+ * Same call as the Qualcomm 6.11 tree exports for secure_buffer.c. The
+ * caller's buffers are copied into TZ memory so this also works when the
+ * tzmem pool is a SHM bridge pool.
+ *
+ * Return: 0 on success, negative errno on failure.
+ */
+int qcom_scm_assign_mem_regions(struct qcom_scm_mem_map_info *mem_regions,
+				size_t mem_regions_sz, u32 *srcvms,
+				size_t src_sz,
+				struct qcom_scm_current_perm_info *newvms,
+				size_t newvms_sz)
+{
+	size_t regions_off = ALIGN(src_sz, SZ_64);
+	size_t dest_off = regions_off + ALIGN(mem_regions_sz, SZ_64);
+	size_t ptr_sz = dest_off + ALIGN(newvms_sz, SZ_64);
+	phys_addr_t ptr_phys;
+	int ret;
+
+	if (!__scm)
+		return -EPROBE_DEFER;
+
+	void *ptr __free(qcom_tzmem) = qcom_tzmem_alloc(__scm->mempool, ptr_sz,
+							GFP_KERNEL);
+	if (!ptr)
+		return -ENOMEM;
+
+	memcpy(ptr, srcvms, src_sz);
+	memcpy(ptr + regions_off, mem_regions, mem_regions_sz);
+	memcpy(ptr + dest_off, newvms, newvms_sz);
+	ptr_phys = qcom_tzmem_to_phys(ptr);
+
+	ret = __qcom_scm_assign_mem(__scm->dev, ptr_phys + regions_off,
+				    mem_regions_sz, ptr_phys, src_sz,
+				    ptr_phys + dest_off, newvms_sz);
+	if (ret)
+		dev_err(__scm->dev, "Assign memory regions call failed %d\n",
+			ret);
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(qcom_scm_assign_mem_regions);
 
 /**
  * qcom_scm_ocmem_lock_available() - is OCMEM lock/unlock interface available

@@ -286,6 +286,18 @@
 			iommus = <&adreno_smmu 0x0 0x401>;
 			qcom,gpu-offset = <0xa8000>;
 		};
+
+		/* Content protection context bank (stream ID 2), as on 5.4 */
+		gfx3d_secure: gfx3d_secure {
+			compatible = "qcom,smmu-kgsl-cb";
+			label = "gfx3d_secure";
+			iommus = <&adreno_smmu 0x2 0x400>;
+		};
+	};
+
+	/* Device used by secure_buffer.c to DMA-map the TZ assign descriptors */
+	qcom_secure_buffer: qcom,secure-buffer {
+		compatible = "qcom,secure-buffer";
 	};
 
 	gmu_kgsl: qcom,gmu@2c6a000 {

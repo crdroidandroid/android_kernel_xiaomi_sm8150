@@ -30,10 +30,16 @@ int qcom_iommu_set_fault_model(struct iommu_domain *domain, int fault_model)
 	return 0;
 }
 
-/* No secure context banks without the downstream SMMU driver */
+/*
+ * Upstream arm-smmu has no secure VMID for a context bank, nor the secure
+ * page table pools the downstream driver keeps. Accept the request so KGSL
+ * can create secure contexts, but do not program anything: the secure
+ * context bank then translates like a normal one and its page tables stay
+ * HLOS-owned. See kgsl_secure_hyp_assign in kgsl_sharedmem.c.
+ */
 int qcom_iommu_set_secure_vmid(struct iommu_domain *domain, enum vmid vmid)
 {
-	return -EOPNOTSUPP;
+	return 0;
 }
 
 struct io_pgtable_ops *qcom_alloc_io_pgtable_ops(enum io_pgtable_fmt fmt,
