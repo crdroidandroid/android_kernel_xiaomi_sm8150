@@ -210,7 +210,7 @@ static bool qcom_adreno_can_do_ttbr1(struct arm_smmu_device *smmu)
 
 static int qcom_smmu_init_secure_tables(struct arm_smmu_domain *domain,
 					struct io_pgtable_cfg *cfg, struct device *dev,
-					u64 end);
+					u64 end, u32 ias);
 
 static int qcom_adreno_smmu_init_context(struct arm_smmu_domain *smmu_domain,
 		struct io_pgtable_cfg *pgtbl_cfg, struct device *dev)
@@ -227,8 +227,9 @@ static int qcom_adreno_smmu_init_context(struct arm_smmu_domain *smmu_domain,
 	 * helper caps the pool (see its shortcut note).
 	 */
 	if (!qcom_adreno_smmu_is_gpu_device(dev))
+		/* KGSL's secure window lives at 4G..8G, so 33+ input bits */
 		return qcom_smmu_init_secure_tables(smmu_domain, pgtbl_cfg, dev,
-						    SZ_4G);
+						    SZ_4G, 36);
 
 	/*
 	 * All targets that use the qcom,adreno-smmu compatible string *should*
@@ -344,7 +345,7 @@ static void qcom_smmu_destroy_context(struct arm_smmu_domain *domain)
 
 static int qcom_smmu_init_secure_tables(struct arm_smmu_domain *domain,
 					struct io_pgtable_cfg *cfg, struct device *dev,
-					u64 end)
+					u64 end, u32 ias)
 {
 	struct qcom_smmu_secure_pool *secure;
 	struct qcom_scm_vmperm dest[2] = {
@@ -402,7 +403,7 @@ static int qcom_smmu_init_secure_tables(struct arm_smmu_domain *domain,
 		goto destroy_pool;
 	}
 	domain->impl_priv = secure;
-	cfg->ias = min(cfg->ias, 32U);
+	cfg->ias = min(cfg->ias, ias);
 	cfg->pgsize_bitmap &= SZ_4K | SZ_2M | SZ_1G;
 	cfg->alloc = qcom_smmu_alloc_secure_table;
 	cfg->free = qcom_smmu_free_secure_table;
@@ -440,7 +441,7 @@ static int qcom_smmu_init_context(struct arm_smmu_domain *smmu_domain,
 		smmu_domain->domain.geometry.aperture_end = end - 1;
 	}
 
-	return qcom_smmu_init_secure_tables(smmu_domain, pgtbl_cfg, dev, end);
+	return qcom_smmu_init_secure_tables(smmu_domain, pgtbl_cfg, dev, end, 32);
 }
 
 static int qcom_smmu_cfg_probe(struct arm_smmu_device *smmu)
