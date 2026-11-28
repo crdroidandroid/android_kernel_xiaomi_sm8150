@@ -592,12 +592,12 @@ done:
 #include <soc/qcom/secure_buffer.h>
 
 /*
- * Hand secure GPU memory over to VMID_CP_PIXEL through TZ. Only useful once
- * the secure context bank runs with the matching VMID; without that the GPU
- * and the CPU would both fault on the pages, so it is off by default and the
- * secure memory stays HLOS-owned (functional, not protected).
+ * Hand secure GPU memory over to VMID_CP_PIXEL through TZ. This needs the
+ * secure context bank's page tables to be shared with that VMID too
+ * (qcom,iommu-vmid on gfx3d_secure, see arm-smmu-qcom). Without it the GPU
+ * stalls the SMMU in secure mode on memory that is still HLOS-owned.
  */
-static bool kgsl_secure_hyp_assign;
+static bool kgsl_secure_hyp_assign = true;
 module_param_named(secure_hyp_assign, kgsl_secure_hyp_assign, bool, 0644);
 MODULE_PARM_DESC(secure_hyp_assign,
 		 "Reassign secure GPU buffers to VMID_CP_PIXEL (needs a secure context bank VMID)");
