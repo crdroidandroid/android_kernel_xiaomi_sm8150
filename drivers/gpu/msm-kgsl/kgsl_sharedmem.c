@@ -607,10 +607,23 @@ int kgsl_lock_sgt(struct sg_table *sgt, u64 size)
 	int dest_perms = PERM_READ | PERM_WRITE;
 	int source_vm = VMID_HLOS;
 	int dest_vm = VMID_CP_PIXEL;
-	int ret;
+	struct scatterlist *sg;
+	int i, ret;
 
 	if (!kgsl_secure_hyp_assign)
 		return 0;
+
+	/*
+	 * A dirty line evicted after the assign would hit an XPU-protected
+	 * page and reset the SoC. Clean and invalidate every page through the
+	 * non-coherent virtdev, whatever memdesc->dev is. The table is not
+	 * DMA-mapped, so kgsl_page_sync() builds its own sg_dma_address.
+	 */
+	for_each_sg(sgt->sgl, sg, sgt->nents, i) {
+		WARN_ON_ONCE(sg->offset);
+		kgsl_page_sync(&kgsl_driver.virtdev, sg_page(sg), sg->length,
+			       DMA_BIDIRECTIONAL);
+	}
 
 	do {
 		ret = hyp_assign_table(sgt, &source_vm, 1, &dest_vm,
