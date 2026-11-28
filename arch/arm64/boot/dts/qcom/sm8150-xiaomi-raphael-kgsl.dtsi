@@ -292,6 +292,8 @@
 			compatible = "qcom,smmu-kgsl-cb";
 			label = "gfx3d_secure";
 			iommus = <&adreno_smmu 0x2 0x400>;
+			/* page tables are shared with CP_PIXEL (arm-smmu-qcom) */
+			qcom,iommu-vmid = <0xa>;
 		};
 	};
 

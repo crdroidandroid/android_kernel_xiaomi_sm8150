@@ -208,6 +208,10 @@ static bool qcom_adreno_can_do_ttbr1(struct arm_smmu_device *smmu)
 	return true;
 }
 
+static int qcom_smmu_init_secure_tables(struct arm_smmu_domain *domain,
+					struct io_pgtable_cfg *cfg, struct device *dev,
+					u64 end);
+
 static int qcom_adreno_smmu_init_context(struct arm_smmu_domain *smmu_domain,
 		struct io_pgtable_cfg *pgtbl_cfg, struct device *dev)
 {
@@ -215,9 +219,16 @@ static int qcom_adreno_smmu_init_context(struct arm_smmu_domain *smmu_domain,
 
 	smmu_domain->cfg.flush_walk_prefer_tlbiasid = true;
 
-	/* Only enable split pagetables for the GPU device (SID 0) */
+	/*
+	 * Only the GPU device (SID 0) gets split pagetables. KGSL's secure
+	 * context bank (SID 2) instead carries qcom,iommu-vmid and gets its
+	 * page tables from a pool shared with that VMID, like the video and
+	 * display secure banks. KGSL's secure VA window can reach 4 GiB; the
+	 * helper caps the pool (see its shortcut note).
+	 */
 	if (!qcom_adreno_smmu_is_gpu_device(dev))
-		return 0;
+		return qcom_smmu_init_secure_tables(smmu_domain, pgtbl_cfg, dev,
+						    SZ_4G);
 
 	/*
 	 * All targets that use the qcom,adreno-smmu compatible string *should*
@@ -631,6 +642,7 @@ static const struct arm_smmu_impl sdm845_smmu_500_impl = {
 
 static const struct arm_smmu_impl qcom_adreno_smmu_v2_impl = {
 	.init_context = qcom_adreno_smmu_init_context,
+	.destroy_context = qcom_smmu_destroy_context,
 	.cfg_probe = qcom_adreno_smmuv2_cfg_probe,
 	.def_domain_type = qcom_smmu_def_domain_type,
 	.alloc_context_bank = qcom_adreno_smmu_alloc_context_bank,
@@ -640,6 +652,7 @@ static const struct arm_smmu_impl qcom_adreno_smmu_v2_impl = {
 
 static const struct arm_smmu_impl qcom_adreno_smmu_500_impl = {
 	.init_context = qcom_adreno_smmu_init_context,
+	.destroy_context = qcom_smmu_destroy_context,
 	.def_domain_type = qcom_smmu_def_domain_type,
 	.reset = arm_mmu500_reset,
 	.alloc_context_bank = qcom_adreno_smmu_alloc_context_bank,
