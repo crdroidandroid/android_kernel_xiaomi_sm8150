@@ -598,7 +598,7 @@ done:
  * secure memory stays HLOS-owned (functional, not protected).
  */
 static bool kgsl_secure_hyp_assign;
-module_param_named(secure_hyp_assign, kgsl_secure_hyp_assign, bool, 0444);
+module_param_named(secure_hyp_assign, kgsl_secure_hyp_assign, bool, 0644);
 MODULE_PARM_DESC(secure_hyp_assign,
 		 "Reassign secure GPU buffers to VMID_CP_PIXEL (needs a secure context bank VMID)");
 
