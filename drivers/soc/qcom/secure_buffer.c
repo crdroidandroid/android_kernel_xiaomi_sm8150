@@ -15,7 +15,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/firmware/qcom/qcom_scm.h>
-#include <soc/qcom/secure_buffer.h>
+#include "secure_buffer.h"
 
 #define CREATE_TRACE_POINTS
 #include "trace_secure_buffer.h"

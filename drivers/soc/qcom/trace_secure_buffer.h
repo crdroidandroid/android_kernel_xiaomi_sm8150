@@ -11,7 +11,7 @@
 #define _TRACE_SECURE_BUFFER_H
 #include <linux/types.h>
 #include <linux/tracepoint.h>
-#include <soc/qcom/secure_buffer.h>
+#include "secure_buffer.h"
 
 TRACE_EVENT(hyp_assign_info,
 
