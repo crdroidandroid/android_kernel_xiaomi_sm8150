@@ -301,7 +301,7 @@ static inline int rollback_batched_assign(struct sg_table *table, unsigned int n
 
 	int ret;
 
-	new_source_nelems = sizeof(*destvms) / destvms_size_bytes;
+	new_source_nelems = destvms_size_bytes / sizeof(*destvms);
 	new_source_vm_list = kmalloc_array(new_source_nelems,
 					   sizeof(*new_source_vm_list),
 					   GFP_KERNEL);
@@ -355,7 +355,6 @@ static int batched_hyp_assign(struct sg_table *table, unsigned int nents,
 	struct qcom_scm_mem_map_info *mem_regions_buf =
 		kcalloc(BATCH_MAX_SECTIONS, sizeof(*mem_regions_buf),
 			GFP_KERNEL);
-	dma_addr_t entries_dma_addr;
 	size_t mem_regions_buf_size;
 
 	if (!mem_regions_buf)
@@ -368,16 +367,6 @@ static int batched_hyp_assign(struct sg_table *table, unsigned int nents,
 		curr_sgl = next_sgl;
 		mem_regions_buf_size = batches_processed *
 				       sizeof(*mem_regions_buf);
-		entries_dma_addr = dma_map_single(qcom_secure_buffer_dev,
-						  mem_regions_buf,
-						  mem_regions_buf_size,
-						  DMA_TO_DEVICE);
-		if (dma_mapping_error(qcom_secure_buffer_dev,
-				      entries_dma_addr)) {
-			ret = -EADDRNOTAVAIL;
-			break;
-		}
-
 		check_debug_tracking(mem_regions_buf, mem_regions_buf_size,
 				     destvms, destvms_size_bytes);
 
@@ -391,9 +380,6 @@ static int batched_hyp_assign(struct sg_table *table, unsigned int nents,
 
 		trace_hyp_assign_batch_end(ret, ktime_us_delta(ktime_get(),
 					   batch_assign_start_ts));
-		dma_unmap_single(qcom_secure_buffer_dev, entries_dma_addr,
-				 mem_regions_buf_size, DMA_TO_DEVICE);
-
 		if (ret) {
 			int reclaim_ret;
 
@@ -423,8 +409,8 @@ static int batched_hyp_assign(struct sg_table *table, unsigned int nents,
 				break;
 			}
 
-			/* Attempt to reclaim the i - 1 entries we already assigned */
-			reclaim_ret = rollback_batched_assign(table, batch_start - 1, destvms,
+			/* Reclaim the batch_start entries we already assigned */
+			reclaim_ret = rollback_batched_assign(table, batch_start, destvms,
 							      destvms_size_bytes);
 
 			if (reclaim_ret) {
@@ -449,7 +435,7 @@ static int batched_hyp_assign(struct sg_table *table, unsigned int nents,
 		batch_start += batches_processed;
 	}
 	total_delta = ktime_us_delta(ktime_get(), first_assign_ts);
-	trace_hyp_assign_end(total_delta, div64_u64(total_delta, i));
+	trace_hyp_assign_end(total_delta, i ? div64_u64(total_delta, i) : 0);
 	kfree(mem_regions_buf);
 	return ret;
 }
@@ -495,10 +481,9 @@ static inline int _hyp_assign_table(struct sg_table *table, unsigned int sg_nent
 	size_t source_vm_copy_size;
 	struct qcom_scm_current_perm_info *dest_vm_copy;
 	size_t dest_vm_copy_size;
-	dma_addr_t source_dma_addr, dest_dma_addr;
 	struct hyp_assign_debug_track *track;
 
-	if (!qcom_secure_buffer_dev)
+	if (!qcom_scm_is_available())
 		return -EPROBE_DEFER;
 
 	if (!table || !table->sgl || !source_vm_list || !source_nelems ||
@@ -515,25 +500,11 @@ static inline int _hyp_assign_table(struct sg_table *table, unsigned int sg_nent
 	if (!source_vm_copy)
 		return -ENOMEM;
 
-	source_dma_addr = dma_map_single(qcom_secure_buffer_dev, source_vm_copy,
-					 source_vm_copy_size, DMA_TO_DEVICE);
-	if (dma_mapping_error(qcom_secure_buffer_dev, source_dma_addr)) {
-		ret = -ENOMEM;
-		goto out_free_source;
-	}
-
 	dest_vm_copy = populate_dest_info(dest_vmids, dest_nelems, dest_perms,
 					  &dest_vm_copy_size);
 	if (!dest_vm_copy) {
 		ret = -ENOMEM;
-		goto out_unmap_source;
-	}
-
-	dest_dma_addr = dma_map_single(qcom_secure_buffer_dev, dest_vm_copy,
-				       dest_vm_copy_size, DMA_TO_DEVICE);
-	if (dma_mapping_error(qcom_secure_buffer_dev, dest_dma_addr)) {
-		ret = -ENOMEM;
-		goto out_free_dest;
+		goto out_free_source;
 	}
 
 	/* Save stacktrace & hyp_assign parameters */
@@ -541,8 +512,6 @@ static inline int _hyp_assign_table(struct sg_table *table, unsigned int sg_nent
 #if IS_ENABLED(CONFIG_HYP_ASSIGN_DEBUG)
 	if (!track) {
 		ret = -ENOMEM;
-		dma_unmap_single(qcom_secure_buffer_dev, dest_dma_addr,
-				 dest_vm_copy_size, DMA_TO_DEVICE);
 		goto out_free_dest;
 	}
 #endif /* CONFIG_HYP_ASSIGN_DEBUG */
@@ -568,17 +537,9 @@ static inline int _hyp_assign_table(struct sg_table *table, unsigned int sg_nent
 			set_each_page_of_sg(table, 0);
 	}
 
-
-	dma_unmap_single(qcom_secure_buffer_dev, dest_dma_addr,
-			 dest_vm_copy_size, DMA_TO_DEVICE);
-
 	/* Drop initial refcount from alloc_debug_tracking */
 	put_track(track);
-out_free_dest:
 	kfree(dest_vm_copy);
-out_unmap_source:
-	dma_unmap_single(qcom_secure_buffer_dev, source_dma_addr,
-			 source_vm_copy_size, DMA_TO_DEVICE);
 out_free_source:
 	kfree(source_vm_copy);
 	return ret;

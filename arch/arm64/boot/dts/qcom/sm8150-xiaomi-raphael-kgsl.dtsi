@@ -297,7 +297,7 @@
 		};
 	};
 
-	/* Device used by secure_buffer.c to DMA-map the TZ assign descriptors */
+	/* secure_buffer.c platform device (carries qcom,vmid-cp-camera-preview-ro) */
 	qcom_secure_buffer: qcom,secure-buffer {
 		compatible = "qcom,secure-buffer";
 	};

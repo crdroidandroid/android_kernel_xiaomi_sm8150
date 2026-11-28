@@ -2796,6 +2796,7 @@ static int iommu_probe_secure_context(struct kgsl_device *device,
 	struct kgsl_mmu *mmu = &device->mmu;
 	struct kgsl_iommu_context *context = &iommu->secure_context;
 	int secure_vmid = VMID_CP_PIXEL;
+	u32 dt_vmid;
 
 	if (!mmu->secured)
 		return -EPERM;
@@ -2803,6 +2804,20 @@ static int iommu_probe_secure_context(struct kgsl_device *device,
 	node = of_find_node_by_name(parent, "gfx3d_secure");
 	if (!node)
 		return -ENOENT;
+
+	/*
+	 * The bank's page tables are shared with its qcom,iommu-vmid by the
+	 * SMMU driver; secure buffers are moved to secure_vmid, so the two
+	 * have to match or the GPU stalls the SMMU in secure mode.
+	 */
+	if (of_property_read_u32(node, "qcom,iommu-vmid", &dt_vmid) ||
+	    dt_vmid != secure_vmid) {
+		dev_err(&device->pdev->dev,
+			"gfx3d_secure: qcom,iommu-vmid missing or not %d\n",
+			secure_vmid);
+		of_node_put(node);
+		return -EINVAL;
+	}
 
 	pdev = of_find_device_by_node(node);
 	ret = of_dma_configure(&pdev->dev, node, true);
@@ -2993,7 +3008,8 @@ int kgsl_iommu_bind(struct kgsl_device *device, struct platform_device *pdev)
 		goto err;
 
 	/* Probe the secure pagetable (this is optional) */
-	iommu_probe_secure_context(device, node);
+	if (iommu_probe_secure_context(device, node))
+		mmu->secured = false;
 
 	/* Map any globals that might have been created early */
 	list_for_each_entry(md, &device->globals, node) {

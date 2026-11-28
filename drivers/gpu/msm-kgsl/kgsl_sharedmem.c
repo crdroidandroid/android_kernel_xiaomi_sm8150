@@ -598,7 +598,7 @@ done:
  * stalls the SMMU in secure mode on memory that is still HLOS-owned.
  */
 static bool kgsl_secure_hyp_assign = true;
-module_param_named(secure_hyp_assign, kgsl_secure_hyp_assign, bool, 0644);
+module_param_named(secure_hyp_assign, kgsl_secure_hyp_assign, bool, 0444);
 MODULE_PARM_DESC(secure_hyp_assign,
 		 "Reassign secure GPU buffers to VMID_CP_PIXEL (needs a secure context bank VMID)");
 
