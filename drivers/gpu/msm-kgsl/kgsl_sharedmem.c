@@ -1282,7 +1282,7 @@ int kgsl_alloc_shmem_page(struct kgsl_memdesc *memdesc, struct file *shmem_filp,
 			(list_empty(&memdesc->shmem_page_list) && (pcount > 1)))
 			clear_highpage(page);
 
-		kgsl_page_sync(memdesc->dev, page, PAGE_SIZE, DMA_TO_DEVICE);
+		kgsl_page_sync(memdesc->dev, page, PAGE_SIZE, DMA_BIDIRECTIONAL);
 	}
 
 	memdesc->shmem_pages++;
@@ -1515,7 +1515,11 @@ void kgsl_zero_page(struct page *p, unsigned int order,
 		clear_highpage(page);
 	}
 
-	kgsl_page_sync(dev, p, PAGE_SIZE << order, DMA_TO_DEVICE);
+	/*
+	 * Clean and invalidate: a zero line left valid in the CPU cache is
+	 * returned to a cached user mapping instead of what the GPU wrote.
+	 */
+	kgsl_page_sync(dev, p, PAGE_SIZE << order, DMA_BIDIRECTIONAL);
 }
 
 gfp_t kgsl_gfp_mask(int page_order)

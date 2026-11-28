@@ -234,7 +234,7 @@ int kgsl_unlock_sgt(struct sg_table *sgt);
  * @order: order of the page
  * @dev: A &struct device pointer
  *
- * Map a page into kernel and zero it out
+ * Zero the page and clean+invalidate its CPU cache lines
  */
 void kgsl_zero_page(struct page *p, unsigned int order,
 		struct device *dev);
