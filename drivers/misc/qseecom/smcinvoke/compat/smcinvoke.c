@@ -2691,8 +2691,9 @@ static long process_accept_req(struct file *filp, unsigned int cmd,
 		 * new cb requests.
 		 */
 		if (!cb_txn) {
-			smci_err_ratelimited("txn %u either invalid or removed from Q\n",
-					user_args.txn_id);
+			/* the invoke thread went away (e.g. frozen for suspend) */
+			pr_debug("txn %u either invalid or removed from Q\n",
+				 user_args.txn_id);
 			goto start_waiting_for_requests;
 		}
 		ret = marshal_out_tzcb_req(&user_args, cb_txn,
@@ -2737,8 +2738,9 @@ start_waiting_for_requests:
 			mutex_lock(&g_smcinvoke_lock);
 
 			if(freezing(current)) {
-				smci_err_ratelimited("Server id :%d interrupted probaby due to suspend, pid:%d\n",
-					server_info->server_id, current->pid);
+				/* expected on every suspend: the freezer stops accept threads */
+				pr_debug("Server id :%d interrupted probably due to suspend, pid:%d\n",
+					 server_info->server_id, current->pid);
 				/*
 				 * Each accept thread is identified by bits ranging from
 				 * 0 to DEFAULT_CBOBJ_THREAD_CNT-1. When an accept thread is
