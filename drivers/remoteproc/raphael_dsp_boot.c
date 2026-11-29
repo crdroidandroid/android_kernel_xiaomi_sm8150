@@ -31,7 +31,6 @@
 #include <linux/miscdevice.h>
 #include <linux/module.h>
 #include <linux/of.h>
-#include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <linux/remoteproc.h>
 #include <linux/remoteproc/qcom_rproc.h>
@@ -63,7 +62,6 @@ struct raphael_dsp {
 	struct delayed_work work;
 	struct mutex lock;
 	bool requested;
-	bool booted;
 	int tries;
 };
 
@@ -104,31 +102,6 @@ static int raphael_dsp_ssr_notify(struct notifier_block *nb,
 	return NOTIFY_DONE;
 }
 
-/* Why is the remoteproc missing? Print its binding state and suppliers. */
-static void raphael_dsp_explain(struct raphael_dsp *dsp)
-{
-	struct platform_device *pdev = of_find_device_by_node(dsp->np);
-	struct device_link *link;
-
-	if (!pdev) {
-		pr_warn("raphael-dsp-boot: %s: no platform device for %pOF\n",
-			dsp->name, dsp->np);
-		return;
-	}
-
-	pr_warn("raphael-dsp-boot: %s: %s driver %s, bound %d\n", dsp->name,
-		dev_name(&pdev->dev),
-		pdev->dev.driver ? pdev->dev.driver->name : "(none)",
-		device_is_bound(&pdev->dev));
-
-	list_for_each_entry(link, &pdev->dev.links.suppliers, c_node)
-		pr_warn("raphael-dsp-boot: %s:   supplier %s link status %d bound %d\n",
-			dsp->name, dev_name(link->supplier), link->status,
-			device_is_bound(link->supplier));
-
-	put_device(&pdev->dev);
-}
-
 static void raphael_dsp_work(struct work_struct *work)
 {
 	struct raphael_dsp *dsp = container_of(to_delayed_work(work),
@@ -137,13 +110,13 @@ static void raphael_dsp_work(struct work_struct *work)
 	int ret;
 
 	mutex_lock(&dsp->lock);
-	if (dsp->booted)
+	if (dsp->rproc)
 		goto out;
 
 	rproc = rproc_get_by_phandle(dsp->np->phandle);
 	if (!rproc) {
 		if (dsp->tries == 0 || dsp->tries == RAPHAEL_DSP_RETRIES / 2)
-			raphael_dsp_explain(dsp);
+			pr_warn("raphael-dsp-boot: waiting for %pOF\n", dsp->np);
 		if (++dsp->tries < RAPHAEL_DSP_RETRIES)
 			schedule_delayed_work(&dsp->work,
 					      msecs_to_jiffies(RAPHAEL_DSP_RETRY_MS));
@@ -165,7 +138,6 @@ static void raphael_dsp_work(struct work_struct *work)
 
 	/* Keep the boot reference and the rproc reference: the DSP stays up */
 	WRITE_ONCE(dsp->rproc, rproc);
-	dsp->booted = true;
 	pr_info("raphael-dsp-boot: %s booted\n", dsp->name);
 out:
 	mutex_unlock(&dsp->lock);
@@ -198,7 +170,7 @@ static ssize_t boot_show(struct kobject *kobj, struct kobj_attribute *attr,
 {
 	struct raphael_dsp *dsp = raphael_dsp_from_kobj(kobj);
 
-	return sysfs_emit(buf, "%d\n", dsp ? dsp->booted : 0);
+	return sysfs_emit(buf, "%d\n", dsp && READ_ONCE(dsp->rproc));
 }
 
 static ssize_t boot_store(struct kobject *kobj, struct kobj_attribute *attr,
@@ -259,15 +231,35 @@ static void raphael_dsp_teardown(void)
 	for (i = 0; i < ARRAY_SIZE(raphael_dsps); i++) {
 		struct raphael_dsp *dsp = &raphael_dsps[i];
 
+		if (!dsp->np)
+			continue;
+
+		if (dsp->subsys.fops) {
+			misc_deregister(&dsp->subsys);
+			dsp->subsys.fops = NULL;
+		}
+		if (dsp->kobj) {
+			kobject_del(dsp->kobj);
+			kobject_put(dsp->kobj);
+			dsp->kobj = NULL;
+		}
+		cancel_delayed_work_sync(&dsp->work);
 		if (!IS_ERR_OR_NULL(dsp->ssr_cookie))
 			qcom_unregister_ssr_notifier(dsp->ssr_cookie, &dsp->ssr_nb);
 		dsp->ssr_cookie = NULL;
-		if (dsp->subsys.fops)
-			misc_deregister(&dsp->subsys);
-		if (dsp->kobj)
-			kobject_put(dsp->kobj);
-		cancel_delayed_work_sync(&dsp->work);
+		if (dsp->rproc) {
+			int ret = rproc_shutdown(dsp->rproc);
+
+			if (ret)
+				pr_warn("raphael-dsp-boot: %s shutdown failed: %d\n",
+					dsp->name, ret);
+			rproc_put(dsp->rproc);
+			dsp->rproc = NULL;
+		}
+		dsp->requested = false;
+		dsp->crashes = 0;
 		of_node_put(dsp->np);
+		dsp->np = NULL;
 	}
 }
 
@@ -289,6 +281,12 @@ static int raphael_dsp_boot_probe(struct platform_device *pdev)
 			continue;
 		}
 
+		if (!of_device_is_available(dsp->np)) {
+			of_node_put(dsp->np);
+			dsp->np = NULL;
+			continue;
+		}
+
 		snprintf(name, sizeof(name), "boot_%s", dsp->name);
 		dsp->kobj = kobject_create_and_add(name, kernel_kobj);
 		if (!dsp->kobj) {
@@ -302,6 +300,10 @@ static int raphael_dsp_boot_probe(struct platform_device *pdev)
 		dsp->subsys.minor = MISC_DYNAMIC_MINOR;
 		dsp->subsys.name = devm_kasprintf(&pdev->dev, GFP_KERNEL,
 						  "subsys_%s", dsp->name);
+		if (!dsp->subsys.name) {
+			ret = -ENOMEM;
+			goto err;
+		}
 		dsp->subsys.fops = &raphael_subsys_fops;
 		ret = misc_register(&dsp->subsys);
 		if (ret) {
