@@ -544,10 +544,9 @@ static int akm09970_gpio_config(struct akm09970_soc_ctrl *c_ctrl)
 	} else {
 		gpio_direction_input(c_ctrl->gpio_irq);
 		c_ctrl->irq = gpio_to_irq(c_ctrl->gpio_irq);
-		rc = request_threaded_irq(c_ctrl->irq, akm09970_irq_handler,
-					  NULL,
-					  IRQF_TRIGGER_FALLING | IRQF_ONESHOT | IRQF_NO_AUTOEN,
-					  "akm09970_irq", c_ctrl);
+		rc = request_irq(c_ctrl->irq, akm09970_irq_handler,
+				 IRQF_TRIGGER_FALLING | IRQF_NO_AUTOEN,
+				 "akm09970_irq", c_ctrl);
 		if (rc < 0) {
 			pr_err("Unable to request irq\n");
 			goto irq_req_err;
