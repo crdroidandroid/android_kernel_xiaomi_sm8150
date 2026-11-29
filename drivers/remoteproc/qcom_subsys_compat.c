@@ -39,7 +39,6 @@ struct subsys_compat {
 	dev_t devt;
 	struct rproc *rproc;
 	const char *name;
-	int id;
 	struct mutex lock;
 	int opens;
 	unsigned int crash_count;
@@ -186,115 +185,141 @@ static int subsys_ssr_notify(struct notifier_block *nb, unsigned long event,
 
 static void subsys_dev_release(struct device *dev)
 {
+	struct subsys_compat *s = to_subsys(dev);
+
+	kfree_const(s->name);
+	rproc_put(s->rproc);
+	kfree(s);
 }
 
-static void subsys_compat_remove_one(struct subsys_compat *s)
+static void subsys_dev_put(void *data)
 {
+	put_device(data);
+}
+
+static void subsys_compat_remove_one(void *data)
+{
+	struct subsys_compat *s = data;
+
 	if (s->ssr_cookie)
 		qcom_unregister_ssr_notifier(s->ssr_cookie, &s->ssr_nb);
 	device_destroy(subsys_class, s->devt);
 	cdev_del(&s->cdev);
-	device_unregister(&s->dev);
-	rproc_put(s->rproc);
+	device_del(&s->dev);
+}
+
+static int subsys_compat_add(struct subsys_compat *s, struct device_node *np,
+			     unsigned int index)
+{
+	const char *name = s->rproc->name, *ssr_name;
+	struct device *cdev_dev;
+	u32 id = index;
+	int ret;
+
+	of_property_read_u32_index(np, "subsys-ids", index, &id);
+	if (id >= SUBSYS_COMPAT_MAX)
+		return -EINVAL;
+
+	of_property_read_string_index(np, "subsys-names", index, &name);
+	s->name = kstrdup_const(name, GFP_KERNEL);
+	if (!s->name)
+		return -ENOMEM;
+
+	mutex_init(&s->lock);
+	strscpy(s->restart_level, "RELATED", sizeof(s->restart_level));
+	s->dev.bus = &msm_subsys_bus;
+	s->dev.parent = s->rproc->dev.parent;
+	s->dev.groups = subsys_groups;
+
+	ret = dev_set_name(&s->dev, "subsys%u", id);
+	if (ret)
+		return ret;
+	ret = device_add(&s->dev);
+	if (ret)
+		return ret;
+
+	s->devt = MKDEV(MAJOR(subsys_devt_base), id);
+	cdev_init(&s->cdev, &subsys_fops);
+	s->cdev.owner = THIS_MODULE;
+	cdev_set_parent(&s->cdev, &s->dev.kobj);
+	ret = cdev_add(&s->cdev, s->devt, 1);
+	if (ret)
+		goto err_dev;
+
+	cdev_dev = device_create(subsys_class, &s->dev, s->devt, s,
+				 "subsys_%s", s->name);
+	if (IS_ERR(cdev_dev)) {
+		ret = PTR_ERR(cdev_dev);
+		goto err_cdev;
+	}
+
+	if (!of_property_read_string_index(np, "ssr-names", index, &ssr_name)) {
+		s->ssr_nb.notifier_call = subsys_ssr_notify;
+		s->ssr_cookie = qcom_register_ssr_notifier(ssr_name, &s->ssr_nb);
+		if (IS_ERR(s->ssr_cookie))
+			s->ssr_cookie = NULL;
+	}
+
+	dev_info(&s->dev, "%s -> %s, /dev/subsys_%s\n", s->name,
+		 dev_name(s->rproc->dev.parent), s->name);
+	return 0;
+
+err_cdev:
+	cdev_del(&s->cdev);
+err_dev:
+	device_del(&s->dev);
+	return ret;
 }
 
 static int subsys_compat_probe(struct platform_device *pdev)
 {
 	struct device_node *np = pdev->dev.of_node;
-	struct subsys_compat *subs;
+	struct subsys_compat *subs[SUBSYS_COMPAT_MAX];
 	int n, i, ret;
 
 	n = of_count_phandle_with_args(np, "rprocs", NULL);
 	if (n <= 0 || n > SUBSYS_COMPAT_MAX)
 		return dev_err_probe(&pdev->dev, -EINVAL, "bad rprocs\n");
 
-	subs = devm_kcalloc(&pdev->dev, n, sizeof(*subs), GFP_KERNEL);
-	if (!subs)
-		return -ENOMEM;
-
-	/* take every remoteproc first, so a deferral leaves nothing behind */
+	/* Acquire every remoteproc before publishing any subsystem. */
 	for (i = 0; i < n; i++) {
-		struct device_node *rp = of_parse_phandle(np, "rprocs", i);
+		struct device_node *rp;
+		struct subsys_compat *s;
+		struct rproc *rproc;
 
-		subs[i].rproc = rp ? rproc_get_by_phandle(rp->phandle) : NULL;
+		rp = of_parse_phandle(np, "rprocs", i);
+		rproc = rp ? rproc_get_by_phandle(rp->phandle) : NULL;
 		of_node_put(rp);
-		if (!subs[i].rproc) {
-			while (i--)
-				rproc_put(subs[i].rproc);
+		if (!rproc)
 			return -EPROBE_DEFER;
+
+		s = kzalloc_obj(*s);
+		if (!s) {
+			rproc_put(rproc);
+			return -ENOMEM;
 		}
+
+		s->rproc = rproc;
+		s->dev.release = subsys_dev_release;
+		device_initialize(&s->dev);
+		ret = devm_add_action_or_reset(&pdev->dev, subsys_dev_put,
+					       &s->dev);
+		if (ret)
+			return ret;
+		subs[i] = s;
 	}
 
 	for (i = 0; i < n; i++) {
-		struct subsys_compat *s = &subs[i];
-		const char *ssr_name = NULL;
-		u32 id = i;
-
-		of_property_read_string_index(np, "subsys-names", i, &s->name);
-		of_property_read_u32_index(np, "subsys-ids", i, &id);
-		of_property_read_string_index(np, "ssr-names", i, &ssr_name);
-		if (!s->name)
-			s->name = s->rproc->name;
-		if (id >= SUBSYS_COMPAT_MAX) {
-			ret = -EINVAL;
-			goto err;
-		}
-		s->id = id;
-		mutex_init(&s->lock);
-		strscpy(s->restart_level, "RELATED", sizeof(s->restart_level));
-
-		s->dev.bus = &msm_subsys_bus;
-		s->dev.parent = s->rproc->dev.parent;
-		s->dev.groups = subsys_groups;
-		s->dev.release = subsys_dev_release;
-		dev_set_name(&s->dev, "subsys%d", s->id);
-		ret = device_register(&s->dev);
-		if (ret) {
-			put_device(&s->dev);
-			goto err;
-		}
-
-		s->devt = MKDEV(MAJOR(subsys_devt_base), s->id);
-		cdev_init(&s->cdev, &subsys_fops);
-		s->cdev.owner = THIS_MODULE;
-		ret = cdev_add(&s->cdev, s->devt, 1);
+		ret = subsys_compat_add(subs[i], np, i);
 		if (ret)
-			goto err_dev;
-		if (IS_ERR(device_create(subsys_class, &s->dev, s->devt, s,
-					 "subsys_%s", s->name))) {
-			ret = -ENOMEM;
-			goto err_cdev;
-		}
-
-		if (ssr_name) {
-			s->ssr_nb.notifier_call = subsys_ssr_notify;
-			s->ssr_cookie = qcom_register_ssr_notifier(ssr_name,
-								   &s->ssr_nb);
-			if (IS_ERR(s->ssr_cookie))
-				s->ssr_cookie = NULL;
-		}
-
-		dev_info(&s->dev, "%s -> %s, /dev/subsys_%s\n", s->name,
-			 dev_name(s->rproc->dev.parent), s->name);
-		continue;
-
-err_cdev:
-		cdev_del(&s->cdev);
-err_dev:
-		device_unregister(&s->dev);
-		goto err;
+			return ret;
+		ret = devm_add_action_or_reset(&pdev->dev,
+					       subsys_compat_remove_one, subs[i]);
+		if (ret)
+			return ret;
 	}
 
-	platform_set_drvdata(pdev, subs);
 	return 0;
-
-err:
-	/* entry i is torn down but still holds its rproc, as do the rest */
-	for (n--; n >= i; n--)
-		rproc_put(subs[n].rproc);
-	while (i--)
-		subsys_compat_remove_one(&subs[i]);
-	return ret;
 }
 
 static const struct of_device_id subsys_compat_of_match[] = {
