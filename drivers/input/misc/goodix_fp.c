@@ -96,7 +96,7 @@ enum gf_nav_event {
 struct gf_dev {
 	struct device *dev;
 	struct cdev cdev;
-	dev_t devt;
+	struct device node;
 	struct class *class;
 	struct input_dev *input;
 	struct gpio_desc *reset_gpio;
@@ -111,9 +111,8 @@ struct gf_dev {
 	int irq;
 	bool irq_enabled;
 	bool powered;
+	bool ready;
 };
-
-static struct gf_dev *gf_global;	/* netlink input has no context pointer */
 
 static const unsigned int gf_keys[] = {
 	KEY_HOME, KEY_MENU, KEY_BACK, KEY_POWER, KEY_CAMERA,
@@ -147,9 +146,14 @@ static void gf_send_event(struct gf_dev *gf, u8 event)
 
 static void gf_nl_input(struct sk_buff *skb)
 {
-	/* any message from the HAL registers its port for IRQ events */
-	if (gf_global && skb->len >= NLMSG_HDRLEN)
-		WRITE_ONCE(gf_global->nl_portid, NETLINK_CB(skb).portid);
+	struct gf_dev *gf;
+
+	/* The destination socket owns the sensor associated with this route. */
+	rcu_read_lock();
+	gf = rcu_dereference_sk_user_data(skb->sk);
+	if (gf && skb->len >= NLMSG_HDRLEN)
+		WRITE_ONCE(gf->nl_portid, NETLINK_CB(skb).portid);
+	rcu_read_unlock();
 }
 
 static irqreturn_t gf_irq_thread(int irq, void *data)
@@ -254,8 +258,8 @@ static long gf_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 
 	mutex_lock(&gf->lock);
 
-	if (!gf->powered && cmd != GF_IOC_ENABLE_POWER &&
-	    cmd != GF_IOC_DISABLE_POWER) {
+	if (!gf->ready || (!gf->powered && cmd != GF_IOC_ENABLE_POWER &&
+			   cmd != GF_IOC_DISABLE_POWER)) {
 		ret = -ENODEV;
 		goto out;
 	}
@@ -321,6 +325,10 @@ static int gf_open(struct inode *inode, struct file *filp)
 	int ret = 0;
 
 	mutex_lock(&gf->lock);
+	if (!gf->ready) {
+		ret = -ENODEV;
+		goto out;
+	}
 	if (gf->users++ == 0) {
 		ret = regulator_enable(gf->vdd);
 		if (ret) {
@@ -337,16 +345,20 @@ out:
 	return ret;
 }
 
+static void gf_power_down(struct gf_dev *gf)
+{
+	gf_irq_enable(gf, false);
+	gf_power(gf, false);
+	regulator_disable(gf->vdd);
+}
+
 static int gf_release(struct inode *inode, struct file *filp)
 {
 	struct gf_dev *gf = filp->private_data;
 
 	mutex_lock(&gf->lock);
-	if (--gf->users == 0) {
-		gf_irq_enable(gf, false);
-		gf_power(gf, false);
-		regulator_disable(gf->vdd);
-	}
+	if (--gf->users == 0 && gf->ready)
+		gf_power_down(gf);
 	mutex_unlock(&gf->lock);
 	return 0;
 }
@@ -368,32 +380,59 @@ static void gf_cleanup_chrdev(void *data)
 {
 	struct gf_dev *gf = data;
 
-	device_destroy(gf->class, gf->devt);
-	cdev_del(&gf->cdev);
+	mutex_lock(&gf->lock);
+	gf->ready = false;
+	if (gf->users)
+		gf_power_down(gf);
+	mutex_unlock(&gf->lock);
+
+	cdev_device_del(&gf->cdev, &gf->node);
 	class_destroy(gf->class);
-	unregister_chrdev_region(gf->devt, 1);
+	unregister_chrdev_region(gf->node.devt, 1);
 }
 
 static void gf_cleanup_netlink(void *data)
 {
 	struct gf_dev *gf = data;
 
+	rcu_assign_sk_user_data(gf->nl_sk, NULL);
+	synchronize_rcu();
 	netlink_kernel_release(gf->nl_sk);
-	gf_global = NULL;
+}
+
+static void gf_disable_irq_wake(void *data)
+{
+	struct gf_dev *gf = data;
+
+	disable_irq_wake(gf->irq);
+}
+
+static void gf_node_release(struct device *dev)
+{
+	kfree(container_of(dev, struct gf_dev, node));
+}
+
+static void gf_node_put(void *data)
+{
+	put_device(data);
 }
 
 static int gf_probe(struct platform_device *pdev)
 {
 	struct netlink_kernel_cfg nl_cfg = { .input = gf_nl_input };
 	struct device *dev = &pdev->dev;
-	struct device *cdev_dev;
 	struct gf_dev *gf;
 	unsigned int i;
 	int ret;
 
-	gf = devm_kzalloc(dev, sizeof(*gf), GFP_KERNEL);
+	gf = kzalloc_obj(*gf);
 	if (!gf)
 		return -ENOMEM;
+	device_initialize(&gf->node);
+	gf->node.release = gf_node_release;
+	ret = devm_add_action_or_reset(dev, gf_node_put, &gf->node);
+	if (ret)
+		return ret;
 	gf->dev = dev;
 	mutex_init(&gf->lock);
 
@@ -441,41 +480,47 @@ static int gf_probe(struct platform_device *pdev)
 					IRQF_NO_AUTOEN, "gf", gf);
 	if (ret)
 		return dev_err_probe(dev, ret, "request irq\n");
-	enable_irq_wake(gf->irq);
+	ret = enable_irq_wake(gf->irq);
+	if (!ret) {
+		ret = devm_add_action_or_reset(dev, gf_disable_irq_wake, gf);
+		if (ret)
+			return ret;
+	}
 
-	gf_global = gf;
 	gf->nl_sk = netlink_kernel_create(&init_net, GF_NETLINK_ROUTE, &nl_cfg);
-	if (!gf->nl_sk) {
-		gf_global = NULL;
+	if (!gf->nl_sk)
 		return dev_err_probe(dev, -ENOMEM, "netlink %d\n",
 				     GF_NETLINK_ROUTE);
-	}
+	rcu_assign_sk_user_data(gf->nl_sk, gf);
 	ret = devm_add_action_or_reset(dev, gf_cleanup_netlink, gf);
 	if (ret)
 		return ret;
 
-	ret = alloc_chrdev_region(&gf->devt, 0, 1, GF_DEV_NAME);
+	ret = dev_set_name(&gf->node, GF_DEV_NAME);
+	if (ret)
+		return ret;
+	ret = alloc_chrdev_region(&gf->node.devt, 0, 1, GF_DEV_NAME);
 	if (ret)
 		return ret;
 	gf->class = class_create(GF_DEV_NAME);
 	if (IS_ERR(gf->class)) {
-		unregister_chrdev_region(gf->devt, 1);
+		unregister_chrdev_region(gf->node.devt, 1);
 		return PTR_ERR(gf->class);
 	}
+	gf->node.class = gf->class;
+	gf->node.parent = dev;
+	dev_set_drvdata(&gf->node, gf);
 	cdev_init(&gf->cdev, &gf_fops);
 	gf->cdev.owner = THIS_MODULE;
-	ret = cdev_add(&gf->cdev, gf->devt, 1);
+	/* Open files pin the containing device until their final cdev_put(). */
+	mutex_lock(&gf->lock);
+	ret = cdev_device_add(&gf->cdev, &gf->node);
+	gf->ready = !ret;
+	mutex_unlock(&gf->lock);
 	if (ret) {
 		class_destroy(gf->class);
-		unregister_chrdev_region(gf->devt, 1);
+		unregister_chrdev_region(gf->node.devt, 1);
 		return ret;
-	}
-	cdev_dev = device_create(gf->class, dev, gf->devt, gf, GF_DEV_NAME);
-	if (IS_ERR(cdev_dev)) {
-		cdev_del(&gf->cdev);
-		class_destroy(gf->class);
-		unregister_chrdev_region(gf->devt, 1);
-		return PTR_ERR(cdev_dev);
 	}
 	ret = devm_add_action_or_reset(dev, gf_cleanup_chrdev, gf);
 	if (ret)
