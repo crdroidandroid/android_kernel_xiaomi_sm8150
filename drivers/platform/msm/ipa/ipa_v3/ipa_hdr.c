@@ -785,11 +785,16 @@ int __ipa3_del_hdr(u32 hdr_hdl, bool by_user)
 			entry->phys_base,
 			entry->hdr_len,
 			DMA_TO_DEVICE);
-		__ipa3_del_hdr_proc_ctx(entry->proc_ctx->id, false, false);
+		/* proc_ctx is cleared when the proc ctx goes away first */
+		if (entry->proc_ctx)
+			__ipa3_del_hdr_proc_ctx(entry->proc_ctx->id,
+				false, false);
 	}
-	/* move the offset entry to appropriate free list */
-	list_move(&entry->offset_entry->link,
-		&htbl->head_free_offset_list[entry->offset_entry->bin]);
+	/* DDR (is_hdr_proc_ctx) headers have no offset entry */
+	if (entry->offset_entry)
+		/* move the offset entry to appropriate free list */
+		list_move(&entry->offset_entry->link,
+			&htbl->head_free_offset_list[entry->offset_entry->bin]);
 	list_del(&entry->link);
 	htbl->hdr_cnt--;
 	entry->cookie = 0;
