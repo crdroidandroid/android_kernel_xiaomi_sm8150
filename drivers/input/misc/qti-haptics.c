@@ -204,7 +204,6 @@ struct qti_hap_chip {
 	struct platform_device		*pdev;
 	struct device			*dev;
 	struct regmap			*regmap;
-	struct input_dev		*input_dev;
 	struct qti_hap_config		config;
 	struct qti_hap_play_info	play;
 	struct qti_hap_effect		*predefined;
@@ -1922,6 +1921,27 @@ cleanup:
 }
 #endif
 
+static void qti_haptics_stop(void *data)
+{
+	struct qti_hap_chip *chip = data;
+	int rc;
+
+	hrtimer_cancel(&chip->stop_timer);
+	hrtimer_cancel(&chip->hap_disable_timer);
+
+	qti_haptics_module_en(chip, false);
+
+	if (chip->vdd_supply && chip->vdd_enabled) {
+		rc = regulator_disable(chip->vdd_supply);
+		if (rc < 0) {
+			dev_err(chip->dev, "Disable VDD supply failed, rc=%d\n",
+					rc);
+			return;
+		}
+		chip->vdd_enabled = false;
+	}
+}
+
 static int qti_haptics_probe(struct platform_device *pdev)
 {
 	struct qti_hap_chip *chip;
@@ -1959,6 +1979,15 @@ static int qti_haptics_probe(struct platform_device *pdev)
 		return rc;
 	}
 
+	hrtimer_init(&chip->stop_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+	chip->stop_timer.function = qti_hap_stop_timer;
+	hrtimer_init(&chip->hap_disable_timer, CLOCK_MONOTONIC,
+						HRTIMER_MODE_REL);
+	chip->hap_disable_timer.function = qti_hap_disable_timer;
+	rc = devm_add_action_or_reset(chip->dev, qti_haptics_stop, chip);
+	if (rc)
+		return rc;
+
 	rc = devm_request_threaded_irq(chip->dev, chip->play_irq, NULL,
 			qti_haptics_play_irq_handler,
 			IRQF_ONESHOT, "hap_play_irq", chip);
@@ -1978,14 +2007,8 @@ static int qti_haptics_probe(struct platform_device *pdev)
 		return rc;
 	}
 
-	hrtimer_init(&chip->stop_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	chip->stop_timer.function = qti_hap_stop_timer;
-	hrtimer_init(&chip->hap_disable_timer, CLOCK_MONOTONIC,
-						HRTIMER_MODE_REL);
-	chip->hap_disable_timer.function = qti_hap_disable_timer;
 	input_dev->name = "qti-haptics";
 	input_set_drvdata(input_dev, chip);
-	chip->input_dev = input_dev;
 
 	input_set_capability(input_dev, EV_FF, FF_CONSTANT);
 	input_set_capability(input_dev, EV_FF, FF_GAIN);
@@ -2015,7 +2038,7 @@ static int qti_haptics_probe(struct platform_device *pdev)
 	if (rc < 0) {
 		dev_err(chip->dev, "register input device failed, rc=%d\n",
 				rc);
-		goto destroy_ff;
+		return rc;
 	}
 
 	dev_set_drvdata(chip->dev, chip);
@@ -2025,41 +2048,18 @@ static int qti_haptics_probe(struct platform_device *pdev)
 		dev_dbg(chip->dev, "create debugfs failed, rc=%d\n", rc);
 #endif
 	return 0;
-
-destroy_ff:
-	input_ff_destroy(chip->input_dev);
-	return rc;
 }
 
 static void qti_haptics_remove(struct platform_device *pdev)
 {
 	struct qti_hap_chip *chip = dev_get_drvdata(&pdev->dev);
 
-#ifdef CONFIG_DEBUG_FS
 	debugfs_remove_recursive(chip->hap_debugfs);
-#endif
-	input_ff_destroy(chip->input_dev);
-	dev_set_drvdata(chip->dev, NULL);
 }
 
 static void qti_haptics_shutdown(struct platform_device *pdev)
 {
-	struct qti_hap_chip *chip = dev_get_drvdata(&pdev->dev);
-	int rc;
-
-	dev_dbg(chip->dev, "Shutdown!\n");
-
-	qti_haptics_module_en(chip, false);
-
-	if (chip->vdd_supply && chip->vdd_enabled) {
-		rc = regulator_disable(chip->vdd_supply);
-		if (rc < 0) {
-			dev_err(chip->dev, "Disable VDD supply failed, rc=%d\n",
-					rc);
-			return;
-		}
-		chip->vdd_enabled = false;
-	}
+	qti_haptics_stop(platform_get_drvdata(pdev));
 }
 
 static const struct of_device_id haptics_match_table[] = {
