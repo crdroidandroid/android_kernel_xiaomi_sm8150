@@ -851,33 +851,33 @@ static int pdphy_probe(struct platform_device *pdev)
 
 	ret = pdphy_request_irq(pdphy, pdev->dev.of_node,
 		&pdphy->msg_tx_irq, "msg-tx", pdphy_msg_tx_irq,
-		NULL, (IRQF_TRIGGER_RISING | IRQF_ONESHOT));
+		NULL, IRQF_TRIGGER_RISING);
 	if (ret < 0)
 		return ret;
 
 	ret = pdphy_request_irq(pdphy, pdev->dev.of_node,
 		&pdphy->msg_rx_irq, "msg-rx", pdphy_msg_rx_irq,
-		NULL, (IRQF_TRIGGER_RISING | IRQF_ONESHOT));
+		NULL, IRQF_TRIGGER_RISING);
 	if (ret < 0)
 		return ret;
 
 	ret = pdphy_request_irq(pdphy, pdev->dev.of_node,
 		&pdphy->msg_tx_failed_irq, "msg-tx-failed", pdphy_msg_tx_irq,
-		NULL, (IRQF_TRIGGER_RISING | IRQF_ONESHOT));
+		NULL, IRQF_TRIGGER_RISING);
 	if (ret < 0)
 		return ret;
 
 	ret = pdphy_request_irq(pdphy, pdev->dev.of_node,
 		&pdphy->msg_tx_discarded_irq, "msg-tx-discarded",
 		pdphy_msg_tx_irq, NULL,
-		(IRQF_TRIGGER_RISING | IRQF_ONESHOT));
+		IRQF_TRIGGER_RISING);
 	if (ret < 0)
 		return ret;
 
 	ret = pdphy_request_irq(pdphy, pdev->dev.of_node,
 		&pdphy->msg_rx_discarded_irq, "msg-rx-discarded",
 		pdphy_msg_rx_discarded_irq, NULL,
-		(IRQF_TRIGGER_RISING | IRQF_ONESHOT));
+		IRQF_TRIGGER_RISING);
 	if (ret < 0)
 		return ret;
 
