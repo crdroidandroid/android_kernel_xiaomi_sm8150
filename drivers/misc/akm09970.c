@@ -234,7 +234,8 @@ static int akm09970_active(struct akm09970_soc_ctrl *c_ctrl, bool on)
 		c_ctrl->read_flag = false;
 		pr_debug("Enable irq successfully");
 	} else if (atomic_read(&c_ctrl->power_enabled) && !on) {
-		disable_irq_nosync(c_ctrl->irq);
+		disable_irq(c_ctrl->irq);
+		hrtimer_cancel(&c_ctrl->timer);
 		cancel_work_sync(&c_ctrl->report_work);
 		c_ctrl->read_flag = false;
 		pr_err("Disable irq successfully");
@@ -545,23 +546,18 @@ static int akm09970_gpio_config(struct akm09970_soc_ctrl *c_ctrl)
 		c_ctrl->irq = gpio_to_irq(c_ctrl->gpio_irq);
 		rc = request_threaded_irq(c_ctrl->irq, akm09970_irq_handler,
 					  NULL,
-					  IRQF_TRIGGER_FALLING | IRQF_ONESHOT,
+					  IRQF_TRIGGER_FALLING | IRQF_ONESHOT | IRQF_NO_AUTOEN,
 					  "akm09970_irq", c_ctrl);
 		if (rc < 0) {
 			pr_err("Unable to request irq\n");
 			goto irq_req_err;
 		}
-		disable_irq_nosync(c_ctrl->irq);
 	}
 
 	return 0;
 
 irq_req_err:
-	if (gpio_is_valid(c_ctrl->gpio_irq)) {
-		if (c_ctrl->irq)
-			free_irq(c_ctrl->irq, c_ctrl);
-		gpio_free(c_ctrl->gpio_irq);
-	}
+	gpio_free(c_ctrl->gpio_irq);
 
 irq_gpio_req_err:
 	if (gpio_is_valid(c_ctrl->gpio_reset))
@@ -716,13 +712,16 @@ static int akm09970_probe(struct i2c_client *client)
 	c_ctrl->work_queue =
 		alloc_workqueue("akm09970_poll_work_queue",
 				WQ_UNBOUND | WQ_MEM_RECLAIM | WQ_HIGHPRI, 1);
+	if (!c_ctrl->work_queue) {
+		rc = -ENOMEM;
+		goto err_check_device;
+	}
 	INIT_WORK(&c_ctrl->report_work, akm09970_dev_work_queue);
 
 	c_ctrl->chr_class = class_create(AKM09970_CLASS_NAME);
-	if (c_ctrl->chr_class == NULL) {
-		pr_err("Failed to create class.\n");
-		rc = -ENODEV;
-		goto err_check_device;
+	if (IS_ERR(c_ctrl->chr_class)) {
+		rc = PTR_ERR(c_ctrl->chr_class);
+		goto err_destroy_workqueue;
 	}
 
 	rc = alloc_chrdev_region(&c_ctrl->dev_num, 0, 1, AKM09970_DRV_NAME);
@@ -767,6 +766,8 @@ err_destroy_class:
 	if (c_ctrl->chr_class)
 		class_destroy(c_ctrl->chr_class);
 
+err_destroy_workqueue:
+	destroy_workqueue(c_ctrl->work_queue);
 err_check_device:
 	akm09970_regulator_init(c_ctrl, false);
 
@@ -794,6 +795,8 @@ static void akm09970_remove(struct i2c_client *client)
 {
 	struct akm09970_soc_ctrl *c_ctrl = i2c_get_clientdata(client);
 
+	free_irq(c_ctrl->irq, c_ctrl);
+	hrtimer_cancel(&c_ctrl->timer);
 	cancel_work_sync(&c_ctrl->report_work);
 	destroy_workqueue(c_ctrl->work_queue);
 
@@ -811,11 +814,7 @@ static void akm09970_remove(struct i2c_client *client)
 
 	akm09970_regulator_init(c_ctrl, false);
 
-	if (gpio_is_valid(c_ctrl->gpio_irq)) {
-		if (c_ctrl->irq)
-			free_irq(c_ctrl->irq, c_ctrl);
-		gpio_free(c_ctrl->gpio_irq);
-	}
+	gpio_free(c_ctrl->gpio_irq);
 
 	if (gpio_is_valid(c_ctrl->gpio_reset))
 		gpio_free(c_ctrl->gpio_reset);
