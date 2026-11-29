@@ -675,7 +675,11 @@ static int bcl_probe(struct platform_device *pdev)
 	bcl_vbat_init(pdev, BCL_VBAT_LVL0, bcl_perph);
 	platform_set_drvdata(pdev, bcl_perph);
 
-	bcl_write_register(bcl_perph, BCL_MONITOR_EN, BIT(7));
+	err = bcl_write_register(bcl_perph, BCL_MONITOR_EN, BIT(7));
+	if (err) {
+		bcl_remove(pdev);
+		return dev_err_probe(&pdev->dev, err, "Failed to enable BCL monitor\n");
+	}
 
 	dev_info(&pdev->dev, "bcl@%04x: ibat %d/%d lvl %d/%d/%d vbat %d\n",
 		 bcl_perph->fg_bcl_addr,
