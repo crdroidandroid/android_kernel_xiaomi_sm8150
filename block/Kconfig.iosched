@@ -51,7 +51,7 @@ config MQ_IOSCHED_SSG
 	  SamSung Generic IO scheduler.
 
 config MQ_IOSCHED_SSG_CGROUP
-	tristate "Control Group for SamSung Generic I/O scheduler"
+	bool "Control Group for SamSung Generic I/O scheduler"
 	default n
 	depends on BLK_CGROUP
 	depends on MQ_IOSCHED_SSG
