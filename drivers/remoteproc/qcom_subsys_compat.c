@@ -19,6 +19,7 @@
  * crash into a system panic: upstream remoteproc recovery stays in charge.
  */
 
+#include <linux/atomic.h>
 #include <linux/cdev.h>
 #include <linux/device.h>
 #include <linux/fs.h>
@@ -41,8 +42,8 @@ struct subsys_compat {
 	const char *name;
 	struct mutex lock;
 	int opens;
-	unsigned int crash_count;
-	char restart_level[16];
+	atomic_t crash_count;
+	bool system_restart;
 	struct notifier_block ssr_nb;
 	void *ssr_cookie;
 };
@@ -69,7 +70,7 @@ static ssize_t state_show(struct device *dev, struct device_attribute *attr,
 	struct rproc *rproc = to_subsys(dev)->rproc;
 	const char *s;
 
-	switch (rproc->state) {
+	switch (READ_ONCE(rproc->state)) {
 	case RPROC_RUNNING:
 	case RPROC_ATTACHED:
 		s = "ONLINE";
@@ -88,21 +89,25 @@ static DEVICE_ATTR_RO(state);
 static ssize_t crash_count_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
 {
-	return sysfs_emit(buf, "%u\n", to_subsys(dev)->crash_count);
+	return sysfs_emit(buf, "%u\n", atomic_read(&to_subsys(dev)->crash_count));
 }
 static DEVICE_ATTR_RO(crash_count);
 
 static ssize_t firmware_name_show(struct device *dev,
 				  struct device_attribute *attr, char *buf)
 {
-	return sysfs_emit(buf, "%s\n", to_subsys(dev)->rproc->firmware ?: "");
+	struct rproc *rproc = to_subsys(dev)->rproc;
+
+	guard(mutex)(&rproc->lock);
+	return sysfs_emit(buf, "%s\n", rproc->firmware ?: "");
 }
 static DEVICE_ATTR_RO(firmware_name);
 
 static ssize_t restart_level_show(struct device *dev,
 				  struct device_attribute *attr, char *buf)
 {
-	return sysfs_emit(buf, "%s\n", to_subsys(dev)->restart_level);
+	return sysfs_emit(buf, "%s\n", READ_ONCE(to_subsys(dev)->system_restart) ?
+			  "SYSTEM" : "RELATED");
 }
 
 static ssize_t restart_level_store(struct device *dev,
@@ -112,9 +117,9 @@ static ssize_t restart_level_store(struct device *dev,
 	struct subsys_compat *s = to_subsys(dev);
 
 	if (sysfs_streq(buf, "SYSTEM"))
-		strscpy(s->restart_level, "SYSTEM", sizeof(s->restart_level));
+		WRITE_ONCE(s->system_restart, true);
 	else if (sysfs_streq(buf, "RELATED"))
-		strscpy(s->restart_level, "RELATED", sizeof(s->restart_level));
+		WRITE_ONCE(s->system_restart, false);
 	else
 		return -EINVAL;
 	return count;
@@ -179,7 +184,7 @@ static int subsys_ssr_notify(struct notifier_block *nb, unsigned long event,
 	struct qcom_ssr_notify_data *d = data;
 
 	if (event == QCOM_SSR_BEFORE_SHUTDOWN && d && d->crashed)
-		s->crash_count++;
+		atomic_inc(&s->crash_count);
 	return NOTIFY_DONE;
 }
 
@@ -226,7 +231,6 @@ static int subsys_compat_add(struct subsys_compat *s, struct device_node *np,
 		return -ENOMEM;
 
 	mutex_init(&s->lock);
-	strscpy(s->restart_level, "RELATED", sizeof(s->restart_level));
 	s->dev.bus = &msm_subsys_bus;
 	s->dev.parent = s->rproc->dev.parent;
 	s->dev.groups = subsys_groups;
