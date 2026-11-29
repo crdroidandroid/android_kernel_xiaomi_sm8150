@@ -1516,7 +1516,7 @@ int cam_smmu_reserve_sec_heap(int32_t smmu_hdl,
 	size_t *request_len)
 {
 	struct secheap_buf_info *secheap_buf = NULL;
-	size_t size = 0;
+	ssize_t size;
 	uint32_t sec_heap_iova = 0;
 	size_t sec_heap_iova_len = 0;
 	int idx;
@@ -1545,7 +1545,7 @@ int cam_smmu_reserve_sec_heap(int32_t smmu_hdl,
 	}
 
 	if (IS_ERR_OR_NULL(buf)) {
-		rc = PTR_ERR(buf);
+		rc = buf ? PTR_ERR(buf) : -EINVAL;
 		CAM_ERR(CAM_SMMU,
 			"Error: dma get buf failed. rc = %d", rc);
 		goto err_out;
@@ -1556,15 +1556,15 @@ int cam_smmu_reserve_sec_heap(int32_t smmu_hdl,
 	secheap_buf->buf = buf;
 	secheap_buf->attach = dma_buf_attach(secheap_buf->buf,
 		iommu_cb_set.cb_info[idx].dev);
-	if (IS_ERR_OR_NULL(secheap_buf->attach)) {
+	if (IS_ERR(secheap_buf->attach)) {
 		rc = PTR_ERR(secheap_buf->attach);
 		CAM_ERR(CAM_SMMU, "Error: dma buf attach failed");
 		goto err_put;
 	}
 
-	secheap_buf->table = dma_buf_map_attachment(secheap_buf->attach,
-		DMA_BIDIRECTIONAL);
-	if (IS_ERR_OR_NULL(secheap_buf->table)) {
+	secheap_buf->table = dma_buf_map_attachment_unlocked(
+		secheap_buf->attach, DMA_BIDIRECTIONAL);
+	if (IS_ERR(secheap_buf->table)) {
 		rc = PTR_ERR(secheap_buf->table);
 		CAM_ERR(CAM_SMMU, "Error: dma buf map attachment failed");
 		goto err_detach;
@@ -1578,7 +1578,11 @@ int cam_smmu_reserve_sec_heap(int32_t smmu_hdl,
 		secheap_buf->table->orig_nents,
 		IOMMU_READ | IOMMU_WRITE, GFP_KERNEL);
 	if (size != sec_heap_iova_len) {
-		CAM_ERR(CAM_SMMU, "IOMMU mapping failed");
+		rc = size < 0 ? size : -EIO;
+		if (size > 0)
+			iommu_unmap(iommu_cb_set.cb_info[idx].domain,
+				sec_heap_iova, size);
+		CAM_ERR(CAM_SMMU, "Secondary heap mapping returned %zd", size);
 		goto err_unmap_sg;
 	}
 
@@ -1590,7 +1594,7 @@ int cam_smmu_reserve_sec_heap(int32_t smmu_hdl,
 	return rc;
 
 err_unmap_sg:
-	dma_buf_unmap_attachment(secheap_buf->attach,
+	dma_buf_unmap_attachment_unlocked(secheap_buf->attach,
 		secheap_buf->table,
 		DMA_BIDIRECTIONAL);
 err_detach:
@@ -1645,7 +1649,7 @@ int cam_smmu_release_sec_heap(int32_t smmu_hdl)
 			sec_heap_iova_len);
 	}
 
-	dma_buf_unmap_attachment(secheap_buf->attach,
+	dma_buf_unmap_attachment_unlocked(secheap_buf->attach,
 		secheap_buf->table, DMA_BIDIRECTIONAL);
 	dma_buf_detach(secheap_buf->buf, secheap_buf->attach);
 	dma_buf_put(secheap_buf->buf);
