@@ -665,8 +665,8 @@ static int drv8846_probe(struct platform_device *pdev)
 	return 0;
 
 register_fail:
-	cancel_work_sync(&mctrl->pwm_apply_work);
 	hrtimer_cancel(&mctrl->pwm_timer);
+	cancel_work_sync(&mctrl->pwm_apply_work);
 fail:
 	mutex_destroy(&mctrl->motor_mutex);
 	kfree(mctrl);
@@ -678,8 +678,8 @@ static void drv8846_remove(struct platform_device *pdev)
 {
 	struct drv8846_soc_ctrl *mctrl = platform_get_drvdata(pdev);
 
-	cancel_work_sync(&mctrl->pwm_apply_work);
 	hrtimer_cancel(&mctrl->pwm_timer);
+	cancel_work_sync(&mctrl->pwm_apply_work);
 	mutex_destroy(&mctrl->motor_mutex);
 	misc_deregister(&mctrl->miscdev);
 	platform_set_drvdata(pdev, NULL);
