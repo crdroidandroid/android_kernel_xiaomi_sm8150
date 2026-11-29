@@ -6706,15 +6706,20 @@ static ssize_t hbm_store(struct device *dev, struct device_attribute *attr,
 		return rc;
 
 	dsi_panel_acquire_panel_lock(panel);
+	/*
+	 * Already in the requested state. Screen off and doze clear hbm_user,
+	 * and LiveDisplay turns sunlight enhancement off as the screen turns
+	 * off: that write must succeed even though the panel is down.
+	 */
+	if (val == panel->hbm_user)
+		goto unlock;
+
 	if (!panel->panel_initialized ||
 	    panel->power_mode == SDE_MODE_DPMS_LP1 ||
 	    panel->power_mode == SDE_MODE_DPMS_LP2) {
 		rc = -EAGAIN;
 		goto unlock;
 	}
-
-	if (val == panel->hbm_user)
-		goto unlock;
 
 	rc = dsi_display_clk_ctrl(display->dsi_clk_handle,
 				  DSI_CORE_CLK | DSI_LINK_CLK, DSI_CLK_ON);
