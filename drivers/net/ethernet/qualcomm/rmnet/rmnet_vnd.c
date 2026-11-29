@@ -160,7 +160,7 @@ static int rmnet_vnd_change_mtu(struct net_device *rmnet_dev, int new_mtu)
 	headroom = rmnet_vnd_headroom(port);
 
 	if (new_mtu < 0 || new_mtu > RMNET_MAX_PACKET_SIZE ||
-	    new_mtu > (priv->real_dev->mtu - headroom))
+	    new_mtu + headroom > priv->real_dev->mtu)
 		return -EINVAL;
 
 	WRITE_ONCE(rmnet_dev->mtu, new_mtu);
