@@ -849,8 +849,10 @@ static ssize_t tfa98xx_dbgfs_rpc_send(struct file *file,
 	}
 
 	msg_file->size = count;
-	if (copy_from_user(msg_file->data, user_buf, count))
+	if (copy_from_user(msg_file->data, user_buf, count)) {
+		kfree(msg_file);
 		return -EFAULT;
+	}
 
 	if (tfa98xx->tfa->is_probus_device) {
 		mutex_lock(&tfa98xx->dsp_lock);
@@ -3577,8 +3579,10 @@ static ssize_t tfa98xx_misc_device_rpc_write(struct file *file,
 		pr_err("[0x%x] can not allocate memory\n", tfa98xx->i2c->addr);
 		return -ENOMEM;
 	}
-	if (copy_from_user(buffer, user_buf, count))
+	if (copy_from_user(buffer, user_buf, count)) {
+		kfree(buffer);
 		return -EFAULT;
+	}
 
 	mutex_lock(&tfa98xx->dsp_lock);
 
