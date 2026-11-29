@@ -41,6 +41,9 @@ static int uio_qcom_sharedmem_probe(struct platform_device *pdev)
 	addr = rmem->base;
 	size = rmem->size;
 	if (of_property_read_bool(dev->of_node, "qcom,guard-memory")) {
+		if (size <= 2 * SZ_4K)
+			return dev_err_probe(dev, -EINVAL,
+					     "no memory between guard pages\n");
 		addr += SZ_4K;
 		size -= 2 * SZ_4K;
 	}
