@@ -92,6 +92,10 @@
 #include "wlan_mlo_mgr_roam.h"
 #include "lim_mlo.h"
 #include "wlan_dp_api.h"
+#include "wlan_cm_api.h"
+#include "wlan_cfg80211_mc_cp_stats.h"
+#include <linux/moduleparam.h>
+#include <linux/workqueue.h>
 #ifdef FEATURE_WLAN_EXTSCAN
 #define WMA_EXTSCAN_CYCLE_WAKE_LOCK_DURATION WAKELOCK_DURATION_RECOMMENDED
 
@@ -3282,6 +3286,99 @@ enum wlan_phymode
 wlan_cm_fw_to_host_phymode(WMI_HOST_WLAN_PHY_MODE phymode)
 {
 	return wma_fw_to_host_phymode(phymode);
+}
+
+/*
+ * Receive chain check after a firmware roam.
+ *
+ * After an LFR3 roam the WCN3998 can come back with one receive chain at
+ * the noise floor (about -93 dBm) while the other is fine and the peer
+ * rate stays at NSS 2. Every unicast frame is then lost until a fresh
+ * host connection, which brings the chain back. Read the per-chain RSSI
+ * 3, 6 and 10 s after roam sync complete, and disconnect if one chain
+ * has collapsed so that the framework reconnects.
+ */
+#define ROAM_CHAIN_DEAD_DBM (-88)
+#define ROAM_CHAIN_GAP_DB 30
+static const unsigned int roam_chain_check_ms[] = {3000, 3000, 4000};
+
+static bool roam_chain_check = true;
+module_param(roam_chain_check, bool, 0644);
+MODULE_PARM_DESC(roam_chain_check,
+		 "Reconnect if a receive chain collapses after a firmware roam");
+
+static uint8_t roam_chain_check_vdev;
+static unsigned int roam_chain_check_idx;
+static void roam_chain_check_work_fn(struct work_struct *work);
+static DECLARE_DELAYED_WORK(roam_chain_check_work, roam_chain_check_work_fn);
+
+/* Return true if one receive chain collapsed after the roam */
+static bool roam_chain_collapsed(struct wlan_objmgr_vdev *vdev)
+{
+	struct stats_event *ev;
+	int errno = 0, c0, c1, hi, lo;
+
+	ev = wlan_cfg80211_mc_cp_stats_get_station_stats(vdev, &errno);
+	if (!ev || errno || !ev->vdev_chain_rssi) {
+		if (ev)
+			wlan_cfg80211_mc_cp_stats_free_stats_event(ev);
+		return false;
+	}
+
+	c0 = ev->vdev_chain_rssi[0].chain_rssi[0];
+	c1 = ev->vdev_chain_rssi[0].chain_rssi[1];
+	wlan_cfg80211_mc_cp_stats_free_stats_event(ev);
+
+	hi = max(c0, c1);
+	lo = min(c0, c1);
+
+	return c0 && c1 && lo <= ROAM_CHAIN_DEAD_DBM &&
+	       hi - lo >= ROAM_CHAIN_GAP_DB;
+}
+
+static void roam_chain_check_work_fn(struct work_struct *work)
+{
+	tp_wma_handle wma = cds_get_context(QDF_MODULE_ID_WMA);
+	uint8_t vdev_id = roam_chain_check_vdev;
+	struct wlan_objmgr_vdev *vdev;
+	bool done = false;
+
+	if (!wma || vdev_id >= wma->max_bssid)
+		return;
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_psoc(wma->psoc, vdev_id,
+						    WLAN_LEGACY_WMA_ID);
+	if (!vdev)
+		return;
+
+	if (wlan_vdev_mlme_get_opmode(vdev) != QDF_STA_MODE ||
+	    !wlan_cm_is_vdev_connected(vdev)) {
+		done = true;
+	} else if (roam_chain_collapsed(vdev)) {
+		wma_err("vdev %d: receive chain collapsed after roam, reconnecting",
+			vdev_id);
+		wlan_cm_disconnect(vdev, CM_MLME_DISCONNECT,
+				   REASON_UNSPEC_FAILURE, NULL);
+		done = true;
+	}
+
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_WMA_ID);
+
+	if (!done &&
+	    ++roam_chain_check_idx < ARRAY_SIZE(roam_chain_check_ms))
+		schedule_delayed_work(&roam_chain_check_work,
+			msecs_to_jiffies(roam_chain_check_ms[roam_chain_check_idx]));
+}
+
+void cm_roam_chain_check_schedule(uint8_t vdev_id)
+{
+	if (!roam_chain_check)
+		return;
+
+	roam_chain_check_vdev = vdev_id;
+	roam_chain_check_idx = 0;
+	mod_delayed_work(system_wq, &roam_chain_check_work,
+			 msecs_to_jiffies(roam_chain_check_ms[0]));
 }
 #endif
 

@@ -2139,6 +2139,16 @@ cm_update_phymode_on_roam(uint8_t vdev_id,
 			  struct roam_offload_synch_ind *sync_ind);
 
 /**
+ * cm_roam_chain_check_schedule() - Check the receive chains after a roam
+ * @vdev_id: roamed vdev id
+ *
+ * Called after roam sync complete has been sent to firmware.
+ *
+ * Return: none
+ */
+void cm_roam_chain_check_schedule(uint8_t vdev_id);
+
+/**
  * wlan_cm_fw_to_host_phymode() - Convert fw phymode to host
  * @phymode: wmi phymode
  *
