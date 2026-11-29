@@ -45,14 +45,14 @@ static int simtray_probe(struct platform_device *pdev)
 	if (data->status_gpio < 0)
 		return -EINVAL;
 
+	data->dev = dev;
+	platform_set_drvdata(pdev, data);
+
 	ret = sysfs_create_file(&dev->kobj, &dev_attr_status.attr);
 	if (ret < 0) {
 		dev_err(dev, "Failed to create sysfs node.\n");
 		return -EINVAL;
 	}
-
-	data->dev = dev;
-	platform_set_drvdata(pdev, data);
 
 	return ret;
 }
