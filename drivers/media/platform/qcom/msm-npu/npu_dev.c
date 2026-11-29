@@ -173,8 +173,8 @@ static struct npu_reg npu_saved_bw_registers[] = {
 
 static const struct npu_irq npu_irq_info[NPU_MAX_IRQ] = {
 	{"ipc_irq", 0, IRQF_TRIGGER_HIGH},
-	{"error_irq", 0, IRQF_TRIGGER_RISING | IRQF_ONESHOT},
-	{"wdg_bite_irq", 0, IRQF_TRIGGER_RISING | IRQF_ONESHOT},
+	{"error_irq", 0, IRQF_TRIGGER_RISING},
+	{"wdg_bite_irq", 0, IRQF_TRIGGER_RISING},
 };
 
 static struct npu_device *g_npu_dev;
