@@ -403,7 +403,6 @@ unsigned find_lock_entries(struct address_space *mapping, pgoff_t *start,
 		pgoff_t end, struct folio_batch *fbatch, pgoff_t *indices);
 unsigned find_get_entries(struct address_space *mapping, pgoff_t *start,
 		pgoff_t end, struct folio_batch *fbatch, pgoff_t *indices);
-void filemap_free_folio(struct address_space *mapping, struct folio *folio);
 int truncate_inode_folio(struct address_space *mapping, struct folio *folio);
 bool truncate_inode_partial_folio(struct folio *folio, loff_t start,
 		loff_t end);
@@ -1534,5 +1533,15 @@ static inline bool reclaim_pt_is_enabled(unsigned long start, unsigned long end,
 }
 #endif /* CONFIG_PT_RECLAIM */
 
+/* memcontrol.c */
+#ifdef CONFIG_MEMCG
+void mod_lruvec_state_memcg_only(struct lruvec *lruvec,
+				 enum node_stat_item idx, int val);
+#else
+static inline void mod_lruvec_state_memcg_only(struct lruvec *lruvec,
+					       enum node_stat_item idx, int val)
+{
+}
+#endif /* CONFIG_MEMCG */
 
 #endif	/* __MM_INTERNAL_H */

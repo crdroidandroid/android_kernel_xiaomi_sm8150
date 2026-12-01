@@ -18,6 +18,7 @@
 #include <linux/vmalloc.h>
 #include <linux/sched/xacct.h>
 #include <linux/crc32c.h>
+#include <linux/namei.h>
 
 #include "glob.h"
 #include "oplock.h"
@@ -72,7 +73,7 @@ static int ksmbd_vfs_path_lookup_locked(struct ksmbd_share_config *share_conf,
 	struct qstr last;
 	struct filename *filename;
 	struct path *root_share_path = &share_conf->vfs_path;
-	int err;
+	int err, type;
 	struct dentry *d;
 
 	if (pathname[0] == '\0') {
@@ -87,11 +88,17 @@ static int ksmbd_vfs_path_lookup_locked(struct ksmbd_share_config *share_conf,
 		return PTR_ERR(filename);
 
 	err = vfs_path_parent_lookup(filename, flags,
-				     parent_path, &last,
+				     parent_path, &last, &type,
 				     root_share_path);
 	if (err) {
 		putname(filename);
 		return err;
+	}
+
+	if (unlikely(type != LAST_NORM)) {
+		path_put(parent_path);
+		putname(filename);
+		return -ENOENT;
 	}
 
 	err = mnt_want_write(parent_path->mnt);
@@ -701,16 +708,22 @@ int ksmbd_vfs_rename(struct ksmbd_work *work, const struct path *old_path,
 	struct filename *to;
 	struct ksmbd_share_config *share_conf = work->tcon->share_conf;
 	struct ksmbd_file *parent_fp;
+	int new_type;
 	int err, lookup_flags = LOOKUP_NO_SYMLINKS;
 
 	if (ksmbd_override_fsids(work))
 		return -ENOMEM;
 
 	to = getname_kernel(newname);
+	if (IS_ERR(to)) {
+		err = PTR_ERR(to);
+		goto revert_fsids;
+	}
 
 retry:
 	err = vfs_path_parent_lookup(to, lookup_flags | LOOKUP_BENEATH,
-				     &new_path, &new_last, &share_conf->vfs_path);
+				     &new_path, &new_last, &new_type,
+				     &share_conf->vfs_path);
 	if (err)
 		goto out1;
 
@@ -806,6 +819,7 @@ out2:
 	}
 out1:
 	putname(to);
+revert_fsids:
 	ksmbd_revert_fsids(work);
 	return err;
 }
@@ -1325,39 +1339,15 @@ struct dentry *ksmbd_vfs_kern_path_create(struct ksmbd_work *work,
 					  unsigned int flags,
 					  struct path *path)
 {
-	struct ksmbd_share_config *share_conf = work->tcon->share_conf;
-	struct qstr last;
-	struct filename *filename;
+	char *abs_name;
 	struct dentry *dent;
-	int err;
 
-	/* resolve the name beneath the share root so ".." cannot escape */
-	filename = getname_kernel(name);
-	if (IS_ERR(filename))
-		return ERR_CAST(filename);
+	abs_name = convert_to_unix_name(work->tcon->share_conf, name);
+	if (!abs_name)
+		return ERR_PTR(-ENOMEM);
 
-	err = vfs_path_parent_lookup(filename, flags | LOOKUP_BENEATH,
-				     path, &last, &share_conf->vfs_path);
-	if (err) {
-		putname(filename);
-		return ERR_PTR(err);
-	}
-
-	err = mnt_want_write(path->mnt);
-	if (err) {
-		path_put(path);
-		putname(filename);
-		return ERR_PTR(err);
-	}
-
-	inode_lock_nested(path->dentry->d_inode, I_MUTEX_PARENT);
-	dent = lookup_one_qstr_excl(&last, path->dentry, LOOKUP_CREATE);
-	if (IS_ERR(dent)) {
-		inode_unlock(path->dentry->d_inode);
-		mnt_drop_write(path->mnt);
-		path_put(path);
-	}
-	putname(filename);
+	dent = kern_path_create(AT_FDCWD, abs_name, path, flags);
+	kfree(abs_name);
 	return dent;
 }
 

@@ -651,6 +651,24 @@ int gunyah_rm_vm_set_demand_paging(struct gunyah_rm *rm, u16 vmid, u32 count,
 ALLOW_ERROR_INJECTION(gunyah_rm_vm_set_demand_paging, ERRNO);
 
 /**
+ * gunyah_rm_has_demand_paging() - Check if demand paging can be enabled
+ * @rm: Handle to a Gunyah resource manager
+ * @vmid: VMID of a VM which is not configured yet
+ */
+bool gunyah_rm_has_demand_paging(struct gunyah_rm *rm, u16 vmid)
+{
+	static int cached = -1;
+	int ret;
+
+	if (cached < 0) {
+		ret = gunyah_rm_vm_set_demand_paging(rm, vmid, 0, NULL);
+		cached = ret != -EOPNOTSUPP;
+	}
+
+	return cached;
+}
+
+/**
  * gunyah_rm_vm_set_address_layout() - Set the start address of images
  * @rm: Handle to a Gunyah resource manager
  * @vmid: VMID of the other VM

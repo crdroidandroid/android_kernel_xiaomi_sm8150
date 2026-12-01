@@ -7,17 +7,22 @@ use crate::wrap::{create_wrap_file, Wrap};
 
 use kernel::{
     bindings, c_str,
-    dma_buf::{DmaBuf, DmaBufVmap},
+    dma_buf::{CpuAccess, DmaBuf, DmaBufVmap},
     ffi,
     fs::{file::mode, file::FileDescriptorReservation, file::Offset, LocalFile},
+    new_mutex,
     prelude::*,
-    sync::Arc,
+    sync::{Arc, Completion, Mutex},
     types::ARef,
 };
 
-struct Listener {
+#[pin_data]
+pub(crate) struct Listener {
     ops: *const bindings::wrapfd_listener_operations,
     param: *mut ffi::c_void,
+
+    #[pin]
+    done: Completion,
 }
 
 // SAFETY: `Listener` can be safely sent across threads.
@@ -26,10 +31,51 @@ unsafe impl Send for Listener {}
 // SAFETY: `Listener` can be shared across threads.
 unsafe impl Sync for Listener {}
 
+impl Listener {
+    fn new(
+        ops: *const bindings::wrapfd_listener_operations,
+        param: *mut ffi::c_void,
+    ) -> impl PinInit<Self> {
+        pin_init!(Self {
+            ops,
+            param,
+            done <- Completion::new(),
+        })
+    }
+}
+
+enum ContentListenersState {
+    Idle,
+    NotifyingListener(bindings::pid_t, Arc<Listener>),
+}
+
+struct ContentListenersInner {
+    listeners: KVec<Arc<Listener>>,
+    state: ContentListenersState,
+}
+
+#[pin_data]
+pub(crate) struct ContentListeners {
+    #[pin]
+    inner: Mutex<ContentListenersInner>,
+}
+
+impl ContentListeners {
+    fn new() -> impl PinInit<Self> {
+        pin_init!(Self {
+            inner <- new_mutex!(ContentListenersInner {
+                listeners: KVec::default(),
+                state: ContentListenersState::Idle,
+            }),
+        })
+    }
+}
+
 pub(crate) struct DmaBufContent {
     pub(crate) dmabuf: ARef<DmaBuf>,
     writable: bool,
-    listeners: KVec<Pin<KBox<Listener>>>,
+
+    pub(crate) listeners: Arc<ContentListeners>,
 }
 
 impl DmaBufContent {
@@ -47,9 +93,12 @@ impl DmaBufContent {
         Ok(())
     }
 
-    fn clear(&mut self) -> Result {
+    fn with_content_mapped_for_writing<F>(&mut self, f: F) -> Result
+    where
+        F: FnOnce(&mut Self, CpuAccess<'_, false, true>) -> Result,
+    {
         let map = self.dmabuf.vmap()?;
-        map.begin_cpu_access_to(|mut access| access.memset(0, 0, self.dmabuf.size()))
+        map.begin_cpu_access_to_fallible(|access| f(self, access))
     }
 
     pub(crate) fn is_writable(&self) -> bool {
@@ -58,8 +107,8 @@ impl DmaBufContent {
 
     pub(crate) fn new(fd: u32, prot: u32) -> Result<Self> {
         // Userspace relies on this error to be EBADF if the u32 were to overflow an i32.
-        // `i32::try_from()` results in `TryFromIntError` in that case, which `Error` converts
-        // to EINVAL by default.
+        // `i32::try_from()` results in `TryFromIntError` in that case, which `Error`
+        // converts to EINVAL by default.
         let fd = i32::try_from(fd).map_err(|_| EBADF)?;
         let dmabuf = DmaBuf::get(fd)?;
         let writable = (prot & bindings::PROT_WRITE) != 0;
@@ -68,18 +117,16 @@ impl DmaBufContent {
             return Err(EACCES);
         }
 
-        let listeners = KVec::new();
-
         Ok(Self {
             dmabuf,
             writable,
-            listeners,
+            listeners: Arc::pin_init(ContentListeners::new(), GFP_KERNEL)?,
         })
     }
 
     pub(crate) fn publish_wrap(
-        context: Pin<KBox<Wrap>>,
-        content: DmaBufContent,
+        wrap: Pin<KBox<Wrap>>,
+        mut content: DmaBufContent,
         close_on_exec: bool,
         clear_content: bool,
     ) -> Result<u32, (Error, DmaBufContent)> {
@@ -110,26 +157,31 @@ impl DmaBufContent {
             Ok(reservation) => reservation,
         };
 
-        let inner_clone = Arc::clone(&context.inner);
-        let mut guard = inner_clone.lock();
-        guard.content = Some(content);
+        let inner_clone = Arc::clone(&wrap.inner);
 
-        let file =
-            create_wrap_file(c_str!("[wrapfd]"), context, flags).map_err(|(err, _context)| {
-                let content = guard
-                    .content
-                    .take()
-                    .expect("We put a Some() in, we expect it still to be there");
-                (err, content)
-            })?;
+        let file = match create_wrap_file(c_str!("[wrapfd]"), wrap, flags) {
+            Ok(file) => file,
+            Err((err, _wrap)) => return Err((err, content)),
+        };
 
         if clear_content {
-            let content = guard.content.as_mut().unwrap();
-            content.notify_listeners();
-            _ = content.clear();
+            let mut closure_ran = false;
+            if let Err(err) = content.with_content_mapped_for_writing(|content, mut access| {
+                content.listeners.notify_listeners();
+                access.memset(0, 0, content.dmabuf.size());
+                closure_ran = true;
+                Ok(())
+            }) {
+                if !closure_ran {
+                    // If we already ran the closure, i.e. the underlying `begin_cpu_access` was
+                    // successful, this error resulted from `end_cpu_access` and we'll ignore it -
+                    // this is consistent with the c-driver's approach.
+                    return Err((err, content));
+                }
+            }
         }
 
-        drop(guard);
+        inner_clone.lock().content = Some(content);
 
         // SAFETY: `file` is a valid `kernel::fs::File` reference, ensuring `file.as_ptr()` is
         // non-null and points to an active `struct file`.
@@ -252,54 +304,113 @@ impl DmaBufContent {
 
         Ok(0)
     }
+}
 
+impl ContentListeners {
     pub(crate) fn add_listener(
-        &mut self,
+        &self,
         ops: *const bindings::wrapfd_listener_operations,
         param: *mut ffi::c_void,
-    ) -> Result<*const ffi::c_void> {
-        let listener = KBox::pin(Listener { ops, param }, GFP_KERNEL)?;
-        let handle = listener.as_ref().get_ref() as *const Listener as _;
-        self.listeners.push(listener, GFP_KERNEL)?;
-        Ok(handle)
+    ) -> Result<Arc<Listener>> {
+        let listener = Arc::pin_init(Listener::new(ops, param), GFP_KERNEL)?;
+
+        let mut guard = self.inner.lock();
+
+        if !matches!(guard.state, ContentListenersState::Idle) {
+            // This should never happen because the content has been detached from any wrap and
+            // therefore `wrapfd_add_listener` would fail early and never call through to this
+            // method.
+            return Err(EINVAL);
+        }
+
+        guard.listeners.push(Arc::clone(&listener), GFP_KERNEL)?;
+
+        Ok(listener)
     }
 
-    pub(crate) fn remove_listener(&mut self, handle: *mut ffi::c_void) -> Result<()> {
-        let index = (0..self.listeners.len())
-            .position(|index| {
-                let listener = &self.listeners[index];
-                let listener_handle =
-                    listener.as_ref().get_ref() as *const Listener as *const ffi::c_void;
-
-                listener_handle == handle
-            })
+    fn remove_listener_internal(
+        inner: &mut ContentListenersInner,
+        listener: &Arc<Listener>,
+    ) -> Result {
+        let index = inner
+            .listeners
+            .iter()
+            .position(|entry| Arc::ptr_eq(entry, listener))
             .ok_or(EINVAL)?;
 
-        _ = self.listeners.remove(index);
+        _ = inner.listeners.remove(index);
 
         Ok(())
     }
 
-    fn notify_listeners(&mut self) {
-        let mut listeners = KVec::new();
-        core::mem::swap(&mut self.listeners, &mut listeners);
+    pub(crate) fn remove_listener(&self, listener: &Arc<Listener>) -> Result {
+        let mut guard = self.inner.lock();
 
-        for listener in listeners {
+        if let ContentListenersState::NotifyingListener(notify_task_pid, ref active_listener) =
+            guard.state
+        {
+            if current!().pid() == notify_task_pid {
+                if Arc::ptr_eq(active_listener, listener) {
+                    // We are being called from within the `on_content_release` callback, the
+                    // particulars of our `notify_listeners` implementation guarantee that we
+                    // won't touch `ops` or `param` again, so it's safe to free them.
+                    return Ok(());
+                } else {
+                    // Calls from within `on_content_release` may only remove the listener
+                    // associated with that callback.
+                    return Err(EINVAL);
+                }
+            }
+        }
+
+        if Self::remove_listener_internal(&mut guard, listener).is_ok() {
+            // `notify_listeners` has not started running for these listeners yet, so we were able
+            // to remove the listener directly without blocking.
+            return Ok(());
+        }
+
+        // The listener is not in `listeners`, which means `notify_listeners` has already taken it
+        // and either is in the process of notifying listeners or has already completed this
+        // listener's callback. Wait until this specific listener's callback has completed.
+        drop(guard);
+        listener.done.wait_for_completion();
+
+        Ok(())
+    }
+
+    pub(crate) fn notify_listeners(&self) {
+        let current_thread_pid = current!().pid();
+
+        let mut guard = self.inner.lock();
+        let mut listeners = core::mem::take(&mut guard.listeners);
+
+        while let Some(listener) = listeners.pop() {
+            guard.state =
+                ContentListenersState::NotifyingListener(current_thread_pid, Arc::clone(&listener));
+            drop(guard);
+
             // SAFETY: We've previously verified that `ops` is a non-null pointer, the contract for
             // `wrapfd_add_listener` requires `ops` to point to a valid `struct
-            // wrapfd_listener_operation` and remain valid for as long as the listener is
+            // wrapfd_listener_operations` and remain valid for as long as the listener is
             // registered.
-            let Some(on_content_release) = (unsafe { (*listener.ops).on_content_release }) else {
-                continue;
-            };
-            // SAFETY: Safe by contract.
-            unsafe { on_content_release(listener.param) };
+            if let Some(on_content_release) = unsafe { (*listener.ops).on_content_release } {
+                // SAFETY: Safe by contract. We won't access `ops` or `param` again after calling
+                // the callback, so it's safe to free them from inside the callback after deleting
+                // this listener.
+                unsafe { on_content_release(listener.param) };
+            }
+
+            listener.done.complete_all();
+
+            guard = self.inner.lock();
         }
+
+        guard.state = ContentListenersState::Idle;
     }
 }
 
 impl Drop for DmaBufContent {
     fn drop(&mut self) {
-        self.notify_listeners();
+        self.listeners.notify_listeners();
     }
 }

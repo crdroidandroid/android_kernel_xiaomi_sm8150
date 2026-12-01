@@ -4,7 +4,11 @@
 
 use core::{mem::MaybeUninit, ptr::NonNull};
 
-use crate::{content::DmaBufContent, THIS_MODULE};
+use crate::{
+    content::{ContentListeners, DmaBufContent, Listener},
+    poll::FileMonitor,
+    THIS_MODULE,
+};
 
 use kernel::{
     alloc::{AllocError, Flags},
@@ -26,7 +30,7 @@ use kernel::{
     uapi,
 };
 
-static WRAP_FOPS: AnonInodeFileVTable<Wrap> = AnonInodeFileVTable::new(&THIS_MODULE);
+pub(crate) static WRAP_FOPS: AnonInodeFileVTable<Wrap> = AnonInodeFileVTable::new(&THIS_MODULE);
 
 pub(crate) fn create_wrap_file(
     name: &CStr,
@@ -40,6 +44,11 @@ enum WrapOwner {
     Task(ARef<Task>),
     Device(ARef<device::Device>),
     None,
+}
+
+enum Caller {
+    CurrentTask,
+    Device(ARef<device::Device>),
 }
 
 enum VmaFile {
@@ -69,6 +78,12 @@ enum WrapState {
     Available,
 }
 
+struct MonitorEntry {
+    filemon: Arc<FileMonitor>,
+    slot: usize,
+    seq_num: i64,
+}
+
 pub(crate) struct WrapInfo {
     pub(crate) content: Option<DmaBufContent>,
     owner: WrapOwner,
@@ -76,10 +91,26 @@ pub(crate) struct WrapInfo {
     vma_file: VmaFile,
     num_pending_mmaps: usize,
     state: WrapState,
+    num_mappable_refs: usize,
+    monitors: KVec<MonitorEntry>,
+    pub(crate) close_on_exec: bool,
+}
+
+impl Drop for WrapInfo {
+    fn drop(&mut self) {
+        for MonitorEntry {
+            filemon,
+            seq_num,
+            slot,
+        } in core::mem::take(&mut self.monitors)
+        {
+            _ = filemon.free_slot(slot, seq_num);
+        }
+    }
 }
 
 impl WrapInfo {
-    fn new() -> Self {
+    fn new(close_on_exec: bool) -> Self {
         Self {
             content: None,
             owner: WrapOwner::None,
@@ -87,14 +118,16 @@ impl WrapInfo {
             vma_file: VmaFile::None,
             num_pending_mmaps: 0,
             state: WrapState::Available,
+            num_mappable_refs: 0,
+            monitors: KVec::default(),
+            close_on_exec,
         }
     }
 
     fn get_valid_owner(&mut self) -> Option<&Task> {
         if let WrapOwner::Task(task) = &self.owner {
             if !task.has_mm() {
-                self.owner = WrapOwner::None;
-                self.allow_guests = false;
+                self.reset_owner();
             }
         };
 
@@ -112,6 +145,17 @@ impl WrapInfo {
         }
     }
 
+    fn reset_owner(&mut self) {
+        self.owner = WrapOwner::None;
+        self.allow_guests = false;
+        self.generate_event(uapi::WRAPFD_EVENT_UNOWN);
+    }
+
+    fn reset_vmafile_and_notify_unmapped(&mut self) {
+        self.vma_file = VmaFile::None;
+        self.generate_event(uapi::WRAPFD_EVENT_UNMAP);
+    }
+
     fn owned_by_current_task(&mut self) -> bool {
         let Some(task) = self.get_valid_owner() else {
             return false;
@@ -123,87 +167,61 @@ impl WrapInfo {
         matches!(&self.owner, WrapOwner::Device(owning_dev) if *dev == **owning_dev)
     }
 
-    fn with_mmap_rbtree_read_locked<T>(
-        mapping: *mut bindings::address_space,
-        f: impl FnOnce(*const bindings::rb_root) -> T,
-    ) -> T {
-        // SAFETY: `mapping` points to the `struct address_space` of `vma_file`, which is kept
-        // alive by our `ARef<File>` reference.
-        unsafe { bindings::i_mmap_lock_read(mapping) };
-
-        // SAFETY: Reading `i_mmap.rb_root` is synchronized under the `i_mmap_lock_read` lock.
-        let rb_root_ref = unsafe { &(*mapping).i_mmap.rb_root };
-
-        let result = f(rb_root_ref);
-
-        // SAFETY: `mapping` is valid and matches the lock acquired above.
-        unsafe { bindings::i_mmap_unlock_read(mapping) };
-
-        result
+    fn owned_by(&mut self, caller: &Caller) -> bool {
+        match caller {
+            Caller::CurrentTask => self.owned_by_current_task(),
+            Caller::Device(dev) => self.owned_by_device(dev),
+        }
     }
 
-    fn map_count(&mut self) -> usize {
+    fn has_pending_mmaps(&self) -> bool {
+        !matches!(self.vma_file, VmaFile::None) && self.num_pending_mmaps > 0
+    }
+
+    fn vma_count(&mut self) -> usize {
         let vma_file_ptr = match self.vma_file {
             VmaFile::None => return 0,
             VmaFile::Internal(file_ptr) => file_ptr,
-            VmaFile::External(ref file) => file.as_ptr(),
+            VmaFile::External(ref file) => file.as_ptr().cast_const(),
         };
 
-        // SAFETY: `vma_file` is either a valid `ARef<File>` or is a non-NULL valid raw pointer. The
-        // raw pointer is valid, as it refers to the file structure associated with the wrap object,
-        // and therefore valid throughout the wrap's lifetime. In either case, accessing it is safe.
+        // SAFETY: `vma_file_ptr` points to a live, opened `struct file`: either the wrap's own
+        // file (cleared in `Wrap::release` before destruction) or an external file kept alive
+        // via `ARef<File>` in `VmaFile::External`.
         let mapping = unsafe { (*vma_file_ptr).f_mapping };
 
-        let map_count = Self::with_mmap_rbtree_read_locked(mapping, |rb_root_ref| {
-            // SAFETY: `rb_root_ref` is a valid reference to `rb_root` wihin `struct address_space`.
-            let mut node = unsafe { bindings::rb_first(rb_root_ref) };
-            let mut map_count = 0;
+        // SAFETY: `mapping` came from an opened `struct file`'s `f_mapping`, which is guaranteed
+        // non-null and remains valid while `self.vma_file` is intact.
+        unsafe { bindings::i_mmap_lock_read(mapping) };
 
-            while !node.is_null() {
-                map_count += 1;
-                // SAFETY: the rbtree lock is held throughout this function, so the entire tree is
-                // valid.
-                node = unsafe { bindings::rb_next(node) };
-            }
+        // SAFETY: `mapping` is valid, and `i_mmap.rb_root` is protected by `i_mmap_lock_read`
+        // held above.
+        let mut node = unsafe { bindings::rb_first(&raw const (*mapping).i_mmap.rb_root) };
+        let mut count = 0;
 
-            map_count
-        });
-
-        if map_count == 0 && self.num_pending_mmaps == 0 {
-            self.vma_file = VmaFile::None;
+        while !node.is_null() {
+            count += 1;
+            // SAFETY: `node` is non-null and belongs to the `rb_root` protected by the read
+            // lock held above.
+            node = unsafe { bindings::rb_next(node) };
         }
 
-        map_count
+        // SAFETY: `mapping` is valid and matches the read lock acquired above.
+        unsafe { bindings::i_mmap_unlock_read(mapping) };
+
+        if count == 0 && self.num_pending_mmaps == 0 {
+            self.reset_vmafile_and_notify_unmapped();
+        }
+
+        count
     }
 
-    fn is_mapped(&mut self) -> bool {
-        let vma_file_ptr = match self.vma_file {
-            VmaFile::None => return false,
-            VmaFile::Internal(file_ptr) => file_ptr,
-            VmaFile::External(ref file) => file.as_ptr(),
-        };
+    fn map_count(&mut self) -> usize {
+        self.vma_count() + self.num_mappable_refs
+    }
 
-        if self.num_pending_mmaps > 0 {
-            // One or more mmaps are currently pending completion, let's conservatively assume
-            // they'll succeed.
-            return true;
-        }
-
-        // SAFETY: `vma_file` is either a valid `ARef<File>` or is a non-NULL valid raw pointer. The
-        // raw pointer is valid, as it refers to the file structure associated with the wrap object,
-        // and therefore valid throughout the wrap's lifetime. In either case, accessing it is safe.
-        let mapping = unsafe { (*vma_file_ptr).f_mapping };
-
-        // SAFETY: `rb_root_ref` is a valid reference to `rb_root` within `struct address_space`.
-        let is_mapped = Self::with_mmap_rbtree_read_locked(mapping, |rb_root| !unsafe {
-            bindings::RB_EMPTY_ROOT(rb_root)
-        });
-
-        if !is_mapped {
-            self.vma_file = VmaFile::None;
-        }
-
-        is_mapped
+    fn is_mapped_or_notify_unmapped(&mut self) -> bool {
+        self.has_pending_mmaps() || self.map_count() > 0
     }
 
     fn check_accessible(&mut self) -> Result<&DmaBufContent> {
@@ -214,26 +232,90 @@ impl WrapInfo {
         self.content.as_ref().ok_or(ENOENT)
     }
 
-    fn check_modifiable(&mut self) -> Result<()> {
-        if !self.owned_by_current_task() {
+    fn check_modifiable(&mut self, caller: &Caller) -> Result<()> {
+        if !self.owned_by(caller) {
             return Err(EBUSY);
         }
 
-        if matches!(self.state, WrapState::InUse(_)) || self.is_mapped() {
+        if matches!(self.state, WrapState::InUse(_)) || self.is_mapped_or_notify_unmapped() {
             return Err(EINVAL);
         }
 
         Ok(())
     }
 
-    fn check_modifiable_and_has_content(&mut self) -> Result<()> {
-        self.check_modifiable()?;
+    fn check_modifiable_and_has_content(&mut self, caller: &Caller) -> Result<()> {
+        self.check_modifiable(caller)?;
 
         if self.content.is_none() {
             return Err(ENOENT);
         }
 
         Ok(())
+    }
+
+    pub(crate) fn get_slot(&self, filemon: &FileMonitor) -> Option<(usize, i64)> {
+        self.monitors.iter().find_map(
+            |MonitorEntry {
+                 filemon: existing_filemon,
+                 slot,
+                 seq_num,
+             }| { (existing_filemon.as_ref() == filemon).then_some((*slot, *seq_num)) },
+        )
+    }
+
+    pub(crate) fn attach_monitor(
+        &mut self,
+        filemon: Arc<FileMonitor>,
+        slot: usize,
+        seq_num: i64,
+    ) -> Result<()> {
+        if let Some(_entry) = self.monitors.iter().find(
+            |MonitorEntry {
+                 filemon: existing_filemon,
+                 ..
+             }| existing_filemon.as_ref() == filemon.as_ref(),
+        ) {
+            return Err(EEXIST);
+        }
+
+        self.monitors.push(
+            MonitorEntry {
+                filemon,
+                slot,
+                seq_num,
+            },
+            GFP_KERNEL,
+        )?;
+
+        Ok(())
+    }
+
+    pub(crate) fn detach_monitor(&mut self, filemon: &FileMonitor) -> Result<()> {
+        let Some(index) = self
+            .monitors
+            .iter()
+            .position(|entry| entry.filemon.as_ref() == filemon)
+        else {
+            return Err(EINVAL);
+        };
+
+        _ = self.monitors.remove(index);
+
+        Ok(())
+    }
+
+    fn generate_event(&mut self, event: u32) {
+        // If `generate_wrap_event` returns an error, it is because the slot no longer belongs to
+        // this wrap, i.e. it has either been cleared or has already been reused as indicated by a
+        // mismatched `seq_num`. In that case we no longer need to keep track of it in our list of
+        // monitor entries.
+        self.monitors.retain(|entry| {
+            entry
+                .filemon
+                .generate_wrap_event(entry.slot, entry.seq_num, event)
+                .is_ok()
+        });
     }
 }
 
@@ -245,10 +327,6 @@ enum AllowState {
 #[pin_data]
 pub(crate) struct Wrap {
     pub(crate) inner: Arc<Mutex<WrapInfo>>,
-
-    // Set once on construction, never modified afterwards, does not need to be guarded by
-    // the lock.
-    pub(crate) close_on_exec: bool,
 }
 
 struct UseGuard<'a>(&'a Wrap);
@@ -267,8 +345,7 @@ impl<'a> Drop for UseGuard<'a> {
 impl Wrap {
     pub(crate) fn new(close_on_exec: bool) -> impl PinInit<Self, Error> {
         try_pin_init!(Self {
-            inner: Arc::pin_init(new_mutex!(WrapInfo::new()), GFP_KERNEL)?,
-            close_on_exec,
+            inner: Arc::pin_init(new_mutex!(WrapInfo::new(close_on_exec)), GFP_KERNEL)?,
         })
     }
 
@@ -334,11 +411,12 @@ impl Wrap {
             return Err(ENOENT);
         }
 
-        if matches!(guard.state, WrapState::InUse(_)) || guard.is_mapped() {
+        if matches!(guard.state, WrapState::InUse(_)) || guard.is_mapped_or_notify_unmapped() {
             return Err(EINVAL);
         }
 
         guard.owner = WrapOwner::Task(ARef::from(current!().group_leader()));
+        guard.generate_event(uapi::WRAPFD_EVENT_OWN);
 
         Ok(0)
     }
@@ -350,8 +428,7 @@ impl Wrap {
             return Err(EBUSY);
         }
 
-        guard.owner = WrapOwner::None;
-        guard.allow_guests = false;
+        guard.reset_owner();
 
         Ok(0)
     }
@@ -364,7 +441,7 @@ impl Wrap {
         let buf_offset: Offset = load_args.buf_offs.try_into()?;
         let len: Offset = load_args.len.try_into()?;
 
-        if file_offset < 0 || buf_offset < 0 || len < 0 {
+        if file_offset < 0 || buf_offset < 0 || len <= 0 {
             return Err(EINVAL);
         }
 
@@ -403,9 +480,18 @@ impl Wrap {
 
         let (_use_guard, dmabuf) = {
             let mut guard = self.inner.lock();
-            let content = guard.check_accessible()?;
+            guard.generate_event(uapi::WRAPFD_EVENT_LOAD);
+
+            let content = match guard.check_accessible() {
+                Ok(content) => content,
+                Err(err) => {
+                    guard.generate_event(uapi::WRAPFD_EVENT_LOAD_DONE);
+                    return Err(err);
+                }
+            };
 
             if !content.is_writable() {
+                guard.generate_event(uapi::WRAPFD_EVENT_LOAD_DONE);
                 return Err(EACCES);
             }
 
@@ -413,7 +499,11 @@ impl Wrap {
             (self.begin_use(&mut guard), dmabuf)
         };
 
-        DmaBufContent::load(&dmabuf, localfile, file_offset, buf_offset, len)
+        let result = DmaBufContent::load(&dmabuf, localfile, file_offset, buf_offset, len);
+        self.inner
+            .lock()
+            .generate_event(uapi::WRAPFD_EVENT_LOAD_DONE);
+        result
     }
 
     fn rewrap(&self, user_slice: UserSlice) -> Result<u32> {
@@ -428,23 +518,30 @@ impl Wrap {
             return Err(EINVAL);
         }
 
-        let mut guard = self.inner.lock();
-        guard.check_modifiable()?;
+        let (_use_guard, content, close_on_exec, was_writable) = {
+            let mut guard = self.inner.lock();
+            guard.check_modifiable(&Caller::CurrentTask)?;
 
-        let Some(mut content) = guard.content.take() else {
-            return Err(ENOENT);
-        };
+            let Some(mut content) = guard.content.take() else {
+                return Err(ENOENT);
+            };
 
-        let was_writable = content.is_writable();
-        match content.make_writable((rewrap_args.prot & bindings::PROT_WRITE) != 0) {
-            Ok(()) => {}
-            Err(err) => {
-                guard.content = Some(content);
-                return Err(err);
+            let was_writable = content.is_writable();
+            match content.make_writable((rewrap_args.prot & bindings::PROT_WRITE) != 0) {
+                Ok(()) => {}
+                Err(err) => {
+                    guard.content = Some(content);
+                    return Err(err);
+                }
             }
-        }
 
-        let close_on_exec = self.close_on_exec;
+            (
+                self.begin_use(&mut guard),
+                content,
+                guard.close_on_exec,
+                was_writable,
+            )
+        };
 
         let result = match KBox::pin_init(Wrap::new(close_on_exec), GFP_KERNEL) {
             Ok(new_wrap) => DmaBufContent::publish_wrap(new_wrap, content, close_on_exec, true),
@@ -455,7 +552,7 @@ impl Wrap {
             Err((err, mut content)) => {
                 // Restore original wrap.
                 _ = content.make_writable(was_writable);
-                guard.content = Some(content);
+                self.inner.lock().content = Some(content);
 
                 Err(err)
             }
@@ -466,19 +563,89 @@ impl Wrap {
     fn empty(&self) -> Result<isize> {
         let _content = {
             let mut guard = self.inner.lock();
-            guard.check_modifiable_and_has_content()?;
+            guard.check_modifiable_and_has_content(&Caller::CurrentTask)?;
             guard.content.take()
         };
         Ok(0)
     }
 
-    fn allow_guests(&self, allow: AllowState) -> Result<isize> {
+    fn allow_guests(&self, caller: Caller, allow: AllowState) -> Result {
         let mut guard = self.inner.lock();
 
-        guard.check_modifiable_and_has_content()?;
-        guard.allow_guests = matches!(allow, AllowState::AllowGuests);
+        match allow {
+            AllowState::AllowGuests => {
+                if !guard.owned_by(&caller) {
+                    return Err(EBUSY);
+                }
 
-        Ok(0)
+                if guard.content.is_none() {
+                    return Err(ENOENT);
+                }
+
+                guard.allow_guests = true;
+            }
+            AllowState::ProhibitGuests => {
+                guard.check_modifiable(&caller)?;
+                guard.allow_guests = false;
+            }
+        }
+
+        Ok(())
+    }
+
+    pub(crate) fn repopulate(&self, wrap_file: &LocalFile, fd: u32) -> Result<bool> {
+        let f_mode = wrap_file.mode();
+
+        let mut prot = 0;
+        if (f_mode & mode::FMODE_READ) != 0 {
+            prot |= bindings::PROT_READ;
+        }
+        if (f_mode & mode::FMODE_WRITE) != 0 {
+            prot |= bindings::PROT_WRITE;
+        }
+        if prot == 0 {
+            return Err(EINVAL);
+        }
+
+        let _use_guard = {
+            let mut guard = self.inner.lock();
+
+            if guard.has_owner() && !guard.owned_by_current_task() {
+                return Err(EBUSY);
+            }
+
+            if matches!(guard.state, WrapState::InUse(_))
+                || guard.is_mapped_or_notify_unmapped()
+                || guard.content.is_some()
+            {
+                return Err(EINVAL);
+            }
+
+            self.begin_use(&mut guard)
+        };
+
+        let content = DmaBufContent::new(fd, prot)?;
+
+        let size = content.dmabuf.size();
+        let size = Offset::try_from(size)?;
+
+        // SAFETY: `args.fd` is a valid file descriptor, otherwise `DmaBufContent::new` would have
+        // failed.
+        let close_on_exec = unsafe { bindings::get_close_on_exec(fd) };
+
+        // SAFETY: `file` is a valid `kernel::fs::File` reference, ensuring `file.as_ptr()` is
+        // non-null and points to an active `struct file`.
+        let inode = unsafe { bindings::file_inode(wrap_file.as_ptr()) };
+
+        // SAFETY: `file_inode` on a valid `struct file` returns a non-null, valid pointer to its
+        // `struct inode`.
+        unsafe { bindings::i_size_write(inode, size) };
+
+        let mut guard = self.inner.lock();
+        guard.content = Some(content);
+        guard.close_on_exec = close_on_exec;
+
+        Ok(close_on_exec)
     }
 }
 
@@ -486,7 +653,7 @@ impl Wrap {
 impl AnonInodeFileInterface for Wrap {
     type Ptr = Pin<KBox<Self>>;
 
-    fn release(wrap: Self::Ptr, _file: &File) {
+    fn release(wrap: Self::Ptr) {
         // The driver instance and the associated file are about to go away, let's make sure
         // we don't leave a dangling raw pointer to the file inside the VmaFile enum.
         wrap.inner.lock().vma_file = VmaFile::None;
@@ -506,7 +673,6 @@ impl AnonInodeFileInterface for Wrap {
             let dmabuf = content.dmabuf.clone();
             (wrap.begin_use(&mut guard), dmabuf)
         };
-
         DmaBufContent::llseek(&dmabuf, offs, whence)
     }
 
@@ -567,31 +733,33 @@ impl AnonInodeFileInterface for Wrap {
         // SAFETY: `vma` is a valid reference to `struct vm_area_struct`.
         let vma_file_raw = unsafe { (*vma.as_ptr()).vm_file };
 
-        if guard.is_mapped() {
-            // Let's double check that the vma_file has not changed if we're already mapped.
-            match guard.vma_file {
-                VmaFile::None => {}
-                VmaFile::Internal(file_ptr) => {
-                    if file_ptr != vma_file_raw {
-                        return Err(EINVAL);
-                    }
-                }
-                VmaFile::External(ref file) => {
-                    if file.as_ptr() != vma_file_raw {
-                        return Err(EINVAL);
-                    }
+        // Either set the vma_file or double check that it has not changed if we're already mapped.
+        match guard.vma_file {
+            VmaFile::None => {
+                if vma_file_raw == file.as_ptr() {
+                    guard.vma_file = VmaFile::Internal(vma_file_raw);
+                } else {
+                    // SAFETY: In the `mmap` callback, `vm_file` points to a valid open
+                    // `struct file` with an existing reference count. `File::from_raw_file` safely
+                    // takes ownership of a reference to it.
+                    let vma_file: ARef<File> = unsafe { File::from_raw_file(vma_file_raw) }.into();
+
+                    guard.vma_file = VmaFile::External(vma_file);
                 }
             }
-        } else if vma_file_raw == file.as_ptr() {
-            guard.vma_file = VmaFile::Internal(vma_file_raw);
-        } else {
-            // SAFETY: In the `mmap` callback, `vm_file` points to a valid open `struct file` with
-            // an existing reference count. `File::from_raw_file` safely takes ownership of a
-            // reference to it.
-            let vma_file: ARef<File> = unsafe { File::from_raw_file(vma_file_raw) }.into();
-
-            guard.vma_file = VmaFile::External(vma_file);
+            VmaFile::Internal(file_ptr) => {
+                if file_ptr != vma_file_raw {
+                    return Err(EINVAL);
+                }
+            }
+            VmaFile::External(ref file) => {
+                if file.as_ptr() != vma_file_raw {
+                    return Err(EINVAL);
+                }
+            }
         }
+
+        guard.generate_event(uapi::WRAPFD_EVENT_MAP);
 
         Ok(())
     }
@@ -620,8 +788,12 @@ impl AnonInodeFileInterface for Wrap {
                 wrap.rewrap(user_slice).map(|fd| fd as isize)
             }
             uapi::WRAPFD_DEV_IOC_EMPTY => wrap.empty(),
-            uapi::WRAPFD_DEV_IOC_ALLOW_GUESTS => wrap.allow_guests(AllowState::AllowGuests),
-            uapi::WRAPFD_DEV_IOC_PROHIBIT_GUESTS => wrap.allow_guests(AllowState::ProhibitGuests),
+            uapi::WRAPFD_DEV_IOC_ALLOW_GUESTS => wrap
+                .allow_guests(Caller::CurrentTask, AllowState::AllowGuests)
+                .map(|()| 0),
+            uapi::WRAPFD_DEV_IOC_PROHIBIT_GUESTS => wrap
+                .allow_guests(Caller::CurrentTask, AllowState::ProhibitGuests)
+                .map(|()| 0),
             _ => wrap.file_ioctl(cmd, arg),
         }
     }
@@ -815,7 +987,7 @@ fn with_wrap_helper(
 /// - `mappable` must be a valid pointer to a live C `struct wrapfd_mappable`.
 /// - The caller must ensure `file`, `dev` and `mappable` remain allocated for the duration of
 ///   this call.
-unsafe extern "C" fn wrapfd_get_mappable(
+unsafe extern "C" fn rust_wrapfd_get_mappable(
     file: *mut bindings::file,
     dev: *mut bindings::device,
     mappable: *mut bindings::wrapfd_mappable,
@@ -836,16 +1008,8 @@ unsafe extern "C" fn wrapfd_get_mappable(
         // safely increments its reference count.
         let device = unsafe { device::Device::get_device(dev) };
 
-        if guard.has_owner() && !guard.owned_by_device(&device) {
+        if guard.has_owner() && !guard.owned_by_device(&device) && !guard.owned_by_current_task() {
             return Err(EBUSY);
-        }
-
-        if guard.content.is_none() {
-            return Err(ENOENT);
-        }
-
-        if matches!(guard.state, WrapState::InUse(_)) || guard.is_mapped() {
-            return Err(EINVAL);
         }
 
         let Some(ref content) = guard.content else {
@@ -862,7 +1026,9 @@ unsafe extern "C" fn wrapfd_get_mappable(
             (*mappable).dmabuf = content.dmabuf.as_ptr();
         }
 
-        guard.owner = WrapOwner::Device(device);
+        guard.generate_event(uapi::WRAPFD_EVENT_MAP);
+
+        guard.num_mappable_refs += 1;
 
         Ok(())
     });
@@ -881,7 +1047,7 @@ unsafe extern "C" fn wrapfd_get_mappable(
 /// - `mappable` must be a valid pointer to a live C `struct wrapfd_mappable`.
 /// - The caller must ensure `file`, `dev` and `mappable` remain allocated for the duration of
 ///   this call.
-unsafe extern "C" fn wrapfd_put_mappable(
+unsafe extern "C" fn rust_wrapfd_put_mappable(
     file: *mut bindings::file,
     dev: *mut bindings::device,
     mappable: *mut bindings::wrapfd_mappable,
@@ -898,14 +1064,6 @@ unsafe extern "C" fn wrapfd_put_mappable(
 
         let mut guard = wrap.inner.lock();
 
-        // SAFETY: `dev` is verified non-null and points to a valid C `struct device`.
-        // It's valid for the duration of this call.
-        let device = unsafe { device::Device::from_raw(dev) };
-
-        if !guard.owned_by_device(&device) {
-            return Err(EBUSY);
-        }
-
         let Some(ref content) = guard.content else {
             // This really should not happen as `wrapfd_get_mappable` would've failed.
             return Err(EINVAL);
@@ -916,14 +1074,19 @@ unsafe extern "C" fn wrapfd_put_mappable(
             return Err(EINVAL);
         }
 
+        if guard.num_mappable_refs == 0 {
+            return Err(EINVAL);
+        }
+
         // SAFETY: We've acquired an extra reference in `wrapfd_get_mappable` that we now no
         // longer need. We retain our own reference to `content.dmabuf` through ARef<>.
         unsafe {
             <DmaBuf as AlwaysRefCounted>::dec_ref(NonNull::from(&*content.dmabuf));
         }
+        guard.generate_event(uapi::WRAPFD_EVENT_UNMAP);
 
-        guard.owner = WrapOwner::None;
-        guard.allow_guests = false;
+        guard.num_mappable_refs -= 1;
+
         Ok(())
     });
 
@@ -933,6 +1096,11 @@ unsafe extern "C" fn wrapfd_put_mappable(
     }
 }
 
+struct ListenerHandle {
+    info: Arc<ContentListeners>,
+    listener: Arc<Listener>,
+}
+
 #[export]
 /// # Safety
 ///
@@ -940,8 +1108,9 @@ unsafe extern "C" fn wrapfd_put_mappable(
 /// - `dev` must be a valid pointer to a live C `struct device` or null (handled gracefully).
 /// - `ops` must be a valid pointer to a live C `struct wrapfd_listener_operations`.
 /// - The caller must ensure `file` and `dev` remain allocated for the duration of this call.
-/// - `ops` must remain allocated and `param` valid until a matching call to `wrapfd_del_listener`.
-unsafe extern "C" fn wrapfd_add_listener(
+/// - `ops` must remain allocated and `param` valid until a matching, successful (i.e. return
+///   value 0) call to `wrapfd_del_listener`.
+unsafe extern "C" fn rust_wrapfd_add_listener(
     file: *mut bindings::file,
     dev: *mut bindings::device,
     ops: *const bindings::wrapfd_listener_operations,
@@ -966,28 +1135,38 @@ unsafe extern "C" fn wrapfd_add_listener(
             return Err(EINVAL);
         }
 
+        // We allocate the box first because adding the listener first would be irreversible
+        // if the box allocation later failed.
+        let handle = KBox::<ListenerHandle>::new_uninit(GFP_KERNEL)?;
+
         let mut guard = wrap.inner.lock();
 
-        let WrapOwner::Device(ref owning_dev) = guard.owner else {
-            return Err(EBUSY);
-        };
+        // SAFETY: `dev` is verified non-null and points to a valid C `struct device`.
+        // `get_device` safely increments its reference count.
+        let device = unsafe { device::Device::get_device(dev) };
 
-        // SAFETY: `dev` has been verified to be a non-null pointer and points to a live C `struct
-        // device` per function contract.
-        if owning_dev != &unsafe { kernel::device::Device::get_device(dev) } {
+        if guard.has_owner() && !guard.owned_by_device(&device) && !guard.owned_by_current_task() {
             return Err(EBUSY);
         }
 
-        let Some(ref mut content) = guard.content else {
+        let Some(content) = &guard.content else {
             return Err(ENOENT);
         };
 
-        let handle = content.add_listener(ops, param)?;
+        let listener = content.listeners.add_listener(ops, param)?;
 
-        // SAFETY: We've verified that `handlep` is a non-null pointer, per function contract it
-        // points to writable memory and can store a `*mut c_void`.
+        let handle = Box::into_pin(Box::write(
+            handle,
+            ListenerHandle {
+                info: Arc::clone(&content.listeners),
+                listener,
+            },
+        ));
+
+        // SAFETY: We've verified that `handlep` is a non-null pointer, per function
+        // contract it points to writable memory and can store a `*mut c_void`.
         unsafe {
-            *handlep = handle as _;
+            *handlep = handle.into_foreign().cast_mut();
         }
 
         Ok(())
@@ -1002,37 +1181,54 @@ unsafe extern "C" fn wrapfd_add_listener(
 #[export]
 /// # Safety
 ///
-/// - `file` must be a valid, non-null pointer to a live C `struct file` created by this driver.
-unsafe extern "C" fn wrapfd_del_listener(
-    file: *mut bindings::file,
-    handle: *mut ffi::c_void,
-) -> ffi::c_int {
-    let result = with_wrap_helper(file, "wrapfd_del_listener", |wrap| {
-        let mut guard = wrap.inner.lock();
+/// - `handle` must be null or be a raw pointer previously returned by `wrapfd_add_listener` and
+/// must not have been an argument to a successful call to `wrapfd_del_listener` before. Similarly
+/// concurrent calls to `wrapfd_del_listener` with the same `handle` are disallowed.
+unsafe extern "C" fn rust_wrapfd_del_listener(handle: *mut ffi::c_void) -> ffi::c_int {
+    if handle.is_null() {
+        return EINVAL.to_errno();
+    }
 
-        if handle.is_null() {
-            return Err(EINVAL);
+    // SAFETY: By function contract `handle` was returned from `wrapfd_add_listener` which
+    // obtained it from `Pin::<KBox<ListenerHandle>>::into_foreign()`. Also by function contract
+    // it is still "foreign-owned".
+    let listener_handle = unsafe { Pin::<KBox<ListenerHandle>>::borrow(handle) };
+
+    match listener_handle
+        .info
+        .remove_listener(&listener_handle.listener)
+    {
+        Ok(()) => {
+            // SAFETY: By function contract `handle` was returned from `wrapfd_add_listener` which
+            // obtained it from `Pin::<KBox<ListenerHandle>>::into_foreign()`. Also by function
+            // contract it is still "foreign-owned".
+            _ = unsafe { Pin::<KBox<ListenerHandle>>::from_foreign(handle) };
+            0
         }
-
-        let Some(ref mut content) = guard.content else {
-            return Err(EINVAL);
-        };
-
-        content.remove_listener(handle)
-    });
-
-    match result {
-        Ok(()) => 0,
         Err(err) => err.to_errno(),
     }
 }
 
 #[export]
-unsafe extern "C" fn wrapfd_acquire_ownership(
+/// Acquires ownership of the wrap on behalf of `dev`.
+///
+/// Unless already owned by `dev`, the wrap must be non-empty, unmapped, not in use, and not owned
+/// by another task or device for this function to succeed.
+///
+/// On success, 0 is returned, and `dev` owns the wrap. On failure, a negative error code is
+/// returned, and the wrap is not owned by `dev`.
+///
+/// # Safety
+///
+/// - `file` must be NULL or a valid pointer to a live C `struct file` for the duration of this
+///   call.
+/// - `dev` must be NULL or a valid pointer to a live C `struct device` for the duration of this
+///   call.
+unsafe extern "C" fn rust_wrapfd_acquire_ownership(
     file: *mut bindings::file,
     dev: *mut bindings::device,
 ) -> ffi::c_int {
-    let result = with_wrap_helper(file, "wrapfd_get_ownership", |wrap| {
+    let result = with_wrap_helper(file, "wrapfd_acquire_ownership", |wrap| {
         if dev.is_null() {
             return Err(ENODEV);
         }
@@ -1055,12 +1251,12 @@ unsafe extern "C" fn wrapfd_acquire_ownership(
             return Err(ENOENT);
         }
 
-        if matches!(guard.state, WrapState::InUse(_)) || guard.is_mapped() {
+        if matches!(guard.state, WrapState::InUse(_)) || guard.is_mapped_or_notify_unmapped() {
             return Err(EINVAL);
         }
 
         guard.owner = WrapOwner::Device(device);
-
+        guard.generate_event(uapi::WRAPFD_EVENT_OWN);
         Ok(())
     });
 
@@ -1071,11 +1267,24 @@ unsafe extern "C" fn wrapfd_acquire_ownership(
 }
 
 #[export]
-unsafe extern "C" fn wrapfd_release_ownership(
+/// Releases ownership of the wrap on behalf of `dev`.
+///
+/// The wrap must be owned by `dev` for this function to succeed.
+///
+/// On success, 0 is returned, and `dev` no longer owns the wrap. On failure, a negative error code
+/// is returned, and the wrap's ownership state remains unchanged.
+///
+/// # Safety
+///
+/// - `file` must be NULL or a valid pointer to a live C `struct file` for the duration of this
+///   call.
+/// - `dev` must be NULL or a valid pointer to a live C `struct device` for the duration of this
+///   call.
+unsafe extern "C" fn rust_wrapfd_release_ownership(
     file: *mut bindings::file,
     dev: *mut bindings::device,
 ) -> ffi::c_int {
-    let result = with_wrap_helper(file, "wrapfd_put_ownership", |wrap| {
+    let result = with_wrap_helper(file, "wrapfd_release_ownership", |wrap| {
         if dev.is_null() {
             return Err(ENODEV);
         }
@@ -1090,7 +1299,7 @@ unsafe extern "C" fn wrapfd_release_ownership(
             return Err(EBUSY);
         }
 
-        guard.owner = WrapOwner::None;
+        guard.reset_owner();
 
         Ok(())
     });
@@ -1098,5 +1307,143 @@ unsafe extern "C" fn wrapfd_release_ownership(
     match result {
         Ok(()) => 0,
         Err(err) => err.to_errno(),
+    }
+}
+
+#[cfg(CONFIG_KUNIT)]
+#[export]
+/// Empties the wrap on behalf of `dev` like `WRAPFD_DEV_IOC_EMPTY` does for its owner task, for
+/// the wrapfd KUnit test.
+///
+/// Returns 0 on success, or a negative errno on failure:
+/// - `EBADF`: `file` is NULL or not a wrap file.
+/// - `ENODEV`: `dev` is NULL.
+/// - `EBUSY`: the wrap is owned by neither `dev` nor the current task.
+/// - `EINVAL`: the wrap is in use or mapped.
+/// - `ENOENT`: the wrap is empty.
+///
+/// # Safety
+///
+/// - `file` must be NULL or a valid pointer to a live C `struct file`.
+/// - `dev` must be NULL or a valid pointer to a live C `struct device`.
+unsafe extern "C" fn rust_empty_wrapfd(
+    file: *mut bindings::file,
+    dev: *mut bindings::device,
+) -> ffi::c_int {
+    let result = with_wrap_helper(file, "empty_wrapfd", |wrap| {
+        if dev.is_null() {
+            return Err(ENODEV);
+        }
+
+        // SAFETY: `dev` is verified non-null and points to a valid C `struct device`. `get_device`
+        // safely increments its reference count.
+        let device = unsafe { device::Device::get_device(dev) };
+
+        // Drop the content only after releasing the lock, as dropping it notifies the listeners.
+        let _content = {
+            let mut guard = wrap.inner.lock();
+
+            if !guard.owned_by_device(&device) && !guard.owned_by_current_task() {
+                return Err(EBUSY);
+            }
+
+            if matches!(guard.state, WrapState::InUse(_)) || guard.is_mapped_or_notify_unmapped() {
+                return Err(EINVAL);
+            }
+
+            guard.content.take().ok_or(ENOENT)?
+        };
+
+        Ok(())
+    });
+
+    match result {
+        Ok(()) => 0,
+        Err(err) => err.to_errno(),
+    }
+}
+
+#[export]
+/// # Safety
+///
+/// - `file` must be NULL or a valid pointer to a live C `struct file` for the duration of this
+///   call.
+unsafe extern "C" fn rust_is_wrapfd_file(file: *mut bindings::file) -> bool {
+    if file.is_null() {
+        return false;
+    }
+
+    // SAFETY: `file` is verified non-null and guaranteed by the caller to point to a live
+    // `struct file` for the duration of this call.
+    let file = unsafe { LocalFile::from_raw_file(file) };
+    WRAP_FOPS.borrow_private(file).is_some()
+}
+
+/// # Safety
+///
+/// - `file` must be NULL or a valid pointer to a live C `struct file` for the duration of this
+///   call.
+/// - `dev` must be NULL or a valid pointer to a live C `struct device` for the duration of this
+///   call.
+unsafe fn wrapfd_set_guest_policy(
+    file: *mut bindings::file,
+    dev: *mut bindings::device,
+    label: &'static str,
+    allow: AllowState,
+) -> ffi::c_int {
+    let result = with_wrap_helper(file, label, |wrap| {
+        if dev.is_null() {
+            return Err(ENODEV);
+        }
+
+        // SAFETY: `dev` is verified non-null and points to a valid C `struct device`. `get_device`
+        // safely increments its reference count.
+        let device = unsafe { device::Device::get_device(dev) };
+
+        wrap.allow_guests(Caller::Device(device), allow)
+    });
+
+    match result {
+        Ok(()) => 0,
+        Err(err) => err.to_errno(),
+    }
+}
+
+#[export]
+/// # Safety
+///
+/// - `file` must be NULL or a valid pointer to a live C `struct file` for the duration of this
+///   call.
+/// - `dev` must be NULL or a valid pointer to a live C `struct device` for the duration of this
+///   call.
+unsafe extern "C" fn rust_wrapfd_allow_guests(
+    file: *mut bindings::file,
+    dev: *mut bindings::device,
+) -> ffi::c_int {
+    // SAFETY: The caller guarantees `file` and `dev` are NULL or valid pointers to live objects
+    // for the duration of this call.
+    unsafe { wrapfd_set_guest_policy(file, dev, "wrapfd_allow_guests", AllowState::AllowGuests) }
+}
+
+#[export]
+/// # Safety
+///
+/// - `file` must be NULL or a valid pointer to a live C `struct file` for the duration of this
+///   call.
+/// - `dev` must be NULL or a valid pointer to a live C `struct device` for the duration of this
+///   call.
+unsafe extern "C" fn rust_wrapfd_prohibit_guests(
+    file: *mut bindings::file,
+    dev: *mut bindings::device,
+) -> ffi::c_int {
+    // SAFETY: The caller guarantees `file` and `dev` are NULL or valid pointers to live objects
+    // for the duration of this call.
+    unsafe {
+        wrapfd_set_guest_policy(
+            file,
+            dev,
+            "wrapfd_prohibit_guests",
+            AllowState::ProhibitGuests,
+        )
     }
 }

@@ -457,7 +457,7 @@ static void request_wait_answer(struct fuse_req *req)
 		/* Only fatal signals may interrupt this */
 		err = wait_event_state(req->waitq,
 					test_bit(FR_FINISHED, &req->flags),
-					TASK_KILLABLE | TASK_FREEZABLE);
+					(TASK_KILLABLE | TASK_FREEZABLE));
 		if (!err)
 			return;
 
@@ -481,7 +481,7 @@ static void request_wait_answer(struct fuse_req *req)
 	 */
 	wait_event_state(req->waitq,
 			 test_bit(FR_FINISHED, &req->flags),
-			 TASK_UNINTERRUPTIBLE | TASK_FREEZABLE);
+			 (TASK_UNINTERRUPTIBLE | TASK_FREEZABLE));
 }
 
 static void __fuse_request_send(struct fuse_req *req)
@@ -2090,7 +2090,7 @@ static ssize_t fuse_dev_do_write(struct fuse_dev *fud,
 		}
 	}
 
-	if (!err && (req->in.h.opcode == FUSE_LOOKUP ||
+	if (!err && !oh.error && (req->in.h.opcode == FUSE_LOOKUP ||
 		     req->in.h.opcode == (FUSE_LOOKUP | FUSE_POSTFILTER)) &&
 		req->args->out_args[1].size == sizeof(struct fuse_entry_bpf_out)) {
 		struct fuse_entry_bpf_out *febo = (struct fuse_entry_bpf_out *)

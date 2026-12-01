@@ -122,6 +122,7 @@ int gunyah_rm_get_vmid(struct gunyah_rm *rm, u16 *vmid);
 
 int gunyah_rm_vm_set_demand_paging(struct gunyah_rm *rm, u16 vmid, u32 count,
 				   struct gunyah_rm_mem_entry *mem_entries);
+bool gunyah_rm_has_demand_paging(struct gunyah_rm *rm, u16 vmid);
 
 enum gunyah_rm_range_id {
 	GUNYAH_RM_RANGE_ID_IMAGE = 0,

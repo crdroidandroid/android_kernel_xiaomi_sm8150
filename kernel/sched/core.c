@@ -2233,7 +2233,8 @@ void __proxy_remove_from_sleeping_owner(struct task_struct *owner, struct task_s
 	if (p->sleeping_owner == owner) {
 		list_del_init(&p->blocked_node);
 		WRITE_ONCE(p->sleeping_owner, NULL);
-		put_task_struct(owner); // matches get in proxy_enqueue_on_owner
+		put_task_struct(owner); // matches get in proxy_enqueue_on_owner()
+		put_task_struct(p);	// matchet get in proxy_enqueue_on_owner()
 	}
 }
 
@@ -2679,6 +2680,33 @@ static inline bool is_cpu_allowed(struct task_struct *p, int cpu)
  *    is done.
  */
 
+#ifdef CONFIG_SCHED_PROXY_EXEC
+/*
+ * @p stops donating on @rq: it is woken, or it leaves the runqueue. The
+ * task that runs can still point at @p with blocked_donor until it
+ * schedules, and __mutex_unlock_slowpath() dereferences that pointer.
+ * Meanwhile @p can run on another CPU and exit. So clear the pointer.
+ * The unlock path reads it under the blocked_lock of the running task.
+ */
+static inline void proxy_clear_curr_donor(struct rq *rq, struct task_struct *p)
+{
+	struct task_struct *curr = rq->curr;
+
+	lockdep_assert_rq_held(rq);
+
+	if (READ_ONCE(curr->blocked_donor) != p)
+		return;
+
+	guard(raw_spinlock)(&curr->blocked_lock);
+	if (curr->blocked_donor == p)
+		WRITE_ONCE(curr->blocked_donor, NULL);
+}
+#else /* !CONFIG_SCHED_PROXY_EXEC */
+static inline void proxy_clear_curr_donor(struct rq *rq, struct task_struct *p)
+{
+}
+#endif /* !CONFIG_SCHED_PROXY_EXEC */
+
 /*
  * move_queued_task - move a queued task to new rq.
  *
@@ -2690,6 +2718,7 @@ static struct rq *move_queued_task(struct rq *rq, struct rq_flags *rf,
 	int detached = 0;
 
 	lockdep_assert_rq_held(rq);
+	proxy_clear_curr_donor(rq, p);
 
 	/*
 	 * The vendor hook may drop the lock temporarily, so
@@ -3994,6 +4023,10 @@ static void do_activate_blocked_waiter(struct rq *target_rq, struct task_struct 
 		if (state == TASK_WAKING)
 			return;
 
+		/* Dead tasks don't activate */
+		if (state == TASK_DEAD || READ_ONCE(p->exit_state))
+			return;
+
 		if (READ_ONCE(p->on_rq)) {
 			/*
 			 * We raced with a non mutex handoff activation of p.
@@ -4118,6 +4151,7 @@ static void activate_blocked_waiters(struct rq *target_rq,
 					     blocked_node);
 			WARN_ON(p == owner);
 			WARN_ON(p->sleeping_owner != owner);
+			get_task_struct(p);
 			__proxy_remove_from_sleeping_owner(owner, p);
 			raw_spin_unlock_irqrestore(&owner->blocked_lock, flags);
 
@@ -4130,6 +4164,7 @@ static void activate_blocked_waiters(struct rq *target_rq,
 				list_add_tail(&p->blocked_activation_node, &bal_head);
 			}
 			raw_spin_unlock_irqrestore(&p->blocked_lock, flags);
+			put_task_struct(p);
 
 			raw_spin_lock_irqsave(&owner->blocked_lock, flags);
 		}
@@ -4154,6 +4189,8 @@ static inline bool task_queued_on_rq(struct rq *rq, struct task_struct *task)
 	return task_on_rq_queued(task);
 }
 
+#define MAX_PROXY_CHAIN_DEPTH 1024
+
 /*
  * Returns the unblocked task at the end of the blocked chain starting with p
  * if that chain is composed entirely of tasks enqueued on rq, or NULL otherwise.
@@ -4161,20 +4198,45 @@ static inline bool task_queued_on_rq(struct rq *rq, struct task_struct *task)
 struct task_struct *find_exec_ctx(struct rq *rq, struct task_struct *p)
 {
 	struct task_struct *exec_ctx, *owner;
+	struct task_struct *cycle_checkpoint = p;
+	unsigned int cycle_power = 1;
+	unsigned int cycle_span = 0;
+	int chain_depth = 0;
 
 	if (!sched_proxy_exec())
 		return p;
 
 	lockdep_assert_rq_held(rq);
 
+	if (p->se.sched_delayed)
+		return NULL;
+
 	for (exec_ctx = p; task_is_blocked(exec_ctx) && !task_on_cpu(rq, exec_ctx);
 							exec_ctx = owner) {
+		/* Keep Brent's checkpoint state local to this walk. */
+		if (cycle_span == cycle_power) {
+			cycle_checkpoint = exec_ctx;
+			cycle_power <<= 1;
+			cycle_span = 0;
+		}
 		guard(raw_spinlock)(&exec_ctx->blocked_lock);
 		owner = task_blocked_on_owner(exec_ctx);
 		if (!owner || owner == exec_ctx)
 			break;
 
-		if (!task_queued_on_rq(rq, owner) || task_current_donor(rq, owner)) {
+		if (!task_queued_on_rq(rq, owner) || owner->se.sched_delayed ||
+		    task_current_donor(rq, owner)) {
+			exec_ctx = NULL;
+			break;
+		}
+
+		/*
+		 * Check for cycles, and worst case limit the depth
+		 * we'll proxy to avoid cyclic deadlocks
+		 */
+		cycle_span++;
+		if ((owner == cycle_checkpoint) ||
+		    (++chain_depth > MAX_PROXY_CHAIN_DEPTH)) {
 			exec_ctx = NULL;
 			break;
 		}
@@ -4198,8 +4260,10 @@ void move_queued_task_locked(struct rq *src_rq, struct rq *dst_rq, struct task_s
 
 	while (task) {
 		struct task_struct *owner = NULL;
+		bool blocked;
 
-		if (!task_queued_on_rq(src_rq, task) || task_current_donor(src_rq, task))
+		if (!task_queued_on_rq(src_rq, task) || task->se.sched_delayed ||
+		    task_current_donor(src_rq, task))
 			break;
 		/*
 		 * Never move a task that is running on src_rq (e.g. rq->curr
@@ -4208,10 +4272,19 @@ void move_queued_task_locked(struct rq *src_rq, struct rq *dst_rq, struct task_s
 		if (task_on_cpu(src_rq, task))
 			break;
 
-		if (task_is_blocked(task))
-			owner = task_blocked_on_owner(task);
-
-		__move_queued_task_locked(src_rq, dst_rq, task);
+		proxy_clear_curr_donor(src_rq, task);
+		scoped_guard (raw_spinlock, &task->blocked_lock) {
+			blocked = task_is_blocked(task);
+			if (blocked)
+				owner = task_blocked_on_owner(task);
+		}
+		if (blocked) {
+			deactivate_task(src_rq, task, 0);
+			proxy_set_task_cpu(task, cpu_of(dst_rq));
+			activate_task(dst_rq, task, 0);
+		} else {
+			__move_queued_task_locked(src_rq, dst_rq, task);
+		}
 		if (task == owner)
 			break;
 		task = owner;
@@ -4233,7 +4306,7 @@ int task_is_pushable(struct rq *rq, struct task_struct *p, int cpu)
 	if (!sched_proxy_exec())
 		return __task_is_pushable(rq, p, cpu);
 
-	if (task_rq(p) != rq || !task_on_rq_queued(p))
+	if (task_rq(p) != rq || !task_on_rq_queued(p) || p->se.sched_delayed)
 		return 0;
 
 	exec_ctx = find_exec_ctx(rq, p);
@@ -4285,6 +4358,8 @@ static inline struct task_struct *proxy_resched_idle(struct rq *rq);
  */
 static inline bool proxy_needs_return(struct rq *rq, struct task_struct *p)
 {
+	proxy_clear_curr_donor(rq, p);
+
 	if (!task_is_blocked(p))
 		return false;
 
@@ -7443,8 +7518,11 @@ static void proxy_migrate_task(struct rq *rq, struct rq_flags *rf,
 	 * we release the lock.
 	 */
 	proxy_resched_idle(rq);
+	while (p && task_on_rq_queued(p)) {
+		struct task_struct *next = p->blocked_donor;
 
-	for (; p; p = p->blocked_donor) {
+		/* clear blocked_donor so we can't end up in cycles */
+		p->blocked_donor = NULL;
 		WARN_ON(p == rq->curr);
 		deactivate_task(rq, p, DEQUEUE_NOCLOCK);
 		proxy_set_task_cpu(p, target_cpu);
@@ -7454,6 +7532,7 @@ static void proxy_migrate_task(struct rq *rq, struct rq_flags *rf,
 		 * we hold the rq_lock.
 		 */
 		list_add(&p->se.group_node, &migrate_list);
+		p = next;
 	}
 	proxy_release_rq_lock(rq, rf);
 
@@ -7481,6 +7560,7 @@ static void proxy_enqueue_on_owner(struct rq *rq, struct task_struct *owner,
 	WARN_ON(!p->on_rq);
 	WARN_ON(p->sleeping_owner);
 	get_task_struct(owner);
+	get_task_struct(p);
 	WRITE_ONCE(p->sleeping_owner, owner);
 	/*
 	 * ttwu_do_activate must not have a chance to activate p
@@ -7513,6 +7593,7 @@ DEFINE_LOCK_GUARD_1(blocked_on_lock, struct blocked_on_lock,
 		    lock_blocked_on_lock(_T->lock),
 		    unlock_blocked_on_lock(_T->lock))
 
+
 /*
  * Find runnable lock owner to proxy for mutex blocked donor
  *
@@ -7544,10 +7625,14 @@ find_proxy_task(struct rq *rq, struct task_struct *donor, struct rq_flags *rf)
 {
 	struct blocked_on_lock bo, *blocked_on;
 	struct task_struct *owner = NULL;
+	struct task_struct *cycle_checkpoint = donor;
+	unsigned int cycle_power = 1;
+	unsigned int cycle_span = 0;
 	bool curr_in_chain = false;
 	int this_cpu = cpu_of(rq);
 	struct task_struct *p;
 	int owner_cpu;
+	int chain_depth = 0;
 
 	/* Follow blocked_on chain. */
 	for (p = donor; task_is_blocked(p); p = owner) {
@@ -7556,6 +7641,13 @@ find_proxy_task(struct rq *rq, struct task_struct *donor, struct rq_flags *rf)
 		bo = p->blocked_on_l;
 		raw_spin_unlock(&p->blocked_lock);
 		blocked_on = &bo;
+
+		/* Keep Brent's checkpoint state local to this owner walk. */
+		if (cycle_span == cycle_power) {
+			cycle_checkpoint = p;
+			cycle_power <<= 1;
+			cycle_span = 0;
+		}
 
 		/* Something changed in the chain, so pick again */
 		if (!blocked_on->lock)
@@ -7700,6 +7792,25 @@ find_proxy_task(struct rq *rq, struct task_struct *donor, struct rq_flags *rf)
 			 */
 			return proxy_resched_idle(rq);
 		}
+
+		/*
+		 * Check for cycles, and worst case limit the depth
+		 * we'll proxy to avoid cyclic deadlocks
+		 */
+		cycle_span++;
+		if ((owner == cycle_checkpoint) ||
+		    (++chain_depth > MAX_PROXY_CHAIN_DEPTH)) {
+			/*
+			 * Never block_task()-deactivate rq->curr in-place
+			 * before it has switched off CPU; switch to rq->idle
+			 * first and break the cycle on the next schedule pass.
+			 */
+			if (curr_in_chain)
+				return proxy_resched_idle(rq);
+			__clear_task_blocked_on(p, NULL);
+			goto deactivate;
+		}
+
 		/*
 		 * OK, now we're absolutely sure @owner is on this
 		 * rq, therefore holding @rq->lock is sufficient to

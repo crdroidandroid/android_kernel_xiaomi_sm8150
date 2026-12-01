@@ -115,6 +115,9 @@ DEFINE_FREE(fput, struct file *, if (!IS_ERR_OR_NULL(_T)) fput(_T))
 #define take_fd(fd) __get_and_null(fd, -EBADF)
 
 extern void fd_install(unsigned int fd, struct file *file);
+extern bool fd_uninstall(unsigned int fd, struct file *file);
+extern void fd_reinstall(unsigned int fd, struct file *file);
+extern void put_uninstalled_fd(unsigned int fd, struct file *file);
 
 int receive_fd(struct file *file, int __user *ufd, unsigned int o_flags);
 

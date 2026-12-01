@@ -1502,6 +1502,7 @@
   irq_work_run
   irq_work_sync
   is_vmalloc_addr
+  is_wrapfd_file
   jiffies
   jiffies_to_msecs
   jiffies_to_usecs
@@ -3018,6 +3019,7 @@
   __traceiter_android_vh_update_thermal_trip_flag
   __traceiter_android_vh_use_amu_fie
   __traceiter_android_vh_vmscan_kswapd_done
+  __traceiter_android_vh_workingset_memcg_refault_skip_account
   __traceiter_clock_set_rate
   __traceiter_cma_alloc_finish
   __traceiter_cma_alloc_start
@@ -3200,6 +3202,7 @@
   __tracepoint_android_vh_update_thermal_trip_flag
   __tracepoint_android_vh_use_amu_fie
   __tracepoint_android_vh_vmscan_kswapd_done
+  __tracepoint_android_vh_workingset_memcg_refault_skip_account
   __tracepoint_clock_set_rate
   __tracepoint_cma_alloc_finish
   __tracepoint_cma_alloc_start
@@ -3529,6 +3532,14 @@
   wireless_send_event
   woken_wake_function
   work_busy
+  wrapfd_acquire_ownership
+  wrapfd_add_listener
+  wrapfd_allow_guests
+  wrapfd_del_listener
+  wrapfd_get_mappable
+  wrapfd_prohibit_guests
+  wrapfd_put_mappable
+  wrapfd_release_ownership
   wwan_create_port
   wwan_port_get_drvdata
   wwan_port_rx

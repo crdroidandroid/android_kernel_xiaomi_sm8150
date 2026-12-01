@@ -96,6 +96,8 @@
   bit_wait
   bit_wait_timeout
   __blk_alloc_disk
+  blk_crypto_profile_destroy
+  blk_crypto_profile_init
   blk_execute_rq
   blk_execute_rq_nowait
   blk_get_queue
@@ -1329,6 +1331,8 @@
   gunyah_rm_call
   gunyah_rm_notifier_register
   gunyah_rm_notifier_unregister
+  gunyah_rm_register_platform_ops
+  gunyah_rm_unregister_platform_ops
   gunyah_vm_get
   gunyah_vm_put
   h4_recv_buf
@@ -3099,6 +3103,7 @@
   snd_soc_card_get_kcontrol
   snd_soc_card_jack_new
   snd_soc_component_exit_regmap
+  snd_soc_component_get_kcontrol
   snd_soc_component_init_regmap
   snd_soc_component_read
   snd_soc_component_update_bits
@@ -3311,6 +3316,7 @@
   sysrq_mask
   system_32bit_el0_cpumask
   system_cpucaps
+  system_dfl_wq
   system_freezable_power_efficient_wq
   system_freezable_wq
   system_highpri_wq
