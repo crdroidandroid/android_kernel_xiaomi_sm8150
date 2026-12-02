@@ -26,6 +26,46 @@
 };
 
 &soc {
+	wcd-dsp-glink {
+		compatible = "qcom,wcd-dsp-glink";
+		qcom,wdsp-channels = "g_glink_ctrl",
+				    "g_glink_persistent_data_nild",
+				    "g_glink_persistent_data_ild",
+				    "g_glink_audio_data";
+	};
+
+	tavil_wdsp: wcd-dsp-mgr {
+		compatible = "qcom,wcd-dsp-mgr";
+		qcom,wdsp-components = <&wcd934x_cdc 0>, <&tavil_spi 1>,
+				      <&tavil_glink 2>;
+		qcom,img-filename = "cpe_9340";
+	};
+
+	tavil_glink: glink-spi {
+		compatible = "qcom,glink-spi";
+		label = "wdsp";
+		tx-descriptors = <0x12000 0x12004>;
+		rx-descriptors = <0x1200c 0x12010>;
+
+		wdsp-ctrl {
+			qcom,glink-channels = "g_glink_ctrl";
+			qcom,intents = <0x400 1>;
+		};
+
+		wdsp-ild {
+			qcom,glink-channels = "g_glink_persistent_data_ild";
+		};
+
+		wdsp-nild {
+			qcom,glink-channels = "g_glink_persistent_data_nild";
+		};
+
+		wdsp-data {
+			qcom,glink-channels = "g_glink_audio_data";
+			qcom,intents = <0x1000 2>;
+		};
+	};
+
 	qcom,avtimer@170f7000 {
 		compatible = "qcom,avtimer";
 		reg = <0x0 0x170f700c 0x0 0x4>,
@@ -242,6 +282,39 @@
 		iommus = <&apps_smmu 0x1b2f 0x0>;
 		qcom,usb-audio-stream-id = <0xf>;
 		qcom,usb-audio-intr-num = <2>;
+	};
+};
+
+&spi3 {
+	status = "okay";
+
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&qup_spi3_default>;
+	pinctrl-1 = <&tavil_spi_sleep>;
+
+	tavil_spi: codec@0 {
+		compatible = "qcom,wcd-spi-v2";
+		reg = <0>;
+		spi-max-frequency = <24000000>;
+		qcom,mem-base-addr = <0x100000>;
+	};
+};
+
+&tlmm {
+	tavil_spi_sleep: tavil-spi-sleep-state {
+		data-out-pins {
+			pins = "gpio145", "gpio146", "gpio147";
+			function = "qup3";
+			drive-strength = <6>;
+			bias-disable;
+		};
+
+		data-in-pins {
+			pins = "gpio144";
+			function = "qup3";
+			drive-strength = <6>;
+			bias-pull-down;
+		};
 	};
 };
 
