@@ -6201,8 +6201,9 @@ static int tavil_mad_input_put(struct snd_kcontrol *kcontrol,
 	u8 tavil_mad_input;
 	char mad_amic_input_widget[6];
 	const char *mad_input_widget;
+	const char *sink_widget;
 	const char *source_widget = NULL;
-	u32 adc, i, mic_bias_found = 0;
+	u32 adc, i, hop, mic_bias_found = 0;
 	int ret = 0;
 	char *mad_input;
 	bool is_adc_input = false;
@@ -6265,34 +6266,42 @@ static int tavil_mad_input_put(struct snd_kcontrol *kcontrol,
 		"%s: tavil input widget = %s, adc_input = %s\n", __func__,
 		mad_input_widget, is_adc_input ? "true" : "false");
 
-	for (i = 0; i < card->num_of_dapm_routes; i++) {
-		if (!strcmp(card->of_dapm_routes[i].sink, mad_input_widget)) {
-			source_widget = card->of_dapm_routes[i].source;
-			if (!source_widget) {
-				dev_err(component->dev,
-					"%s: invalid source widget\n",
-					__func__);
-				return -EINVAL;
-			}
+	sink_widget = mad_input_widget;
+	for (hop = 0; hop < 4 && !mic_bias_found; hop++) {
+		source_widget = NULL;
+		for (i = 0; i < card->num_of_dapm_routes; i++) {
+			if (!strcmp(card->of_dapm_routes[i].sink,
+				    sink_widget)) {
+				source_widget = card->of_dapm_routes[i].source;
+				if (!source_widget) {
+					dev_err(component->dev,
+						"%s: invalid source widget\n",
+						__func__);
+					return -EINVAL;
+				}
 
-			if (strnstr(source_widget,
-				"MIC BIAS1", sizeof("MIC BIAS1"))) {
-				mic_bias_found = 1;
-				break;
-			} else if (strnstr(source_widget,
-				"MIC BIAS2", sizeof("MIC BIAS2"))) {
-				mic_bias_found = 2;
-				break;
-			} else if (strnstr(source_widget,
-				"MIC BIAS3", sizeof("MIC BIAS3"))) {
-				mic_bias_found = 3;
-				break;
-			} else if (strnstr(source_widget,
-				"MIC BIAS4", sizeof("MIC BIAS4"))) {
-				mic_bias_found = 4;
-				break;
+				if (strnstr(source_widget,
+					"MIC BIAS1", sizeof("MIC BIAS1"))) {
+					mic_bias_found = 1;
+					break;
+				} else if (strnstr(source_widget,
+					"MIC BIAS2", sizeof("MIC BIAS2"))) {
+					mic_bias_found = 2;
+					break;
+				} else if (strnstr(source_widget,
+					"MIC BIAS3", sizeof("MIC BIAS3"))) {
+					mic_bias_found = 3;
+					break;
+				} else if (strnstr(source_widget,
+					"MIC BIAS4", sizeof("MIC BIAS4"))) {
+					mic_bias_found = 4;
+					break;
+				}
 			}
 		}
+		if (!source_widget)
+			break;
+		sink_widget = source_widget;
 	}
 
 	if (!mic_bias_found) {
