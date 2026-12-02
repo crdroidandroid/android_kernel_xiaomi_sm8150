@@ -881,7 +881,9 @@ static int qcom_slim_ngd_xfer_msg(struct slim_controller *sctrl,
 	if (slim_tid_txn(txn->mt, txn->mc))
 		*(puc++) = txn->tid;
 
-	if (slim_ec_txn(txn->mt, txn->mc)) {
+	if (slim_ec_txn(txn->mt, txn->mc) ||
+	    (txn->mt == SLIM_MSG_MT_DEST_REFERRED_USER &&
+	     txn->mc == SLIM_USR_MC_REPEAT_CHANGE_VALUE)) {
 		*(puc++) = (txn->ec & 0xFF);
 		*(puc++) = (txn->ec >> 8) & 0xFF;
 	}
