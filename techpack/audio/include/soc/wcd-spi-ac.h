@@ -25,7 +25,7 @@ int wcd_spi_access_ctl(struct device *dev,
 		       enum wcd_spi_acc_req req,
 		       u32 reason);
 #else
-int wcd_spi_access_ctl(struct device *dev,
+static inline int wcd_spi_access_ctl(struct device *dev,
 		       enum wcd_spi_acc_req req,
 		       u32 reason)
 {

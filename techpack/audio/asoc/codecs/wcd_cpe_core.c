@@ -1679,13 +1679,7 @@ static int wcd_cpe_debugfs_init(struct wcd_cpe_core *core)
 		goto err_create_dir;
 	}
 
-	if (!debugfs_create_u32("ramdump_enable", 0644,
-				dir, &ramdump_enable)) {
-		dev_err(core->dev, "%s: Failed to create debugfs node %s\n",
-			__func__, "ramdump_enable");
-		rc = -ENODEV;
-		goto err_create_entry;
-	}
+	debugfs_create_u32("ramdump_enable", 0644, dir, &ramdump_enable);
 
 	if (!debugfs_create_file("cpe_ftm_test_trigger", 0200,
 				dir, core, &cpe_ftm_test_trigger_fops)) {
@@ -1695,13 +1689,7 @@ static int wcd_cpe_debugfs_init(struct wcd_cpe_core *core)
 		goto err_create_entry;
 	}
 
-	if (!debugfs_create_u32("cpe_ftm_test_status", 0444,
-				dir, &cpe_ftm_test_status)) {
-		dev_err(core->dev, "%s: Failed to create debugfs node %s\n",
-			__func__, "cpe_ftm_test_status");
-		rc = -ENODEV;
-		goto err_create_entry;
-	}
+	debugfs_create_u32("cpe_ftm_test_status", 0444, dir, &cpe_ftm_test_status);
 
 err_create_entry:
 	debugfs_remove(dir);
@@ -2035,7 +2023,6 @@ struct wcd_cpe_core *wcd_cpe_init(const char *img_fname,
 		goto schedule_dload_work;
 	}
 
-	arch_setup_dma_ops(core->dev, 0, 0, NULL, 0);
 	core->cpe_dump_v_addr = dma_alloc_coherent(core->dev,
 						   core->hw_info.dram_size,
 						   &core->cpe_dump_addr,

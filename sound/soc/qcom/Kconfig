@@ -249,4 +249,11 @@ config RAPHAEL_AUDIO_TECHPACK
 	  PCM devices and mixer controls that the msm-5.4 based vendor audio
 	  HAL of the raphael Android build expects.
 
+config RAPHAEL_WCD_DSP
+	bool "WCD934x sound trigger support for raphael"
+	depends on RAPHAEL_AUDIO_TECHPACK && SPI_QCOM_GENI=y
+	help
+	  Build the WCD934x SPI transport and the GLINK interface used by
+	  the vendor Sound Trigger HAL on raphael.
+
 endif #SND_SOC_QCOM

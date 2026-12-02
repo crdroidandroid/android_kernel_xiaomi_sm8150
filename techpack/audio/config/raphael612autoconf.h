@@ -33,3 +33,7 @@
 #define CONFIG_PINCTRL_WCD 1
 #define CONFIG_AUDIO_EXT_CLK 1
 #include "../compat/include/audio_compat.h"
+
+#ifdef CONFIG_RAPHAEL_WCD_DSP
+#define CONFIG_SND_SOC_WCD_CPE 1
+#endif

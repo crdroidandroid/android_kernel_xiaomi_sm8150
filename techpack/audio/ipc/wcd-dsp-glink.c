@@ -597,7 +597,7 @@ static int wdsp_register_rpmsg(struct platform_device *pdev,
 		if (!wpriv->ch[i])
 			return -ENOMEM;
 
-		strlcpy(wpriv->ch[i]->ch_name, ch_name, RPMSG_NAME_SIZE);
+		strscpy(wpriv->ch[i]->ch_name, ch_name, RPMSG_NAME_SIZE);
 		wpriv->ch[i]->wpriv = wpriv;
 		spin_lock_init(&wpriv->ch[i]->ch_lock);
 	}
@@ -626,7 +626,7 @@ static int wdsp_register_rpmsg(struct platform_device *pdev,
 	wpriv->no_of_channels = no_of_channels;
 	id_table = wdsp_rpmsg_id_table;
 	for (i = 0; i < no_of_channels; i++) {
-		strlcpy(id_table->name, wpriv->ch[i]->ch_name,
+		strscpy(id_table->name, wpriv->ch[i]->ch_name,
 			RPMSG_NAME_SIZE);
 		id_table++;
 	}
@@ -673,7 +673,7 @@ static int wdsp_glink_probe(struct platform_device *pdev)
 		goto err_chrdev;
 	}
 
-	wdev->cls = class_create(THIS_MODULE, WDSP_GLINK_DRIVER_NAME);
+	wdev->cls = class_create(WDSP_GLINK_DRIVER_NAME);
 	if (IS_ERR(wdev->cls)) {
 		ret = PTR_ERR(wdev->cls);
 		dev_err(&pdev->dev, "%s: Failed to create class, err = %d\n",
@@ -690,56 +690,48 @@ static int wdsp_glink_probe(struct platform_device *pdev)
 		goto err_dev_create;
 	}
 
+	ret = wdsp_register_rpmsg(pdev, wdev);
+	if (ret)
+		goto err_destroy_device;
+
 	cdev_init(&wdev->cdev, &wdsp_glink_fops);
 	ret = cdev_add(&wdev->cdev, wdev->dev_num, MINOR_NUMBER_COUNT);
-	if (ret < 0) {
-		dev_err(&pdev->dev, "%s: Failed to register char dev, err = %d\n",
-			__func__, ret);
-		goto err_cdev_add;
-	}
+	if (ret)
+		goto err_unregister_rpmsg;
 
-	ret = wdsp_register_rpmsg(pdev, wdev);
-	if (ret < 0) {
-		dev_err(&pdev->dev, "%s: Failed to register with rpmsg, err = %d\n",
-			__func__, ret);
-		goto err_cdev_add;
-	}
 	platform_set_drvdata(pdev, wpriv);
+	return 0;
 
-	goto done;
-
-err_cdev_add:
+err_unregister_rpmsg:
+	unregister_rpmsg_driver(&wdsp_rpmsg_driver);
+	destroy_workqueue(wpriv->work_queue);
+err_destroy_device:
+	wpriv = NULL;
 	device_destroy(wdev->cls, wdev->dev_num);
 
 err_dev_create:
 	class_destroy(wdev->cls);
 
 err_class:
-	unregister_chrdev_region(0, MINOR_NUMBER_COUNT);
+	unregister_chrdev_region(wdev->dev_num, MINOR_NUMBER_COUNT);
 
 err_chrdev:
 done:
 	return ret;
 }
 
-static int wdsp_glink_remove(struct platform_device *pdev)
+static void wdsp_glink_remove(struct platform_device *pdev)
 {
-	struct wdsp_glink_priv *wpriv = platform_get_drvdata(pdev);
+	struct wdsp_glink_priv *priv = platform_get_drvdata(pdev);
+	struct wdsp_glink_dev *wdev = priv->wdev;
 
+	cdev_del(&wdev->cdev);
 	unregister_rpmsg_driver(&wdsp_rpmsg_driver);
-
-	if (wpriv) {
-		flush_workqueue(wpriv->work_queue);
-		destroy_workqueue(wpriv->work_queue);
-		if (wpriv->wdev) {
-			cdev_del(&wpriv->wdev->cdev);
-			device_destroy(wpriv->wdev->cls, wpriv->wdev->dev_num);
-			class_destroy(wpriv->wdev->cls);
-			unregister_chrdev_region(0, MINOR_NUMBER_COUNT);
-		}
-	}
-
-	return 0;
+	destroy_workqueue(priv->work_queue);
+	device_destroy(wdev->cls, wdev->dev_num);
+	class_destroy(wdev->cls);
+	unregister_chrdev_region(wdev->dev_num, MINOR_NUMBER_COUNT);
+	wpriv = NULL;
 }
 
 static const struct of_device_id wdsp_glink_of_match[] = {
@@ -755,6 +747,8 @@ static struct platform_driver wdsp_glink_driver = {
 		.name   = WDSP_GLINK_DRIVER_NAME,
 		.owner  = THIS_MODULE,
 		.of_match_table = wdsp_glink_of_match,
+		/* Open files reference the state for this built-in device. */
+		.suppress_bind_attrs = true,
 		.suppress_bind_attrs = true,
 	},
 };

@@ -9,8 +9,8 @@
 #include <linux/of.h>
 #include <linux/debugfs.h>
 #include <linux/delay.h>
-#include <linux/dma-mapping.h>
 #include <linux/bitops.h>
+#include <linux/slab.h>
 #include <linux/spi/spi.h>
 #include <linux/regmap.h>
 #include <linux/component.h>
@@ -158,8 +158,6 @@ struct wcd_spi_priv {
 	void *rx_buf;
 
 	/* DMA handles for transfer buffers */
-	dma_addr_t tx_dma;
-	dma_addr_t rx_dma;
 	/* Handle to child (qmi client) device */
 	struct device *ac_dev;
 };
@@ -184,7 +182,7 @@ static void wcd_spi_reinit_xfer(struct spi_transfer *xfer)
 {
 	xfer->tx_buf = NULL;
 	xfer->rx_buf = NULL;
-	xfer->delay_usecs = 0;
+	xfer->delay.value = 0;
 	xfer->len = 0;
 }
 
@@ -516,7 +514,8 @@ static int wcd_spi_cmd_clkreq(struct spi_device *spi)
 	wcd_spi_reinit_xfer(xfer);
 	xfer->tx_buf = tx_buf;
 	xfer->len = WCD_SPI_CMD_CLKREQ_LEN;
-	xfer->delay_usecs = WCD_SPI_CLKREQ_DELAY_USECS;
+	xfer->delay.value = WCD_SPI_CLKREQ_DELAY_USECS;
+	xfer->delay.unit = SPI_DELAY_UNIT_USECS;
 
 	return spi_sync(spi, &wcd_spi->msg1);
 }
@@ -1480,9 +1479,6 @@ static int wcd_spi_component_bind(struct device *dev,
 		goto done;
 	}
 
-	if (wcd_spi_debugfs_init(spi))
-		dev_err(&spi->dev, "%s: Failed debugfs init\n", __func__);
-
 	spi_message_init(&wcd_spi->msg1);
 	spi_message_add_tail(&wcd_spi->xfer1, &wcd_spi->msg1);
 
@@ -1490,25 +1486,20 @@ static int wcd_spi_component_bind(struct device *dev,
 	spi_message_add_tail(&wcd_spi->xfer2[0], &wcd_spi->msg2);
 	spi_message_add_tail(&wcd_spi->xfer2[1], &wcd_spi->msg2);
 
-	/* Pre-allocate the buffers */
-	wcd_spi->tx_buf = dma_alloc_coherent(&spi->dev,
-					      WCD_SPI_RW_MAX_BUF_SIZE,
-					      &wcd_spi->tx_dma, GFP_KERNEL);
-	if (!wcd_spi->tx_buf) {
-		ret = -ENOMEM;
-		goto done;
-	}
+	/* SPI core maps these buffers against the controller for each transfer. */
+	wcd_spi->tx_buf = devm_kzalloc(&spi->dev, WCD_SPI_RW_MAX_BUF_SIZE,
+				      GFP_KERNEL);
+	if (!wcd_spi->tx_buf)
+		return -ENOMEM;
 
-	wcd_spi->rx_buf = dma_alloc_coherent(&spi->dev,
-					      WCD_SPI_RW_MAX_BUF_SIZE,
-					      &wcd_spi->rx_dma, GFP_KERNEL);
-	if (!wcd_spi->rx_buf) {
-		dma_free_coherent(&spi->dev, WCD_SPI_RW_MAX_BUF_SIZE,
-				  wcd_spi->tx_buf, wcd_spi->tx_dma);
-		wcd_spi->tx_buf = NULL;
-		ret = -ENOMEM;
-		goto done;
-	}
+	wcd_spi->rx_buf = devm_kzalloc(&spi->dev, WCD_SPI_RW_MAX_BUF_SIZE,
+				      GFP_KERNEL);
+	if (!wcd_spi->rx_buf)
+		return -ENOMEM;
+
+	if (wcd_spi_debugfs_init(spi))
+		dev_err(&spi->dev, "%s: Failed debugfs init\n", __func__);
+
 done:
 	return ret;
 }
@@ -1521,6 +1512,7 @@ static void wcd_spi_component_unbind(struct device *dev,
 	struct wcd_spi_priv *wcd_spi = spi_get_drvdata(spi);
 	struct wcd_spi_debug_data *dbg_data = &wcd_spi->debug_data;
 
+	cancel_delayed_work_sync(&wcd_spi->clk_dwork);
 	debugfs_remove_recursive(dbg_data->dir);
 	dbg_data->dir = NULL;
 
@@ -1531,10 +1523,6 @@ static void wcd_spi_component_unbind(struct device *dev,
 	spi_transfer_del(&wcd_spi->xfer2[0]);
 	spi_transfer_del(&wcd_spi->xfer2[1]);
 
-	dma_free_coherent(&spi->dev, WCD_SPI_RW_MAX_BUF_SIZE,
-			  wcd_spi->tx_buf, wcd_spi->tx_dma);
-	dma_free_coherent(&spi->dev, WCD_SPI_RW_MAX_BUF_SIZE,
-			  wcd_spi->rx_buf, wcd_spi->rx_dma);
 	wcd_spi->tx_buf = NULL;
 	wcd_spi->rx_buf = NULL;
 }
@@ -1570,13 +1558,6 @@ static int wcd_spi_probe(struct spi_device *spi)
 	mutex_init(&wcd_spi->xfer_mutex);
 	INIT_DELAYED_WORK(&wcd_spi->clk_dwork, wcd_spi_clk_work);
 	init_completion(&wcd_spi->resume_comp);
-	arch_setup_dma_ops(&spi->dev, 0, 0, NULL, true);
-	ret = dma_coerce_mask_and_coherent(&spi->dev, DMA_BIT_MASK(64));
-	if (ret) {
-		dev_err(&spi->dev, "%s: Failed to set the DMA mask, err = %d\n",
-			__func__, ret);
-		goto err_ret;
-	}
 
 	wcd_spi->spi = spi;
 	spi_set_drvdata(spi, wcd_spi);
@@ -1599,7 +1580,7 @@ err_ret:
 	return ret;
 }
 
-static int wcd_spi_remove(struct spi_device *spi)
+static void wcd_spi_remove(struct spi_device *spi)
 {
 	struct wcd_spi_priv *wcd_spi = spi_get_drvdata(spi);
 
@@ -1610,8 +1591,6 @@ static int wcd_spi_remove(struct spi_device *spi)
 
 	devm_kfree(&spi->dev, wcd_spi);
 	spi_set_drvdata(spi, NULL);
-
-	return 0;
 }
 
 #ifdef CONFIG_PM

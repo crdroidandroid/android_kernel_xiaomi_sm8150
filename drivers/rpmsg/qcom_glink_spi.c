@@ -23,7 +23,6 @@
 #include <linux/ipc_logging.h>
 #include <linux/termios.h>
 
-#include <linux/rpmsg/qcom_glink.h>
 
 #include "rpmsg_internal.h"
 #include "qcom_glink_native.h"
@@ -255,7 +254,6 @@ struct glink_channel {
 	int buf_offset;
 	int buf_size;
 
-	unsigned int lsigs;
 	unsigned int rsigs;
 
 	struct completion open_ack;
@@ -421,7 +419,7 @@ static int glink_spi_read(struct glink_spi *glink, u32 src, void *dst,
  *
  * Return: 0 on success, standard Linux error codes on failure.
  */
-static int glink_spi_write(struct glink_spi *glink, void *src, u32 dst,
+static int glink_spi_write(struct glink_spi *glink, const void *src, u32 dst,
 			   size_t size)
 {
 	struct wcd_spi_msg spi_msg = { 0 };
@@ -429,7 +427,8 @@ static int glink_spi_write(struct glink_spi *glink, void *src, u32 dst,
 	if (unlikely(!glink->spi_ops.write_dev))
 		return -EINVAL;
 
-	spi_msg.data = src;
+	/* The SPI write operation only reads the shared message buffer. */
+	spi_msg.data = (void *)src;
 	spi_msg.remote_addr = dst;
 	spi_msg.len = size;
 	return glink->spi_ops.write_dev(glink->spi_ops.spi_dev, &spi_msg);
@@ -721,7 +720,7 @@ static void glink_spi_receive_version(struct glink_spi *glink,
 		break;
 	case GLINK_VERSION_1:
 		glink->features &= features;
-		/* FALLTHROUGH */
+		fallthrough;
 	default:
 		glink_spi_send_version_ack(glink);
 		break;
@@ -754,7 +753,7 @@ static void glink_spi_receive_version_ack(struct glink_spi *glink,
 			break;
 
 		glink->features &= features;
-		/* FALLTHROUGH */
+		fallthrough;
 	default:
 		glink_spi_send_version(glink);
 		break;
@@ -808,7 +807,7 @@ static int glink_spi_send_open_req(struct glink_spi *glink,
 	req.msg.cmd = cpu_to_le16(SPI_CMD_OPEN);
 	req.msg.lcid = cpu_to_le16(channel->lcid);
 	req.msg.length = cpu_to_le16(name_len);
-	strlcpy(req.name, channel->name, GLINK_NAME_SIZE);
+	strscpy(req.name, channel->name, GLINK_NAME_SIZE);
 
 	ret = glink_spi_tx(glink, &req, req_len, NULL, 0, true);
 	if (ret)
@@ -1125,7 +1124,7 @@ static void glink_spi_handle_intent_req(struct glink_spi *glink,
 }
 
 static int glink_spi_send_short(struct glink_channel *channel,
-				void *data, int len,
+				const void *data, int len,
 				struct glink_core_rx_intent *intent, bool wait)
 {
 	struct glink_spi *glink = channel->glink;
@@ -1169,7 +1168,7 @@ static int glink_spi_send_short(struct glink_channel *channel,
 }
 
 static int glink_spi_send_data(struct glink_channel *channel,
-			       void *data, int chunk_size, int left_size,
+			       const void *data, int chunk_size, int left_size,
 			       struct glink_core_rx_intent *intent, bool wait)
 {
 	struct glink_spi *glink = channel->glink;
@@ -1220,7 +1219,7 @@ static int glink_spi_send_data(struct glink_channel *channel,
 }
 
 static int __glink_spi_send(struct glink_channel *channel,
-			    void *data, int len, bool wait)
+			    const void *data, int len, bool wait)
 {
 	struct glink_spi *glink = channel->glink;
 	struct glink_core_rx_intent *intent = NULL;
@@ -1614,7 +1613,7 @@ static void glink_spi_rx_close(struct glink_spi *glink, unsigned int rcid)
 	cancel_work_sync(&channel->intent_work);
 
 	if (channel->rpdev) {
-		strlcpy(chinfo.name, channel->name, sizeof(chinfo.name));
+		strscpy(chinfo.name, channel->name, sizeof(chinfo.name));
 		chinfo.src = RPMSG_ADDR_ANY;
 		chinfo.dst = RPMSG_ADDR_ANY;
 
@@ -1651,51 +1650,18 @@ static void glink_spi_rx_close_ack(struct glink_spi *glink, unsigned int lcid)
 	kref_put(&channel->refcount, glink_spi_channel_release);
 }
 
-static int glink_spi_send(struct rpmsg_endpoint *ept, void *data, int len)
+static int glink_spi_send(struct rpmsg_endpoint *ept, const void *data, int len)
 {
 	struct glink_channel *channel = to_glink_channel(ept);
 
 	return __glink_spi_send(channel, data, len, true);
 }
 
-static int glink_spi_trysend(struct rpmsg_endpoint *ept, void *data, int len)
+static int glink_spi_trysend(struct rpmsg_endpoint *ept, const void *data, int len)
 {
 	struct glink_channel *channel = to_glink_channel(ept);
 
 	return __glink_spi_send(channel, data, len, false);
-}
-
-/**
- * glink_spi_send_signals() - convert a signal  cmd to wire format and transmit
- * @glink:	The transport to transmit on.
- * @channel:	The glink channel
- * @sigs:	The signals to encode.
- *
- * Return: 0 on success or standard Linux error code.
- */
-static int glink_spi_send_signals(struct glink_spi *glink,
-				  struct glink_channel *channel,
-				  u32 sigs)
-{
-	struct glink_msg msg;
-
-	/* convert signals from TIOCM to NATIVE */
-	sigs &= 0x0fff;
-	if (sigs & TIOCM_DTR)
-		sigs |= NATIVE_DTR_SIG;
-	if (sigs & TIOCM_RTS)
-		sigs |= NATIVE_CTS_SIG;
-	if (sigs & TIOCM_CD)
-		sigs |= NATIVE_CD_SIG;
-	if (sigs & TIOCM_RI)
-		sigs |= NATIVE_RI_SIG;
-
-	msg.cmd = cpu_to_le16(SPI_CMD_SIGNALS);
-	msg.param1 = cpu_to_le16(channel->lcid);
-	msg.param2 = cpu_to_le32(sigs);
-
-	GLINK_INFO(glink, "sigs:%d\n", sigs);
-	return glink_spi_tx(glink, &msg, sizeof(msg), NULL, 0, true);
 }
 
 static int glink_spi_handle_signals(struct glink_spi *glink,
@@ -1729,49 +1695,8 @@ static int glink_spi_handle_signals(struct glink_spi *glink,
 	channel->rsigs = signals;
 
 	CH_INFO(channel, "old:%d new:%d\n", old, channel->rsigs);
-	if (channel->ept.sig_cb) {
-		channel->ept.sig_cb(channel->ept.rpdev, channel->ept.priv,
-				    old, channel->rsigs);
-	}
 
 	return 0;
-}
-
-static int glink_spi_get_sigs(struct rpmsg_endpoint *ept)
-{
-	struct glink_channel *channel = to_glink_channel(ept);
-
-	return channel->rsigs;
-}
-
-static int glink_spi_set_sigs(struct rpmsg_endpoint *ept, u32 set, u32 clear)
-{
-	struct glink_channel *channel = to_glink_channel(ept);
-	struct glink_spi *glink = channel->glink;
-
-	u32 sigs = channel->lsigs;
-
-	if (set & TIOCM_DTR)
-		sigs |= TIOCM_DTR;
-	if (set & TIOCM_RTS)
-		sigs |= TIOCM_RTS;
-	if (set & TIOCM_CD)
-		sigs |= TIOCM_CD;
-	if (set & TIOCM_RI)
-		sigs |= TIOCM_RI;
-
-	if (clear & TIOCM_DTR)
-		sigs &= ~TIOCM_DTR;
-	if (clear & TIOCM_RTS)
-		sigs &= ~TIOCM_RTS;
-	if (clear & TIOCM_CD)
-		sigs &= ~TIOCM_CD;
-	if (clear & TIOCM_RI)
-		sigs &= ~TIOCM_RI;
-
-	channel->lsigs = sigs;
-
-	return glink_spi_send_signals(glink, channel, sigs);
 }
 
 /*
@@ -1807,8 +1732,6 @@ static const struct rpmsg_endpoint_ops glink_endpoint_ops = {
 	.destroy_ept = glink_spi_destroy_ept,
 	.send = glink_spi_send,
 	.trysend = glink_spi_trysend,
-	.get_signals = glink_spi_get_sigs,
-	.set_signals = glink_spi_set_sigs,
 };
 
 static void glink_spi_rpdev_release(struct device *dev)
@@ -1867,7 +1790,7 @@ static int glink_spi_rx_open(struct glink_spi *glink, unsigned int rcid,
 		}
 
 		rpdev->ept = &channel->ept;
-		strlcpy(rpdev->id.name, name, RPMSG_NAME_SIZE);
+		strscpy(rpdev->id.name, name, RPMSG_NAME_SIZE);
 		rpdev->src = RPMSG_ADDR_ANY;
 		rpdev->dst = RPMSG_ADDR_ANY;
 		rpdev->ops = &glink_device_ops;
@@ -2301,7 +2224,7 @@ static int glink_spi_cmpnt_event_handler(struct device *dev, void *priv,
 		if (ret)
 			GLINK_ERR(glink, "failed to send version %d\n", ret);
 
-		/* FALLTHROUGH */
+		fallthrough;
 	case WDSP_EVENT_IPC1_INTR:
 		kthread_queue_work(&glink->rx_worker, &glink->rx_work);
 		break;
@@ -2357,6 +2280,7 @@ static void glink_component_unbind(struct device *dev, struct device *master,
 	struct glink_spi *glink = dev_get_drvdata(dev);
 	struct glink_cmpnt *cmpnt = &glink->cmpnt;
 
+	glink_spi_remove(glink);
 	cmpnt->master_dev = NULL;
 	cmpnt->master_ops = NULL;
 }
@@ -2398,7 +2322,7 @@ static void glink_spi_release(struct device *dev)
 	kfree(glink);
 }
 
-struct glink_spi *qcom_glink_spi_register(struct device *parent,
+static struct glink_spi *glink_spi_register(struct device *parent,
 				     struct device_node *node)
 {
 	struct glink_spi *glink;
@@ -2413,11 +2337,14 @@ struct glink_spi *qcom_glink_spi_register(struct device *parent,
 	dev->parent = parent;
 	dev->of_node = node;
 	dev->release = glink_spi_release;
-	dev_set_name(dev, "%s:%s", node->parent->name, node->name);
-	ret = device_register(dev);
+	device_initialize(dev);
+	ret = dev_set_name(dev, "%s:%s", node->parent->name, node->name);
+	if (ret)
+		goto err_put_dev;
+	ret = device_add(dev);
 	if (ret) {
 		pr_err("failed to register glink edge\n");
-		return ERR_PTR(ret);
+		goto err_put_dev;
 	}
 	dev_set_drvdata(dev, glink);
 
@@ -2445,37 +2372,36 @@ struct glink_spi *qcom_glink_spi_register(struct device *parent,
 
 	ret = glink_spi_init_pipe("tx-descriptors", node, &glink->tx_pipe);
 	if (ret)
-		goto err_put_dev;
+		goto err_del_dev;
 
 	ret = glink_spi_init_pipe("rx-descriptors", node, &glink->rx_pipe);
 	if (ret)
-		goto err_put_dev;
-
-	ret = component_add(dev, &glink_component_ops);
-	if (ret) {
-		dev_err(dev, "component_add failed, err = %d\n", ret);
-		goto err_put_dev;
-	}
+		goto err_del_dev;
 
 	glink->ilc = ipc_log_context_create(GLINK_LOG_PAGE_CNT, glink->name, 0);
-
 	glink->rx_task = kthread_run(kthread_worker_fn, &glink->rx_worker,
 				     "spi_%s", glink->name);
 	if (IS_ERR(glink->rx_task)) {
 		ret = PTR_ERR(glink->rx_task);
-		dev_err(dev, "kthread run failed %d\n", ret);
-		goto err_put_dev;
+		goto err_log;
 	}
+
+	ret = component_add(dev, &glink_component_ops);
+	if (ret)
+		goto err_stop_thread;
 
 	return glink;
 
+err_stop_thread:
+	kthread_stop(glink->rx_task);
+err_log:
+	ipc_log_context_destroy(glink->ilc);
+err_del_dev:
+	device_del(dev);
 err_put_dev:
-	dev_set_drvdata(dev, NULL);
 	put_device(dev);
-
 	return ERR_PTR(ret);
 }
-EXPORT_SYMBOL(qcom_glink_spi_register);
 
 static int glink_spi_remove_device(struct device *dev, void *data)
 {
@@ -2519,10 +2445,10 @@ static void glink_spi_remove(struct glink_spi *glink)
 		idr_remove(&glink->lcids, cid);
 	}
 
-	/* Release any defunct local channels, waiting for close-req */
-	idr_for_each_entry(&glink->lcids, channel, cid) {
+	/* Release any defunct remote channels, waiting for close-req */
+	idr_for_each_entry(&glink->rcids, channel, cid) {
 		kref_put(&channel->refcount, glink_spi_channel_release);
-		idr_remove(&glink->lcids, cid);
+		idr_remove(&glink->rcids, cid);
 	}
 
 	idr_destroy(&glink->lcids);
@@ -2538,11 +2464,44 @@ static void glink_spi_remove(struct glink_spi *glink)
 	rx_pipe->length = DEFAULT_FIFO_SIZE;
 }
 
-void qcom_glink_spi_unregister(struct glink_spi *glink)
+static int glink_spi_probe(struct platform_device *pdev)
 {
+	struct glink_spi *glink;
+
+	glink = glink_spi_register(&pdev->dev, pdev->dev.of_node);
+	if (IS_ERR(glink))
+		return PTR_ERR(glink);
+
+	platform_set_drvdata(pdev, glink);
+	return 0;
+}
+
+static void glink_spi_unbind(struct platform_device *pdev)
+{
+	struct glink_spi *glink = platform_get_drvdata(pdev);
+
+	component_del(&glink->dev, &glink_component_ops);
+	glink_spi_remove(glink);
+	kthread_stop(glink->rx_task);
+	ipc_log_context_destroy(glink->ilc);
 	device_unregister(&glink->dev);
 }
-EXPORT_SYMBOL(qcom_glink_spi_unregister);
+
+static const struct of_device_id glink_spi_of_match[] = {
+	{ .compatible = "qcom,glink-spi" },
+	{ }
+};
+MODULE_DEVICE_TABLE(of, glink_spi_of_match);
+
+static struct platform_driver glink_spi_driver = {
+	.probe = glink_spi_probe,
+	.remove = glink_spi_unbind,
+	.driver = {
+		.name = "qcom-glink-spi",
+		.of_match_table = glink_spi_of_match,
+	},
+};
+module_platform_driver(glink_spi_driver);
 
 MODULE_DESCRIPTION("QTI GLINK SPI Transport");
 MODULE_LICENSE("GPL v2");
