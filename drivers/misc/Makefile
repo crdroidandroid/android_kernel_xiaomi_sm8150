@@ -81,3 +81,4 @@ obj-$(CONFIG_WLAN_STATE_CTRL)	+= wlan_state.o
 obj-$(CONFIG_SIMTRAY_STATUS)	+= simtray.o
 obj-$(CONFIG_AKM09970)		+= akm09970.o
 obj-$(CONFIG_TI_DRV8846)	+= drv8846.o
+obj-$(CONFIG_PKVM_IOMMU_TEMPLATE)  += pkvm-iommu-temp/

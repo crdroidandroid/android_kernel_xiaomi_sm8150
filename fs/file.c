@@ -636,6 +636,77 @@ void fd_install(unsigned int fd, struct file *file)
 EXPORT_SYMBOL(fd_install);
 
 /**
+ * fd_uninstall - undo fd_install() of @file at @fd, keeping @fd reserved
+ * @fd: file descriptor to uninstall
+ * @file: file that @fd must currently map to
+ *
+ * If @fd maps to @file in current->files, clear the descriptor table slot to NULL while leaving
+ * @fd's bit set in open_fds. This leaves @fd in the same state as after get_unused_fd_flags(): the
+ * descriptor remains reserved with no file association, and the descriptor table's reference to
+ * @file is transferred to the caller. Task dmabuf accounting is left as is. @fd must later be
+ * either restored with fd_reinstall() or released with put_uninstalled_fd().
+ *
+ * Return: true if @fd mapped to @file and was uninstalled, false otherwise.
+ */
+bool fd_uninstall(unsigned int fd, struct file *file)
+{
+	struct files_struct *files = current->files;
+	bool uninstalled = false;
+
+	spin_lock(&files->file_lock);
+	if (files_lookup_fd_locked(files, fd) == file) {
+		struct fdtable *fdt = files_fdtable(files);
+
+		rcu_assign_pointer(fdt->fd[array_index_nospec(fd, fdt->max_fds)], NULL);
+		uninstalled = true;
+	}
+	spin_unlock(&files->file_lock);
+
+	return uninstalled;
+}
+
+/**
+ * fd_reinstall - undo fd_uninstall()
+ * @fd: file descriptor uninstalled by fd_uninstall()
+ * @file: file that @fd mapped to
+ *
+ * Map @fd to @file again, handing the reference to @file back to the descriptor table.
+ */
+void fd_reinstall(unsigned int fd, struct file *file)
+{
+	struct files_struct *files = current->files;
+	struct fdtable *fdt;
+
+	spin_lock(&files->file_lock);
+	fdt = files_fdtable(files);
+	WARN_ON_ONCE(rcu_access_pointer(fdt->fd[fd]));
+	rcu_assign_pointer(fdt->fd[fd], file);
+	spin_unlock(&files->file_lock);
+}
+
+/**
+ * put_uninstalled_fd - finish closing a file descriptor uninstalled by fd_uninstall()
+ * @fd: file descriptor uninstalled by fd_uninstall()
+ * @file: file that @fd mapped to
+ *
+ * Release @fd and, if @file is a dmabuf, remove its accounting from the task. The caller still
+ * owns the reference to @file that fd_uninstall() transferred to it.
+ */
+void put_uninstalled_fd(unsigned int fd, struct file *file)
+{
+	struct files_struct *files = current->files;
+	struct fdtable *fdt;
+
+	spin_lock(&files->file_lock);
+	fdt = files_fdtable(files);
+	WARN_ON_ONCE(rcu_access_pointer(fdt->fd[fd]));
+	if (!WARN_ON_ONCE(!file) && is_dma_buf_file(file))
+		dma_buf_unaccount_task(file->private_data, files->dmabuf_info);
+	__put_unused_fd(files, fd);
+	spin_unlock(&files->file_lock);
+}
+
+/**
  * file_close_fd_locked - return file associated with fd
  * @files: file struct to retrieve file from
  * @fd: file descriptor to retrieve file for

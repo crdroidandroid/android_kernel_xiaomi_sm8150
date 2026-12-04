@@ -5430,15 +5430,6 @@ static int ufshcd_device_configure(struct scsi_device *sdev,
 	struct ufs_hba *hba = shost_priv(sdev->host);
 	struct request_queue *q = sdev->request_queue;
 
-	/*
-	 * The write order is preserved per MCQ. Without MCQ, auto-hibernation
-	 * may cause write reordering that results in unaligned write errors.
-	 */
-	if (hba->mcq_enabled)
-		lim->features |= BLK_FEAT_ORDERED_HWQ;
-	if (to_hba_priv(hba)->zwor_sup)
-		lim->features |= BLK_FEAT_ZWOR;
-
 	lim->dma_pad_mask = PRDT_DATA_BYTE_COUNT_PAD - 1;
 
 	/*
@@ -5611,7 +5602,7 @@ ufshcd_transfer_rsp_status(struct ufs_hba *hba, struct ufshcd_lrb *lrbp,
 		default:
 			dev_err(hba->dev,
 				"Unexpected request response code = %x\n",
-				result);
+				ufshcd_get_req_rsp(lrbp->ucd_rsp_ptr));
 			result = DID_ERROR << 16;
 			break;
 		}

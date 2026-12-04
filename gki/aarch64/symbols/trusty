@@ -24,6 +24,7 @@
   _dev_info
   _dev_warn
   disable_percpu_irq
+  dma_buf_put
   dma_set_coherent_mask
   dma_set_mask
   dma_unmap_sg_attrs
@@ -160,10 +161,14 @@
   dma_heap_add
   dma_heap_get_dev
   dma_heap_get_name
+  dma_map_page_attrs
   dma_map_sgtable
   __dma_sync_sg_for_cpu
   __dma_sync_sg_for_device
+  dma_unmap_page_attrs
   iommu_get_domain_for_dev
+  kvfree
+  __kvmalloc_node_noprof
   remap_pfn_range
   sg_alloc_table
   __sg_page_iter_next
@@ -221,7 +226,6 @@
   dma_buf_detach
   dma_buf_get
   dma_buf_map_attachment_unlocked
-  dma_buf_put
   dma_buf_unmap_attachment_unlocked
   fget
   finish_wait

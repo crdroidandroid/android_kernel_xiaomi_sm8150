@@ -1000,6 +1000,30 @@ static int ucsi_check_connector_capability(struct ucsi_connector *con)
 	return ret;
 }
 
+#define UCSI_CONSTAT_EXT_ORIENTATION	BIT(6)
+
+struct ucsi_connector_status_v2 {
+	struct ucsi_connector_status status;
+	u8 pd_ver_low;
+	u8 ext_flags;
+} __packed;
+
+static void ucsi_orientation(struct ucsi_connector *con, u8 ext_flags)
+{
+	if (con->ucsi->version < UCSI_VERSION_2_0)
+		return;
+
+	if (!(con->status.flags & UCSI_CONSTAT_CONNECTED)) {
+		typec_set_orientation(con->port, TYPEC_ORIENTATION_NONE);
+		return;
+	}
+
+	if (ext_flags & UCSI_CONSTAT_EXT_ORIENTATION)
+		typec_set_orientation(con->port, TYPEC_ORIENTATION_REVERSE);
+	else
+		typec_set_orientation(con->port, TYPEC_ORIENTATION_NORMAL);
+}
+
 static void ucsi_pwr_opmode_change(struct ucsi_connector *con)
 {
 	switch (UCSI_CONSTAT_PWR_OPMODE(con->status.flags)) {
@@ -1201,6 +1225,9 @@ static void ucsi_handle_connector_change(struct work_struct *work)
 	struct ucsi_connector *con = container_of(work, struct ucsi_connector,
 						  work);
 	struct ucsi *ucsi = con->ucsi;
+	struct ucsi_connector_status_v2 status_v2 = {};
+	void *status_buf = &con->status;
+	size_t status_size = sizeof(con->status);
 	enum typec_role role, prev_role;
 	u64 command;
 	int ret;
@@ -1214,15 +1241,21 @@ static void ucsi_handle_connector_change(struct work_struct *work)
 	prev_role = !!(con->status.flags & UCSI_CONSTAT_PWR_DIR);
 
 	command = UCSI_GET_CONNECTOR_STATUS | UCSI_CONNECTOR_NUMBER(con->num);
+	if (ucsi->version >= UCSI_VERSION_2_0) {
+		status_buf = &status_v2;
+		status_size = sizeof(status_v2);
+	}
 
-	ret = ucsi_send_command_common(ucsi, command, &con->status,
-				       sizeof(con->status), true);
+	ret = ucsi_send_command_common(ucsi, command, status_buf,
+				       status_size, true);
 	if (ret < 0) {
 		dev_err(ucsi->dev, "%s: GET_CONNECTOR_STATUS failed (%d)\n",
 			__func__, ret);
 		clear_bit(EVENT_PENDING, &con->ucsi->flags);
 		goto out_unlock;
 	}
+	if (ucsi->version >= UCSI_VERSION_2_0)
+		con->status = status_v2.status;
 
 	trace_ucsi_connector_change(con->num, &con->status);
 
@@ -1249,6 +1282,7 @@ static void ucsi_handle_connector_change(struct work_struct *work)
 		typec_set_pwr_role(con->port, role);
 		ucsi_port_psy_changed(con);
 		ucsi_partner_change(con);
+		ucsi_orientation(con, status_v2.ext_flags);
 
 		if (con->status.flags & UCSI_CONSTAT_CONNECTED) {
 			ucsi_register_partner(con);
@@ -1541,10 +1575,21 @@ static struct fwnode_handle *ucsi_find_fwnode(struct ucsi_connector *con)
 {
 	struct fwnode_handle *fwnode;
 	int i = 1;
+	int ret;
+	u32 port;
 
-	device_for_each_child_node(con->ucsi->dev, fwnode)
-		if (i++ == con->num)
-			return fwnode;
+	device_for_each_child_node(con->ucsi->dev, fwnode) {
+		ret = fwnode_property_read_u32(fwnode, "reg", &port);
+		if (ret < 0) {
+			if (i == con->num)
+				return fwnode;
+		} else {
+			if (port == con->num - 1)
+				return fwnode;
+		}
+
+		i++;
+	}
 	return NULL;
 }
 
@@ -1552,6 +1597,9 @@ static int ucsi_register_port(struct ucsi *ucsi, struct ucsi_connector *con)
 {
 	struct typec_capability *cap = &con->typec_cap;
 	enum typec_accessory *accessory = cap->accessory;
+	struct ucsi_connector_status_v2 status_v2 = {};
+	void *status_buf = &con->status;
+	size_t status_size = sizeof(con->status);
 	enum usb_role u_role = USB_ROLE_NONE;
 	u64 command;
 	char *name;
@@ -1616,6 +1664,9 @@ static int ucsi_register_port(struct ucsi *ucsi, struct ucsi_connector *con)
 	cap->driver_data = con;
 	cap->ops = &ucsi_ops;
 
+	if (ucsi->version >= UCSI_VERSION_2_0)
+		con->typec_cap.orientation_aware = true;
+
 	if (ucsi->ops->update_connector)
 		ucsi->ops->update_connector(con);
 
@@ -1643,12 +1694,18 @@ static int ucsi_register_port(struct ucsi *ucsi, struct ucsi_connector *con)
 
 	/* Get the status */
 	command = UCSI_GET_CONNECTOR_STATUS | UCSI_CONNECTOR_NUMBER(con->num);
-	ret = ucsi_send_command(ucsi, command, &con->status, sizeof(con->status));
+	if (ucsi->version >= UCSI_VERSION_2_0) {
+		status_buf = &status_v2;
+		status_size = sizeof(status_v2);
+	}
+	ret = ucsi_send_command(ucsi, command, status_buf, status_size);
 	if (ret < 0) {
 		dev_err(ucsi->dev, "con%d: failed to get status\n", con->num);
 		ret = 0;
 		goto out;
 	}
+	if (ucsi->version >= UCSI_VERSION_2_0)
+		con->status = status_v2.status;
 	ret = 0; /* ucsi_send_command() returns length on success */
 
 	if (ucsi->ops->connector_status)
@@ -1676,6 +1733,7 @@ static int ucsi_register_port(struct ucsi *ucsi, struct ucsi_connector *con)
 				  !!(con->status.flags & UCSI_CONSTAT_PWR_DIR));
 		ucsi_register_partner(con);
 		ucsi_pwr_opmode_change(con);
+		ucsi_orientation(con, status_v2.ext_flags);
 		ucsi_port_psy_changed(con);
 		if (con->ucsi->cap.features & UCSI_CAP_GET_PD_MESSAGE)
 			ucsi_get_partner_identity(con);

@@ -1063,6 +1063,7 @@
   strpbrk
 
 # required by system_heap.ko
+  dma_buf_put
   dma_heap_add
   dma_heap_get_dev
   dma_heap_get_name
@@ -1519,3 +1520,9 @@
 # preserved by --additions-only
   down_write
   up_write
+
+# required by pkvm_iommu_temp.ko
+  __pkvm_load_el2_module
+  kvm_iommu_init_hyp
+  kvm_iommu_register_driver
+

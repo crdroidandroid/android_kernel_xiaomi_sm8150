@@ -6,19 +6,29 @@
  * Copyright (C) 2019 Linaro Ltd.
  */
 
+#include <linux/android_kabi.h>
+#include <linux/bug.h>
 #include <linux/cdev.h>
+#include <linux/container_of.h>
 #include <linux/device.h>
 #include <linux/dma-buf.h>
 #include <linux/dma-heap.h>
 #include <linux/err.h>
+#include <linux/file.h>
+#include <linux/fs.h>
 #include <linux/list.h>
 #include <linux/nospec.h>
+#include <linux/overflow.h>
 #include <linux/page_size_compat.h>
+#include <linux/slab.h>
+#include <linux/string.h>
 #include <linux/syscalls.h>
 #include <linux/uaccess.h>
 #include <linux/xarray.h>
 #include <uapi/linux/dma-heap.h>
 #include <trace/hooks/dmabuf.h>
+
+ANDROID_KABI_DECLONLY(files_struct);
 
 #define DEVNAME "dma_heap"
 
@@ -44,8 +54,16 @@ struct dma_heap {
 	struct list_head list;
 	struct cdev heap_cdev;
 	struct kref refcount;
+	ANDROID_KABI_IGNORE(1, bool has_ext_ops);
 	struct device *heap_dev;
 };
+
+static const struct dma_heap_ops_ext *dma_heap_get_ops_ext(struct dma_heap *heap)
+{
+	if (!heap->has_ext_ops)
+		return NULL;
+	return container_of(heap->ops, struct dma_heap_ops_ext, ops);
+}
 
 static LIST_HEAD(heap_list);
 static DEFINE_MUTEX(heap_list_lock);
@@ -167,8 +185,327 @@ static long dma_heap_ioctl_allocate(struct file *file, void *data)
 	return 0;
 }
 
+static bool ranges_overlap(u64 a, size_t a_len, u64 b, size_t b_len, u64 c, size_t c_len)
+{
+	u64 a_end, b_end, c_end;
+
+	if (check_add_overflow(a, (u64)a_len, &a_end) ||
+	    check_add_overflow(b, (u64)b_len, &b_end) ||
+	    check_add_overflow(c, (u64)c_len, &c_end))
+		return true;
+
+	return (a < b_end && b < a_end) || (a < c_end && c < a_end) || (b < c_end && c < b_end);
+}
+
+static int dma_heap_recycle_check_args(const struct dma_heap_recycle_data *data)
+{
+	u32 in_count = data->in_count;
+	u32 out_count = data->out_count;
+	size_t in_fds_bytes, out_lens_bytes, out_fds_bytes;
+
+	if (data->flags)
+		return -EINVAL;
+
+	if (data->fd_flags & ~DMA_HEAP_VALID_FD_FLAGS)
+		return -EINVAL;
+
+	if (data->heap_flags & ~DMA_HEAP_VALID_HEAP_FLAGS)
+		return -EINVAL;
+
+	if (!in_count || in_count > DMA_HEAP_MAX_RECYCLE_BUFS ||
+	    !out_count || out_count > DMA_HEAP_MAX_RECYCLE_BUFS)
+		return -EINVAL;
+
+	in_fds_bytes = array_size(in_count, sizeof(u32));
+	out_lens_bytes = array_size(out_count, sizeof(u64));
+	out_fds_bytes = array_size(out_count, sizeof(u32));
+	if (ranges_overlap(data->in_fds_ptr, in_fds_bytes, data->out_lens_ptr,
+			   out_lens_bytes, data->out_fds_ptr, out_fds_bytes))
+		return -EINVAL;
+
+	return 0;
+}
+
+static u64 *dma_heap_recycle_get_out_lens(u32 out_count, u64 out_lens_ptr)
+{
+	u64 total_out = 0;
+	u64 *out_lens;
+
+	out_lens = memdup_array_user(u64_to_user_ptr(out_lens_ptr), out_count, sizeof(*out_lens));
+	if (IS_ERR(out_lens))
+		return out_lens;
+
+	for (u32 i = 0; i < out_count; i++) {
+		size_t aligned_len;
+
+		if (out_lens[i] > SIZE_MAX)
+			goto err_free;
+		aligned_len = __PAGE_ALIGN((size_t)out_lens[i]);
+		if (!aligned_len)
+			goto err_free;
+		if (check_add_overflow(total_out, (u64)aligned_len, &total_out) ||
+		    total_out > SIZE_MAX)
+			goto err_free;
+		out_lens[i] = aligned_len;
+	}
+
+	return out_lens;
+
+err_free:
+	kfree(out_lens);
+	return ERR_PTR(-EINVAL);
+}
+
+static u32 *dma_heap_recycle_prep_out_fds(u32 out_count, u32 fd_flags, u64 out_fds_ptr)
+{
+	u32 *out_fds;
+	u32 i;
+	int ret;
+
+	out_fds = kmalloc_array(out_count, sizeof(*out_fds), GFP_KERNEL);
+	if (!out_fds)
+		return ERR_PTR(-ENOMEM);
+
+	for (i = 0; i < out_count; i++) {
+		int fd = get_unused_fd_flags(fd_flags);
+
+		if (fd < 0) {
+			ret = fd;
+			goto err_put_fds;
+		}
+		out_fds[i] = fd;
+	}
+
+	if (copy_to_user(u64_to_user_ptr(out_fds_ptr), out_fds,
+			 array_size(out_count, sizeof(*out_fds)))) {
+		ret = -EFAULT;
+		goto err_put_fds;
+	}
+
+	return out_fds;
+
+err_put_fds:
+	while (i--)
+		put_unused_fd(out_fds[i]);
+	kfree(out_fds);
+	return ERR_PTR(ret);
+}
+
+/*
+ * Each donor's references should be its FD table entry (or uninstalled FD reservation) and our
+ * dma_buf_get(). Reject donors with any other reference.
+ */
+static bool is_donor_busy(u32 in_count, struct dma_buf **in_bufs)
+{
+	for (u32 i = 0; i < in_count; i++) {
+		if (file_count(in_bufs[i]->file) != 2)
+			return true;
+	}
+
+	return false;
+}
+
+static struct dma_buf **dma_heap_recycle_get_donors(u32 in_count, const u32 *in_fds)
+{
+	struct dma_buf **in_bufs;
+	u32 i;
+	int ret;
+
+	in_bufs = kmalloc_array(in_count, sizeof(*in_bufs), GFP_KERNEL);
+	if (!in_bufs)
+		return ERR_PTR(-ENOMEM);
+
+	for (i = 0; i < in_count; i++) {
+		in_bufs[i] = dma_buf_get(in_fds[i]);
+		if (IS_ERR(in_bufs[i])) {
+			ret = PTR_ERR(in_bufs[i]);
+			goto err_put;
+		}
+	}
+
+	/* Each donor may be listed only once, whether through the same FD or different ones. */
+	for (i = 1; i < in_count; i++) {
+		for (u32 j = 0; j < i; j++) {
+			if (in_bufs[i] == in_bufs[j]) {
+				ret = -EINVAL;
+				goto err_put_all;
+			}
+		}
+	}
+
+	/* Reject busy donors before preparing any outputs; Pass 2 repeats this check. */
+	if (is_donor_busy(in_count, in_bufs)) {
+		ret = -EBUSY;
+		goto err_put_all;
+	}
+
+	return in_bufs;
+
+err_put_all:
+	i = in_count;
+err_put:
+	while (i--)
+		dma_buf_put(in_bufs[i]);
+	kfree(in_bufs);
+	return ERR_PTR(ret);
+}
+
+static long dma_heap_ioctl_recycle(struct file *file, void *data)
+{
+	struct dma_heap_recycle_data *recycle_data = data;
+	struct dma_heap *heap = file->private_data;
+	const struct dma_heap_ops_ext *ops_ext;
+	u32 in_count = recycle_data->in_count;
+	u32 out_count = recycle_data->out_count;
+	struct dma_buf **in_bufs, **out_bufs;
+	u32 *in_fds, *out_fds;
+	u64 *out_lens;
+	void *recycle_priv;
+	bool need_abort = false;
+	u32 i;
+	int ret;
+
+	ret = dma_heap_recycle_check_args(recycle_data);
+	if (ret)
+		return ret;
+
+	ops_ext = dma_heap_get_ops_ext(heap);
+	if (!ops_ext || !ops_ext->prepare_recycle || !ops_ext->abort_recycle || !ops_ext->recycle)
+		return -EOPNOTSUPP;
+
+	in_fds = memdup_array_user(u64_to_user_ptr(recycle_data->in_fds_ptr),
+				   in_count, sizeof(*in_fds));
+	if (IS_ERR(in_fds))
+		return PTR_ERR(in_fds);
+
+	out_lens = dma_heap_recycle_get_out_lens(out_count, recycle_data->out_lens_ptr);
+	if (IS_ERR(out_lens)) {
+		ret = PTR_ERR(out_lens);
+		goto err_free_in_fds;
+	}
+
+	/*
+	 * Pass 1: Reserve output FDs and copy their numbers to userspace, resolve all donor
+	 * dmabufs, and let the exporter validate the donors and perform every fallible step of
+	 * creating the outputs. No user FD is touched yet.
+	 */
+	out_bufs = kcalloc(out_count, sizeof(*out_bufs), GFP_KERNEL);
+	if (!out_bufs) {
+		ret = -ENOMEM;
+		goto err_free_out_lens;
+	}
+
+	out_fds = dma_heap_recycle_prep_out_fds(out_count, recycle_data->fd_flags,
+						recycle_data->out_fds_ptr);
+	if (IS_ERR(out_fds)) {
+		ret = PTR_ERR(out_fds);
+		goto err_free_out_bufs;
+	}
+
+	in_bufs = dma_heap_recycle_get_donors(in_count, in_fds);
+	if (IS_ERR(in_bufs)) {
+		ret = PTR_ERR(in_bufs);
+		goto err_put_unused_fds;
+	}
+
+	recycle_priv = ops_ext->prepare_recycle(heap, in_count, in_bufs, out_count, out_lens,
+						recycle_data->fd_flags, recycle_data->heap_flags);
+	if (IS_ERR(recycle_priv)) {
+		ret = PTR_ERR(recycle_priv);
+		goto err_put_donors;
+	}
+	need_abort = true;
+
+	/*
+	 * Pass 2: Uninstall the donor FDs so that no new donor reference can be obtained through a
+	 * FD table, keeping their numbers reserved so they can be restored exactly. Then check that
+	 * the uninstalled entry and our dma_buf_get() still hold each donor's only references.
+	 */
+	for (i = 0; i < in_count; i++) {
+		if (!fd_uninstall(in_fds[i], in_bufs[i]->file)) {
+			ret = -EBADF;
+			goto err_reinstall_donor_fds;
+		}
+	}
+
+	/*
+	 * Pairs with the fully ordered refcount increment in __fget_files_rcu(): a FD lookup
+	 * racing with fd_uninstall() either has its reference counted below, or sees the
+	 * uninstalled entry and drops its reference again.
+	 */
+	smp_mb();
+
+	if (is_donor_busy(in_count, in_bufs)) {
+		ret = -EBUSY;
+		goto err_reinstall_all_donor_fds;
+	}
+
+	/*
+	 * Pass 3: Populate the outputs, which take their own references to the donor memory they
+	 * reuse. Once the exporter fills every slot in out_bufs, nothing below can fail: close the
+	 * donor FDs and drop the donors, then publish the outputs. The donors are unaccounted from
+	 * the task before the outputs are accounted to it.
+	 */
+	need_abort = false;
+	ops_ext->recycle(heap, recycle_priv, out_bufs);
+
+	for (i = 0; i < out_count; i++) {
+		if (WARN_ON_ONCE(IS_ERR_OR_NULL(out_bufs[i]))) {
+			ret = -EIO;
+			goto err_put_out_bufs;
+		}
+	}
+
+	for (i = 0; i < in_count; i++) {
+		struct file *donor_file = in_bufs[i]->file;
+
+		put_uninstalled_fd(in_fds[i], donor_file);
+		filp_close(donor_file, current->files);
+		dma_buf_put(in_bufs[i]);
+	}
+	kfree(in_bufs);
+
+	for (i = 0; i < out_count; i++)
+		fd_install(out_fds[i], out_bufs[i]->file);
+
+	ret = 0;
+	goto out_free;
+
+err_put_out_bufs:
+	i = out_count;
+	while (i--) {
+		if (!IS_ERR_OR_NULL(out_bufs[i]))
+			dma_buf_put(out_bufs[i]);
+	}
+err_reinstall_all_donor_fds:
+	i = in_count;
+err_reinstall_donor_fds:
+	while (i--)
+		fd_reinstall(in_fds[i], in_bufs[i]->file);
+	if (need_abort)
+		ops_ext->abort_recycle(heap, recycle_priv);
+err_put_donors:
+	i = in_count;
+	while (i--)
+		dma_buf_put(in_bufs[i]);
+	kfree(in_bufs);
+err_put_unused_fds:
+	i = out_count;
+	while (i--)
+		put_unused_fd(out_fds[i]);
+out_free:
+	kfree(out_fds);
+err_free_out_bufs:
+	kfree(out_bufs);
+err_free_out_lens:
+	kfree(out_lens);
+err_free_in_fds:
+	kfree(in_fds);
+	return ret;
+}
 static unsigned int dma_heap_ioctl_cmds[] = {
 	DMA_HEAP_IOCTL_ALLOC,
+	[_IOC_NR(DMA_HEAP_IOCTL_RECYCLE)] = DMA_HEAP_IOCTL_RECYCLE,
 };
 
 static long dma_heap_ioctl(struct file *file, unsigned int ucmd,
@@ -217,6 +554,9 @@ static long dma_heap_ioctl(struct file *file, unsigned int ucmd,
 	switch (kcmd) {
 	case DMA_HEAP_IOCTL_ALLOC:
 		ret = dma_heap_ioctl_allocate(file, kdata);
+		break;
+	case DMA_HEAP_IOCTL_RECYCLE:
+		ret = dma_heap_ioctl_recycle(file, kdata);
 		break;
 	default:
 		ret = -ENOTTY;
@@ -313,6 +653,8 @@ EXPORT_SYMBOL_GPL(dma_heap_get_name);
 struct dma_heap *dma_heap_add(const struct dma_heap_export_info *exp_info)
 {
 	struct dma_heap *heap, *h, *err_ret;
+	const struct dma_heap_ops *ops;
+	bool has_ext_ops;
 	unsigned int minor;
 	int ret;
 
@@ -321,9 +663,24 @@ struct dma_heap *dma_heap_add(const struct dma_heap_export_info *exp_info)
 		return ERR_PTR(-EINVAL);
 	}
 
-	if (!exp_info->ops || !exp_info->ops->allocate) {
+	has_ext_ops = (unsigned long)exp_info->ops & DMA_HEAP_OPS_EXT_FLAG;
+	ops = (const struct dma_heap_ops *)((unsigned long)exp_info->ops & ~DMA_HEAP_OPS_EXT_FLAG);
+
+	if (!ops || !ops->allocate) {
 		pr_err("dma_heap: Cannot add heap with invalid ops struct\n");
 		return ERR_PTR(-EINVAL);
+	}
+
+	if (has_ext_ops) {
+		const struct dma_heap_ops_ext *ops_ext =
+			container_of(ops, struct dma_heap_ops_ext, ops);
+
+		/* Recycling is optional, but a heap supporting it must provide all of its ops. */
+		if ((ops_ext->prepare_recycle || ops_ext->abort_recycle || ops_ext->recycle) &&
+		    !(ops_ext->prepare_recycle && ops_ext->abort_recycle && ops_ext->recycle)) {
+			pr_err("dma_heap: Cannot add heap with invalid ops struct\n");
+			return ERR_PTR(-EINVAL);
+		}
 	}
 
 	heap = kzalloc(sizeof(*heap), GFP_KERNEL);
@@ -332,7 +689,8 @@ struct dma_heap *dma_heap_add(const struct dma_heap_export_info *exp_info)
 
 	kref_init(&heap->refcount);
 	heap->name = exp_info->name;
-	heap->ops = exp_info->ops;
+	heap->ops = ops;
+	heap->has_ext_ops = has_ext_ops;
 	heap->priv = exp_info->priv;
 
 	/* Find unused minor number */
