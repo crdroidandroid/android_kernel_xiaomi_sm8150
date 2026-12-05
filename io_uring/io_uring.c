@@ -2573,7 +2573,6 @@ struct ext_arg {
 	struct __kernel_timespec __user *ts;
 	const sigset_t __user *sig;
 	ktime_t min_time;
-	bool ts_set;
 	bool iowait;
 };
 

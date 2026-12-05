@@ -8,10 +8,6 @@ struct netdev_xmit {
 #ifdef CONFIG_NET_EGRESS
 	u8  skip_txqueue;
 #endif
-#if IS_ENABLED(CONFIG_NET_ACT_MIRRED)
-	u8			sched_mirred_nest;
-	struct net_device	*sched_mirred_dev[MIRRED_NEST_LIMIT];
-#endif
 #if IS_ENABLED(CONFIG_NETFILTER)
 	u8 nf_xmit_skb_recursion;
 #endif
