@@ -894,6 +894,10 @@ DECLARE_HOOK(android_vh_override_exec_folio_order,
 DECLARE_HOOK(android_vh_unlock_mmap_bypass,
 	TP_PROTO(struct vm_fault *vmf, struct file *fpin, bool *bypass),
 	TP_ARGS(vmf, fpin, bypass));
+struct shrink_control;
+DECLARE_HOOK(android_vh_count_shadow_nodes,
+	TP_PROTO(struct shrink_control *sc, unsigned long *pages),
+	TP_ARGS(sc, pages));
 #endif /* _TRACE_HOOK_MM_H */
 
 /* This part must be outside protection */

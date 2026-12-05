@@ -112,11 +112,20 @@ struct f2fs_comp_option {
 						struct f2fs_load_dmabuf)
 
 /*
- * for F2FS_IOC_LOAD_DMABUF: direct read of a file range into a dma_buf, which
- * the kernel must be able to vmap. The range must be inside the file and the
- * dma_buf. Any offsets and len work, and holes read as zeroes, but only block
- * aligned data is written by the storage DMA alone; the CPU copies or moves
- * the rest. Returns 0 on success.
+ * for F2FS_IOC_LOAD_DMABUF: direct read of a file range into a dma_buf.
+ *
+ * len must not be 0, and the range must be inside the file and the dma_buf.
+ * The offsets and len do not need any alignment, and holes read as zeroes, but
+ * only block aligned data is written by the storage DMA alone; the CPU copies
+ * or moves the rest. depth is the maximum number of chunk reads in flight. It
+ * can be up to 32, and 0 uses the default.
+ *
+ * Returns 0 on success. The file offset of the file is not changed. On error,
+ * the contents of the dma_buf in [dmabuf_offset, dmabuf_offset + len) are
+ * unspecified. EOPNOTSUPP is returned for a dma_buf that f2fs cannot load into,
+ * like one that is not from a dma-heap that f2fs allows, and for a file that
+ * f2fs cannot read this way, like an atomic file or a compressed file with an
+ * unsupported algorithm.
  */
 struct f2fs_load_dmabuf {
 	__s32 dmabuf_fd;	/* dma_buf to load into */
@@ -124,7 +133,7 @@ struct f2fs_load_dmabuf {
 	__u64 file_offset;	/* start offset in the file */
 	__u64 dmabuf_offset;	/* start offset in the dma_buf */
 	__u64 len;		/* length in bytes */
-	__u32 depth;		/* max chunk reads in flight, 0 for default */
+	__u32 depth;		/* max reads in flight (<= 32), 0 for default */
 	__u32 reserved;		/* must be 0 */
 };
 

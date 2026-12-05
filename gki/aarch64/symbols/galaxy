@@ -276,3 +276,15 @@
   netlink_ack
   wake_up_var
   inet_proto_csum_replace_by_diff
+
+# required for failure diagnostics
+  __traceiter_android_vh_mmc_blk_reset
+  __tracepoint_android_vh_mmc_blk_reset
+  __traceiter_android_vh_mmc_attach_sd
+  __tracepoint_android_vh_mmc_attach_sd
+  __traceiter_android_vh_sdhci_get_cd
+  __tracepoint_android_vh_sdhci_get_cd
+  __traceiter_android_vh_mmc_gpio_cd_irqt
+  __tracepoint_android_vh_mmc_gpio_cd_irqt
+  __traceiter_android_vh_mmc_sd_init_card
+  __tracepoint_android_vh_mmc_sd_init_card

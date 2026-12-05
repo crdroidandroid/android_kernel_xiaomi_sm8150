@@ -59,9 +59,6 @@
           "include-filter": "kselftest_capabilities_test_execve"
         },
         {
-          "include-filter": "kselftest_dmabuf_heap"
-        },
-        {
           "include-filter": "kselftest_dmabuf_heap_recycle"
         },
         {

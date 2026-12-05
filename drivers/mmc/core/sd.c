@@ -1425,13 +1425,16 @@ static int mmc_sd_init_card(struct mmc_host *host, u32 ocr,
 	WARN_ON(!host->claimed);
 retry:
 	err = mmc_sd_get_cid(host, ocr, cid, &rocr);
-	if (err)
+	if (err) {
+		trace_android_vh_mmc_sd_init_card(host, err);
 		return err;
+	}
 
 	if (oldcard) {
 		if (memcmp(cid, oldcard->raw_cid, sizeof(cid)) != 0) {
 			pr_debug("%s: Perhaps the card was replaced\n",
 				mmc_hostname(host));
+			trace_android_vh_mmc_sd_init_card(host, -ENOENT);
 			return -ENOENT;
 		}
 
@@ -1441,8 +1444,10 @@ retry:
 		 * Allocate card structure.
 		 */
 		card = mmc_alloc_card(host, &sd_type);
-		if (IS_ERR(card))
+		if (IS_ERR(card)) {
+			trace_android_vh_mmc_sd_init_card(host, PTR_ERR(card));
 			return PTR_ERR(card);
+		}
 
 		card->ocr = ocr;
 		card->type = MMC_TYPE_SD;
@@ -1594,12 +1599,14 @@ cont:
 	}
 
 	host->card = card;
+	trace_android_vh_mmc_sd_init_card(host, 0);
 	return 0;
 
 free_card:
 	if (!oldcard)
 		mmc_remove_card(card);
 
+	trace_android_vh_mmc_sd_init_card(host, err);
 	return err;
 }
 

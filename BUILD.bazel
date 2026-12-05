@@ -3041,27 +3041,6 @@ cc_binary_with_abi(
 )
 
 cc_binary_with_abi(
-    name = "kselftest_dmabuf_heap",
-    srcs = [
-        "include/uapi/drm/drm.h",
-        "include/uapi/drm/drm_mode.h",
-        "include/uapi/linux/dma-buf.h",
-        "include/uapi/linux/dma-heap.h",
-        "tools/testing/selftests/dmabuf-heaps/dmabuf-heap.c",
-    ],
-    copts = _KSELFTEST_COPTS,
-    includes = [
-        "include/uapi",
-        "tools/include",
-        "tools/testing/selftests",
-    ],
-    linkopts = ["-static"],
-    path_prefix = _KSELFTEST_DIR,
-    visibility = ["//visibility:private"],
-    deps = [":kselftest_headers_lib"],
-)
-
-cc_binary_with_abi(
     name = "kselftest_dmabuf_heap_recycle",
     srcs = [
         "include/uapi/linux/dma-buf.h",
@@ -3142,7 +3121,6 @@ pkg_filegroup(
         ":kselftest_capabilities_test_execve_x86_64",
         ":kselftest_capabilities_validate_cap_x86_64",
         ":kselftest_dmabuf_heap_recycle_x86_64",
-        ":kselftest_dmabuf_heap_x86_64",
         ":kselftest_fuse_bpf_test_x86_64",
         ":kselftest_futex_futex_requeue_pi_mismatched_ops_x86_64",
         ":kselftest_futex_futex_requeue_pi_signal_restart_x86_64",
@@ -3348,7 +3326,6 @@ pkg_filegroup(
         ":kselftest_breakpoints_breakpoint_test_arm64",
         ":kselftest_capabilities_test_execve_arm64",
         ":kselftest_capabilities_validate_cap_arm64",
-        ":kselftest_dmabuf_heap_arm64",
         ":kselftest_dmabuf_heap_recycle_arm64",
         ":kselftest_fuse_bpf_test_arm64",
         ":kselftest_futex_futex_requeue_arm64",

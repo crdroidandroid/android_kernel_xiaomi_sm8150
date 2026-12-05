@@ -21,10 +21,13 @@
 #include <linux/file.h>
 #include <linux/nls.h>
 #include <linux/sched/signal.h>
+#include <linux/sched/xacct.h>
 #include <linux/fileattr.h>
 #include <linux/fadvise.h>
 #include <linux/iomap.h>
 #include <linux/dma-buf.h>
+#include <linux/fsnotify.h>
+#include <linux/vmalloc.h>
 
 #include "f2fs.h"
 #include "node.h"
@@ -38,6 +41,8 @@
 
 #undef CREATE_TRACE_POINTS
 #include <trace/hooks/fs.h>
+
+MODULE_IMPORT_NS(DMA_BUF);
 
 static int fill_zero(struct inode *inode, pgoff_t index,
 					loff_t start, loff_t len);
@@ -4762,7 +4767,374 @@ out:
 	return ret;
 }
 
-static int f2fs_ioc_load_dmabuf(struct file *filp, unsigned long arg);
+/*
+ * The range is read in chunks with up to depth async direct I/Os in flight,
+ * F2FS_DMABUF_DEF_DEPTH unless the caller asks for another depth. Chunks keep
+ * bios small: a kvec of physically contiguous pages makes huge bios, and every
+ * split of a bio makes blk-crypto check every page of the rest again. The CPU
+ * moves a finished chunk while the next ones are read.
+ */
+#define F2FS_DMABUF_CHUNK	SZ_4M
+#define F2FS_DMABUF_DEF_DEPTH	4
+#define F2FS_DMABUF_MAX_DEPTH	32
+
+struct f2fs_dmabuf_chunk {
+	struct kiocb iocb;
+	struct iov_iter iter;
+	struct completion done;
+	ssize_t ret;
+	u64 off;		/* offset in the read range */
+	u64 len;
+};
+
+static void f2fs_dmabuf_chunk_done(struct kiocb *iocb, long ret)
+{
+	struct f2fs_dmabuf_chunk *c =
+		container_of(iocb, struct f2fs_dmabuf_chunk, iocb);
+
+	c->ret = ret;
+	complete(&c->done);
+}
+
+/*
+ * reads the next len bytes of iter at pos, returns true if the read was queued
+ * and will complete asynchronously
+ */
+static bool f2fs_dmabuf_chunk_issue(struct f2fs_dmabuf_chunk *c,
+				    struct file *filp, struct iov_iter *iter,
+				    loff_t pos, u64 off, u64 len)
+{
+	ssize_t ret;
+
+	c->off = off;
+	c->len = len;
+	c->iter = *iter;
+	iov_iter_truncate(&c->iter, len);
+	iov_iter_advance(iter, len);
+	init_completion(&c->done);
+	init_sync_kiocb(&c->iocb, filp);
+	c->iocb.ki_pos = pos;
+	/* a buffered fallback must not leave the page cache populated */
+	c->iocb.ki_flags |= IOCB_DIRECT | IOCB_DONTCACHE;
+	c->iocb.ki_complete = f2fs_dmabuf_chunk_done;
+
+	ret = vfs_iocb_iter_read(filp, &c->iocb, &c->iter);
+	if (ret == -EIOCBQUEUED)
+		return true;
+	f2fs_dmabuf_chunk_done(&c->iocb, ret);
+	return false;
+}
+
+/*
+ * A chunk came back short. A buffered read returns what it read before an
+ * error, so read the rest again synchronously to get that error. The read
+ * starts at the block that the chunk stopped in, so that it is block aligned.
+ * Returns 0 when the chunk is complete, and -EINVAL when the file ends before
+ * need.
+ */
+static int f2fs_dmabuf_chunk_reread(struct f2fs_dmabuf_chunk *c,
+				    struct file *filp, const struct kvec *iov,
+				    unsigned int nr, u64 total, loff_t start,
+				    u64 need)
+{
+	u64 blksize = i_blocksize(file_inode(filp));
+	u64 done = c->ret, from;
+	ssize_t ret;
+
+	while (done < c->len && c->off + done < need) {
+		from = round_down(done, blksize);
+		iov_iter_kvec(&c->iter, ITER_DEST, iov, nr, total);
+		iov_iter_advance(&c->iter, c->off + from);
+		iov_iter_truncate(&c->iter, c->len - from);
+		init_sync_kiocb(&c->iocb, filp);
+		c->iocb.ki_pos = start + c->off + from;
+		c->iocb.ki_flags |= IOCB_DIRECT | IOCB_DONTCACHE;
+
+		ret = vfs_iocb_iter_read(filp, &c->iocb, &c->iter);
+		if (ret < 0)
+			return ret;
+		/* no progress, the file ends here */
+		if (from + ret <= done)
+			return -EINVAL;
+		done = from + ret;
+	}
+	return 0;
+}
+
+/*
+ * The exporters in f2fs_dmabuf_exporters[] must vmap memory that has struct
+ * pages. The block layer gets the pages of a kvec with vmalloc_to_page() or
+ * virt_to_page(), and the layers below it may access them through the linear
+ * map, so check that every page is in the linear map. MEMBLOCK_NOMAP memory,
+ * for example, is not.
+ */
+static bool f2fs_dmabuf_pages_ok(const u8 *addr, u64 len)
+{
+	const u8 *p = PTR_ALIGN_DOWN(addr, PAGE_SIZE);
+	const u8 *end = addr + len;
+	struct page *page;
+	unsigned long pfn;
+
+	for (; p < end; p += PAGE_SIZE) {
+		if (is_vmalloc_addr(p))
+			page = vmalloc_to_page(p);
+		else if (virt_addr_valid(p))
+			page = virt_to_page(p);
+		else
+			return false;
+		if (!page)
+			return false;
+		pfn = page_to_pfn(page);
+		if (!pfn_valid(pfn) || PageHighMem(page) ||
+		    is_zone_device_page(page) ||
+		    !virt_addr_valid(page_address(page)))
+			return false;
+		cond_resched();
+	}
+	return true;
+}
+
+/*
+ * The direct I/O writes the pages of the dma_buf, so the exporter must back
+ * the dma_buf with struct pages, keep them allocated and in place until the
+ * dma_buf is released, and vmap them as cached normal memory. f2fs cannot
+ * check that, so only the exporters that are known to do so are accepted.
+ * exp_name is set by the exporter when it exports the dma_buf, and userspace
+ * cannot change it.
+ */
+static const char * const f2fs_dmabuf_exporters[] = {
+	"system",
+	"edge-compute",
+};
+
+static bool f2fs_dmabuf_exporter_ok(const struct dma_buf *dmabuf)
+{
+	return dmabuf->exp_name &&
+	       match_string(f2fs_dmabuf_exporters,
+			    ARRAY_SIZE(f2fs_dmabuf_exporters),
+			    dmabuf->exp_name) >= 0;
+}
+
+/*
+ * F2FS_IOC_LOAD_DMABUF: direct read of a file range into a dma_buf.
+ *
+ * The dma_buf is mapped with dma_buf_vmap(), and inside
+ * dma_buf_begin/end_cpu_access() the file range is read into that mapping
+ * with vfs_iocb_iter_read() and IOCB_DIRECT, so the storage DMA writes the
+ * buffer and the data does not go through the page cache. What the CPU has to
+ * write, like zeroes for holes or a buffered fallback for files that cannot
+ * use direct I/O, goes through the same mapping.
+ *
+ * Only a dma_buf from an exporter in f2fs_dmabuf_exporters[] is accepted, and
+ * any other gets -EOPNOTSUPP. In addition, the mapping must be page aligned
+ * and not I/O memory, and every page of the range must be in the linear map.
+ *
+ * Direct I/O needs block alignment, so when file_offset, dmabuf_offset or len
+ * is not block aligned:
+ *  - the partial first block and up to two blocks at the end are read into a
+ *    bounce buffer, and
+ *  - if file_offset and dmabuf_offset are at different offsets in a block, the
+ *    middle is read to the next block aligned place in the dma_buf and then
+ *    moved back to where it belongs.
+ * The read never writes the dma_buf outside the requested range. It is done in
+ * F2FS_DMABUF_CHUNK chunks, and each chunk is moved while the next are read.
+ * A fatal signal stops issuing chunks; the ones in flight are waited for.
+ */
+static int f2fs_ioc_load_dmabuf(struct file *filp, unsigned long arg)
+{
+	struct inode *inode = file_inode(filp);
+	u64 blksize = i_blocksize(inode);
+	struct f2fs_load_dmabuf req;
+	struct dma_buf *dmabuf;
+	struct iosys_map map;
+	struct page *bounce = NULL;
+	struct f2fs_dmabuf_chunk *chunks = NULL;
+	struct kvec iov[3];
+	struct iov_iter iter;
+	unsigned int nr = 0, issued = 0, finished = 0, depth;
+	u64 total, hb, off = 0;
+	u64 head, start, end, mid, dst, land, nmid, ntail, tboff, nbounce;
+	u64 need, isize;
+	u8 *va, *b = NULL;
+	bool queued = false;
+	int err, err2;
+
+	if (copy_from_user(&req, (void __user *)arg, sizeof(req)))
+		return -EFAULT;
+	if (req.flags || req.reserved || !req.len ||
+	    req.depth > F2FS_DMABUF_MAX_DEPTH)
+		return -EINVAL;
+	depth = req.depth ? req.depth : F2FS_DMABUF_DEF_DEPTH;
+	if (!(filp->f_mode & FMODE_READ))
+		return -EBADF;
+	if (!S_ISREG(inode->i_mode))
+		return -EINVAL;
+	if (req.file_offset >= inode->i_sb->s_maxbytes)
+		return -EINVAL;
+
+	dmabuf = dma_buf_get(req.dmabuf_fd);
+	if (IS_ERR(dmabuf))
+		return PTR_ERR(dmabuf);
+
+	err = -EOPNOTSUPP;
+	if (!f2fs_dmabuf_exporter_ok(dmabuf))
+		goto out_put;
+	err = -EBADF;
+	if (!(dmabuf->file->f_mode & FMODE_WRITE))
+		goto out_put;
+	/* the LSM and fsnotify checks for writing the dma_buf */
+	err = rw_verify_area(WRITE, dmabuf->file, NULL, 0);
+	if (err)
+		goto out_put;
+	err = -EINVAL;
+	if (req.dmabuf_offset > dmabuf->size ||
+	    req.len > dmabuf->size - req.dmabuf_offset)
+		goto out_put;
+	isize = i_size_read(inode);
+	if (req.file_offset >= isize || req.len > isize - req.file_offset)
+		goto out_put;
+
+	/*
+	 * File range [start, end) is read: [start, mid) into the bounce buffer
+	 * if file_offset is not block aligned, then nmid bytes to land in the
+	 * dma_buf, then ntail bytes into the bounce buffer. The data read to
+	 * land belongs at dst.
+	 */
+	head = req.file_offset & (blksize - 1);
+	start = req.file_offset - head;
+	end = round_up(req.file_offset + req.len, blksize);
+	mid = start + (head ? blksize : 0);
+	dst = req.dmabuf_offset + (mid - req.file_offset);
+	land = round_up(dst, blksize);
+	nmid = 0;
+	if (req.dmabuf_offset + req.len > land)
+		nmid = min(end - mid, round_down(req.dmabuf_offset + req.len -
+						 land, blksize));
+	ntail = end - mid - nmid;
+	tboff = head ? blksize : 0;	/* the tail follows the head block */
+	nbounce = tboff + ntail;
+
+	if (nbounce) {
+		err = -ENOMEM;
+		bounce = alloc_pages(GFP_KERNEL | __GFP_ZERO,
+				     get_order(nbounce));
+		if (!bounce)
+			goto out_put;
+		b = page_address(bounce);
+	}
+
+	err = dma_buf_vmap_unlocked(dmabuf, &map);
+	if (err) {
+		/* a dma_buf that the kernel cannot map is not supported */
+		if (err != -ENOMEM)
+			err = -EOPNOTSUPP;
+		goto out_free;
+	}
+	err = -EOPNOTSUPP;
+	if (map.is_iomem)
+		goto out_vunmap;
+	va = map.vaddr;
+	/* the whole range is checked once, before any I/O is issued */
+	if (!PAGE_ALIGNED(va) ||
+	    !f2fs_dmabuf_pages_ok(va + req.dmabuf_offset, req.len))
+		goto out_vunmap;
+	/* the mapping is accessed only inside begin/end_cpu_access */
+	err = dma_buf_begin_cpu_access(dmabuf, DMA_BIDIRECTIONAL);
+	if (err)
+		goto out_vunmap;
+
+	if (head)
+		iov[nr++] = (struct kvec){ b, blksize };
+	if (nmid)
+		iov[nr++] = (struct kvec){ va + land, nmid };
+	if (ntail)
+		iov[nr++] = (struct kvec){ b + tboff, ntail };
+	iov_iter_kvec(&iter, ITER_DEST, iov, nr, end - start);
+
+	total = end - start;
+	chunks = kcalloc(depth, sizeof(*chunks), GFP_KERNEL);
+	err = -ENOMEM;
+	if (!chunks)
+		goto out_end;
+	err = 0;
+	hb = head ? blksize : 0;	/* the middle starts after the head */
+	need = req.file_offset + req.len - start;
+
+	/* chunks are reaped in issue order so moves happen in order */
+	while (finished < issued || (off < total && !err)) {
+		struct f2fs_dmabuf_chunk *c;
+		u64 a, z;
+
+		while (off < total && !err &&
+		       issued - finished < depth) {
+			u64 n = min_t(u64, total - off, F2FS_DMABUF_CHUNK);
+
+			if (fatal_signal_pending(current)) {
+				err = -EINTR;
+				break;
+			}
+			c = &chunks[issued % depth];
+			if (f2fs_dmabuf_chunk_issue(c, filp, &iter,
+						    start + off, off, n))
+				queued = true;
+			else if (c->ret < 0)
+				err = c->ret;
+			issued++;
+			off += n;
+		}
+		if (finished == issued)
+			break;
+		c = &chunks[finished % depth];
+		wait_for_completion(&c->done);
+		finished++;
+		if (err)
+			continue;
+		if (c->ret < 0) {
+			err = c->ret;
+			continue;
+		}
+		if (c->ret < c->len && c->off + c->ret < need) {
+			err = f2fs_dmabuf_chunk_reread(c, filp, iov, nr, total,
+						       start, need);
+			if (err)
+				continue;
+		}
+		if (land == dst)
+			continue;
+		/* move the middle of this chunk, later chunks land behind it */
+		a = max(c->off, hb);
+		z = min(c->off + c->len, hb + nmid);
+		if (a < z)
+			memmove(va + dst + (a - hb), va + land + (a - hb),
+				z - a);
+	}
+
+	if (!err) {
+		if (head)
+			memcpy(va + req.dmabuf_offset, b + head,
+			       min(blksize - head, req.len));
+		if (ntail)
+			memcpy(va + dst + nmid, b + tboff,
+			       req.file_offset + req.len - mid - nmid);
+		/* vfs_iocb_iter_read() reports only the reads that completed */
+		if (queued)
+			fsnotify_access(filp);
+		add_rchar(current, req.len);
+	}
+	kfree(chunks);
+out_end:
+	err2 = dma_buf_end_cpu_access(dmabuf, DMA_BIDIRECTIONAL);
+	if (!err)
+		err = err2;
+out_vunmap:
+	dma_buf_vunmap_unlocked(dmabuf, &map);
+out_free:
+	if (bounce)
+		__free_pages(bounce, get_order(nbounce));
+out_put:
+	dma_buf_put(dmabuf);
+	return err;
+}
 
 static long __f2fs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
@@ -4868,7 +5240,9 @@ long f2fs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 
 	if (unlikely(f2fs_cp_error(F2FS_I_SB(file_inode(filp)))))
 		return -EIO;
-	if (!f2fs_is_checkpoint_ready(F2FS_I_SB(file_inode(filp))))
+	/* F2FS_IOC_LOAD_DMABUF only reads, so like read() it needs no space */
+	if (cmd != F2FS_IOC_LOAD_DMABUF &&
+	    !f2fs_is_checkpoint_ready(F2FS_I_SB(file_inode(filp))))
 		return -ENOSPC;
 
 	trace_android_vh_f2fs_customized_ioctl(filp, cmd, arg, &ret, &ioctl_done);
@@ -4982,237 +5356,6 @@ static ssize_t f2fs_dio_read_iter(struct kiocb *iocb, struct iov_iter *to)
 out:
 	trace_f2fs_direct_IO_exit(inode, pos, count, READ, ret);
 	return ret;
-}
-
-static ssize_t f2fs_file_read_iter(struct kiocb *iocb, struct iov_iter *to);
-
-/*
- * The range is read in chunks with up to depth async direct I/Os in flight,
- * F2FS_DMABUF_DEF_DEPTH unless the caller asks for another depth. Chunks keep
- * bios small: a kvec of physically contiguous pages makes huge bios, and every
- * split of a bio makes blk-crypto check every page of the rest again. The CPU
- * moves a finished chunk while the next ones are read.
- */
-#define F2FS_DMABUF_CHUNK	SZ_4M
-#define F2FS_DMABUF_DEF_DEPTH	4
-#define F2FS_DMABUF_MAX_DEPTH	32
-
-struct f2fs_dmabuf_chunk {
-	struct kiocb iocb;
-	struct iov_iter iter;
-	struct completion done;
-	ssize_t ret;
-	u64 off;		/* offset in the read range */
-	u64 len;
-};
-
-static void f2fs_dmabuf_chunk_done(struct kiocb *iocb, long ret)
-{
-	struct f2fs_dmabuf_chunk *c =
-		container_of(iocb, struct f2fs_dmabuf_chunk, iocb);
-
-	c->ret = ret;
-	complete(&c->done);
-}
-
-/* reads the next len bytes of iter at pos asynchronously */
-static void f2fs_dmabuf_chunk_issue(struct f2fs_dmabuf_chunk *c,
-				    struct file *filp, struct iov_iter *iter,
-				    loff_t pos, u64 off, u64 len)
-{
-	ssize_t ret;
-
-	c->off = off;
-	c->len = len;
-	c->iter = *iter;
-	iov_iter_truncate(&c->iter, len);
-	iov_iter_advance(iter, len);
-	init_completion(&c->done);
-	init_sync_kiocb(&c->iocb, filp);
-	c->iocb.ki_pos = pos;
-	c->iocb.ki_flags |= IOCB_DIRECT;
-	c->iocb.ki_complete = f2fs_dmabuf_chunk_done;
-
-	ret = f2fs_file_read_iter(&c->iocb, &c->iter);
-	if (ret != -EIOCBQUEUED)
-		f2fs_dmabuf_chunk_done(&c->iocb, ret);
-}
-
-/*
- * F2FS_IOC_LOAD_DMABUF: direct read of a file range into a dma_buf.
- *
- * Like wrapfd, the dma_buf is vmapped inside dma_buf_begin/end_cpu_access()
- * and read with f2fs_file_read_iter() and IOCB_DIRECT, so the storage DMA
- * writes the buffer. What the CPU has to write, like zeroes for holes or a
- * buffered fallback, goes through the same mapping, except
- * blk-crypto-fallback, which decrypts through the linear map and so needs a
- * cached buffer.
- *
- * Direct I/O needs block alignment, so when file_offset, dmabuf_offset or len
- * is not block aligned:
- *  - the partial first and last blocks are read into a bounce buffer, and
- *  - if file_offset and dmabuf_offset are at different offsets in a block, the
- *    middle is read to the next block aligned place in the dma_buf and then
- *    moved back to where it belongs.
- * The read never writes the dma_buf outside the requested range. It is done in
- * F2FS_DMABUF_CHUNK chunks, and each chunk is moved while the next are read.
- */
-static int f2fs_ioc_load_dmabuf(struct file *filp, unsigned long arg)
-{
-	struct inode *inode = file_inode(filp);
-	u64 blksize = i_blocksize(inode);
-	struct f2fs_load_dmabuf req;
-	struct dma_buf *dmabuf;
-	struct iosys_map map;
-	struct page *bounce = NULL;
-	struct f2fs_dmabuf_chunk *chunks = NULL;
-	struct kvec iov[3];
-	struct iov_iter iter;
-	unsigned int nr = 0, issued = 0, finished = 0, depth;
-	u64 total, hb, off = 0;
-	u64 head, start, end, mid, dst, land, nmid, ntail, tboff, nbounce;
-	u64 need;
-	u8 *va, *b = NULL;
-	int err, err2;
-
-	if (copy_from_user(&req, (void __user *)arg, sizeof(req)))
-		return -EFAULT;
-	if (req.flags || req.reserved || !req.len || req.len > MAX_RW_COUNT ||
-	    req.depth > F2FS_DMABUF_MAX_DEPTH)
-		return -EINVAL;
-	depth = req.depth ? req.depth : F2FS_DMABUF_DEF_DEPTH;
-	if (!(filp->f_mode & FMODE_READ))
-		return -EBADF;
-	if (!S_ISREG(inode->i_mode))
-		return -EINVAL;
-	if (req.file_offset >= inode->i_sb->s_maxbytes)
-		return -EINVAL;
-
-	dmabuf = dma_buf_get(req.dmabuf_fd);
-	if (IS_ERR(dmabuf))
-		return PTR_ERR(dmabuf);
-
-	err = -EBADF;
-	if (!(dmabuf->file->f_mode & FMODE_WRITE))
-		goto out_put;
-	err = -EINVAL;
-	if (req.dmabuf_offset > dmabuf->size ||
-	    req.len > dmabuf->size - req.dmabuf_offset)
-		goto out_put;
-	if (req.file_offset + req.len > i_size_read(inode))
-		goto out_put;
-
-	/*
-	 * File range [start, end) is read: [start, mid) into the bounce buffer
-	 * if file_offset is not block aligned, then nmid bytes to land in the
-	 * dma_buf, then ntail bytes into the bounce buffer. The data read to
-	 * land belongs at dst.
-	 */
-	head = req.file_offset & (blksize - 1);
-	start = req.file_offset - head;
-	end = round_up(req.file_offset + req.len, blksize);
-	mid = start + (head ? blksize : 0);
-	dst = req.dmabuf_offset + (mid - req.file_offset);
-	land = round_up(dst, blksize);
-	nmid = 0;
-	if (req.dmabuf_offset + req.len > land)
-		nmid = min(end - mid, round_down(req.dmabuf_offset + req.len -
-						 land, blksize));
-	ntail = end - mid - nmid;
-	tboff = head ? blksize : 0;	/* the tail follows the head block */
-	nbounce = tboff + ntail;
-
-	if (nbounce) {
-		err = -ENOMEM;
-		bounce = alloc_pages(GFP_KERNEL, get_order(nbounce));
-		if (!bounce)
-			goto out_put;
-		b = page_address(bounce);
-	}
-
-	err = dma_buf_begin_cpu_access(dmabuf, DMA_BIDIRECTIONAL);
-	if (err)
-		goto out_free;
-	/* a dma_buf that the kernel cannot map is not supported */
-	err = -EOPNOTSUPP;
-	if (dma_buf_vmap_unlocked(dmabuf, &map))
-		goto out_end;
-	if (map.is_iomem)
-		goto out_vunmap;
-	va = map.vaddr;
-
-	if (head)
-		iov[nr++] = (struct kvec){ b, blksize };
-	if (nmid)
-		iov[nr++] = (struct kvec){ va + land, nmid };
-	if (ntail)
-		iov[nr++] = (struct kvec){ b + tboff, ntail };
-	iov_iter_kvec(&iter, ITER_DEST, iov, nr, end - start);
-
-	total = end - start;
-	chunks = kcalloc(depth, sizeof(*chunks), GFP_KERNEL);
-	err = -ENOMEM;
-	if (!chunks)
-		goto out_vunmap;
-	err = 0;
-	hb = head ? blksize : 0;	/* the middle starts after the head */
-	need = req.file_offset + req.len - start;
-
-	/* chunks finish in order of issue, the moves must also be in order */
-	while (finished < issued || (off < total && !err)) {
-		struct f2fs_dmabuf_chunk *c;
-		u64 a, z;
-
-		while (off < total && !err &&
-		       issued - finished < depth) {
-			u64 n = min_t(u64, total - off, F2FS_DMABUF_CHUNK);
-
-			c = &chunks[issued % depth];
-			f2fs_dmabuf_chunk_issue(c, filp, &iter, start + off,
-						off, n);
-			issued++;
-			off += n;
-		}
-		c = &chunks[finished % depth];
-		wait_for_completion(&c->done);
-		finished++;
-		if (c->ret < 0 || (c->ret < c->len && c->off + c->ret < need)) {
-			/* error, or the file was truncated */
-			if (!err)
-				err = c->ret < 0 ? c->ret : -EINVAL;
-			continue;
-		}
-		if (err || land == dst)
-			continue;
-		/* move the middle of this chunk, later chunks land behind it */
-		a = max(c->off, hb);
-		z = min(c->off + c->len, hb + nmid);
-		if (a < z)
-			memmove(va + dst + (a - hb), va + land + (a - hb),
-				z - a);
-	}
-
-	if (!err) {
-		if (head)
-			memcpy(va + req.dmabuf_offset, b + head,
-			       min(blksize - head, req.len));
-		if (ntail)
-			memcpy(va + dst + nmid, b + tboff,
-			       req.file_offset + req.len - mid - nmid);
-	}
-	kfree(chunks);
-out_vunmap:
-	dma_buf_vunmap_unlocked(dmabuf, &map);
-out_end:
-	err2 = dma_buf_end_cpu_access(dmabuf, DMA_BIDIRECTIONAL);
-	if (!err)
-		err = err2;
-out_free:
-	if (bounce)
-		__free_pages(bounce, get_order(nbounce));
-out_put:
-	dma_buf_put(dmabuf);
-	return err;
 }
 
 static void f2fs_trace_rw_file_path(struct file *file, loff_t pos, size_t count,
@@ -5784,7 +5927,9 @@ long f2fs_compat_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	if (unlikely(f2fs_cp_error(F2FS_I_SB(file_inode(file)))))
 		return -EIO;
-	if (!f2fs_is_checkpoint_ready(F2FS_I_SB(file_inode(file))))
+	/* F2FS_IOC_LOAD_DMABUF only reads, so like read() it needs no space */
+	if (cmd != F2FS_IOC_LOAD_DMABUF &&
+	    !f2fs_is_checkpoint_ready(F2FS_I_SB(file_inode(file))))
 		return -ENOSPC;
 
 	switch (cmd) {
