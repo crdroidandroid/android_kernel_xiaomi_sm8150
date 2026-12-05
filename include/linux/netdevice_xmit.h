@@ -8,9 +8,6 @@ struct netdev_xmit {
 #ifdef CONFIG_NET_EGRESS
 	u8  skip_txqueue;
 #endif
-#if IS_ENABLED(CONFIG_NETFILTER)
-	u8 nf_xmit_skb_recursion;
-#endif
 };
 
 #endif

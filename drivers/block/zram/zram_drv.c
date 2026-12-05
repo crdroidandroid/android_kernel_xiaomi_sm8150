@@ -1881,7 +1881,6 @@ static void *zram_block_state_start(struct seq_file *seq, loff_t *pos)
 {
 	struct zram *zram = seq->private;
 	unsigned long nr_pages;
-	struct timespec64 ts;
 
 	down_read(&zram->init_lock);
 	if (!init_done(zram))
