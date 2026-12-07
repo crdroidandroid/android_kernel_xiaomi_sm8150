@@ -615,6 +615,12 @@ struct msm_vidc_cb_event {
 	u32 profile;
 	u32 level;
 	u32 entropy_mode;
+	/* visible rectangle (HFI_INDEX_EXTRADATA_INPUT_CROP), if reported */
+	bool crop_valid;
+	u32 crop_left;
+	u32 crop_top;
+	u32 crop_width;
+	u32 crop_height;
 #ifdef CONFIG_MSMNILE_SUPPORT
 	u32 max_dpb_count;
 	u32 max_ref_frames;

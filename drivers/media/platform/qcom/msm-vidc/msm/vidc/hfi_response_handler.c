@@ -280,16 +280,32 @@ static int hfi_process_sess_evt_seq_changed(u32 device_id,
 					sizeof(struct hfi_buffer_requirements);
 				break;
 			case HFI_INDEX_EXTRADATA_INPUT_CROP:
+			{
+				struct hfi_index_extradata_input_crop_payload
+					*crop;
+
 				if (!validate_pkt_size(rem_size, sizeof(struct
 				     hfi_index_extradata_input_crop_payload)))
 					return -E2BIG;
 				data_ptr = data_ptr + sizeof(u32);
+				crop = (struct
+					hfi_index_extradata_input_crop_payload *)
+					data_ptr;
+				event_notify.crop_valid = true;
+				event_notify.crop_left = crop->left;
+				event_notify.crop_top = crop->top;
+				event_notify.crop_width = crop->width;
+				event_notify.crop_height = crop->height;
+				s_vpr_hp(sid, "seq: crop %u,%u %ux%u\n",
+					crop->left, crop->top,
+					crop->width, crop->height);
 				data_ptr +=
 					sizeof(struct
 					hfi_index_extradata_input_crop_payload);
 				rem_size -= sizeof(struct
 					hfi_index_extradata_input_crop_payload);
 				break;
+			}
 			case HFI_PROPERTY_PARAM_VDEC_DPB_COUNTS:
 #ifdef CONFIG_MSMNILE_SUPPORT
 			case HFI_PROPERTY_PARAM_VDEC_DPB_COUNTS_MSMNILE:
