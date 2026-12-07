@@ -83,13 +83,14 @@ static char *compress =
 #endif
 
 /* Compression parameters */
-#if defined(CONFIG_PSTORE_ZLIB_COMPRESS)
+#ifdef CONFIG_PSTORE_ZLIB_COMPRESS
 #define COMPR_LEVEL 6
 #define WINDOW_BITS 12
 #define MEM_LEVEL 4
 static struct z_stream_s stream;
-#elif defined(CONFIG_PSTORE_LZO_COMPRESS) \
-    || defined(CONFIG_PSTORE_LZ4_COMPRESS)
+#endif
+#if defined(CONFIG_PSTORE_LZO_COMPRESS)   || \
+    defined(CONFIG_PSTORE_LZ4_COMPRESS)
 static unsigned char *workspace;
 #endif
 
