@@ -6829,7 +6829,7 @@ int msm_comm_qbuf_cache_operations(struct msm_vidc_inst *inst,
 		}
 
 		if (!skip) {
-			rc = msm_smem_cache_operations(mbuf->smem[i].dma_buf,
+			rc = msm_smem_cache_operations(&mbuf->smem[i],
 					cache_op, offset, size, inst->sid);
 			if (rc)
 				print_vidc_buffer(VIDC_ERR,
@@ -6891,7 +6891,7 @@ int msm_comm_dqbuf_cache_operations(struct msm_vidc_inst *inst,
 		}
 
 		if (!skip) {
-			rc = msm_smem_cache_operations(mbuf->smem[i].dma_buf,
+			rc = msm_smem_cache_operations(&mbuf->smem[i],
 					cache_op, offset, size, inst->sid);
 			if (rc)
 				print_vidc_buffer(VIDC_ERR,

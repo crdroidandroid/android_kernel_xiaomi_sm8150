@@ -526,54 +526,82 @@ int msm_smem_free(struct msm_smem *smem, u32 sid)
 	return rc;
 };
 
-int msm_smem_cache_operations(struct dma_buf *dbuf,
+/*
+ * Sync the CPU caches for the scatterlist entries of @smem's device mapping
+ * that overlap [offset, offset + size). Whole entries are synced: the dma
+ * API cannot address part of an entry, and over-syncing is harmless.
+ */
+static void msm_smem_sync(struct msm_smem *smem, unsigned long offset,
+		unsigned long size, enum dma_data_direction dir, bool for_cpu)
+{
+	struct dma_mapping_info *m = &smem->mapping_info;
+	struct scatterlist *sg;
+	unsigned long pos = 0, end = offset + size;
+	unsigned int i;
+
+	for_each_sgtable_sg(m->table, sg, i) {
+		if (pos >= end)
+			break;
+		if (pos + sg->length > offset) {
+			if (for_cpu)
+				dma_sync_sg_for_cpu(m->dev, sg, 1, dir);
+			else
+				dma_sync_sg_for_device(m->dev, sg, 1, dir);
+		}
+		pos += sg->length;
+	}
+}
+
+/*
+ * Cache maintenance for a CPU-cached buffer around device access, on the
+ * driver's own attachment. Buffers are mapped with DMA_ATTR_SKIP_CPU_SYNC,
+ * and the msm-5.4 ION exporters did this in their *_cpu_access_partial ops;
+ * the dma-buf heaps have no such ops, so the driver does it itself:
+ *  CLEAN            - write dirty lines back before the device reads
+ *  INVALIDATE       - clean (no dirty line may be evicted over device
+ *                     writes later), then drop lines the device will
+ *                     overwrite or has written
+ *  CLEAN_INVALIDATE - both, for buffers the device reads and writes
+ */
+int msm_smem_cache_operations(struct msm_smem *smem,
 	enum smem_cache_ops cache_op, unsigned long offset,
 	unsigned long size, u32 sid)
 {
-	int rc = 0;
-	unsigned long flags = 0;
+	struct dma_buf *dbuf;
 
-	if (!dbuf) {
+	if (!smem || !smem->dma_buf) {
 		s_vpr_e(sid, "%s: invalid params\n", __func__);
 		return -EINVAL;
 	}
+	dbuf = smem->dma_buf;
 
-	/* Return if buffer doesn't support caching */
-	rc = dma_buf_get_flags(dbuf, &flags);
-	if (rc) {
-		s_vpr_e(sid, "%s: dma_buf_get_flags failed, err %d\n",
-			__func__, rc);
-		return rc;
-	} else if (!(flags & ION_FLAG_CACHED)) {
-		return rc;
-	}
+	/* secure buffers have no CPU mapping to keep coherent */
+	if (!(smem->flags & SMEM_CACHED) || (smem->flags & SMEM_SECURE) ||
+	    !smem->mapping_info.table || offset >= dbuf->size)
+		return 0;
+	size = min_t(unsigned long, size, dbuf->size - offset);
+	if (!size)
+		return 0;
 
 	switch (cache_op) {
 	case SMEM_CACHE_CLEAN:
-	case SMEM_CACHE_CLEAN_INVALIDATE:
-		rc = dma_buf_begin_cpu_access_partial(dbuf, DMA_TO_DEVICE,
-				offset, size);
-		if (rc)
-			break;
-		rc = dma_buf_end_cpu_access_partial(dbuf, DMA_TO_DEVICE,
-				offset, size);
+		msm_smem_sync(smem, offset, size, DMA_TO_DEVICE, false);
 		break;
 	case SMEM_CACHE_INVALIDATE:
-		rc = dma_buf_begin_cpu_access_partial(dbuf, DMA_TO_DEVICE,
-				offset, size);
-		if (rc)
-			break;
-		rc = dma_buf_end_cpu_access_partial(dbuf, DMA_FROM_DEVICE,
-				offset, size);
+		msm_smem_sync(smem, offset, size, DMA_FROM_DEVICE, false);
+		msm_smem_sync(smem, offset, size, DMA_FROM_DEVICE, true);
+		break;
+	case SMEM_CACHE_CLEAN_INVALIDATE:
+		msm_smem_sync(smem, offset, size, DMA_BIDIRECTIONAL, false);
+		msm_smem_sync(smem, offset, size, DMA_BIDIRECTIONAL, true);
 		break;
 	default:
 		s_vpr_e(sid, "%s: cache (%d) operation not supported\n",
 			__func__, cache_op);
-		rc = -EINVAL;
-		break;
+		return -EINVAL;
 	}
 
-	return rc;
+	return 0;
 }
 
 struct context_bank_info *msm_smem_get_context_bank(u32 session_type,
