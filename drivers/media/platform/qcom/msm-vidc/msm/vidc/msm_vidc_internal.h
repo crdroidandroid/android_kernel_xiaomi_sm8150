@@ -639,7 +639,7 @@ int msm_smem_map_dma_buf(struct msm_vidc_inst *inst, struct msm_smem *smem);
 int msm_smem_unmap_dma_buf(struct msm_vidc_inst *inst, struct msm_smem *smem);
 struct dma_buf *msm_smem_get_dma_buf(int fd, u32 sid);
 void msm_smem_put_dma_buf(void *dma_buf, u32 sid);
-int msm_smem_cache_operations(struct dma_buf *dbuf,
+int msm_smem_cache_operations(struct msm_smem *smem,
 	enum smem_cache_ops cache_op, unsigned long offset,
 	unsigned long size, u32 sid);
 void msm_vidc_fw_unload_handler(struct work_struct *work);
