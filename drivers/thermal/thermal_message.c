@@ -40,6 +40,13 @@ static const char *board_sensor = "invalid";
  * related CPU (policy->cpu moves when the leader CPU goes offline).
  */
 static struct freq_qos_request *cpu_limit_req[NR_CPUS];
+/*
+ * Junction guard caps (cpu_guard), kept apart from mi_thermald's so neither
+ * overwrites the other: the QoS core applies the lower of the two. These are
+ * never raised by the skin floor below, since they exist for exactly the case
+ * where the die runs hot while the skin is still cool.
+ */
+static struct freq_qos_request *cpu_guard_req[NR_CPUS];
 static DEFINE_MUTEX(cpu_limit_lock);
 
 static ssize_t sconfig_show(struct device *dev, struct device_attribute *attr,
@@ -118,7 +125,8 @@ static bool skin_below_floor_ceiling(void)
 	return temp < SKIN_FLOOR_CEIL_MDEG;
 }
 
-static int cpu_limits_set_level(unsigned int cpu, unsigned int max_freq)
+static int cpu_qos_set_level(struct freq_qos_request **reqs, bool skin_floor,
+			     unsigned int cpu, unsigned int max_freq)
 {
 	struct cpufreq_policy *policy;
 	struct freq_qos_request *req;
@@ -156,7 +164,7 @@ static int cpu_limits_set_level(unsigned int cpu, unsigned int max_freq)
 	 * otherwise a hot chassis cannot cool while any load keeps a fast cluster
 	 * available. On external power the charge-thermal profile is left intact.
 	 */
-	if (idx >= 4 && !power_supply_is_system_supplied() &&
+	if (skin_floor && idx >= 4 && !power_supply_is_system_supplied() &&
 	    skin_below_floor_ceiling()) {
 		unsigned int floor = policy->cpuinfo.max_freq * 80 / 100;
 
@@ -165,7 +173,7 @@ static int cpu_limits_set_level(unsigned int cpu, unsigned int max_freq)
 	}
 
 	mutex_lock(&cpu_limit_lock);
-	req = cpu_limit_req[idx];
+	req = reqs[idx];
 	if (!req) {
 		req = kzalloc(sizeof(*req), GFP_KERNEL);
 		if (!req) {
@@ -178,7 +186,7 @@ static int cpu_limits_set_level(unsigned int cpu, unsigned int max_freq)
 			kfree(req);
 			goto unlock;
 		}
-		cpu_limit_req[idx] = req;
+		reqs[idx] = req;
 	} else {
 		ret = freq_qos_update_request(req, max_freq);
 	}
@@ -206,10 +214,32 @@ static ssize_t cpu_limits_store(struct device *dev,
 		return -EINVAL;
 	}
 
-	ret = cpu_limits_set_level(cpu, max);
+	ret = cpu_qos_set_level(cpu_limit_req, true, cpu, max);
 	return ret ? ret : len;
 }
 static DEVICE_ATTR(cpu_limits, 0664, cpu_limits_show, cpu_limits_store);
+
+static ssize_t cpu_guard_show(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	return 0;
+}
+
+/* "cpu<N> <max kHz>": cap the policy holding CPU N; a high value lifts it. */
+static ssize_t cpu_guard_store(struct device *dev,
+			       struct device_attribute *attr,
+			       const char *buf, size_t len)
+{
+	unsigned int cpu, max;
+	int ret;
+
+	if (sscanf(buf, "cpu%u %u", &cpu, &max) != 2)
+		return -EINVAL;
+
+	ret = cpu_qos_set_level(cpu_guard_req, false, cpu, max);
+	return ret ? ret : len;
+}
+static DEVICE_ATTR(cpu_guard, 0664, cpu_guard_show, cpu_guard_store);
 
 static ssize_t board_sensor_show(struct device *dev,
 				 struct device_attribute *attr, char *buf)
@@ -239,6 +269,7 @@ static struct attribute *thermal_message_attrs[] = {
 	&dev_attr_boost.attr,
 	&dev_attr_temp_state.attr,
 	&dev_attr_cpu_limits.attr,
+	&dev_attr_cpu_guard.attr,
 	&dev_attr_board_sensor.attr,
 	&dev_attr_board_sensor_temp.attr,
 	NULL,
