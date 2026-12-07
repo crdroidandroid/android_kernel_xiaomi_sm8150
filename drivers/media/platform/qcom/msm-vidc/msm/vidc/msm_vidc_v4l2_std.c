@@ -343,14 +343,20 @@ void msm_vidc_std_fixup_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f)
 	int i;
 
 	/*
-	 * Report the padded (scanline) height so that the chroma plane sits at
-	 * bytesperline * height, as single-plane NV12 clients expect; the
-	 * visible size comes from G_SELECTION. Derived from the current height
-	 * because plane_fmt[].reserved may still hold a previous resolution.
+	 * Report the padded (stride x scanline) size: the chroma plane then sits
+	 * at bytesperline * height, as single-plane NV12 clients expect, and
+	 * clients that allocate from width/height (v4l2_codec2 sizes its
+	 * gralloc buffers this way) get buffers as large as the firmware
+	 * writes. A 320x240 stream has a 384-byte stride; a 320-wide buffer is
+	 * too small and fails to map. The visible size comes from G_SELECTION.
+	 * Derived from the current size because plane_fmt[].reserved may still
+	 * hold a previous resolution.
 	 */
 	if (inst->session_type == MSM_VIDC_DECODER && f->type == OUTPUT_MPLANE &&
-	    pix->pixelformat == V4L2_PIX_FMT_NV12)
+	    pix->pixelformat == V4L2_PIX_FMT_NV12) {
 		pix->height = VENUS_Y_SCANLINES(COLOR_FMT_NV12, pix->height);
+		pix->width = VENUS_Y_STRIDE(COLOR_FMT_NV12, pix->width);
+	}
 
 	for (i = 0; i < VIDEO_MAX_PLANES; i++)
 		memset(pix->plane_fmt[i].reserved, 0,
