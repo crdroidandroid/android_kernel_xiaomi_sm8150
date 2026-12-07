@@ -302,13 +302,17 @@ int msm_vidc_std_streamoff(struct msm_vidc_inst *inst,
  * - OUTPUT (bitstream): a client may leave the coded size at 0x0 and let the
  *   decoder parse it. The firmware takes this as the initial frame size and
  *   stalls on 0x0, so start from the driver default; the sequence-changed
- *   event reports the real size.
+ *   event reports the real size. Sizes no decoder supports count as unset
+ *   too: v4l2_codec2 passes ui::Size(), which is -1x-1 (0xffffffff).
  *   A non-zero sizeimage sizes the bitstream buffers (0: driver default).
  * - CAPTURE: the resolution belongs to the decoder (initial default, then
  *   whatever the stream reports); the client only picks the pixel format.
  *   A client placeholder such as 128x128 would size the DPB below the coded
  *   size and the firmware asserts.
  */
+/* larger than any decoder's CAP_FRAME_WIDTH/HEIGHT maximum */
+#define MSM_VIDC_STD_MAX_DIM	8192
+
 void msm_vidc_std_prepare_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f)
 {
 	struct v4l2_pix_format_mplane *pix = &f->fmt.pix_mp;
@@ -318,7 +322,9 @@ void msm_vidc_std_prepare_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f)
 		return;
 
 	if (f->type == INPUT_MPLANE) {
-		if (!pix->width || !pix->height) {
+		if (!pix->width || !pix->height ||
+		    pix->width > MSM_VIDC_STD_MAX_DIM ||
+		    pix->height > MSM_VIDC_STD_MAX_DIM) {
 			pix->width = DEFAULT_WIDTH;
 			pix->height = DEFAULT_HEIGHT;
 		}
