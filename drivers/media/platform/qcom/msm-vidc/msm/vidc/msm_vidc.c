@@ -209,10 +209,15 @@ int msm_vidc_s_fmt(void *instance, struct v4l2_format *f)
 	if (!inst || !f)
 		return -EINVAL;
 
+	if (inst->std_api)
+		msm_vidc_std_prepare_fmt(inst, f);
+
 	if (inst->session_type == MSM_VIDC_DECODER)
 		rc = msm_vdec_s_fmt(instance, f);
 	if (inst->session_type == MSM_VIDC_ENCODER)
 		rc = msm_venc_s_fmt(instance, f);
+	if (!rc && inst->std_api)
+		msm_vidc_std_fixup_fmt(inst, f);
 
 	s_vpr_h(inst->sid,
 		"s_fmt: type %d wxh %dx%d pixelfmt %#x num_planes %d size[0] %d size[1] %d in_reconfig %d\n",
@@ -236,6 +241,8 @@ int msm_vidc_g_fmt(void *instance, struct v4l2_format *f)
 		rc = msm_vdec_g_fmt(instance, f);
 	if (inst->session_type == MSM_VIDC_ENCODER)
 		rc = msm_venc_g_fmt(instance, f);
+	if (!rc && inst->std_api)
+		msm_vidc_std_fixup_fmt(inst, f);
 
 	s_vpr_h(inst->sid,
 		"g_fmt: type %d wxh %dx%d pixelfmt %#x num_planes %d size[0] %d size[1] %d in_reconfig %d\n",
@@ -379,7 +386,7 @@ int msm_vidc_qbuf(void *instance, struct media_device *mdev,
 		return -EINVAL;
 	}
 
-	if (!IS_ALIGNED(b->m.planes[0].length, SZ_4K)) {
+	if (!inst->std_api && !IS_ALIGNED(b->m.planes[0].length, SZ_4K)) {
 		s_vpr_e(inst->sid, "qbuf: buffer size not 4K aligned - %u\n",
 			b->m.planes[0].length);
 		return -EINVAL;
@@ -401,6 +408,10 @@ int msm_vidc_qbuf(void *instance, struct media_device *mdev,
 		goto unlock;
 	}
 	inst->last_qbuf_time_ns = ktime_get_ns();
+
+	/* standard clients pass the dma-buf in m.fd, no private fields */
+	if (inst->std_api)
+		goto queue;
 
 	for (i = 0; i < b->length; i++) {
 		b->m.planes[i].m.fd =
@@ -435,6 +446,7 @@ int msm_vidc_qbuf(void *instance, struct media_device *mdev,
 		&& b->type == INPUT_MPLANE)
 		b->flags |= V4L2_BUF_FLAG_PERF_MODE;
 
+queue:
 	rc = vb2_qbuf(&q->vb2_bufq, mdev, b);
 	if (rc)
 		s_vpr_e(inst->sid, "Failed to qbuf, %d\n", rc);
@@ -468,12 +480,16 @@ int msm_vidc_dqbuf(void *instance, struct v4l2_buffer *b)
 	mutex_lock(&q->lock);
 	rc = vb2_dqbuf(&q->vb2_bufq, b, true);
 	mutex_unlock(&q->lock);
-	if (rc == -EAGAIN) {
+	/* -EPIPE: CAPTURE is drained (stateful decoder), not an error */
+	if (rc == -EAGAIN || rc == -EPIPE) {
 		return rc;
 	} else if (rc) {
 		s_vpr_e(inst->sid, "Failed to dqbuf, %d\n", rc);
 		return rc;
 	}
+
+	if (inst->std_api)
+		return 0;
 
 	for (i = 0; i < b->length; i++) {
 		b->m.planes[i].reserved[MSM_VIDC_BUFFER_FD] =
@@ -657,6 +673,9 @@ static int msm_vidc_queue_setup(struct vb2_queue *q,
 		d_vpr_e("%s: invalid params %pK\n", __func__, inst);
 		return -EINVAL;
 	}
+
+	if (inst->std_api)
+		msm_vidc_std_queue_setup(inst, q->type, num_buffers);
 
 	switch (q->type) {
 	case INPUT_MPLANE: {
@@ -944,6 +963,20 @@ static int msm_vidc_start_streaming(struct vb2_queue *q, unsigned int count)
 	hdev = inst->core->device;
 	s_vpr_h(inst->sid, "Streamon called on: %d capability for inst: %pK\n",
 		q->type, inst);
+	if (inst->std_api && q->type == OUTPUT_MPLANE) {
+		rc = msm_vidc_std_prepare_extradata(inst);
+		if (rc)
+			goto stream_start_failed;
+	}
+
+	/*
+	 * A standard client restarts a port after a seek with the session
+	 * still running; only a port reconfig needs the start sequence again.
+	 */
+	if (inst->std_api && inst->state == MSM_VIDC_START_DONE &&
+	    !inst->in_reconfig)
+		goto queue_bufs;
+
 	switch (q->type) {
 	case INPUT_MPLANE:
 		if (inst->bufq[OUTPUT_PORT].vb2_bufq.streaming)
@@ -965,6 +998,7 @@ static int msm_vidc_start_streaming(struct vb2_queue *q, unsigned int count)
 		goto stream_start_failed;
 	}
 
+queue_bufs:
 	rc = msm_comm_qbufs(inst);
 	if (rc) {
 		s_vpr_e(inst->sid,
@@ -1048,6 +1082,10 @@ static void msm_vidc_stop_streaming(struct vb2_queue *q)
 
 	inst = q->drv_priv;
 	s_vpr_h(inst->sid, "Streamoff called on: %d capability\n", q->type);
+	/* the port was flushed in msm_vidc_std_streamoff(), keep the session */
+	if (inst->std_api)
+		goto return_bufs;
+
 	switch (q->type) {
 	case INPUT_MPLANE:
 		if (!inst->bufq[OUTPUT_PORT].vb2_bufq.streaming)
@@ -1065,6 +1103,7 @@ static void msm_vidc_stop_streaming(struct vb2_queue *q)
 
 	msm_comm_scale_clocks_and_bus(inst, 1);
 
+return_bufs:
 	if (rc)
 		s_vpr_e(inst->sid,
 			"Failed STOP Streaming inst = %pK on cap = %d\n",
@@ -1662,6 +1701,8 @@ static void msm_vidc_cleanup_instance(struct msm_vidc_inst *inst)
 	msm_comm_release_window_data(inst);
 
 	msm_comm_release_eos_buffers(inst);
+	if (inst->std_api)
+		msm_vidc_std_release(inst);
 
 	if (msm_comm_release_dpb_only_buffers(inst, true))
 		s_vpr_e(inst->sid, "Failed to release output buffers\n");

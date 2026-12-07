@@ -30,6 +30,7 @@
 #endif
 #include "vidc_hfi_api.h"
 #include "vidc_hfi_helper.h"
+#include "msm_vidc_v4l2_std.h"
 
 #define MSM_VIDC_DRV_NAME "msm_vidc_driver"
 
@@ -354,6 +355,8 @@ struct msm_vidc_drv {
 
 struct msm_video_device {
 	int type;
+	/* serves the standard V4L2 codec API (msm_vidc_v4l2_std.c) */
+	bool std_api;
 	struct video_device vdev;
 };
 
@@ -481,6 +484,8 @@ struct msm_vidc_core {
 	struct hfi_device *device;
 	struct msm_vidc_platform_data *platform_data;
 	struct msm_video_device vdev[MSM_VIDC_MAX_DEVICES];
+	/* standard-API nodes, indexed by session type (encoder, decoder) */
+	struct msm_video_device vdev_std[MSM_VIDC_CVP];
 	struct v4l2_device v4l2_dev;
 	struct list_head instances;
 	struct dentry *debugfs_root;
@@ -581,6 +586,9 @@ struct msm_vidc_inst {
 	u64 last_qbuf_time_ns;
 	bool active;
 	bool supported;
+	/* opened on a standard-API node: see msm_vidc_v4l2_std.h */
+	bool std_api;
+	struct msm_vidc_std std;
 };
 
 extern struct msm_vidc_drv *vidc_driver;

@@ -1395,6 +1395,14 @@ void msm_vidc_queue_v4l2_event(struct msm_vidc_inst *inst, int event_type)
 	struct v4l2_event event = {.id = 0, .type = event_type};
 
 	v4l2_event_queue_fh(&inst->event_handler, &event);
+
+	/* standard clients learn about a dead session from their queues */
+	if (inst->std_api &&
+	    (event_type == V4L2_EVENT_MSM_VIDC_SYS_ERROR ||
+	     event_type == V4L2_EVENT_MSM_VIDC_HW_OVERLOAD ||
+	     event_type == V4L2_EVENT_MSM_VIDC_HW_UNSUPPORTED ||
+	     event_type == V4L2_EVENT_MSM_VIDC_MAX_CLIENTS))
+		msm_vidc_std_session_error(inst);
 }
 
 static void msm_comm_generate_max_clients_error(struct msm_vidc_inst *inst)
@@ -1713,6 +1721,7 @@ static void handle_event_change(enum hal_command_response cmd, void *data)
 				event_notify->height);
 		event_fields_changed |=
 			(fmt->v4l2_fmt.fmt.pix_mp.width != event_notify->width);
+		event_fields_changed |= msm_vidc_std_force_reconfig(inst);
 
 		if (event_fields_changed) {
 			event = V4L2_EVENT_SEQ_CHANGED_INSUFFICIENT;
@@ -1852,6 +1861,9 @@ static void handle_event_change(enum hal_command_response cmd, void *data)
 	if (!rc) {
 		seq_changed_event.type = event;
 		v4l2_event_queue_fh(&inst->event_handler, &seq_changed_event);
+		if (inst->std_api)
+			msm_vidc_std_seq_changed(inst, event_notify,
+				event == V4L2_EVENT_SEQ_CHANGED_INSUFFICIENT);
 	} else if (rc == -ENOTSUPP) {
 		msm_vidc_queue_v4l2_event(inst,
 				V4L2_EVENT_MSM_VIDC_HW_UNSUPPORTED);
@@ -2155,6 +2167,8 @@ static void handle_session_flush(enum hal_command_response cmd, void *data)
 	s_vpr_h(inst->sid,
 		"Notify flush complete, flush_type: %x\n", flush_type);
 	v4l2_event_queue_fh(&inst->event_handler, &flush_event);
+	if (inst->std_api)
+		msm_vidc_std_flush_done(inst, flush_type);
 
 exit:
 	if (response->data.flush_type & HAL_FLUSH_OUTPUT)
@@ -2731,6 +2745,8 @@ static void handle_fbd(enum hal_command_response cmd, void *data)
 	default:
 		break;
 	}
+	if (inst->std_api)
+		msm_vidc_std_fill_buf_done(inst, mbuf);
 
 	/*
 	 * dma cache operations need to be performed before dma_unmap
@@ -3849,7 +3865,7 @@ static int set_dpb_only_buffers(struct msm_vidc_inst *inst,
 {
 	int rc = 0;
 	struct internal_buf *binfo = NULL;
-	u32 smem_flags = SMEM_UNCACHED, buffer_size = 0, num_buffers = 0;
+	u32 smem_flags = SMEM_UNCACHED, buffer_size = 0, num_buffers = 0, extra_size;
 	unsigned int i;
 	struct hfi_device *hdev;
 	struct hfi_buffer_size_minimum b;
@@ -3878,14 +3894,18 @@ static int set_dpb_only_buffers(struct msm_vidc_inst *inst,
 		inst->session, HFI_PROPERTY_PARAM_BUFFER_SIZE_MINIMUM,
 		&b, sizeof(b));
 
-	if (f->fmt.pix_mp.num_planes == 1 ||
-		!f->fmt.pix_mp.plane_fmt[1].sizeimage) {
+	extra_size = f->fmt.pix_mp.num_planes > 1 ?
+		f->fmt.pix_mp.plane_fmt[1].sizeimage : 0;
+	/* standard clients have no extradata plane; see msm_vidc_v4l2_std.c */
+	if (inst->std_api)
+		extra_size = msm_vidc_calculate_dec_output_extra_size(inst);
+	if (!extra_size) {
 		s_vpr_h(inst->sid,
 			"This extradata buffer not required, buffer_type: %x\n",
 			buffer_type);
 	} else {
 		s_vpr_h(inst->sid, "extradata: num = 1, size = %d\n",
-			f->fmt.pix_mp.plane_fmt[1].sizeimage);
+			extra_size);
 		inst->dpb_extra_binfo = NULL;
 		inst->dpb_extra_binfo = kzalloc(sizeof(*binfo), GFP_KERNEL);
 		if (!inst->dpb_extra_binfo) {
@@ -3894,7 +3914,7 @@ static int set_dpb_only_buffers(struct msm_vidc_inst *inst,
 			goto fail_kzalloc;
 		}
 		rc = msm_comm_smem_alloc(inst,
-			f->fmt.pix_mp.plane_fmt[1].sizeimage, 1, smem_flags,
+			extra_size, 1, smem_flags,
 			buffer_type, 0, &inst->dpb_extra_binfo->smem);
 		if (rc) {
 			s_vpr_e(inst->sid,
@@ -4446,6 +4466,11 @@ static void populate_frame_data(struct vidc_frame_data *data,
 		data->extradata_addr = mbuf->smem[1].device_addr;
 		data->extradata_size = vb->planes[1].length;
 		data->flags |= HAL_BUFFERFLAG_EXTRADATA;
+	} else if (inst->std_api && vb->type == OUTPUT_MPLANE &&
+		   inst->std.extradata.dma_buf) {
+		data->extradata_addr = inst->std.extradata.device_addr;
+		data->extradata_size = inst->std.extradata.size;
+		data->flags |= HAL_BUFFERFLAG_EXTRADATA;
 	}
 }
 
@@ -4747,7 +4772,8 @@ int msm_comm_qbuf(struct msm_vidc_inst *inst, struct msm_vidc_buffer *mbuf)
 		return -EINVAL;
 	}
 
-	if (inst->state != MSM_VIDC_START_DONE) {
+	if (inst->state != MSM_VIDC_START_DONE ||
+	    msm_vidc_std_hold_capture(inst, mbuf)) {
 		mbuf->flags |= MSM_VIDC_FLAG_DEFERRED;
 		print_vidc_buffer(VIDC_HIGH, "qbuf deferred", inst, mbuf);
 		return 0;
