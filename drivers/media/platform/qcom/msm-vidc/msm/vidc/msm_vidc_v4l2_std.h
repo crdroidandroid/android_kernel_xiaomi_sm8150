@@ -1,0 +1,75 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
+ * Standard V4L2 stateful codec interface for msm_vidc.
+ *
+ * msm_vidc speaks a Qualcomm dialect of V4L2: USERPTR buffers whose dma-buf
+ * fd travels in v4l2_plane.reserved[], private events, flush commands and an
+ * extradata plane. Generic clients (v4l2_codec2, GStreamer, FFmpeg) expect
+ * the stateful decoder/encoder API from Documentation/userspace-api/media/
+ * v4l/dev-decoder.rst and dev-encoder.rst instead.
+ *
+ * The standard API is served on separate video nodes. An instance opened on
+ * one of them has inst->std_api set for its lifetime; every behaviour that
+ * differs from the Qualcomm dialect is implemented here, and the shared code
+ * only calls in where inst->std_api is true.
+ */
+
+#ifndef _MSM_VIDC_V4L2_STD_H_
+#define _MSM_VIDC_V4L2_STD_H_
+
+#include <linux/completion.h>
+#include <linux/types.h>
+#include <linux/videodev2.h>
+#include "msm_vidc.h"
+
+struct msm_vidc_inst;
+struct msm_vidc_buffer;
+struct msm_vidc_cb_event;
+
+/* Video node number of the standard decoder (v4l2_codec2 scans 0-9). */
+#define MSM_VIDC_STD_DEC_NODE	8
+
+struct msm_vidc_std {
+	/* signalled from the SESSION_FLUSH_DONE response */
+	struct completion flush_done;
+	u32 flush_type;		/* HAL flush type being waited for */
+	bool seq_seen;		/* first sequence change reported */
+	/* visible rectangle reported by the last sequence-changed event */
+	struct v4l2_rect crop;
+	bool crop_valid;
+	/* firmware metadata sink for CAPTURE buffers, see the .c file */
+	struct msm_smem extradata;
+};
+
+int msm_vidc_std_open(struct msm_vidc_inst *inst);
+
+int msm_vidc_std_querycap(struct msm_vidc_inst *inst,
+		struct v4l2_capability *cap);
+int msm_vidc_std_querybuf(struct msm_vidc_inst *inst, struct v4l2_buffer *b);
+int msm_vidc_std_g_selection(struct msm_vidc_inst *inst,
+		struct v4l2_selection *s);
+int msm_vidc_std_try_decoder_cmd(struct msm_vidc_inst *inst,
+		struct v4l2_decoder_cmd *dec);
+int msm_vidc_std_decoder_cmd(struct msm_vidc_inst *inst,
+		struct v4l2_decoder_cmd *dec);
+int msm_vidc_std_streamoff(struct msm_vidc_inst *inst,
+		enum v4l2_buf_type type);
+
+/* hooks called from the shared driver code */
+void msm_vidc_std_prepare_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f);
+void msm_vidc_std_fixup_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f);
+int msm_vidc_std_prepare_extradata(struct msm_vidc_inst *inst);
+void msm_vidc_std_release(struct msm_vidc_inst *inst);
+void msm_vidc_std_queue_setup(struct msm_vidc_inst *inst,
+		enum v4l2_buf_type type, unsigned int *num_buffers);
+bool msm_vidc_std_hold_capture(struct msm_vidc_inst *inst,
+		struct msm_vidc_buffer *mbuf);
+void msm_vidc_std_seq_changed(struct msm_vidc_inst *inst,
+		struct msm_vidc_cb_event *event, bool insufficient);
+void msm_vidc_std_fill_buf_done(struct msm_vidc_inst *inst,
+		struct msm_vidc_buffer *mbuf);
+void msm_vidc_std_flush_done(struct msm_vidc_inst *inst, u32 flush_type);
+bool msm_vidc_std_force_reconfig(struct msm_vidc_inst *inst);
+void msm_vidc_std_session_error(struct msm_vidc_inst *inst);
+
+#endif

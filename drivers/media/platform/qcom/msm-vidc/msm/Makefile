@@ -36,6 +36,7 @@ msm-vidc-objs := vidc/msm_v4l2_vidc.o \
                 vidc/msm_vidc_bus_iris1.o \
                 vidc/msm_vidc_bus_iris2.o \
                 vidc/msm_vidc_buffer_calculations.o \
+                vidc/msm_vidc_v4l2_std.o \
                 vidc_pil.o
 
 obj-$(CONFIG_MSM_VIDC_V4L2) += msm-vidc.o

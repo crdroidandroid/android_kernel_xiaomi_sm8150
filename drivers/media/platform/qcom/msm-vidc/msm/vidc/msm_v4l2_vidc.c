@@ -25,6 +25,7 @@
 #include "vidc_hfi_api.h"
 #include "msm_v4l2_private.h"
 #include "msm_vidc_clocks.h"
+#include "msm_vidc_v4l2_std.h"
 
 #define BASE_DEVICE_NUMBER 32
 
@@ -53,6 +54,14 @@ static int msm_v4l2_open(struct file *filp)
 		d_vpr_e("Failed to create instance, core: %d, type = %d\n",
 		core->id, vid_dev->type);
 		return -ENOMEM;
+	}
+	if (vid_dev->std_api) {
+		int rc = msm_vidc_std_open(vidc_inst);
+
+		if (rc) {
+			msm_vidc_close(vidc_inst);
+			return rc;
+		}
 	}
 	clear_bit(V4L2_FL_USES_V4L2_FH, &vdev->flags);
 	filp->private_data = &(vidc_inst->event_handler);
@@ -251,6 +260,72 @@ const struct v4l2_ioctl_ops msm_v4l2_ioctl_ops = {
 };
 
 static const struct v4l2_ioctl_ops msm_v4l2_enc_ioctl_ops = { 0 };
+
+static int msm_v4l2_std_querycap(struct file *file, void *fh,
+				 struct v4l2_capability *cap)
+{
+	return msm_vidc_std_querycap(get_vidc_inst(file, fh), cap);
+}
+
+static int msm_v4l2_std_querybuf(struct file *file, void *fh,
+				 struct v4l2_buffer *b)
+{
+	return msm_vidc_std_querybuf(get_vidc_inst(file, fh), b);
+}
+
+static int msm_v4l2_std_streamoff(struct file *file, void *fh,
+				  enum v4l2_buf_type type)
+{
+	return msm_vidc_std_streamoff(get_vidc_inst(file, fh), type);
+}
+
+static int msm_v4l2_std_g_selection(struct file *file, void *fh,
+				    struct v4l2_selection *s)
+{
+	return msm_vidc_std_g_selection(get_vidc_inst(file, fh), s);
+}
+
+static int msm_v4l2_std_try_decoder_cmd(struct file *file, void *fh,
+					struct v4l2_decoder_cmd *dec)
+{
+	return msm_vidc_std_try_decoder_cmd(get_vidc_inst(file, fh), dec);
+}
+
+static int msm_v4l2_std_decoder_cmd(struct file *file, void *fh,
+				    struct v4l2_decoder_cmd *dec)
+{
+	return msm_vidc_std_decoder_cmd(get_vidc_inst(file, fh), dec);
+}
+
+/*
+ * Standard stateful decoder (dev-decoder.rst). Shares the format, buffer and
+ * control handlers with the Qualcomm dialect; no private ioctls.
+ */
+static const struct v4l2_ioctl_ops msm_v4l2_std_dec_ioctl_ops = {
+	.vidioc_querycap = msm_v4l2_std_querycap,
+	.vidioc_enum_fmt_vid_cap = msm_v4l2_enum_fmt,
+	.vidioc_enum_fmt_vid_out = msm_v4l2_enum_fmt,
+	.vidioc_s_fmt_vid_cap_mplane = msm_v4l2_s_fmt,
+	.vidioc_s_fmt_vid_out_mplane = msm_v4l2_s_fmt,
+	.vidioc_g_fmt_vid_cap_mplane = msm_v4l2_g_fmt,
+	.vidioc_g_fmt_vid_out_mplane = msm_v4l2_g_fmt,
+	.vidioc_reqbufs = msm_v4l2_reqbufs,
+	.vidioc_querybuf = msm_v4l2_std_querybuf,
+	.vidioc_qbuf = msm_v4l2_qbuf,
+	.vidioc_dqbuf = msm_v4l2_dqbuf,
+	.vidioc_streamon = msm_v4l2_streamon,
+	.vidioc_streamoff = msm_v4l2_std_streamoff,
+	.vidioc_s_ctrl = msm_v4l2_s_ctrl,
+	.vidioc_g_ctrl = msm_v4l2_g_ctrl,
+	.vidioc_queryctrl = msm_v4l2_queryctrl,
+	.vidioc_querymenu = msm_v4l2_querymenu,
+	.vidioc_subscribe_event = msm_v4l2_subscribe_event,
+	.vidioc_unsubscribe_event = msm_v4l2_unsubscribe_event,
+	.vidioc_try_decoder_cmd = msm_v4l2_std_try_decoder_cmd,
+	.vidioc_decoder_cmd = msm_v4l2_std_decoder_cmd,
+	.vidioc_enum_framesizes = msm_v4l2_enum_framesizes,
+	.vidioc_g_selection = msm_v4l2_std_g_selection,
+};
 
 static unsigned int msm_v4l2_poll(struct file *filp,
 	struct poll_table_struct *pt)
@@ -476,6 +551,49 @@ static int msm_vidc_register_video_device(enum session_type sess_type,
 	}
 	return 0;
 }
+
+/*
+ * Optional: the Qualcomm nodes keep working if this fails. No link_name
+ * attribute, so the Qualcomm HALs (which look nodes up by it) skip the node.
+ */
+static void msm_vidc_register_std_video_device(enum session_type sess_type,
+		int nr, struct msm_vidc_core *core)
+{
+	struct msm_video_device *mvdev = &core->vdev_std[sess_type];
+	int rc;
+
+	mvdev->vdev.release = msm_vidc_release_video_device;
+	mvdev->vdev.fops = &msm_v4l2_vidc_fops;
+	mvdev->vdev.ioctl_ops = &msm_v4l2_std_dec_ioctl_ops;
+	mvdev->vdev.vfl_dir = VFL_DIR_M2M;
+	mvdev->vdev.v4l2_dev = &core->v4l2_dev;
+	mvdev->vdev.device_caps = V4L2_CAP_VIDEO_M2M_MPLANE |
+		V4L2_CAP_STREAMING;
+	mvdev->type = sess_type;
+	mvdev->std_api = true;
+	strscpy(mvdev->vdev.name, "msm_vidc_vdec_std",
+		sizeof(mvdev->vdev.name));
+
+	/* drvdata before registration: open() may run as soon as it exists */
+	video_set_drvdata(&mvdev->vdev, core);
+	rc = video_register_device(&mvdev->vdev, VFL_TYPE_VIDEO, nr);
+	if (rc) {
+		d_vpr_e("%s: failed to register std node: %d\n",
+			__func__, rc);
+		return;
+	}
+	d_vpr_h("std decoder on %s\n", video_device_node_name(&mvdev->vdev));
+}
+
+static void msm_vidc_unregister_std_video_devices(struct msm_vidc_core *core)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(core->vdev_std); i++)
+		if (video_is_registered(&core->vdev_std[i].vdev))
+			video_unregister_device(&core->vdev_std[i].vdev);
+}
+
 static int msm_vidc_probe_vidc_device(struct platform_device *pdev)
 {
 	int rc = 0;
@@ -553,6 +671,9 @@ static int msm_vidc_probe_vidc_device(struct platform_device *pdev)
 		}
 	}
 
+	msm_vidc_register_std_video_device(MSM_VIDC_DECODER,
+			MSM_VIDC_STD_DEC_NODE, core);
+
 	/* finish setting up the 'core' */
 	mutex_lock(&vidc_driver->lock);
 	if (vidc_driver->num_cores  + 1 > MSM_VIDC_CORES_MAX) {
@@ -619,6 +740,7 @@ err_fail_sub_device_probe:
 err_core_workq:
 	vidc_hfi_deinitialize(core->hfi_type, core->device);
 err_cores_exceeded:
+	msm_vidc_unregister_std_video_devices(core);
 	if (core->resources.cvp_internal) {
 		device_remove_file(&core->vdev[MSM_VIDC_CVP].vdev.dev,
 			&dev_attr_link_name);
@@ -695,6 +817,7 @@ static int __msm_vidc_remove(struct platform_device *pdev)
 	if (core->vidc_core_workq)
 		destroy_workqueue(core->vidc_core_workq);
 	vidc_hfi_deinitialize(core->hfi_type, core->device);
+	msm_vidc_unregister_std_video_devices(core);
 	if (core->resources.cvp_internal) {
 		device_remove_file(&core->vdev[MSM_VIDC_CVP].vdev.dev,
 				&dev_attr_link_name);

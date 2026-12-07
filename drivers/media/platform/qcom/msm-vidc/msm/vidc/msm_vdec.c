@@ -1436,7 +1436,7 @@ int msm_vdec_set_conceal_color(struct msm_vidc_inst *inst)
 int msm_vdec_set_extradata(struct msm_vidc_inst *inst)
 {
 	uint32_t display_info = HFI_PROPERTY_PARAM_VUI_DISPLAY_INFO_EXTRADATA;
-	u32 value = 0x0;
+	u32 value = 0x0, def;
 	u32 codec;
 
 	codec = get_v4l2_codec(inst);
@@ -1455,29 +1455,34 @@ int msm_vdec_set_extradata(struct msm_vidc_inst *inst)
 		break;
 	}
 
-	/* Enable Default Extradata */
+	/*
+	 * Enable Default Extradata. Standard V4L2 clients have no extradata
+	 * plane, so turn it all off explicitly: the firmware defaults differ
+	 * per codec and are not all off.
+	 */
+	def = inst->std_api ? 0x0 : 0x1;
 	msm_comm_set_index_extradata(inst,
-		MSM_VIDC_EXTRADATA_OUTPUT_CROP, 0x1);
+		MSM_VIDC_EXTRADATA_OUTPUT_CROP, def);
 	msm_comm_set_extradata(inst,
-		HFI_PROPERTY_PARAM_VDEC_INTERLACE_VIDEO_EXTRADATA, 0x1);
-	msm_comm_set_extradata(inst, display_info, 0x1);
+		HFI_PROPERTY_PARAM_VDEC_INTERLACE_VIDEO_EXTRADATA, def);
+	msm_comm_set_extradata(inst, display_info, def);
 
 	if (codec == V4L2_PIX_FMT_VP9 || codec == V4L2_PIX_FMT_HEVC) {
 		msm_comm_set_extradata(inst,
-			HFI_PROPERTY_PARAM_VDEC_HDR10_HIST_EXTRADATA, 0x1);
+			HFI_PROPERTY_PARAM_VDEC_HDR10_HIST_EXTRADATA, def);
 	}
 
 	msm_comm_set_extradata(inst,
-		HFI_PROPERTY_PARAM_VDEC_NUM_CONCEALED_MB, 0x1);
+		HFI_PROPERTY_PARAM_VDEC_NUM_CONCEALED_MB, def);
 	if (codec == V4L2_PIX_FMT_HEVC) {
 		msm_comm_set_extradata(inst,
 			HFI_PROPERTY_PARAM_VDEC_MASTER_DISP_COL_SEI_EXTRADATA,
-			0x1);
+			def);
 		msm_comm_set_extradata(inst,
-			HFI_PROPERTY_PARAM_VDEC_CLL_SEI_EXTRADATA, 0x1);
+			HFI_PROPERTY_PARAM_VDEC_CLL_SEI_EXTRADATA, def);
 		msm_comm_set_extradata(inst,
 			HFI_PROPERTY_PARAM_VDEC_STREAM_USERDATA_EXTRADATA,
-			0x1);
+			def);
 	}
 
 	/* Enable / Disable Advanced Extradata */
