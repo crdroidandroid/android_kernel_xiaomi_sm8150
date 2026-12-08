@@ -479,10 +479,43 @@ void msm_vidc_std_seq_changed(struct msm_vidc_inst *inst,
 		v4l2_event_queue_fh(&inst->event_handler, &src_change);
 }
 
+/*
+ * A new sequence that fits the current buffers but moves the crop raises no
+ * event, so take the picture rectangle each decoded frame reports. A client
+ * reads it with G_SELECTION after DQBUF.
+ */
+static void msm_vidc_std_frame_crop(struct msm_vidc_inst *inst,
+		const struct vidc_hal_fbd *fbd)
+{
+	const struct v4l2_pix_format_mplane *pix =
+		&inst->fmts[OUTPUT_PORT].v4l2_fmt.fmt.pix_mp;
+	struct v4l2_rect r = {
+		.left = fbd->start_x_coord,
+		.top = fbd->start_y_coord,
+		.width = fbd->frame_width,
+		.height = fbd->frame_height,
+	};
+
+	if (inst->session_type != MSM_VIDC_DECODER || !r.width || !r.height ||
+	    r.left + r.width > pix->width || r.top + r.height > pix->height)
+		return;
+	if (inst->std.crop_valid && !memcmp(&r, &inst->std.crop, sizeof(r)))
+		return;
+	/* VP8/VP9 report the aligned frame here, not the display size */
+	if (get_v4l2_codec(inst) != V4L2_PIX_FMT_H264 &&
+	    get_v4l2_codec(inst) != V4L2_PIX_FMT_HEVC)
+		return;
+	inst->std.crop = r;
+	inst->std.crop_valid = true;
+}
+
 void msm_vidc_std_fill_buf_done(struct msm_vidc_inst *inst,
-		struct msm_vidc_buffer *mbuf)
+		struct msm_vidc_buffer *mbuf, const struct vidc_hal_fbd *fbd)
 {
 	u32 flags = mbuf->vvb.flags;
+
+	if (fbd && fbd->filled_len1)
+		msm_vidc_std_frame_crop(inst, fbd);
 
 	if (flags & V4L2_BUF_FLAG_EOS)
 		flags |= V4L2_BUF_FLAG_LAST;
