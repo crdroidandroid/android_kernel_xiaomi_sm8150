@@ -416,6 +416,24 @@ void msm_vidc_std_queue_setup(struct msm_vidc_inst *inst,
 		&inst->fmts[type == INPUT_MPLANE ? INPUT_PORT : OUTPUT_PORT];
 
 	*num_buffers = max(*num_buffers, fmt->count_min_host);
+
+	if (type == OUTPUT_MPLANE && inst->in_reconfig)
+		inst->std.reconfig_bufs = true;
+}
+
+/*
+ * A resolution change resumes the firmware (the reconfig start sequence and
+ * session_continue) only with CAPTURE buffers allocated for it. A client that
+ * seeks while a change is pending restarts CAPTURE with its old buffers first
+ * and handles SOURCE_CHANGE afterwards; that STREAMON must leave the session
+ * waiting and the buffers held, or the firmware is resumed with buffers too
+ * small for the new sequence and fails fatally ("Unsupported bitstream").
+ */
+bool msm_vidc_std_defer_reconfig(struct msm_vidc_inst *inst,
+		enum v4l2_buf_type type)
+{
+	/* either port: a seek restarts OUTPUT too, before CAPTURE */
+	return inst->std_api && inst->in_reconfig && !inst->std.reconfig_bufs;
 }
 
 /*
@@ -442,6 +460,8 @@ void msm_vidc_std_seq_changed(struct msm_vidc_inst *inst,
 
 	mutex_lock(&inst->lock);
 	inst->std.seq_seen = true;
+	if (insufficient)
+		inst->std.reconfig_bufs = false;
 	inst->std.crop_valid = event->crop_valid && event->crop_width &&
 		event->crop_height &&
 		event->crop_left + event->crop_width <= event->width &&

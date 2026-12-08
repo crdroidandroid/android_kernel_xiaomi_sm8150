@@ -34,6 +34,8 @@ struct msm_vidc_std {
 	struct completion flush_done;
 	u32 flush_type;		/* HAL flush type being waited for */
 	bool seq_seen;		/* first sequence change reported */
+	/* CAPTURE was reallocated (REQBUFS) since the last resolution change */
+	bool reconfig_bufs;
 	/* visible rectangle reported by the last sequence-changed event */
 	struct v4l2_rect crop;
 	bool crop_valid;
@@ -62,6 +64,8 @@ int msm_vidc_std_prepare_extradata(struct msm_vidc_inst *inst);
 void msm_vidc_std_release(struct msm_vidc_inst *inst);
 void msm_vidc_std_queue_setup(struct msm_vidc_inst *inst,
 		enum v4l2_buf_type type, unsigned int *num_buffers);
+bool msm_vidc_std_defer_reconfig(struct msm_vidc_inst *inst,
+		enum v4l2_buf_type type);
 bool msm_vidc_std_hold_capture(struct msm_vidc_inst *inst,
 		struct msm_vidc_buffer *mbuf);
 void msm_vidc_std_seq_changed(struct msm_vidc_inst *inst,
