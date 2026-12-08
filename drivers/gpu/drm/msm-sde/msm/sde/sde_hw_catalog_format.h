@@ -102,8 +102,13 @@ static const struct sde_format_extended plane_formats[] = {
 		DRM_FORMAT_MOD_QCOM_COMPRESSED},
 	{DRM_FORMAT_ABGR8888, DRM_FORMAT_MOD_QCOM_NV12_4R_4Y | DRM_FORMAT_MOD_QCOM_COMPRESSED},
 	RGB_10BIT_FMTS,
-	{DRM_FORMAT_NV12, DRM_FORMAT_MOD_QCOM_DMA},
-	{DRM_FORMAT_RGB888, DRM_FORMAT_MOD_QCOM_DMA},
+	/*
+	 * No {NV12, RGB888}/DRM_FORMAT_MOD_QCOM_DMA here: those bypass formats
+	 * belong to the HFI catalogs. The legacy catalogs use this list for DMA
+	 * pipes without scaler or CSC, and SDM reads the entry as plain NV12,
+	 * puts video layers on a DMA pipe and every commit fails
+	 * ("plane doesn't have scaler/csc for yuv").
+	 */
 	{0, 0},
 };
 
