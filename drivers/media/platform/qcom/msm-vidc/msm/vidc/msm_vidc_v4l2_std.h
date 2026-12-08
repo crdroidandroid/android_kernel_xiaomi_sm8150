@@ -70,8 +70,9 @@ bool msm_vidc_std_hold_capture(struct msm_vidc_inst *inst,
 		struct msm_vidc_buffer *mbuf);
 void msm_vidc_std_seq_changed(struct msm_vidc_inst *inst,
 		struct msm_vidc_cb_event *event, bool insufficient);
+struct vidc_hal_fbd;
 void msm_vidc_std_fill_buf_done(struct msm_vidc_inst *inst,
-		struct msm_vidc_buffer *mbuf);
+		struct msm_vidc_buffer *mbuf, const struct vidc_hal_fbd *fbd);
 void msm_vidc_std_flush_done(struct msm_vidc_inst *inst, u32 flush_type);
 bool msm_vidc_std_force_reconfig(struct msm_vidc_inst *inst);
 void msm_vidc_std_session_error(struct msm_vidc_inst *inst);

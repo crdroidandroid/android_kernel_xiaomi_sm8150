@@ -2746,7 +2746,7 @@ static void handle_fbd(enum hal_command_response cmd, void *data)
 		break;
 	}
 	if (inst->std_api)
-		msm_vidc_std_fill_buf_done(inst, mbuf);
+		msm_vidc_std_fill_buf_done(inst, mbuf, fill_buf_done);
 
 	/*
 	 * dma cache operations need to be performed before dma_unmap
