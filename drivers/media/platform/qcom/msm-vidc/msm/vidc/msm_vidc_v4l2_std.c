@@ -453,6 +453,22 @@ void msm_vidc_std_seq_changed(struct msm_vidc_inst *inst,
 			.width = event->crop_width,
 			.height = event->crop_height,
 		};
+	/*
+	 * The firmware can report a sequence change for bitstream that a flush
+	 * of both ports is discarding (a seek racing the sequence header). The
+	 * flush drops that change in the firmware too, so a reconfig run for
+	 * it afterwards (new buffer requirements, session_continue) makes the
+	 * firmware fail fatally. Don't report it; once the flush is done the
+	 * resolution change is cancelled (msm_vidc_std_flush_done) and the
+	 * firmware reports it again from the next sequence header.
+	 */
+	if (insufficient && inst->in_flush) {
+		inst->std.seq_dropped = true;
+		mutex_unlock(&inst->lock);
+		s_vpr_h(inst->sid, "%s: dropped, bitstream being flushed\n",
+			__func__);
+		return;
+	}
 	mutex_unlock(&inst->lock);
 
 	if (insufficient)
@@ -473,6 +489,13 @@ void msm_vidc_std_fill_buf_done(struct msm_vidc_inst *inst,
 
 void msm_vidc_std_flush_done(struct msm_vidc_inst *inst, u32 flush_type)
 {
+	if (flush_type == HAL_FLUSH_ALL && inst->std.seq_dropped) {
+		inst->std.seq_dropped = false;
+		inst->in_reconfig = false;
+		s_vpr_h(inst->sid, "%s: resolution change cancelled\n",
+			__func__);
+	}
+
 	/* a stale or narrower flush must not end the wait for this one */
 	if ((flush_type & inst->std.flush_type) == inst->std.flush_type)
 		complete(&inst->std.flush_done);
