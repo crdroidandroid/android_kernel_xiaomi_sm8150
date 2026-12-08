@@ -82,23 +82,34 @@ static struct buf_queue *capture_q(struct msm_vidc_inst *inst)
  * check: the codec capabilities are only known once OUTPUT is set, and the
  * client's own S_FMT runs the check.
  */
-static int msm_vidc_std_vdec_init(struct msm_vidc_inst *inst)
+/*
+ * CAPTURE is linear NV12, or Venus P010 for a 10-bit stream: in split mode
+ * the firmware writes the OPB at the stream's bit depth and can't dither a
+ * 10-bit picture down to 8 bits.
+ */
+static void msm_vidc_std_set_capture_fourcc(struct msm_vidc_inst *inst,
+		u32 fourcc)
 {
 	struct msm_vidc_format *fmt = &inst->fmts[OUTPUT_PORT];
 	struct v4l2_pix_format_mplane *pix = &fmt->v4l2_fmt.fmt.pix_mp;
 	u32 color_format;
 
-	inst->prop.extradata_ctrls = EXTRADATA_NONE;
-	inst->clk_data.opb_fourcc = V4L2_PIX_FMT_NV12;
-	pix->pixelformat = V4L2_PIX_FMT_NV12;
+	inst->clk_data.opb_fourcc = fourcc;
+	pix->pixelformat = fourcc;
 	pix->num_planes = 1;
 	pix->plane_fmt[1].sizeimage = 0;
 	pix->plane_fmt[0].sizeimage =
 		msm_vidc_calculate_dec_output_frame_size(inst);
-	color_format = msm_comm_convert_color_fmt(V4L2_PIX_FMT_NV12, inst->sid);
+	color_format = msm_comm_convert_color_fmt(fourcc, inst->sid);
 	pix->plane_fmt[0].bytesperline = VENUS_Y_STRIDE(color_format, pix->width);
 	pix->plane_fmt[0].reserved[0] =
 		VENUS_Y_SCANLINES(color_format, pix->height);
+}
+
+static int msm_vidc_std_vdec_init(struct msm_vidc_inst *inst)
+{
+	inst->prop.extradata_ctrls = EXTRADATA_NONE;
+	msm_vidc_std_set_capture_fourcc(inst, V4L2_PIX_FMT_NV12);
 
 	return msm_vdec_update_stream_output_mode(inst);
 }
@@ -334,6 +345,8 @@ void msm_vidc_std_prepare_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f)
 		cur = &inst->fmts[OUTPUT_PORT].v4l2_fmt.fmt.pix_mp;
 		pix->width = cur->width;
 		pix->height = cur->height;
+		if (pix->pixelformat == V4L2_PIX_FMT_P010)
+			pix->pixelformat = V4L2_PIX_FMT_SDE_Y_CBCR_H2V2_P010_VENUS;
 	}
 }
 
@@ -356,6 +369,17 @@ void msm_vidc_std_fixup_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f)
 	    pix->pixelformat == V4L2_PIX_FMT_NV12) {
 		pix->height = VENUS_Y_SCANLINES(COLOR_FMT_NV12, pix->height);
 		pix->width = VENUS_Y_STRIDE(COLOR_FMT_NV12, pix->width);
+	}
+	/*
+	 * Venus P010 goes out as standard P010: 16-bit samples, the stride in
+	 * bytes is twice the padded width and the chroma plane follows the
+	 * padded luma plane, as gralloc lays out YCBCR_P010.
+	 */
+	if (inst->session_type == MSM_VIDC_DECODER && f->type == OUTPUT_MPLANE &&
+	    pix->pixelformat == V4L2_PIX_FMT_SDE_Y_CBCR_H2V2_P010_VENUS) {
+		pix->pixelformat = V4L2_PIX_FMT_P010;
+		pix->height = VENUS_Y_SCANLINES(COLOR_FMT_P010, pix->height);
+		pix->width = VENUS_Y_STRIDE(COLOR_FMT_P010, pix->width) / 2;
 	}
 
 	for (i = 0; i < VIDEO_MAX_PLANES; i++)
@@ -473,7 +497,20 @@ void msm_vidc_std_seq_changed(struct msm_vidc_inst *inst,
 			.width = event->crop_width,
 			.height = event->crop_height,
 		};
+	if (insufficient) {
+		u32 fourcc = inst->bit_depth == MSM_VIDC_BIT_DEPTH_10 ?
+			V4L2_PIX_FMT_SDE_Y_CBCR_H2V2_P010_VENUS :
+			V4L2_PIX_FMT_NV12;
+
+		if (inst->fmts[OUTPUT_PORT].v4l2_fmt.fmt.pix_mp.pixelformat !=
+		    fourcc)
+			msm_vidc_std_set_capture_fourcc(inst, fourcc);
+	}
 	mutex_unlock(&inst->lock);
+
+	/* the DPB follows the bit depth too (TP10_UBWC for 10-bit) */
+	if (insufficient)
+		msm_vdec_update_stream_output_mode(inst);
 
 	if (insufficient)
 		v4l2_event_queue_fh(&inst->event_handler, &src_change);
