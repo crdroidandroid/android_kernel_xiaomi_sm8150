@@ -974,7 +974,7 @@ static int msm_vidc_start_streaming(struct vb2_queue *q, unsigned int count)
 	 * still running; only a port reconfig needs the start sequence again.
 	 */
 	if (inst->std_api && inst->state == MSM_VIDC_START_DONE &&
-	    !inst->in_reconfig)
+	    (!inst->in_reconfig || msm_vidc_std_defer_reconfig(inst, q->type)))
 		goto queue_bufs;
 
 	switch (q->type) {
