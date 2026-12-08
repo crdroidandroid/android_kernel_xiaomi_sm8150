@@ -34,6 +34,8 @@ struct msm_vidc_std {
 	struct completion flush_done;
 	u32 flush_type;		/* HAL flush type being waited for */
 	bool seq_seen;		/* first sequence change reported */
+	/* a resolution change raised during a bitstream flush, see seq_changed */
+	bool seq_dropped;
 	/* visible rectangle reported by the last sequence-changed event */
 	struct v4l2_rect crop;
 	bool crop_valid;
