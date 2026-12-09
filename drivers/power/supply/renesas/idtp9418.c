@@ -5848,6 +5848,7 @@ static int idtp9220_probe(struct i2c_client *client,
 		hall3_val = gpio_get_value(di->dt_props.hall3_gpio);
 		if (!hall3_val) {
 			dev_info(di->dev, "pen online, start reverse charge\n");
+			di->hall3_online = 1;
 			schedule_delayed_work(&di->hall3_irq_work,
 					      msecs_to_jiffies(5000));
 		}
@@ -5858,6 +5859,7 @@ static int idtp9220_probe(struct i2c_client *client,
 		hall4_val = gpio_get_value(di->dt_props.hall4_gpio);
 		if (!hall4_val) {
 			dev_info(di->dev, "pen online, start reverse charge\n");
+			di->hall4_online = 1;
 			schedule_delayed_work(&di->hall4_irq_work,
 					      msecs_to_jiffies(5000));
 		}
