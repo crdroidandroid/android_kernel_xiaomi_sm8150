@@ -516,20 +516,23 @@ struct msm_vidc_format_constraint dec_pix_format_constraints[] = {
 	},
 };
 
-static bool msm_vidc_check_for_vp9d_overload(struct msm_vidc_core *core)
+static bool msm_vidc_check_for_vp9d_overload(struct msm_vidc_inst *new_inst)
 {
+	struct msm_vidc_core *core = new_inst->core;
 	u32 vp9d_instance_count = 0;
 	struct msm_vidc_inst *inst = NULL;
 
 	mutex_lock(&core->lock);
 	list_for_each_entry(inst, &core->instances, list) {
-		if (inst->session_type == MSM_VIDC_DECODER &&
+		if (inst != new_inst &&
+			inst->session_type == MSM_VIDC_DECODER &&
 			get_v4l2_codec(inst) == V4L2_PIX_FMT_VP9)
 			vp9d_instance_count++;
 	}
 	mutex_unlock(&core->lock);
 
-	if (vp9d_instance_count > MAX_VP9D_INST_COUNT)
+	/* the other VP9 decoders: the new one makes it one more */
+	if (vp9d_instance_count >= MAX_VP9D_INST_COUNT)
 		return true;
 	return false;
 }
@@ -657,7 +660,7 @@ int msm_vdec_s_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f)
 			sizeof(fmt->description));
 
 		if (f->fmt.pix_mp.pixelformat == V4L2_PIX_FMT_VP9) {
-			if (msm_vidc_check_for_vp9d_overload(inst->core)) {
+			if (msm_vidc_check_for_vp9d_overload(inst)) {
 				s_vpr_e(inst->sid, "VP9 Decode overload\n");
 				rc = -ENOMEM;
 				goto err_invalid_fmt;

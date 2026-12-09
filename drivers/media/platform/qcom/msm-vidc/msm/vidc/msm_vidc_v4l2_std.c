@@ -188,7 +188,10 @@ int msm_vidc_std_g_selection(struct msm_vidc_inst *inst,
 	case V4L2_SEL_TGT_CROP:
 	case V4L2_SEL_TGT_COMPOSE:
 	case V4L2_SEL_TGT_COMPOSE_DEFAULT:
-		s->r = inst->std.crop_valid ? inst->std.crop : full;
+		if (inst->std.sel_crop_valid)
+			s->r = inst->std.sel_crop;
+		else
+			s->r = inst->std.crop_valid ? inst->std.crop : full;
 		break;
 	default:
 		mutex_unlock(&inst->lock);
@@ -297,6 +300,9 @@ int msm_vidc_std_streamoff(struct msm_vidc_inst *inst,
 	if (!q)
 		return -EINVAL;
 
+	s_vpr_h(inst->sid, "std: streamoff type %d streaming %d state %d in_reconfig %d seq_seen %d reconfig_bufs %d\n",
+		type, q->vb2_bufq.streaming, inst->state, inst->in_reconfig,
+		inst->std.seq_seen, inst->std.reconfig_bufs);
 	/* get every buffer back from firmware before vb2 takes them */
 	if (q->vb2_bufq.streaming && inst->state == MSM_VIDC_START_DONE)
 		rc = msm_vidc_std_flush_port(inst, type);
@@ -304,6 +310,19 @@ int msm_vidc_std_streamoff(struct msm_vidc_inst *inst,
 	mutex_lock(&q->lock);
 	rc2 = vb2_streamoff(&q->vb2_bufq, type);
 	mutex_unlock(&q->lock);
+
+	/*
+	 * No frame is with the client any more: G_SELECTION is about the
+	 * sequence CAPTURE restarts with, not the buffer dequeued last.
+	 */
+	if (type == OUTPUT_MPLANE) {
+		mutex_lock(&inst->lock);
+		if (inst->std.seq_crop_valid) {
+			inst->std.sel_crop = inst->std.seq_crop;
+			inst->std.sel_crop_valid = true;
+		}
+		mutex_unlock(&inst->lock);
+	}
 
 	return rc ? rc : rc2;
 }
@@ -481,22 +500,43 @@ void msm_vidc_std_seq_changed(struct msm_vidc_inst *inst,
 		.type = V4L2_EVENT_SOURCE_CHANGE,
 		.u.src_change.changes = V4L2_EVENT_SRC_CH_RESOLUTION,
 	};
+	struct v4l2_rect crop;
+	bool crop_valid;
 
+	s_vpr_h(inst->sid, "std: seq_changed insufficient %d %ux%u reconfig_bufs %d\n",
+		insufficient, event->width, event->height, inst->std.reconfig_bufs);
 	mutex_lock(&inst->lock);
 	inst->std.seq_seen = true;
 	if (insufficient)
 		inst->std.reconfig_bufs = false;
-	inst->std.crop_valid = event->crop_valid && event->crop_width &&
+	crop_valid = event->crop_valid && event->crop_width &&
 		event->crop_height &&
 		event->crop_left + event->crop_width <= event->width &&
 		event->crop_top + event->crop_height <= event->height;
-	if (inst->std.crop_valid)
-		inst->std.crop = (struct v4l2_rect){
-			.left = event->crop_left,
-			.top = event->crop_top,
-			.width = event->crop_width,
-			.height = event->crop_height,
-		};
+	crop = (struct v4l2_rect){
+		.left = event->crop_left,
+		.top = event->crop_top,
+		.width = event->crop_width,
+		.height = event->crop_height,
+	};
+	if (crop_valid && !inst->std.crop_valid) {
+		/* the first sequence: nothing is in flight yet */
+		inst->std.crop = crop;
+		inst->std.crop_valid = true;
+	} else if (crop_valid) {
+		inst->std.pending_crop = crop;
+		inst->std.pending_crop_valid = true;
+	}
+	/*
+	 * Frames of the old sequence are still being dequeued when this event
+	 * arrives, and a client reads G_SELECTION after each DQBUF: the new
+	 * crop must not show there yet. It takes effect when CAPTURE stops,
+	 * which is how the client acts on the event.
+	 */
+	if (crop_valid) {
+		inst->std.seq_crop = crop;
+		inst->std.seq_crop_valid = true;
+	}
 	if (insufficient) {
 		u32 fourcc = inst->bit_depth == MSM_VIDC_BIT_DEPTH_10 ?
 			V4L2_PIX_FMT_SDE_Y_CBCR_H2V2_P010_VENUS :
@@ -524,24 +564,38 @@ void msm_vidc_std_seq_changed(struct msm_vidc_inst *inst,
 static void msm_vidc_std_frame_crop(struct msm_vidc_inst *inst,
 		const struct vidc_hal_fbd *fbd)
 {
-	const struct v4l2_pix_format_mplane *pix =
-		&inst->fmts[OUTPUT_PORT].v4l2_fmt.fmt.pix_mp;
 	struct v4l2_rect r = {
 		.left = fbd->start_x_coord,
 		.top = fbd->start_y_coord,
 		.width = fbd->frame_width,
 		.height = fbd->frame_height,
 	};
+	bool new_size;
 
 	if (inst->session_type != MSM_VIDC_DECODER || !r.width || !r.height ||
-	    r.left + r.width > pix->width || r.top + r.height > pix->height)
+	    r.left + r.width > MSM_VIDC_STD_MAX_DIM ||
+	    r.top + r.height > MSM_VIDC_STD_MAX_DIM)
 		return;
-	if (inst->std.crop_valid && !memcmp(&r, &inst->std.crop, sizeof(r)))
-		return;
+	new_size = r.width != inst->std.last_frame_w ||
+		r.height != inst->std.last_frame_h;
+	inst->std.last_frame_w = r.width;
+	inst->std.last_frame_h = r.height;
+
 	/* VP8/VP9 report the aligned frame here, not the display size */
 	if (get_v4l2_codec(inst) != V4L2_PIX_FMT_H264 &&
-	    get_v4l2_codec(inst) != V4L2_PIX_FMT_HEVC)
+	    get_v4l2_codec(inst) != V4L2_PIX_FMT_HEVC) {
+		if (inst->std.pending_crop_valid && new_size) {
+			inst->std.crop = inst->std.pending_crop;
+			inst->std.crop_valid = true;
+			inst->std.pending_crop_valid = false;
+		}
 		return;
+	}
+	/*
+	 * Not checked against the CAPTURE format: after a change to a smaller
+	 * sequence it already holds the new size while frames of the old one
+	 * are still completing.
+	 */
 	inst->std.crop = r;
 	inst->std.crop_valid = true;
 }
@@ -551,8 +605,14 @@ void msm_vidc_std_fill_buf_done(struct msm_vidc_inst *inst,
 {
 	u32 flags = mbuf->vvb.flags;
 
+	unsigned int idx = mbuf->vvb.vb2_buf.index;
+
 	if (fbd && fbd->filled_len1)
 		msm_vidc_std_frame_crop(inst, fbd);
+	if (idx < VIDEO_MAX_FRAME) {
+		inst->std.buf_crop[idx] = inst->std.crop;
+		inst->std.buf_crop_valid[idx] = inst->std.crop_valid;
+	}
 
 	if (flags & V4L2_BUF_FLAG_EOS)
 		flags |= V4L2_BUF_FLAG_LAST;
@@ -563,6 +623,8 @@ void msm_vidc_std_fill_buf_done(struct msm_vidc_inst *inst,
 
 void msm_vidc_std_flush_done(struct msm_vidc_inst *inst, u32 flush_type)
 {
+	s_vpr_h(inst->sid, "std: flush_done %#x waiting %#x\n", flush_type,
+		inst->std.flush_type);
 	/* a stale or narrower flush must not end the wait for this one */
 	if ((flush_type & inst->std.flush_type) == inst->std.flush_type)
 		complete(&inst->std.flush_done);
@@ -575,7 +637,26 @@ void msm_vidc_std_flush_done(struct msm_vidc_inst *inst, u32 flush_type)
  */
 bool msm_vidc_std_force_reconfig(struct msm_vidc_inst *inst)
 {
-	return inst->std_api && !inst->std.seq_seen;
+	/*
+	 * The CAPTURE format follows each event, but the client's buffers only
+	 * do once it reallocates: a flush before that (a seek right after
+	 * start) makes the firmware report the same sequence again, and it
+	 * must reach the client again or decoding stalls on the old buffers.
+	 */
+	return inst->std_api &&
+		(!inst->std.seq_seen || !inst->std.reconfig_bufs);
+}
+
+void msm_vidc_std_dqbuf_done(struct msm_vidc_inst *inst, unsigned int index)
+{
+	if (index >= VIDEO_MAX_FRAME)
+		return;
+	mutex_lock(&inst->lock);
+	if (inst->std.buf_crop_valid[index]) {
+		inst->std.sel_crop = inst->std.buf_crop[index];
+		inst->std.sel_crop_valid = true;
+	}
+	mutex_unlock(&inst->lock);
 }
 
 void msm_vidc_std_session_error(struct msm_vidc_inst *inst)

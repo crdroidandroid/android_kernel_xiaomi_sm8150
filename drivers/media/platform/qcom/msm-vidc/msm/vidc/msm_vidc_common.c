@@ -1723,6 +1723,12 @@ static void handle_event_change(enum hal_command_response cmd, void *data)
 			(fmt->v4l2_fmt.fmt.pix_mp.width != event_notify->width);
 		event_fields_changed |= msm_vidc_std_force_reconfig(inst);
 
+		if (inst->std_api)
+			s_vpr_h(inst->sid, "std: event %ux%u fmt %ux%u changed %d\n",
+				event_notify->width, event_notify->height,
+				fmt->v4l2_fmt.fmt.pix_mp.width,
+				fmt->v4l2_fmt.fmt.pix_mp.height,
+				event_fields_changed);
 		if (event_fields_changed) {
 			event = V4L2_EVENT_SEQ_CHANGED_INSUFFICIENT;
 		} else {
