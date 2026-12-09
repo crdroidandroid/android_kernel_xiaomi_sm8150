@@ -39,6 +39,27 @@ struct msm_vidc_std {
 	/* visible rectangle reported by the last sequence-changed event */
 	struct v4l2_rect crop;
 	bool crop_valid;
+	/*
+	 * The crop each CAPTURE buffer was decoded with, and the one of the
+	 * buffer dequeued last: G_SELECTION after DQBUF must describe that
+	 * buffer even when later frames (a new sequence) are already done.
+	 */
+	struct v4l2_rect buf_crop[VIDEO_MAX_FRAME];
+	bool buf_crop_valid[VIDEO_MAX_FRAME];
+	struct v4l2_rect sel_crop;
+	bool sel_crop_valid;
+	/* crop of the last sequence-changed event, see msm_vidc_std_streamoff() */
+	struct v4l2_rect seq_crop;
+	bool seq_crop_valid;
+	/*
+	 * VP8/VP9 frames carry no crop: a sequence-changed event's crop waits
+	 * here until the first frame of that sequence (its frame size differs
+	 * from the previous frame's), since frames of the old sequence may
+	 * still be completing after the event.
+	 */
+	struct v4l2_rect pending_crop;
+	bool pending_crop_valid;
+	u32 last_frame_w, last_frame_h;
 	/* firmware metadata sink for CAPTURE buffers, see the .c file */
 	struct msm_smem extradata;
 };
@@ -75,6 +96,7 @@ void msm_vidc_std_fill_buf_done(struct msm_vidc_inst *inst,
 		struct msm_vidc_buffer *mbuf, const struct vidc_hal_fbd *fbd);
 void msm_vidc_std_flush_done(struct msm_vidc_inst *inst, u32 flush_type);
 bool msm_vidc_std_force_reconfig(struct msm_vidc_inst *inst);
+void msm_vidc_std_dqbuf_done(struct msm_vidc_inst *inst, unsigned int index);
 void msm_vidc_std_session_error(struct msm_vidc_inst *inst);
 
 #endif

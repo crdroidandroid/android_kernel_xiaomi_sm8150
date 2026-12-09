@@ -488,8 +488,11 @@ int msm_vidc_dqbuf(void *instance, struct v4l2_buffer *b)
 		return rc;
 	}
 
-	if (inst->std_api)
+	if (inst->std_api) {
+		if (b->type == OUTPUT_MPLANE)
+			msm_vidc_std_dqbuf_done(inst, b->index);
 		return 0;
+	}
 
 	for (i = 0; i < b->length; i++) {
 		b->m.planes[i].reserved[MSM_VIDC_BUFFER_FD] =
