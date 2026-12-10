@@ -17,6 +17,14 @@
 #ifndef HTC_HST_H
 #define HTC_HST_H
 
+/*
+ * The built-in qcacld WLAN driver exports functions with these names too;
+ * keep ath9k_htc's own copies apart so both can be built into one image.
+ */
+#define htc_connect_service	ath9k_htc_connect_service
+#define htc_start		ath9k_htc_start_target
+#define htc_stop		ath9k_htc_stop_target
+
 struct ath9k_htc_priv;
 struct htc_target;
 struct ath9k_htc_tx_ctl;
