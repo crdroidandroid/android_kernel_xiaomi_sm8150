@@ -31,8 +31,14 @@ static void ksu_track_throne_tw_func(struct callback_head *cb)
     if (current->flags & PF_EXITING)
         return;
     track_throne(false);
-    // Renew the getpriority uid bitmap filter
+#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+    // Renew the priority uid bitmap filter
     susfs_parse_priority_app_strings();
+#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+    // Renew the sus path uid bitmap filter
+    susfs_parse_sus_path_app_strings();
+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 }
 
 // Never scan from the fsnotify handler: fsnotify_mark_srcu and the rename's dir
