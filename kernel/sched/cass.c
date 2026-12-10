@@ -279,12 +279,12 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		curr->rt_blocked = false;
 		curr->rt_pinned = false;
 		if (rt) {
-			struct task_struct *rq_curr = rcu_dereference_raw(rq->curr);
-			bool rt_handoff = sync_idle && rq_curr == current &&
-					  rt_task(rq_curr);
+			struct task_struct *donor = rcu_dereference_raw(rq->donor);
+			bool rt_handoff = sync_idle && donor == current &&
+					  rt_task(donor);
 
-			if ((rq_curr && rt_task(rq_curr) && !rt_handoff &&
-			     rq_curr->prio <= p->prio) ||
+			if ((donor && rt_task(donor) && !rt_handoff &&
+			     donor->prio <= p->prio) ||
 			    READ_ONCE(rq->dl.dl_nr_running) ||
 			    (!rt_handoff && READ_ONCE(rq->rt.rt_nr_running) &&
 			     READ_ONCE(rq->rt.highest_prio.curr) <= p->prio) ||
@@ -292,8 +292,12 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 				curr->rt_blocked = true;
 				if (sync_idle)
 					is_idle = false;
-			} else if (rq_curr && rt_task(rq_curr) && !rt_handoff) {
-				curr->rt_pinned = rq_curr->nr_cpus_allowed < 2;
+			} else if (donor && rt_task(donor) && !rt_handoff) {
+				struct task_struct *rq_curr =
+					rcu_dereference_raw(rq->curr);
+
+				curr->rt_pinned = rq_curr &&
+						  rq_curr->nr_cpus_allowed < 2;
 			}
 
 			/*
@@ -423,6 +427,10 @@ static int cass_select_task_rq(struct task_struct *p, int prev_cpu,
 
 	sync = (wake_flags & WF_SYNC) && in_task() &&
 	       !(current->flags & PF_EXITING);
+
+	/* A proxy owner sleeping does not imply its donor will sleep. */
+	if (sync && rcu_dereference_raw(this_rq()->donor) != current)
+		sync = false;
 
 	/* RT preempts a fair waker before it can complete a handoff. */
 	if (sync && rt)
