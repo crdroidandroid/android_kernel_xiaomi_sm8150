@@ -6822,6 +6822,9 @@ static DEVICE_ATTR(fod_ui, 0444, fod_ui_show, NULL);
 static DEVICE_ATTR(fod_hbm, 0220, NULL, fod_hbm_store);
 static DEVICE_ATTR_RW(hbm);
 static DEVICE_ATTR_RW(dc_dimming);
+/* dc: the name the LiveDisplay sysfs HAL opens for its anti-flicker switch */
+static struct device_attribute dev_attr_dc =
+	__ATTR(dc, 0644, dc_dimming_show, dc_dimming_store);
 static DEVICE_ATTR_RO(doze_mode);
 
 static struct attribute *dsi_display_fod_attrs[] = {
@@ -6829,6 +6832,7 @@ static struct attribute *dsi_display_fod_attrs[] = {
 	&dev_attr_fod_hbm.attr,
 	&dev_attr_hbm.attr,
 	&dev_attr_dc_dimming.attr,
+	&dev_attr_dc.attr,
 	&dev_attr_doze_mode.attr,
 	NULL,
 };
