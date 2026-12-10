@@ -4036,6 +4036,27 @@ int __task_is_pushable(struct rq *rq, struct task_struct *p, int cpu)
 }
 #endif /* CONFIG_SMP */
 
+#ifdef CONFIG_SMP
+static inline bool should_honor_rt_sync(struct rq *rq, struct task_struct *p,
+					bool sync)
+{
+	/*
+	 * If the waker is CFS, then an RT sync wakeup would preempt the waker
+	 * and force it to run for a likely small time after the RT wakee is
+	 * done. So, only honor RT sync wakeups from RT wakers.
+	 */
+	return sync && task_has_rt_policy(rq->curr) &&
+		p->prio <= rq->rt.highest_prio.next &&
+		rq->rt.rt_nr_running <= 2;
+}
+#else
+static inline bool should_honor_rt_sync(struct rq *rq, struct task_struct *p,
+					bool sync)
+{
+	return 0;
+}
+#endif
+
 #ifdef CONFIG_SCHED_PROXY_EXEC
 void move_queued_task_locked(struct rq *rq, struct rq *dst_rq, struct task_struct *task);
 int task_is_pushable(struct rq *rq, struct task_struct *p, int cpu);
