@@ -86,6 +86,22 @@ static char *sym_name(const struct sym_entry *s)
 static bool is_ignored_symbol(const char *name, char type)
 {
 
+	/* Prefixes only KernelSU and SUSFS symbols use. */
+	static const char * const ksu_susfs_name_prefixes[] = {
+		"ksu_",
+		"__ksu_",
+		"susfs_",
+		"__susfs_",
+		"ksud",
+		"ksuver",
+		"kernelsu",
+		"__initcall__kmod_kernelsu__",
+		"__initstub__kmod_kernelsu__",
+		"__kcfi_typeid_ksu_",
+		"__kcfi_typeid_susfs_",
+		NULL
+	};
+
 	/* KernelSU / susfs symbols, will be removed in compile time when the feature is enabled. */
 	static const char * const ksu_susfs_prefixes[] = {
 		"__initcall__kmod_kernelsu__355_187_kernelsu_init6",
@@ -613,10 +629,26 @@ static bool is_ignored_symbol(const char *name, char type)
 
 	const char * const *p;
 
-	if (ksu_susfs_symbol_hide)
+	if (ksu_susfs_symbol_hide) {
+		/*
+		 * LTO renames local symbols (foo.llvm.<hash>) and static locals
+		 * get a suffix too (foo.real_func); match the list on the part
+		 * before the first dot.
+		 */
+		size_t base_len = strcspn(name, ".");
+
 		for (p = ksu_susfs_prefixes; *p; p++)
-			if (!strcmp(name, *p))
+			if (strlen(*p) == base_len && !strncmp(name, *p, base_len))
 				return true;
+		/*
+		 * The list above names the symbols of upstream KernelSU; this
+		 * tree carries KernelSU-Next, which has symbols of its own.
+		 * Nothing outside KernelSU and SUSFS uses these prefixes.
+		 */
+		for (p = ksu_susfs_name_prefixes; *p; p++)
+			if (!strncmp(name, *p, strlen(*p)))
+				return true;
+	}
 
 	if (type == 'u' || type == 'n')
 		return true;
