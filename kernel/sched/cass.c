@@ -319,6 +319,14 @@ static int cass_select_task_rq(struct task_struct *p, int prev_cpu,
 	if (wake_flags & SD_BALANCE_EXEC)
 		return prev_cpu;
 
+	if (!rt && (wake_flags & WF_CURRENT_CPU)) {
+		int this_cpu = raw_smp_processor_id();
+
+		if (cpumask_test_cpu(this_cpu, p->cpus_ptr) &&
+		    cpu_active(this_cpu))
+			return this_cpu;
+	}
+
 	/*
 	 * If there aren't any valid CPUs which are active, then just return the
 	 * first valid CPU since it's possible for certain types of tasks to run
