@@ -20,6 +20,7 @@
 #include <linux/completion.h>
 #include <linux/types.h>
 #include <linux/videodev2.h>
+#include <media/v4l2-ctrls.h>
 #include "msm_vidc.h"
 
 struct msm_vidc_inst;
@@ -30,6 +31,58 @@ struct msm_vidc_cb_event;
 #define MSM_VIDC_STD_DEC_NODE	8
 /* Video node number of the standard encoder */
 #define MSM_VIDC_STD_ENC_NODE	9
+
+/* hierarchical P layers the firmware codes (CAP_HIER_P_NUM_ENH_LAYERS) */
+#define MSM_VIDC_STD_MAX_LAYERS	6
+
+/* encoder controls held on the standard node, see the .c file */
+enum msm_vidc_std_ec {
+	STD_EC_GOP,
+	STD_EC_RC_MODE,
+	STD_EC_HEADER_MODE,
+	STD_EC_MB_RC,
+	STD_EC_PEAK,
+	STD_EC_QUALITY,
+	STD_EC_H264_MIN_QP,
+	STD_EC_H264_MAX_QP,
+	STD_EC_H264_I_MIN_QP,
+	STD_EC_H264_I_MAX_QP,
+	STD_EC_H264_P_MIN_QP,
+	STD_EC_H264_P_MAX_QP,
+	STD_EC_H264_B_MIN_QP,
+	STD_EC_H264_B_MAX_QP,
+	STD_EC_HEVC_MIN_QP,
+	STD_EC_HEVC_MAX_QP,
+	STD_EC_HEVC_I_MIN_QP,
+	STD_EC_HEVC_I_MAX_QP,
+	STD_EC_HEVC_P_MIN_QP,
+	STD_EC_HEVC_P_MAX_QP,
+	STD_EC_HEVC_B_MIN_QP,
+	STD_EC_HEVC_B_MAX_QP,
+	STD_EC_VPX_MIN_QP,
+	STD_EC_VPX_MAX_QP,
+	STD_EC_H264_I_QP,
+	STD_EC_H264_P_QP,
+	STD_EC_H264_B_QP,
+	STD_EC_HEVC_I_QP,
+	STD_EC_HEVC_P_QP,
+	STD_EC_HEVC_B_QP,
+	STD_EC_VPX_I_QP,
+	STD_EC_VPX_P_QP,
+	STD_EC_H264_HIER,
+	STD_EC_H264_HIER_TYPE,
+	STD_EC_H264_HIER_LAYERS,
+	STD_EC_H264_L0_BR,
+	STD_EC_HEVC_L0_BR = STD_EC_H264_L0_BR + MSM_VIDC_STD_MAX_LAYERS,
+	STD_EC_LTR_COUNT = STD_EC_HEVC_L0_BR + MSM_VIDC_STD_MAX_LAYERS,
+	STD_EC_LTR_INDEX,
+	STD_EC_USE_LTR,
+	STD_EC_IR_PERIOD,
+	STD_EC_IR_TYPE,
+	STD_EC_HDR10_CLL,
+	STD_EC_HDR10_MDCV,
+	MSM_VIDC_STD_EC_NUM
+};
 
 /* largest parameter-set prefix kept for the encoder (SPS/PPS, VPS/SPS/PPS) */
 #define MSM_VIDC_STD_ENC_HDR_MAX	4096
@@ -81,6 +134,15 @@ struct msm_vidc_std {
 	bool enc_op_rate_set;
 	/* the firmware session was (re)started by the last STREAMON */
 	bool enc_fresh;
+	/* standard controls and references to the vendor ones */
+	struct v4l2_ctrl_handler enc_hdl;
+	struct v4l2_ctrl *ec[MSM_VIDC_STD_EC_NUM];
+	u64 ec_set;			/* ec[] the client has set */
+	struct v4l2_ctrl *ec_busy;	/* ec[] being set */
+	/* LTR mark/use requested before the session ran */
+	bool ltr_mark_pending, ltr_use_pending;
+	/* colorimetry of the encoder's OUTPUT format */
+	u32 colorspace, xfer_func, ycbcr_enc, quantization;
 };
 
 int msm_vidc_std_open(struct msm_vidc_inst *inst);

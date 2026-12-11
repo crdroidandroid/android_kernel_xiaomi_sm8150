@@ -124,6 +124,8 @@ static int msm_vidc_std_vdec_init(struct msm_vidc_inst *inst)
  * luma plane). The vendor default is UBWC, which generic clients can't
  * produce.
  */
+static int msm_vidc_std_enc_ctrls_init(struct msm_vidc_inst *inst);
+
 static int msm_vidc_std_venc_init(struct msm_vidc_inst *inst)
 {
 	struct msm_vidc_format *fmt = &inst->fmts[INPUT_PORT];
@@ -145,7 +147,7 @@ static int msm_vidc_std_venc_init(struct msm_vidc_inst *inst)
 	inst->std.enc_header_mode =
 		V4L2_MPEG_VIDEO_HEADER_MODE_JOINED_WITH_1ST_FRAME;
 	inst->std.enc_need_hdr = true;
-	return 0;
+	return msm_vidc_std_enc_ctrls_init(inst);
 }
 
 int msm_vidc_std_open(struct msm_vidc_inst *inst)
@@ -475,8 +477,14 @@ void msm_vidc_std_prepare_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f)
 
 	/* the encoder takes linear NV12 only; S_FMT adjusts anything else */
 	if (inst->session_type == MSM_VIDC_ENCODER) {
-		if (f->type == INPUT_MPLANE)
+		if (f->type == INPUT_MPLANE) {
 			pix->pixelformat = V4L2_PIX_FMT_NV12;
+			/* the VUI colour description, see apply_color */
+			inst->std.colorspace = pix->colorspace;
+			inst->std.xfer_func = pix->xfer_func;
+			inst->std.ycbcr_enc = pix->ycbcr_enc;
+			inst->std.quantization = pix->quantization;
+		}
 		return;
 	}
 	if (inst->session_type != MSM_VIDC_DECODER)
@@ -548,6 +556,13 @@ void msm_vidc_std_fixup_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f)
 		pix->plane_fmt[0].bytesperline = pix->width;
 		pix->plane_fmt[0].sizeimage = pix->width * pix->height * 3 / 2;
 	}
+	/* the vendor format has no colorimetry: report the client's */
+	if (inst->session_type == MSM_VIDC_ENCODER && f->type == INPUT_MPLANE) {
+		pix->colorspace = inst->std.colorspace;
+		pix->xfer_func = inst->std.xfer_func;
+		pix->ycbcr_enc = inst->std.ycbcr_enc;
+		pix->quantization = inst->std.quantization;
+	}
 
 	for (i = 0; i < VIDEO_MAX_PLANES; i++)
 		memset(pix->plane_fmt[i].reserved, 0,
@@ -594,6 +609,8 @@ void msm_vidc_std_release(struct msm_vidc_inst *inst)
 	memset(&inst->std.extradata, 0, sizeof(inst->std.extradata));
 	kfree(inst->std.enc_hdr);
 	inst->std.enc_hdr = NULL;
+	/* frees the standard controls and the references to vendor ones */
+	v4l2_ctrl_handler_free(&inst->std.enc_hdl);
 	inst->std.enc_hdr_len = 0;
 }
 
@@ -1062,72 +1079,816 @@ int msm_vidc_std_enum_framesizes(struct msm_vidc_inst *inst,
 }
 
 /*
- * Controls. The encoder node goes through the standard control framework on
- * the instance's handler (the vendor nodes have no S_EXT_CTRLS at all), one
- * control at a time: clients send optional controls in batches and ignore a
- * failed batch, so one control the firmware has no use for must not drop the
- * others. Standard controls with no vendor counterpart are kept here and
- * never added to the shared handler, so the vendor nodes' controls stay as
- * they are.
+ * Controls. The encoder node has its own handler, enc_hdl: the standard
+ * controls below, then references to every vendor control (the vendor
+ * nodes' handler is not touched). Standard controls whose vendor
+ * counterpart has another meaning, or which only make sense once the codec
+ * and the format are known, live in enc_hdl; their values are turned into
+ * the vendor controls when they are set (once the session is open, so the
+ * codec capabilities are known) and again right before the session starts
+ * (msm_vidc_std_enc_prepare()). Everything else - including all
+ * V4L2_CID_MPEG_VIDC_* controls - reaches the vendor control unchanged.
  *
- * V4L2_CID_MPEG_VIDEO_GOP_SIZE is the key frame distance in the standard API
- * (0: no automatic key frames) but the number of P frames between I frames
- * here (0: all intra), so it is translated both ways.
+ * Clients send optional controls in batches and ignore a failed batch, so
+ * the controls are applied one at a time: one control the firmware has no
+ * use for must not drop the others.
  */
-#define MSM_VIDC_STD_GOP_INFINITE	0xFFFFFFF	/* MAX_GOP in msm_venc.c */
+#define MSM_VIDC_STD_GOP_MAX		0xFFFFFFF	/* MAX_GOP in msm_venc.c */
+/* the vendor header redefines V4L2_MPEG_VIDEO_BITRATE_MODE_CQ as 5 */
+#define MSM_VIDC_STD_RC_CQ		2
+#define MSM_VIDC_VENDOR_RC_CBR_VFR	2
+#define MSM_VIDC_VENDOR_RC_CQ		5
+#define MSM_VIDC_STD_MAX_BITRATE	1200000000
+#define MSM_VIDC_STD_MAX_IR_PERIOD	65535
 
-static int msm_vidc_std_enc_check_ctrl(struct msm_vidc_inst *inst,
-		const struct v4l2_ext_control *ec)
+/*
+ * Bitrate mode: the standard values 0-2 (VBR, CBR, CQ) and, above them,
+ * the vendor modes a standard client could not reach otherwise. Standard
+ * CQ (2) is vendor CBR_VFR, so the two swap places.
+ */
+static const char * const msm_vidc_std_rc_menu[] = {
+	"Variable Bitrate",
+	"Constant Bitrate",
+	"Constant Quality",
+	"MBR CFR",
+	"MBR VFR",
+	"CBR VFR",
+	NULL,
+};
+
+static s32 msm_vidc_std_rc_to_vendor(s32 v)
 {
-	switch (ec->id) {
-	case V4L2_CID_MPEG_VIDEO_HEADER_MODE:
-		if (ec->value != V4L2_MPEG_VIDEO_HEADER_MODE_SEPARATE &&
-		    ec->value !=
-			V4L2_MPEG_VIDEO_HEADER_MODE_JOINED_WITH_1ST_FRAME)
-			return -EINVAL;
+	if (v == MSM_VIDC_STD_RC_CQ)
+		return MSM_VIDC_VENDOR_RC_CQ;
+	if (v == MSM_VIDC_VENDOR_RC_CQ)
+		return MSM_VIDC_VENDOR_RC_CBR_VFR;
+	return v;
+}
+
+enum { STD_EC_INT, STD_EC_MENU, STD_EC_RC_MENU, STD_EC_COMPOUND };
+
+static const struct msm_vidc_std_ec_desc {
+	u32 id;
+	u8 kind;
+	s64 min, max, def;
+	u64 skip;	/* menus: items not offered */
+} msm_vidc_std_ec_descs[MSM_VIDC_STD_EC_NUM] = {
+	[STD_EC_GOP] = { V4L2_CID_MPEG_VIDEO_GOP_SIZE, STD_EC_INT,
+		0, MSM_VIDC_STD_GOP_MAX, 2 * DEFAULT_FPS },
+	[STD_EC_RC_MODE] = { V4L2_CID_MPEG_VIDEO_BITRATE_MODE,
+		STD_EC_RC_MENU, 0, 5, V4L2_MPEG_VIDEO_BITRATE_MODE_VBR },
+	[STD_EC_HEADER_MODE] = { V4L2_CID_MPEG_VIDEO_HEADER_MODE, STD_EC_MENU,
+		0, V4L2_MPEG_VIDEO_HEADER_MODE_JOINED_WITH_1ST_FRAME,
+		V4L2_MPEG_VIDEO_HEADER_MODE_JOINED_WITH_1ST_FRAME },
+	[STD_EC_MB_RC] = { V4L2_CID_MPEG_VIDEO_MB_RC_ENABLE, STD_EC_INT,
+		0, 1, 1 },
+	[STD_EC_PEAK] = { V4L2_CID_MPEG_VIDEO_BITRATE_PEAK, STD_EC_INT,
+		0, MSM_VIDC_STD_MAX_BITRATE, 0 },
+	[STD_EC_QUALITY] = { V4L2_CID_MPEG_VIDEO_CONSTANT_QUALITY, STD_EC_INT,
+		MIN_FRAME_QUALITY, MAX_FRAME_QUALITY, DEFAULT_FRAME_QUALITY },
+#define QP(i, cid, max, def) [i] = { cid, STD_EC_INT, 0, max, def }
+	QP(STD_EC_H264_MIN_QP, V4L2_CID_MPEG_VIDEO_H264_MIN_QP, 51, 0),
+	QP(STD_EC_H264_MAX_QP, V4L2_CID_MPEG_VIDEO_H264_MAX_QP, 51, 51),
+	QP(STD_EC_H264_I_MIN_QP, V4L2_CID_MPEG_VIDEO_H264_I_FRAME_MIN_QP, 51, 0),
+	QP(STD_EC_H264_I_MAX_QP, V4L2_CID_MPEG_VIDEO_H264_I_FRAME_MAX_QP, 51, 51),
+	QP(STD_EC_H264_P_MIN_QP, V4L2_CID_MPEG_VIDEO_H264_P_FRAME_MIN_QP, 51, 0),
+	QP(STD_EC_H264_P_MAX_QP, V4L2_CID_MPEG_VIDEO_H264_P_FRAME_MAX_QP, 51, 51),
+	QP(STD_EC_H264_B_MIN_QP, V4L2_CID_MPEG_VIDEO_H264_B_FRAME_MIN_QP, 51, 0),
+	QP(STD_EC_H264_B_MAX_QP, V4L2_CID_MPEG_VIDEO_H264_B_FRAME_MAX_QP, 51, 51),
+	QP(STD_EC_HEVC_MIN_QP, V4L2_CID_MPEG_VIDEO_HEVC_MIN_QP, 51, 0),
+	QP(STD_EC_HEVC_MAX_QP, V4L2_CID_MPEG_VIDEO_HEVC_MAX_QP, 51, 51),
+	QP(STD_EC_HEVC_I_MIN_QP, V4L2_CID_MPEG_VIDEO_HEVC_I_FRAME_MIN_QP, 51, 0),
+	QP(STD_EC_HEVC_I_MAX_QP, V4L2_CID_MPEG_VIDEO_HEVC_I_FRAME_MAX_QP, 51, 51),
+	QP(STD_EC_HEVC_P_MIN_QP, V4L2_CID_MPEG_VIDEO_HEVC_P_FRAME_MIN_QP, 51, 0),
+	QP(STD_EC_HEVC_P_MAX_QP, V4L2_CID_MPEG_VIDEO_HEVC_P_FRAME_MAX_QP, 51, 51),
+	QP(STD_EC_HEVC_B_MIN_QP, V4L2_CID_MPEG_VIDEO_HEVC_B_FRAME_MIN_QP, 51, 0),
+	QP(STD_EC_HEVC_B_MAX_QP, V4L2_CID_MPEG_VIDEO_HEVC_B_FRAME_MAX_QP, 51, 51),
+	QP(STD_EC_VPX_MIN_QP, V4L2_CID_MPEG_VIDEO_VPX_MIN_QP, 127, 0),
+	QP(STD_EC_VPX_MAX_QP, V4L2_CID_MPEG_VIDEO_VPX_MAX_QP, 127, 127),
+	QP(STD_EC_H264_I_QP, V4L2_CID_MPEG_VIDEO_H264_I_FRAME_QP, 51, 10),
+	QP(STD_EC_H264_P_QP, V4L2_CID_MPEG_VIDEO_H264_P_FRAME_QP, 51, 20),
+	QP(STD_EC_H264_B_QP, V4L2_CID_MPEG_VIDEO_H264_B_FRAME_QP, 51, 20),
+	QP(STD_EC_HEVC_I_QP, V4L2_CID_MPEG_VIDEO_HEVC_I_FRAME_QP, 51, 10),
+	QP(STD_EC_HEVC_P_QP, V4L2_CID_MPEG_VIDEO_HEVC_P_FRAME_QP, 51, 20),
+	QP(STD_EC_HEVC_B_QP, V4L2_CID_MPEG_VIDEO_HEVC_B_FRAME_QP, 51, 20),
+	QP(STD_EC_VPX_I_QP, V4L2_CID_MPEG_VIDEO_VPX_I_FRAME_QP, 127, 20),
+	QP(STD_EC_VPX_P_QP, V4L2_CID_MPEG_VIDEO_VPX_P_FRAME_QP, 127, 40),
+#undef QP
+	[STD_EC_H264_HIER] = { V4L2_CID_MPEG_VIDEO_H264_HIERARCHICAL_CODING,
+		STD_EC_INT, 0, 1, 0 },
+	/* the firmware layers P frames only */
+	[STD_EC_H264_HIER_TYPE] = {
+		V4L2_CID_MPEG_VIDEO_H264_HIERARCHICAL_CODING_TYPE, STD_EC_MENU,
+		0, V4L2_MPEG_VIDEO_H264_HIERARCHICAL_CODING_P,
+		V4L2_MPEG_VIDEO_H264_HIERARCHICAL_CODING_P,
+		BIT(V4L2_MPEG_VIDEO_H264_HIERARCHICAL_CODING_B) },
+	[STD_EC_H264_HIER_LAYERS] = {
+		V4L2_CID_MPEG_VIDEO_H264_HIERARCHICAL_CODING_LAYER, STD_EC_INT,
+		0, MSM_VIDC_STD_MAX_LAYERS, 0 },
+#define BR(i, cid) [i] = { cid, STD_EC_INT, 0, MSM_VIDC_STD_MAX_BITRATE, 0 }
+	BR(STD_EC_H264_L0_BR + 0, V4L2_CID_MPEG_VIDEO_H264_HIER_CODING_L0_BR),
+	BR(STD_EC_H264_L0_BR + 1, V4L2_CID_MPEG_VIDEO_H264_HIER_CODING_L1_BR),
+	BR(STD_EC_H264_L0_BR + 2, V4L2_CID_MPEG_VIDEO_H264_HIER_CODING_L2_BR),
+	BR(STD_EC_H264_L0_BR + 3, V4L2_CID_MPEG_VIDEO_H264_HIER_CODING_L3_BR),
+	BR(STD_EC_H264_L0_BR + 4, V4L2_CID_MPEG_VIDEO_H264_HIER_CODING_L4_BR),
+	BR(STD_EC_H264_L0_BR + 5, V4L2_CID_MPEG_VIDEO_H264_HIER_CODING_L5_BR),
+	BR(STD_EC_HEVC_L0_BR + 0, V4L2_CID_MPEG_VIDEO_HEVC_HIER_CODING_L0_BR),
+	BR(STD_EC_HEVC_L0_BR + 1, V4L2_CID_MPEG_VIDEO_HEVC_HIER_CODING_L1_BR),
+	BR(STD_EC_HEVC_L0_BR + 2, V4L2_CID_MPEG_VIDEO_HEVC_HIER_CODING_L2_BR),
+	BR(STD_EC_HEVC_L0_BR + 3, V4L2_CID_MPEG_VIDEO_HEVC_HIER_CODING_L3_BR),
+	BR(STD_EC_HEVC_L0_BR + 4, V4L2_CID_MPEG_VIDEO_HEVC_HIER_CODING_L4_BR),
+	BR(STD_EC_HEVC_L0_BR + 5, V4L2_CID_MPEG_VIDEO_HEVC_HIER_CODING_L5_BR),
+#undef BR
+	/* LTR maxima are set from the platform capability at open */
+	[STD_EC_LTR_COUNT] = { V4L2_CID_MPEG_VIDEO_LTR_COUNT, STD_EC_INT,
+		0, 0, 0 },
+	[STD_EC_LTR_INDEX] = { V4L2_CID_MPEG_VIDEO_FRAME_LTR_INDEX, STD_EC_INT,
+		0, 0, 0 },
+	[STD_EC_USE_LTR] = { V4L2_CID_MPEG_VIDEO_USE_LTR_FRAMES, STD_EC_INT,
+		0, 0, 0 },
+	[STD_EC_IR_PERIOD] = { V4L2_CID_MPEG_VIDEO_INTRA_REFRESH_PERIOD,
+		STD_EC_INT, 0, MSM_VIDC_STD_MAX_IR_PERIOD, 0 },
+	[STD_EC_IR_TYPE] = { V4L2_CID_MPEG_VIDEO_INTRA_REFRESH_PERIOD_TYPE,
+		STD_EC_MENU, 0,
+		V4L2_CID_MPEG_VIDEO_INTRA_REFRESH_PERIOD_TYPE_CYCLIC,
+		V4L2_CID_MPEG_VIDEO_INTRA_REFRESH_PERIOD_TYPE_CYCLIC },
+	[STD_EC_HDR10_CLL] = { V4L2_CID_COLORIMETRY_HDR10_CLL_INFO,
+		STD_EC_COMPOUND },
+	[STD_EC_HDR10_MDCV] = { V4L2_CID_COLORIMETRY_HDR10_MASTERING_DISPLAY,
+		STD_EC_COMPOUND },
+};
+
+#define EC_BIT(i)	BIT_ULL(i)
+#define EC_RANGE(first, n)	GENMASK_ULL((first) + (n) - 1, (first))
+
+/*
+ * Value of a standard control: the new value of the one being set (from
+ * its s_ctrl), the current value of the others.
+ */
+static s32 ecv(struct msm_vidc_inst *inst, int i)
+{
+	struct v4l2_ctrl *c = inst->std.ec[i];
+
+	return c == inst->std.ec_busy ? c->val : c->cur.val;
+}
+
+static bool ec_set(struct msm_vidc_inst *inst, u64 mask)
+{
+	return inst->std.ec_set & mask;
+}
+
+/* set a vendor control the way its own S_CTRL would */
+static int msm_vidc_std_vendor_set(struct msm_vidc_inst *inst, u32 id, s32 v)
+{
+	struct v4l2_ctrl *ctrl = get_ctrl(inst, id);
+	int rc;
+
+	rc = v4l2_ctrl_s_ctrl(ctrl, v);
+	if (rc)
+		s_vpr_e(inst->sid, "std: vendor ctrl %#x = %d: %d\n", id, v, rc);
+	else
+		s_vpr_h(inst->sid, "std: vendor ctrl %#x = %d (%#x)\n", id, v, v);
+	return rc;
+}
+
+static const u32 msm_vidc_std_qp_caps[3] = {
+	CAP_I_FRAME_QP, CAP_P_FRAME_QP, CAP_B_FRAME_QP,
+};
+
+/*
+ * QP range: the vendor controls take the I, P and B bounds packed in one
+ * value (I | P << 8 | B << 16); the standard ones are a bound for all frame
+ * types plus optional per-type bounds. A bound the client did not set is
+ * the codec's limit.
+ */
+static int msm_vidc_std_apply_qp_range(struct msm_vidc_inst *inst)
+{
+	static const int h264[] = { STD_EC_H264_MIN_QP, STD_EC_H264_MAX_QP,
+		STD_EC_H264_I_MIN_QP, STD_EC_H264_I_MAX_QP,
+		STD_EC_H264_P_MIN_QP, STD_EC_H264_P_MAX_QP,
+		STD_EC_H264_B_MIN_QP, STD_EC_H264_B_MAX_QP };
+	static const int hevc[] = { STD_EC_HEVC_MIN_QP, STD_EC_HEVC_MAX_QP,
+		STD_EC_HEVC_I_MIN_QP, STD_EC_HEVC_I_MAX_QP,
+		STD_EC_HEVC_P_MIN_QP, STD_EC_HEVC_P_MAX_QP,
+		STD_EC_HEVC_B_MIN_QP, STD_EC_HEVC_B_MAX_QP };
+	static const int vpx[] = { STD_EC_VPX_MIN_QP, STD_EC_VPX_MAX_QP,
+		-1, -1, -1, -1, -1, -1 };
+	const int *ids;
+	u32 codec = get_v4l2_codec(inst), lo_p = 0, hi_p = 0;
+	u64 mask = 0;
+	int t, i, rc;
+
+	if (codec == V4L2_PIX_FMT_H264)
+		ids = h264;
+	else if (codec == V4L2_PIX_FMT_HEVC)
+		ids = hevc;
+	else if (codec == V4L2_PIX_FMT_VP8)
+		ids = vpx;
+	else
 		return 0;
-	case V4L2_CID_MPEG_VIDEO_MB_RC_ENABLE:
-		return ec->value < 0 || ec->value > 1 ? -EINVAL : 0;
-	case V4L2_CID_MPEG_VIDEO_H264_MIN_QP:
-	case V4L2_CID_MPEG_VIDEO_H264_MAX_QP:
-		return ec->value < 0 || ec->value > 51 ? -EINVAL : 0;
-	case V4L2_CID_MPEG_VIDEO_BITRATE_PEAK:
-		return ec->value < 0 ? -EINVAL : 0;
+	for (i = 0; i < 8; i++)
+		if (ids[i] >= 0)
+			mask |= EC_BIT(ids[i]);
+	if (!ec_set(inst, mask))
+		return 0;
+
+	for (t = 0; t < 3; t++) {
+		struct hal_capability_supported *cap =
+			&inst->capability.cap[msm_vidc_std_qp_caps[t]];
+		int tmin = ids[2 + 2 * t], tmax = ids[3 + 2 * t];
+		s32 lo = cap->min, hi = cap->max;
+
+		if (ec_set(inst, EC_BIT(ids[0])))
+			lo = ecv(inst, ids[0]);
+		if (ec_set(inst, EC_BIT(ids[1])))
+			hi = ecv(inst, ids[1]);
+		if (tmin >= 0 && ec_set(inst, EC_BIT(tmin)))
+			lo = ecv(inst, tmin);
+		if (tmax >= 0 && ec_set(inst, EC_BIT(tmax)))
+			hi = ecv(inst, tmax);
+		lo = clamp_t(s32, lo, cap->min, cap->max);
+		hi = clamp_t(s32, hi, cap->min, cap->max);
+		if (lo > hi)
+			lo = hi;
+		lo_p |= (u32)lo << (8 * t);
+		hi_p |= (u32)hi << (8 * t);
+	}
+
+	rc = msm_vidc_std_vendor_set(inst, V4L2_CID_MPEG_VIDEO_HEVC_MIN_QP, lo_p);
+	if (!rc)
+		rc = msm_vidc_std_vendor_set(inst,
+				V4L2_CID_MPEG_VIDEO_HEVC_MAX_QP, hi_p);
+	if (!rc)
+		inst->client_set_ctrls |= CLIENT_SET_MIN_QP | CLIENT_SET_MAX_QP;
+	return rc;
+}
+
+/* fixed QP per frame type: used with rate control off, I QP also while running */
+static int msm_vidc_std_apply_frame_qp(struct msm_vidc_inst *inst)
+{
+	static const u32 vendor[3] = { V4L2_CID_MPEG_VIDEO_HEVC_I_FRAME_QP,
+		V4L2_CID_MPEG_VIDEO_HEVC_P_FRAME_QP,
+		V4L2_CID_MPEG_VIDEO_HEVC_B_FRAME_QP };
+	static const u32 flag[3] = { CLIENT_SET_I_QP, CLIENT_SET_P_QP,
+		CLIENT_SET_B_QP };
+	int ids[3], t, rc;
+	u32 codec = get_v4l2_codec(inst);
+
+	if (codec == V4L2_PIX_FMT_H264) {
+		ids[0] = STD_EC_H264_I_QP;
+		ids[1] = STD_EC_H264_P_QP;
+		ids[2] = STD_EC_H264_B_QP;
+	} else if (codec == V4L2_PIX_FMT_HEVC) {
+		ids[0] = STD_EC_HEVC_I_QP;
+		ids[1] = STD_EC_HEVC_P_QP;
+		ids[2] = STD_EC_HEVC_B_QP;
+	} else if (codec == V4L2_PIX_FMT_VP8) {
+		ids[0] = STD_EC_VPX_I_QP;
+		ids[1] = STD_EC_VPX_P_QP;
+		ids[2] = -1;
+	} else {
+		return 0;
+	}
+
+	for (t = 0; t < 3; t++) {
+		struct hal_capability_supported *cap =
+			&inst->capability.cap[msm_vidc_std_qp_caps[t]];
+
+		if (ids[t] < 0 || !ec_set(inst, EC_BIT(ids[t])))
+			continue;
+		rc = msm_vidc_std_vendor_set(inst, vendor[t],
+			clamp_t(s32, ecv(inst, ids[t]), cap->min, cap->max));
+		if (rc)
+			return rc;
+		/* the vendor handler only notes values that changed */
+		inst->client_set_ctrls |= flag[t];
+	}
+	return 0;
+}
+
+static int msm_vidc_std_apply_rc(struct msm_vidc_inst *inst)
+{
+	int rc = 0;
+
+	if (ec_set(inst, EC_BIT(STD_EC_RC_MODE))) {
+		if (inst->rc_type == RATE_CONTROL_OFF) {
+			s_vpr_h(inst->sid, "std: rate control off, mode ignored\n");
+		} else {
+			rc = msm_vidc_std_vendor_set(inst,
+				V4L2_CID_MPEG_VIDEO_BITRATE_MODE,
+				msm_vidc_std_rc_to_vendor(
+					ecv(inst, STD_EC_RC_MODE)));
+			if (rc)
+				return rc;
+		}
+	}
+	if (ec_set(inst, EC_BIT(STD_EC_QUALITY)))
+		rc = msm_vidc_std_vendor_set(inst,
+			V4L2_CID_MPEG_VIDC_COMPRESSION_QUALITY,
+			ecv(inst, STD_EC_QUALITY));
+	return rc;
+}
+
+/*
+ * GOP_SIZE is the key frame distance in the standard API (0: no automatic
+ * key frames, 1: all intra) but the number of P frames between I frames
+ * here, each P frame followed by the B frames (0: all intra).
+ */
+static s32 msm_vidc_std_gop_to_vendor(s32 n, s32 b)
+{
+	if (!n)
+		return MSM_VIDC_STD_GOP_MAX;
+	if (n == 1)
+		return 0;
+	return max_t(s32, (n - 1) / (b + 1), 1);
+}
+
+static s32 msm_vidc_std_gop_from_vendor(s32 p, s32 b)
+{
+	if (p >= MSM_VIDC_STD_GOP_MAX)
+		return 0;
+	return p * (b + 1) + 1;
+}
+
+static int msm_vidc_std_apply_gop(struct msm_vidc_inst *inst)
+{
+	s32 b = get_ctrl(inst, V4L2_CID_MPEG_VIDEO_B_FRAMES)->val;
+
+	return msm_vidc_std_vendor_set(inst, V4L2_CID_MPEG_VIDEO_GOP_SIZE,
+		msm_vidc_std_gop_to_vendor(ecv(inst, STD_EC_GOP), b));
+}
+
+/*
+ * Hierarchical P coding. H.264 takes the standard enable + layer count,
+ * HEVC the shared HEVC_HIER_CODING_LAYER control; both end in the vendor
+ * layer count, whose maximum (fixed at start) is raised to it. Layer bit
+ * rates are absolute in the standard API but cumulative percentages of
+ * the total in the vendor one; the total becomes the session bit rate.
+ */
+static int msm_vidc_std_apply_hier(struct msm_vidc_inst *inst, bool running)
+{
+	u32 codec = get_v4l2_codec(inst);
+	int base, i, n, rc = 0;
+	u64 sum = 0, cum = 0;
+	struct v4l2_ctrl *max_layer;
+	s32 pct, prev = 0;
+
+	if (codec == V4L2_PIX_FMT_H264 &&
+	    ec_set(inst, EC_BIT(STD_EC_H264_HIER) |
+			 EC_BIT(STD_EC_H264_HIER_LAYERS))) {
+		n = ecv(inst, STD_EC_H264_HIER) ?
+			ecv(inst, STD_EC_H264_HIER_LAYERS) : 0;
+		rc = msm_vidc_std_vendor_set(inst,
+			V4L2_CID_MPEG_VIDEO_HEVC_HIER_CODING_LAYER, n);
+		if (rc)
+			return rc;
+	}
+	if (codec != V4L2_PIX_FMT_H264 && codec != V4L2_PIX_FMT_HEVC)
+		return 0;
+
+	n = get_ctrl(inst, V4L2_CID_MPEG_VIDEO_HEVC_HIER_CODING_LAYER)->val;
+	if (!n || running)
+		return 0;
+	max_layer = get_ctrl(inst,
+		V4L2_CID_MPEG_VIDC_VIDEO_HEVC_MAX_HIER_CODING_LAYER);
+	if (max_layer->val < n) {
+		rc = msm_vidc_std_vendor_set(inst,
+			V4L2_CID_MPEG_VIDC_VIDEO_HEVC_MAX_HIER_CODING_LAYER, n);
+		if (rc)
+			return rc;
+	}
+
+	base = codec == V4L2_PIX_FMT_H264 ? STD_EC_H264_L0_BR :
+		STD_EC_HEVC_L0_BR;
+	if (n > MSM_VIDC_STD_MAX_LAYERS ||
+	    !ec_set(inst, EC_RANGE(base, MSM_VIDC_STD_MAX_LAYERS)))
+		return 0;
+	for (i = 0; i < n; i++) {
+		if (ecv(inst, base + i) <= 0) {
+			s_vpr_e(inst->sid,
+				"std: layer %d has no bit rate, layer rates ignored\n",
+				i);
+			return 0;
+		}
+		sum += ecv(inst, base + i);
+	}
+	for (i = 0; i < n; i++) {
+		cum += ecv(inst, base + i);
+		pct = i == n - 1 ? 100 : (s32)div64_u64(cum * 100, sum);
+		pct = clamp_t(s32, pct, prev + 1, 100);
+		prev = pct;
+		rc = msm_vidc_std_vendor_set(inst,
+			V4L2_CID_MPEG_VIDEO_HEVC_HIER_CODING_L0_BR + i, pct);
+		if (rc)
+			return rc;
+	}
+	return msm_vidc_std_vendor_set(inst, V4L2_CID_MPEG_VIDEO_BITRATE,
+		(s32)min_t(u64, sum, MSM_VIDC_STD_MAX_BITRATE));
+}
+
+static int msm_vidc_std_apply_ltr(struct msm_vidc_inst *inst)
+{
+	if (!ec_set(inst, EC_BIT(STD_EC_LTR_COUNT)))
+		return 0;
+	return msm_vidc_std_vendor_set(inst, V4L2_CID_MPEG_VIDC_VIDEO_LTRCOUNT,
+		min_t(s32, ecv(inst, STD_EC_LTR_COUNT),
+		      inst->capability.cap[CAP_LTR_COUNT].max));
+}
+
+/*
+ * Mark the next frame as long-term reference ecv(LTR_INDEX) or make it use
+ * the long-term references in the ecv(USE_LTR) mask. Sent at once, so it
+ * reaches the firmware before the next frame the client queues; held while
+ * the session is not running and sent before the first frame then.
+ */
+static int msm_vidc_std_ltr_frame(struct msm_vidc_inst *inst, int i)
+{
+	bool use = i == STD_EC_USE_LTR;
+	u32 id = use ? V4L2_CID_MPEG_VIDC_VIDEO_USELTRFRAME :
+		V4L2_CID_MPEG_VIDC_VIDEO_MARKLTRFRAME;
+	bool *pending = use ? &inst->std.ltr_use_pending :
+		&inst->std.ltr_mark_pending;
+
+	if (inst->state != MSM_VIDC_START_DONE) {
+		*pending = true;
+		return 0;
+	}
+	*pending = false;
+	/* every write counts, also of the same index: bypass the cache */
+	update_ctrl(get_ctrl(inst, id), ecv(inst, i), inst->sid);
+	return use ? msm_venc_set_ltr_useframe(inst) :
+		msm_venc_set_ltr_markframe(inst);
+}
+
+/*
+ * Intra refresh period: RANDOM is the vendor random refresh, which takes
+ * the period itself; CYCLIC refreshes enough macroblocks per frame to
+ * cover the frame in that many frames. The firmware refreshes only with
+ * CBR rate control.
+ */
+static int msm_vidc_std_apply_ir(struct msm_vidc_inst *inst)
+{
+	struct v4l2_pix_format_mplane *pix =
+		&inst->fmts[OUTPUT_PORT].v4l2_fmt.fmt.pix_mp;
+	s32 p = ecv(inst, STD_EC_IR_PERIOD);
+	int rc;
+
+	if (!ec_set(inst, EC_BIT(STD_EC_IR_PERIOD) | EC_BIT(STD_EC_IR_TYPE)))
+		return 0;
+	if (p && ecv(inst, STD_EC_IR_TYPE) ==
+		 V4L2_CID_MPEG_VIDEO_INTRA_REFRESH_PERIOD_TYPE_RANDOM)
+		return msm_vidc_std_vendor_set(inst,
+			V4L2_CID_MPEG_VIDC_VIDEO_INTRA_REFRESH_RANDOM, p);
+	rc = msm_vidc_std_vendor_set(inst,
+		V4L2_CID_MPEG_VIDC_VIDEO_INTRA_REFRESH_RANDOM, 0);
+	if (rc || !p)
+		return rc;
+	return msm_vidc_std_vendor_set(inst,
+		V4L2_CID_MPEG_VIDEO_CYCLIC_INTRA_REFRESH_MB,
+		DIV_ROUND_UP(NUM_MBS_PER_FRAME(pix->height, pix->width), p));
+}
+
+/*
+ * The format's colorimetry goes into the VUI (ISO/IEC 23001-8 code points)
+ * through the vendor colour controls; DEFAULT leaves the VUI as it is.
+ */
+static int msm_vidc_std_apply_color(struct msm_vidc_inst *inst)
+{
+	struct msm_vidc_std *std = &inst->std;
+	u32 cs = std->colorspace, xfer, enc, quant;
+	s32 prim, tr, mat;
+	int rc;
+
+	if (cs == V4L2_COLORSPACE_DEFAULT)
+		return 0;
+	xfer = std->xfer_func ?: V4L2_MAP_XFER_FUNC_DEFAULT(cs);
+	enc = std->ycbcr_enc ?: V4L2_MAP_YCBCR_ENC_DEFAULT(cs);
+	quant = std->quantization ?:
+		V4L2_MAP_QUANTIZATION_DEFAULT(false, cs, enc);
+
+	switch (cs) {
+	case V4L2_COLORSPACE_REC709:
+	case V4L2_COLORSPACE_SRGB:
+	case V4L2_COLORSPACE_JPEG:
+		prim = MSM_VIDC_BT709_5;
+		break;
+	case V4L2_COLORSPACE_SMPTE170M:
+		prim = MSM_VIDC_BT601_6_525;
+		break;
+	case V4L2_COLORSPACE_470_SYSTEM_M:
+		prim = MSM_VIDC_BT470_6_M;
+		break;
+	case V4L2_COLORSPACE_470_SYSTEM_BG:
+		prim = MSM_VIDC_BT601_6_625;
+		break;
+	case V4L2_COLORSPACE_SMPTE240M:
+		prim = MSM_VIDC_SMPTE_240M;
+		break;
+	case V4L2_COLORSPACE_BT2020:
+		prim = MSM_VIDC_BT2020;
+		break;
 	default:
-		return v4l2_ctrl_find(&inst->ctrl_handler, ec->id) ?
-			0 : -EINVAL;
+		prim = MSM_VIDC_UNSPECIFIED;
+		break;
+	}
+
+	switch (xfer) {
+	case V4L2_XFER_FUNC_709:
+		/* BT.601 systems use the same curve under their own code */
+		tr = cs == V4L2_COLORSPACE_SMPTE170M ||
+			cs == V4L2_COLORSPACE_470_SYSTEM_BG ?
+			MSM_VIDC_TRANSFER_601_6_625 : MSM_VIDC_TRANSFER_BT709_5;
+		break;
+	case V4L2_XFER_FUNC_SRGB:
+		tr = MSM_VIDC_TRANSFER_SRGB;
+		break;
+	case V4L2_XFER_FUNC_SMPTE240M:
+		tr = MSM_VIDC_TRANSFER_SMPTE_240M;
+		break;
+	case V4L2_XFER_FUNC_NONE:
+		tr = MSM_VIDC_TRANSFER_LINEAR;
+		break;
+	case V4L2_XFER_FUNC_SMPTE2084:
+		tr = MSM_VIDC_TRANSFER_SMPTE_ST2084;
+		break;
+	default:
+		tr = MSM_VIDC_TRANSFER_UNSPECIFIED;
+		break;
+	}
+
+	switch (enc) {
+	case V4L2_YCBCR_ENC_601:
+	case V4L2_YCBCR_ENC_XV601:
+		mat = cs == V4L2_COLORSPACE_470_SYSTEM_BG ?
+			MSM_VIDC_MATRIX_601_6_625 : MSM_VIDC_MATRIX_601_6_525;
+		break;
+	case V4L2_YCBCR_ENC_709:
+	case V4L2_YCBCR_ENC_XV709:
+		mat = MSM_VIDC_MATRIX_BT_709_5;
+		break;
+	case V4L2_YCBCR_ENC_BT2020:
+		mat = MSM_VIDC_MATRIX_BT_2020;
+		break;
+	case V4L2_YCBCR_ENC_BT2020_CONST_LUM:
+		mat = MSM_VIDC_MATRIX_BT_2020_CONST;
+		break;
+	case V4L2_YCBCR_ENC_SMPTE240M:
+		mat = MSM_VIDC_MATRIX_SMPTE_240M;
+		break;
+	default:
+		mat = MSM_VIDC_MATRIX_UNSPECIFIED;
+		break;
+	}
+
+	rc = msm_vidc_std_vendor_set(inst, V4L2_CID_MPEG_VIDC_VIDEO_COLOR_SPACE,
+		prim);
+	rc = rc ?: msm_vidc_std_vendor_set(inst,
+		V4L2_CID_MPEG_VIDC_VIDEO_TRANSFER_CHARS, tr);
+	rc = rc ?: msm_vidc_std_vendor_set(inst,
+		V4L2_CID_MPEG_VIDC_VIDEO_MATRIX_COEFFS, mat);
+	rc = rc ?: msm_vidc_std_vendor_set(inst,
+		V4L2_CID_MPEG_VIDC_VIDEO_FULL_RANGE,
+		quant == V4L2_QUANTIZATION_FULL_RANGE);
+	/* the vendor handler only notes a range that changed */
+	if (!rc)
+		inst->full_range = quant == V4L2_QUANTIZATION_FULL_RANGE;
+	return rc;
+}
+
+static void msm_vidc_std_hdr10(struct msm_vidc_inst *inst,
+		struct v4l2_ctrl *ctrl, int i)
+{
+	struct msm_vidc_mastering_display_colour_sei_payload *md =
+		&inst->hdr10_sei_params.disp_color_sei;
+	struct msm_vidc_content_light_level_sei_payload *cll =
+		&inst->hdr10_sei_params.cll_sei;
+	int c;
+
+	if (i == STD_EC_HDR10_CLL) {
+		const struct v4l2_ctrl_hdr10_cll_info *p =
+			ctrl->p_new.p_hdr10_cll;
+
+		cll->nMaxContentLight = p->max_content_light_level;
+		cll->nMaxPicAverageLight = p->max_pic_average_light_level;
+	} else {
+		const struct v4l2_ctrl_hdr10_mastering_display *p =
+			ctrl->p_new.p_hdr10_mastering;
+
+		/* both list the primaries as G, B, R, as the SEI does */
+		for (c = 0; c < 3; c++) {
+			md->nDisplayPrimariesX[c] = p->display_primaries_x[c];
+			md->nDisplayPrimariesY[c] = p->display_primaries_y[c];
+		}
+		md->nWhitePointX = p->white_point_x;
+		md->nWhitePointY = p->white_point_y;
+		md->nMaxDisplayMasteringLuminance =
+			p->max_display_mastering_luminance;
+		md->nMinDisplayMasteringLuminance =
+			p->min_display_mastering_luminance;
+	}
+	inst->hdr10_sei_enabled = true;
+}
+
+/* apply what standard control i feeds into; running: the session runs */
+static int msm_vidc_std_apply(struct msm_vidc_inst *inst, int i, bool running)
+{
+	switch (i) {
+	case STD_EC_GOP:
+		return msm_vidc_std_apply_gop(inst);
+	case STD_EC_RC_MODE:
+		return running ? -EBUSY : msm_vidc_std_apply_rc(inst);
+	case STD_EC_QUALITY:
+		return msm_vidc_std_apply_rc(inst);
+	case STD_EC_H264_MIN_QP ... STD_EC_VPX_MAX_QP:
+		return msm_vidc_std_apply_qp_range(inst);
+	case STD_EC_H264_I_QP ... STD_EC_VPX_P_QP:
+		return msm_vidc_std_apply_frame_qp(inst);
+	case STD_EC_H264_HIER_LAYERS:
+		return msm_vidc_std_apply_hier(inst, running);
+	case STD_EC_H264_HIER:
+	case STD_EC_H264_HIER_TYPE:
+	case STD_EC_H264_L0_BR ... STD_EC_HEVC_L0_BR +
+				MSM_VIDC_STD_MAX_LAYERS - 1:
+		return running ? -EBUSY : msm_vidc_std_apply_hier(inst, false);
+	case STD_EC_LTR_COUNT:
+		return running ? -EBUSY : msm_vidc_std_apply_ltr(inst);
+	case STD_EC_IR_PERIOD:
+	case STD_EC_IR_TYPE:
+		return running ? -EBUSY : msm_vidc_std_apply_ir(inst);
+	default:
+		return 0;
 	}
 }
 
-static int msm_vidc_std_enc_set_ctrl(struct msm_vidc_inst *inst,
-		const struct v4l2_ext_control *ec)
+static int msm_vidc_std_ec_s_ctrl(struct v4l2_ctrl *ctrl)
 {
+	struct msm_vidc_inst *inst =
+		container_of(ctrl->handler, struct msm_vidc_inst, std.enc_hdl);
+	u64 old_set;
+	int i, rc;
+
+	for (i = 0; i < MSM_VIDC_STD_EC_NUM; i++)
+		if (inst->std.ec[i] == ctrl)
+			break;
+	if (i == MSM_VIDC_STD_EC_NUM)
+		return -EINVAL;
+	s_vpr_h(inst->sid, "std: ctrl %s = %d\n", ctrl->name, ctrl->val);
+
+	switch (i) {
+	case STD_EC_HEADER_MODE:
+		inst->std.enc_header_mode = ctrl->val;
+		break;
+	case STD_EC_MB_RC:	/* the firmware rate control is per MB */
+	case STD_EC_PEAK:	/* VBR derives its peak rate itself */
+		break;
+	case STD_EC_HDR10_CLL:
+	case STD_EC_HDR10_MDCV:
+		msm_vidc_std_hdr10(inst, ctrl, i);
+		break;
+	default:
+		break;
+	}
+
+	old_set = inst->std.ec_set;
+	inst->std.ec_set |= EC_BIT(i);
+	inst->std.ec_busy = ctrl;
+	if (i == STD_EC_LTR_INDEX || i == STD_EC_USE_LTR)
+		rc = msm_vidc_std_ltr_frame(inst, i);
+	else if (inst->state >= MSM_VIDC_OPEN_DONE)
+		/* the codec is known: check and apply now */
+		rc = msm_vidc_std_apply(inst, i,
+			inst->state == MSM_VIDC_START_DONE);
+	else
+		rc = 0;	/* applied at session start */
+	inst->std.ec_busy = NULL;
+	if (rc)
+		inst->std.ec_set = old_set;
+	return rc;
+}
+
+static const struct v4l2_ctrl_ops msm_vidc_std_ec_ops = {
+	.s_ctrl = msm_vidc_std_ec_s_ctrl,
+};
+
+static struct msm_vidc_capability *msm_vidc_std_core_caps(
+		struct msm_vidc_inst *inst, u32 fourcc)
+{
+	struct msm_vidc_core *core = inst->core;
+	int i;
+
+	for (i = 0; core->capabilities && i < core->resources.codecs_count;
+	     i++)
+		if (core->capabilities[i].codec ==
+				get_hal_codec(fourcc, inst->sid) &&
+		    core->capabilities[i].domain ==
+				get_hal_domain(MSM_VIDC_ENCODER, inst->sid))
+			return &core->capabilities[i];
+	return NULL;
+}
+
+static int msm_vidc_std_enc_ctrls_init(struct msm_vidc_inst *inst)
+{
+	struct v4l2_ctrl_handler *hdl = &inst->std.enc_hdl;
+	struct msm_vidc_capability *cap =
+		msm_vidc_std_core_caps(inst, V4L2_PIX_FMT_H264);
+	s64 ltr = cap ? cap->cap[CAP_LTR_COUNT].max : 0;
+	int i, rc;
+
+	rc = v4l2_ctrl_handler_init(hdl, MSM_VIDC_STD_EC_NUM + 8);
+	if (rc)
+		return rc;
+
+	for (i = 0; i < MSM_VIDC_STD_EC_NUM; i++) {
+		const struct msm_vidc_std_ec_desc *d =
+			&msm_vidc_std_ec_descs[i];
+		s64 max = d->max;
+		struct v4l2_ctrl *c;
+
+		if (i == STD_EC_LTR_COUNT)
+			max = ltr;
+		else if (i == STD_EC_LTR_INDEX)
+			max = ltr ? ltr - 1 : 0;
+		else if (i == STD_EC_USE_LTR)
+			max = (1 << ltr) - 1;
+
+		switch (d->kind) {
+		case STD_EC_MENU:
+			c = v4l2_ctrl_new_std_menu(hdl, &msm_vidc_std_ec_ops,
+				d->id, max, d->skip, d->def);
+			break;
+		case STD_EC_RC_MENU:
+			c = v4l2_ctrl_new_std_menu_items(hdl,
+				&msm_vidc_std_ec_ops, d->id, max, 0, d->def,
+				msm_vidc_std_rc_menu);
+			break;
+		case STD_EC_COMPOUND:
+			c = v4l2_ctrl_new_std_compound(hdl,
+				&msm_vidc_std_ec_ops, d->id,
+				v4l2_ctrl_ptr_create(NULL),
+				v4l2_ctrl_ptr_create(NULL),
+				v4l2_ctrl_ptr_create(NULL));
+			break;
+		default:
+			c = v4l2_ctrl_new_std(hdl, &msm_vidc_std_ec_ops,
+				d->id, d->min, max, 1, d->def);
+			break;
+		}
+		if (!c) {
+			rc = hdl->error ?: -EINVAL;
+			s_vpr_e(inst->sid, "%s: ctrl %#x: %d\n", __func__,
+				d->id, rc);
+			return rc;
+		}
+		/* per-frame requests: every write counts */
+		if (i == STD_EC_LTR_INDEX || i == STD_EC_USE_LTR)
+			c->flags |= V4L2_CTRL_FLAG_EXECUTE_ON_WRITE;
+		inst->std.ec[i] = c;
+	}
+
+	/* the vendor controls, minus the ones replaced above */
+	rc = v4l2_ctrl_add_handler(hdl, &inst->ctrl_handler, NULL, false);
+	if (rc)
+		s_vpr_e(inst->sid, "%s: vendor controls: %d\n", __func__, rc);
+	return rc;
+}
+
+/*
+ * After the vendor properties went out: report what the firmware got
+ * where the driver adjusted it (B frames and layers reshape the GOP, LTR
+ * needs CBR or no rate control).
+ */
+static void msm_vidc_std_enc_sync(struct msm_vidc_inst *inst)
+{
+	s32 p = get_ctrl(inst, V4L2_CID_MPEG_VIDEO_GOP_SIZE)->val;
+	s32 b = get_ctrl(inst, V4L2_CID_MPEG_VIDEO_B_FRAMES)->val;
+
+	update_ctrl(inst->std.ec[STD_EC_GOP],
+		msm_vidc_std_gop_from_vendor(p, b), inst->sid);
+	update_ctrl(inst->std.ec[STD_EC_LTR_COUNT],
+		get_ctrl(inst, V4L2_CID_MPEG_VIDC_VIDEO_LTRCOUNT)->val,
+		inst->sid);
+}
+
+static struct video_device *msm_vidc_std_vdev(struct msm_vidc_inst *inst)
+{
+	return &inst->core->vdev_std[inst->session_type].vdev;
+}
+
+static int msm_vidc_std_enc_set_ctrl(struct msm_vidc_inst *inst,
+		struct v4l2_ext_control *ec)
+{
+	struct v4l2_ext_controls one = {
+		.which = V4L2_CTRL_WHICH_CUR_VAL,
+		.count = 1,
+		.controls = ec,
+	};
 	struct v4l2_control c = { .id = ec->id, .value = ec->value };
 	int rc;
 
 	msm_vidc_std_fix_op_rate(&c);
-
-	rc = msm_vidc_std_enc_check_ctrl(inst, ec);
-	if (rc)
-		return rc;
+	ec->value = c.value;
 
 	switch (ec->id) {
-	case V4L2_CID_MPEG_VIDEO_HEADER_MODE:
-		inst->std.enc_header_mode = ec->value;
-		return 0;
-	/*
-	 * Accepted without effect: the firmware rate control always works
-	 * per macroblock, its QP range defaults to the full 0-51 and it
-	 * derives the peak rate of VBR itself.
-	 */
-	case V4L2_CID_MPEG_VIDEO_MB_RC_ENABLE:
-	case V4L2_CID_MPEG_VIDEO_H264_MIN_QP:
-	case V4L2_CID_MPEG_VIDEO_H264_MAX_QP:
-	case V4L2_CID_MPEG_VIDEO_BITRATE_PEAK:
-		return 0;
-	case V4L2_CID_MPEG_VIDEO_GOP_SIZE:
-		c.value = c.value > 0 ? c.value - 1 : MSM_VIDC_STD_GOP_INFINITE;
-		break;
 	case V4L2_CID_MPEG_VIDEO_FORCE_KEY_FRAME:
 		/* only acted on while running; keep it for the next start */
 		if (inst->state != MSM_VIDC_START_DONE)
@@ -1140,156 +1901,112 @@ static int msm_vidc_std_enc_set_ctrl(struct msm_vidc_inst *inst,
 		break;
 	}
 
-	rc = v4l2_s_ctrl(NULL, &inst->ctrl_handler, &c);
+	rc = v4l2_s_ext_ctrls(NULL, &inst->std.enc_hdl,
+			msm_vidc_std_vdev(inst), NULL, &one);
 	if (!rc)
-		msm_vidc_std_rate_changed(inst, c.id);
+		msm_vidc_std_rate_changed(inst, ec->id);
 	return rc;
 }
 
-static int msm_vidc_std_enc_get_ctrl(struct msm_vidc_inst *inst,
-		struct v4l2_ext_control *ec)
+/* one control per call, see above; a class or WHICH_* value is kept */
+static int msm_vidc_std_enc_ctrls_op(struct msm_vidc_inst *inst,
+		struct v4l2_ext_controls *c, int op)
 {
-	struct v4l2_control c = { .id = ec->id };
-	int rc;
+	u32 which = c->which, i;
+	int rc = 0;
 
-	switch (ec->id) {
-	case V4L2_CID_MPEG_VIDEO_HEADER_MODE:
-		ec->value = inst->std.enc_header_mode;
-		return 0;
-	case V4L2_CID_MPEG_VIDEO_MB_RC_ENABLE:
-		ec->value = 1;
-		return 0;
-	case V4L2_CID_MPEG_VIDEO_H264_MIN_QP:
-		ec->value = 0;
-		return 0;
-	case V4L2_CID_MPEG_VIDEO_H264_MAX_QP:
-		ec->value = 51;
-		return 0;
-	case V4L2_CID_MPEG_VIDEO_BITRATE_PEAK:
-		ec->value = inst->clk_data.bitrate;
-		return 0;
-	default:
-		break;
+	if (inst->session_type != MSM_VIDC_ENCODER)
+		return -ENOTTY;
+	if (which == V4L2_CTRL_WHICH_REQUEST_VAL)
+		return -EINVAL;
+	/* the classes of a batch may differ, each control is its own call */
+	if (which != V4L2_CTRL_WHICH_DEF_VAL &&
+	    which != V4L2_CTRL_WHICH_MIN_VAL &&
+	    which != V4L2_CTRL_WHICH_MAX_VAL)
+		which = V4L2_CTRL_WHICH_CUR_VAL;
+
+	for (i = 0; i < c->count; i++) {
+		struct v4l2_ext_controls one = {
+			.which = which,
+			.count = 1,
+			.controls = &c->controls[i],
+		};
+
+		if (op == 0)
+			rc = msm_vidc_std_enc_set_ctrl(inst, &c->controls[i]);
+		else if (op == 1)
+			rc = v4l2_try_ext_ctrls(&inst->std.enc_hdl,
+				msm_vidc_std_vdev(inst), NULL, &one);
+		else
+			rc = v4l2_g_ext_ctrls(&inst->std.enc_hdl,
+				msm_vidc_std_vdev(inst), NULL, &one);
+		if (rc) {
+			if (op == 0)
+				s_vpr_e(inst->sid, "std: ctrl %#x = %d failed: %d\n",
+					c->controls[i].id, c->controls[i].value,
+					rc);
+			c->error_idx = i;
+			return rc;
+		}
 	}
-
-	rc = v4l2_g_ctrl(&inst->ctrl_handler, &c);
-	if (rc)
-		return rc;
-	if (ec->id == V4L2_CID_MPEG_VIDEO_GOP_SIZE)
-		c.value = c.value >= MSM_VIDC_STD_GOP_INFINITE ?
-			0 : c.value + 1;
-	ec->value = c.value;
 	return 0;
-}
-
-static bool msm_vidc_std_ctrl_which_ok(u32 which)
-{
-	return which == V4L2_CTRL_WHICH_CUR_VAL ||
-		which == V4L2_CTRL_CLASS_CODEC ||
-		which == V4L2_CTRL_CLASS_USER;
 }
 
 int msm_vidc_std_s_ext_ctrls(struct msm_vidc_inst *inst,
 		struct v4l2_ext_controls *c)
 {
-	u32 i;
-	int rc;
-
-	if (inst->session_type != MSM_VIDC_ENCODER)
-		return -ENOTTY;
-	if (!msm_vidc_std_ctrl_which_ok(c->which))
-		return -EINVAL;
-	for (i = 0; i < c->count; i++) {
-		rc = msm_vidc_std_enc_set_ctrl(inst, &c->controls[i]);
-		if (rc) {
-			s_vpr_e(inst->sid, "std: ctrl %#x = %d failed: %d\n",
-				c->controls[i].id, c->controls[i].value, rc);
-			c->error_idx = i;
-			return rc;
-		}
-	}
-	return 0;
+	return msm_vidc_std_enc_ctrls_op(inst, c, 0);
 }
 
 int msm_vidc_std_try_ext_ctrls(struct msm_vidc_inst *inst,
 		struct v4l2_ext_controls *c)
 {
-	u32 i;
-	int rc;
-
-	if (inst->session_type != MSM_VIDC_ENCODER)
-		return -ENOTTY;
-	if (!msm_vidc_std_ctrl_which_ok(c->which))
-		return -EINVAL;
-	for (i = 0; i < c->count; i++) {
-		rc = msm_vidc_std_enc_check_ctrl(inst, &c->controls[i]);
-		if (rc) {
-			c->error_idx = i;
-			return rc;
-		}
-	}
-	return 0;
+	return msm_vidc_std_enc_ctrls_op(inst, c, 1);
 }
 
 int msm_vidc_std_g_ext_ctrls(struct msm_vidc_inst *inst,
 		struct v4l2_ext_controls *c)
 {
-	u32 i;
-	int rc;
-
-	if (inst->session_type != MSM_VIDC_ENCODER)
-		return -ENOTTY;
-	if (!msm_vidc_std_ctrl_which_ok(c->which))
-		return -EINVAL;
-	for (i = 0; i < c->count; i++) {
-		rc = msm_vidc_std_enc_get_ctrl(inst, &c->controls[i]);
-		if (rc) {
-			c->error_idx = i;
-			return rc;
-		}
-	}
-	return 0;
+	return msm_vidc_std_enc_ctrls_op(inst, c, 2);
 }
 
 int msm_vidc_std_s_ctrl(struct msm_vidc_inst *inst, struct v4l2_control *c)
 {
 	struct v4l2_ext_control ec = { .id = c->id, .value = c->value };
-
-	if (inst->session_type != MSM_VIDC_ENCODER)
-		return -ENOTTY;
-	return msm_vidc_std_enc_set_ctrl(inst, &ec);
-}
-
-int msm_vidc_std_g_ctrl(struct msm_vidc_inst *inst, struct v4l2_control *c)
-{
-	struct v4l2_ext_control ec = { .id = c->id };
 	int rc;
 
 	if (inst->session_type != MSM_VIDC_ENCODER)
 		return -ENOTTY;
-	rc = msm_vidc_std_enc_get_ctrl(inst, &ec);
+	rc = msm_vidc_std_enc_set_ctrl(inst, &ec);
 	if (!rc)
 		c->value = ec.value;
 	return rc;
+}
+
+int msm_vidc_std_g_ctrl(struct msm_vidc_inst *inst, struct v4l2_control *c)
+{
+	if (inst->session_type != MSM_VIDC_ENCODER)
+		return -ENOTTY;
+	return v4l2_g_ctrl(&inst->std.enc_hdl, c);
 }
 
 /* standard QUERYCTRL/QUERYMENU: names, flags and menu holes as usual */
 int msm_vidc_std_queryctrl(struct msm_vidc_inst *inst,
 		struct v4l2_queryctrl *qc)
 {
-	return v4l2_queryctrl(&inst->ctrl_handler, qc);
+	return v4l2_queryctrl(&inst->std.enc_hdl, qc);
 }
 
 int msm_vidc_std_query_ext_ctrl(struct msm_vidc_inst *inst,
 		struct v4l2_query_ext_ctrl *qc)
 {
-	return v4l2_query_ext_ctrl(&inst->ctrl_handler, qc);
+	return v4l2_query_ext_ctrl(&inst->std.enc_hdl, qc);
 }
 
 int msm_vidc_std_querymenu(struct msm_vidc_inst *inst,
 		struct v4l2_querymenu *qm)
 {
-	return v4l2_querymenu(&inst->ctrl_handler, qm);
+	return v4l2_querymenu(&inst->std.enc_hdl, qm);
 }
 
 /*
@@ -1460,7 +2177,25 @@ void msm_vidc_std_queue_sizes(struct msm_vidc_inst *inst,
  */
 int msm_vidc_std_enc_prepare(struct msm_vidc_inst *inst)
 {
+	static int (* const apply[])(struct msm_vidc_inst *inst) = {
+		msm_vidc_std_apply_rc,
+		msm_vidc_std_apply_qp_range,
+		msm_vidc_std_apply_frame_qp,
+		msm_vidc_std_apply_gop,
+		msm_vidc_std_apply_ltr,
+		msm_vidc_std_apply_ir,
+		msm_vidc_std_apply_color,
+	};
+	int i;
+
 	inst->std.enc_fresh = true;
+	/*
+	 * Each was checked when it was set, if the session was open by then;
+	 * a value the firmware refuses now is left out, not the session.
+	 */
+	for (i = 0; i < ARRAY_SIZE(apply); i++)
+		apply[i](inst);
+	msm_vidc_std_apply_hier(inst, false);
 	return 0;
 }
 
@@ -1480,8 +2215,13 @@ void msm_vidc_std_streamon(struct msm_vidc_inst *inst, enum v4l2_buf_type type)
 	if (inst->std.enc_fresh) {
 		inst->std.enc_fresh = false;
 		inst->std.enc_kf_pending = false;
-		return;
+		msm_vidc_std_enc_sync(inst);
 	}
+	/* LTR requests made before the start go with the first frame */
+	if (inst->std.ltr_mark_pending)
+		msm_vidc_std_ltr_frame(inst, STD_EC_LTR_INDEX);
+	if (inst->std.ltr_use_pending)
+		msm_vidc_std_ltr_frame(inst, STD_EC_USE_LTR);
 	if (!inst->std.enc_kf_pending)
 		return;
 	inst->std.enc_kf_pending = false;
