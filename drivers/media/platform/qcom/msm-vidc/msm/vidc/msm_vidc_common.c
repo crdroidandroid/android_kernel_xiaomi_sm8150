@@ -2204,6 +2204,11 @@ static void handle_session_error(enum hal_command_response cmd, void *data)
 		return;
 	}
 
+	if (inst->std_api && msm_vidc_std_session_dead(inst)) {
+		put_inst(inst);
+		return;
+	}
+
 	hdev = inst->core->device;
 	s_vpr_e(inst->sid, "Session error received for inst %pK\n", inst);
 
@@ -2231,6 +2236,8 @@ static void handle_session_error(enum hal_command_response cmd, void *data)
 	/* change state before sending error to client */
 	change_inst_state(inst, MSM_VIDC_CORE_INVALID);
 	msm_vidc_queue_v4l2_event(inst, event);
+	if (inst->std_api)
+		msm_vidc_std_session_abort(inst);
 	s_vpr_l(inst->sid, "handled: SESSION_ERROR\n");
 	put_inst(inst);
 }

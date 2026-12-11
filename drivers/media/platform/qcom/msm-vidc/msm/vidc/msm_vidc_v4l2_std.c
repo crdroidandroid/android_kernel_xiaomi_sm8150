@@ -23,7 +23,9 @@
 #include <linux/dma-buf.h>
 #include <linux/iosys-map.h>
 #include <linux/jiffies.h>
+#include <linux/ratelimit.h>
 #include <linux/slab.h>
+#include <linux/workqueue.h>
 #include <media/v4l2-event.h>
 #include <media/videobuf2-v4l2.h>
 
@@ -186,12 +188,15 @@ static int msm_vidc_std_venc_init(struct msm_vidc_inst *inst)
 	return msm_vidc_std_enc_ctrls_init(inst);
 }
 
+static void msm_vidc_std_abort_work(struct work_struct *work);
+
 int msm_vidc_std_open(struct msm_vidc_inst *inst)
 {
 	int port;
 
 	inst->std_api = true;
 	init_completion(&inst->std.flush_done);
+	INIT_WORK(&inst->std.abort_work, msm_vidc_std_abort_work);
 
 	for (port = INPUT_PORT; port < MAX_PORT_NUM; port++) {
 		struct vb2_queue *q = &inst->bufq[port].vb2_bufq;
@@ -1301,9 +1306,61 @@ void msm_vidc_std_session_error(struct msm_vidc_inst *inst)
 {
 	int port;
 
+	if (inst->std.dead)
+		return;
+	inst->std.dead = true;
 	s_vpr_e(inst->sid, "%s: session error, queues failed\n", __func__);
 	for (port = INPUT_PORT; port < MAX_PORT_NUM; port++)
 		vb2_queue_error(&inst->bufq[port].vb2_bufq);
+}
+
+/* a session error after the first one: drop it */
+bool msm_vidc_std_session_dead(struct msm_vidc_inst *inst)
+{
+	static DEFINE_RATELIMIT_STATE(rs, 5 * HZ, 1);
+
+	if (!inst->std.dead)
+		return false;
+	if (__ratelimit(&rs))
+		s_vpr_e(inst->sid, "%s: dropping repeated session error\n",
+			__func__);
+	return true;
+}
+
+static void msm_vidc_std_abort_work(struct work_struct *work)
+{
+	struct msm_vidc_inst *inst = container_of(work,
+			struct msm_vidc_inst, std.abort_work);
+
+	mutex_lock(&inst->sync_lock);
+	if (!inst->std.closing && inst->session)
+		msm_comm_kill_session(inst);
+	mutex_unlock(&inst->sync_lock);
+	put_inst(inst);
+}
+
+/*
+ * The firmware keeps sending the error of a failed session until the session
+ * is aborted, flooding the message queue shared with every other session.
+ * Abort it now instead of at close (the response thread cannot wait for the
+ * abort itself). The work holds an instance reference.
+ */
+void msm_vidc_std_session_abort(struct msm_vidc_inst *inst)
+{
+	if (!inst->session || inst->std.closing)
+		return;
+	kref_get(&inst->kref);
+	if (!schedule_work(&inst->std.abort_work))
+		put_inst(inst);
+}
+
+void msm_vidc_std_close(struct msm_vidc_inst *inst)
+{
+	mutex_lock(&inst->sync_lock);
+	inst->std.closing = true;
+	mutex_unlock(&inst->sync_lock);
+	if (cancel_work_sync(&inst->std.abort_work))
+		put_inst(inst);
 }
 
 /* ---- encoder node ---- */

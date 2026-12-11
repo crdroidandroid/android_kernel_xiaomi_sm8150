@@ -128,6 +128,14 @@ struct msm_vidc_std {
 	struct v4l2_ctrl *rc_ext_ctrl;
 	s32 rc_ext;
 	bool rc_ext_set;
+	/*
+	 * A fatal session error is handled once: the queues fail, the
+	 * firmware session is aborted from abort_work (the firmware repeats
+	 * the error until then) and later errors are dropped.
+	 */
+	bool dead;
+	bool closing;
+	struct work_struct abort_work;
 	bool roi_on, roi_pending;
 	u32 roi_words;
 	u32 roi[MSM_VIDC_ROI_MAX_RECTS * MSM_VIDC_ROI_RECT_WORDS];
@@ -223,6 +231,9 @@ void msm_vidc_std_flush_done(struct msm_vidc_inst *inst, u32 flush_type);
 bool msm_vidc_std_force_reconfig(struct msm_vidc_inst *inst);
 void msm_vidc_std_dqbuf_done(struct msm_vidc_inst *inst, unsigned int index);
 void msm_vidc_std_session_error(struct msm_vidc_inst *inst);
+bool msm_vidc_std_session_dead(struct msm_vidc_inst *inst);
+void msm_vidc_std_session_abort(struct msm_vidc_inst *inst);
+void msm_vidc_std_close(struct msm_vidc_inst *inst);
 void msm_vidc_std_queue_sizes(struct msm_vidc_inst *inst,
 		enum v4l2_buf_type type, unsigned int sizes[]);
 void msm_vidc_std_streamon(struct msm_vidc_inst *inst, enum v4l2_buf_type type);
