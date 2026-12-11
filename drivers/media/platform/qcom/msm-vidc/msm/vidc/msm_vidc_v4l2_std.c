@@ -241,6 +241,40 @@ int msm_vidc_std_s_selection(struct msm_vidc_inst *inst,
 	return msm_vidc_std_enc_selection(inst, s, true);
 }
 
+/*
+ * Operating rate: Codec2 clients ask for "as fast as possible" with
+ * 0xFFFF in Q16 (the vendor clients send INT_MAX), which the control would
+ * clamp to its 30 fps minimum. Both mean turbo.
+ */
+static void msm_vidc_std_fix_op_rate(struct v4l2_control *c)
+{
+	if (c->id == V4L2_CID_MPEG_VIDC_VIDEO_OPERATING_RATE &&
+	    ((u32)c->value >> 16) == 0xFFFF)
+		c->value = INT_MAX;
+}
+
+/* a new frame or operating rate takes effect on clocks and bus at once */
+static void msm_vidc_std_rate_changed(struct msm_vidc_inst *inst, u32 id)
+{
+	if ((id == V4L2_CID_MPEG_VIDC_VIDEO_OPERATING_RATE ||
+	     id == V4L2_CID_MPEG_VIDC_VIDEO_FRAME_RATE) &&
+	    inst->state == MSM_VIDC_START_DONE)
+		msm_comm_scale_clocks_and_bus(inst, 1);
+}
+
+/* S_CTRL through the shared handler (the standard decoder node) */
+int msm_vidc_std_vendor_s_ctrl(struct msm_vidc_inst *inst,
+		struct v4l2_control *c)
+{
+	int rc;
+
+	msm_vidc_std_fix_op_rate(c);
+	rc = msm_comm_s_ctrl(inst, c);
+	if (!rc)
+		msm_vidc_std_rate_changed(inst, c->id);
+	return rc;
+}
+
 int msm_vidc_std_g_selection(struct msm_vidc_inst *inst,
 		struct v4l2_selection *s)
 {
@@ -1071,6 +1105,8 @@ static int msm_vidc_std_enc_set_ctrl(struct msm_vidc_inst *inst,
 	struct v4l2_control c = { .id = ec->id, .value = ec->value };
 	int rc;
 
+	msm_vidc_std_fix_op_rate(&c);
+
 	rc = msm_vidc_std_enc_check_ctrl(inst, ec);
 	if (rc)
 		return rc;
@@ -1104,7 +1140,10 @@ static int msm_vidc_std_enc_set_ctrl(struct msm_vidc_inst *inst,
 		break;
 	}
 
-	return v4l2_s_ctrl(NULL, &inst->ctrl_handler, &c);
+	rc = v4l2_s_ctrl(NULL, &inst->ctrl_handler, &c);
+	if (!rc)
+		msm_vidc_std_rate_changed(inst, c.id);
+	return rc;
 }
 
 static int msm_vidc_std_enc_get_ctrl(struct msm_vidc_inst *inst,

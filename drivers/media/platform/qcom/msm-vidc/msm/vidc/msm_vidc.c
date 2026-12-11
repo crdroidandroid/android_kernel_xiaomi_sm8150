@@ -261,6 +261,8 @@ int msm_vidc_s_ctrl(void *instance, struct v4l2_control *control)
 	if (!inst || !control)
 		return -EINVAL;
 
+	if (inst->std_api)
+		return msm_vidc_std_vendor_s_ctrl(inst, control);
 	return msm_comm_s_ctrl(instance, control);
 }
 EXPORT_SYMBOL(msm_vidc_s_ctrl);
