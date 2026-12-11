@@ -127,9 +127,9 @@ static int msm_vidc_std_vdec_init(struct msm_vidc_inst *inst)
 	struct v4l2_ctrl *c;
 
 	inst->prop.extradata_ctrls = EXTRADATA_NONE;
+	/* a bitmask, which update_ctrl() does not handle */
 	c = get_ctrl(inst, V4L2_CID_MPEG_VIDC_VIDEO_EXTRADATA);
-	if (c)
-		update_ctrl(c, EXTRADATA_NONE, inst->sid);
+	c->val = c->cur.val = EXTRADATA_NONE;
 	/* the stream's HDR10 SEI, with metadata on (see msm_vidc_std_md) */
 	inst->std.dec_cll = v4l2_ctrl_new_std_compound(&inst->ctrl_handler,
 		NULL, V4L2_CID_COLORIMETRY_HDR10_CLL_INFO,
@@ -139,6 +139,12 @@ static int msm_vidc_std_vdec_init(struct msm_vidc_inst *inst)
 		NULL, V4L2_CID_COLORIMETRY_HDR10_MASTERING_DISPLAY,
 		v4l2_ctrl_ptr_create(NULL), v4l2_ctrl_ptr_create(NULL),
 		v4l2_ctrl_ptr_create(NULL));
+	/* without them the node still works, just without HDR10 metadata */
+	if (inst->ctrl_handler.error) {
+		s_vpr_e(inst->sid, "%s: HDR10 ctrls: %d\n", __func__,
+			inst->ctrl_handler.error);
+		inst->ctrl_handler.error = 0;
+	}
 	if (inst->std.dec_cll)
 		inst->std.dec_cll->flags |= V4L2_CTRL_FLAG_READ_ONLY;
 	if (inst->std.dec_mdcv)
