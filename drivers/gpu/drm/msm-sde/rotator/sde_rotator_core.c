@@ -74,6 +74,7 @@
 #define ROT_FUDGE_FACTOR_DENOMINATOR	100
 #define ROT_OVERHEAD_NUMERATOR		27
 #define ROT_OVERHEAD_DENOMINATOR	10000
+#define ROT_OVERHEAD_NUMERATOR_SDE5	100
 
 /* Minimum Rotator Clock value */
 #define ROT_MIN_ROT_CLK			20000000
@@ -3291,8 +3292,17 @@ int sde_rotator_core_init(struct sde_rot_mgr **pmgr,
 		 * ensure we do not cross the max allowed clock for rotator
 		 */
 		if (IS_SDE_MAJOR_SAME(mdata->mdss_version,
-			SDE_MDP_HW_REV_500))
+			SDE_MDP_HW_REV_500)) {
 			mgr->max_rot_clk = 460000000UL;
+			/*
+			 * Each frame also pays for the dma-buf map and the
+			 * cache maintenance of its buffers (1-4.6 ms measured),
+			 * which the old kernel hid with lazy unmapping. Budget
+			 * 10 ms of it so rotated 4K60 asks for 460 MHz; 4K30
+			 * and 1080p60 still fit the lowest level.
+			 */
+			mgr->overhead.numer = ROT_OVERHEAD_NUMERATOR_SDE5;
+		}
 
 		if (!(IS_SDE_MAJOR_SAME(mdata->mdss_version, SDE_MDP_HW_REV_500) ||
 			IS_SDE_MAJOR_SAME(mdata->mdss_version, SDE_MDP_HW_REV_600) ||
