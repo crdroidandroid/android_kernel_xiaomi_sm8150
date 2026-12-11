@@ -483,6 +483,51 @@ int msm_vidc_std_streamoff(struct msm_vidc_inst *inst,
 #define MSM_VIDC_STD_MAX_DIM	8192
 
 /*
+ * Encoder OUTPUT (raw) formats. Linear NV12 is the default; the others are
+ * what the firmware reads besides it: Venus NV12 with 512-aligned planes
+ * (the HEIC grid input), NV12 and 10-bit TP10 UBWC as the camera and
+ * gralloc produce them (also under the generic names QC08C/QC10C), and
+ * 10-bit P010 (Venus layout: chroma after the padded luma plane), for
+ * HEVC Main10. There is no RGB input on this firmware.
+ */
+static const struct {
+	u32 fourcc;
+	const char *desc;
+} msm_vidc_std_enc_raw[] = {
+	{ V4L2_PIX_FMT_NV12, "Y/CbCr 4:2:0" },
+	{ V4L2_PIX_FMT_P010, "Y/CbCr 4:2:0 10bit" },
+	{ V4L2_PIX_FMT_NV12_UBWC, "UBWC Y/CbCr 4:2:0" },
+	{ V4L2_PIX_FMT_NV12_TP10_UBWC, "UBWC Y/CbCr 4:2:0 10bit" },
+	{ V4L2_PIX_FMT_NV12_512, "Y/CbCr 4:2:0 512 aligned" },
+};
+
+/* the driver's fourcc for a raw encoder format, 0 if not one */
+static u32 msm_vidc_std_enc_raw_fourcc(struct msm_vidc_inst *inst, u32 f,
+		bool set)
+{
+	switch (f) {
+	case V4L2_PIX_FMT_QC08C:
+	case V4L2_PIX_FMT_QC10C:
+		if (set)
+			inst->std.enc_raw_generic = true;
+		return f == V4L2_PIX_FMT_QC08C ? V4L2_PIX_FMT_NV12_UBWC :
+			V4L2_PIX_FMT_NV12_TP10_UBWC;
+	case V4L2_PIX_FMT_P010:
+		f = V4L2_PIX_FMT_SDE_Y_CBCR_H2V2_P010_VENUS;
+		fallthrough;
+	case V4L2_PIX_FMT_NV12:
+	case V4L2_PIX_FMT_NV12_UBWC:
+	case V4L2_PIX_FMT_NV12_TP10_UBWC:
+	case V4L2_PIX_FMT_NV12_512:
+		if (set)
+			inst->std.enc_raw_generic = false;
+		return f;
+	default:
+		return 0;
+	}
+}
+
+/*
  * Compressed (UBWC) CAPTURE, opt-in: a client that sets NV12_UBWC or
  * TP10_UBWC (or the generic QC08C/QC10C names for them) gets the Venus
  * UBWC layout in one plane, as gralloc lays out
@@ -518,10 +563,11 @@ void msm_vidc_std_prepare_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f)
 	struct v4l2_pix_format_mplane *pix = &f->fmt.pix_mp;
 	const struct v4l2_pix_format_mplane *cur;
 
-	/* the encoder takes linear NV12 only; S_FMT adjusts anything else */
+	/* the encoder's raw formats, see above; S_FMT adjusts anything else */
 	if (inst->session_type == MSM_VIDC_ENCODER) {
 		if (f->type == INPUT_MPLANE) {
-			pix->pixelformat = V4L2_PIX_FMT_NV12;
+			pix->pixelformat = msm_vidc_std_enc_raw_fourcc(inst,
+				pix->pixelformat, true) ?: V4L2_PIX_FMT_NV12;
 			/* the VUI colour description, see apply_color */
 			inst->std.colorspace = pix->colorspace;
 			inst->std.xfer_func = pix->xfer_func;
@@ -611,6 +657,32 @@ void msm_vidc_std_fixup_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f)
 		pix->num_planes = 1;
 		pix->plane_fmt[0].bytesperline = pix->width;
 		pix->plane_fmt[0].sizeimage = pix->width * pix->height * 3 / 2;
+	}
+	/* the other raw formats: the padded Venus layout as for decoding */
+	if (inst->session_type == MSM_VIDC_ENCODER && f->type == INPUT_MPLANE) {
+		switch (pix->pixelformat) {
+		case V4L2_PIX_FMT_NV12_512:
+			pix->width = VENUS_Y_STRIDE(COLOR_FMT_NV12_512,
+				pix->width);
+			pix->height = VENUS_Y_SCANLINES(COLOR_FMT_NV12_512,
+				pix->height);
+			break;
+		case V4L2_PIX_FMT_SDE_Y_CBCR_H2V2_P010_VENUS:
+			pix->pixelformat = V4L2_PIX_FMT_P010;
+			pix->height = VENUS_Y_SCANLINES(COLOR_FMT_P010,
+				pix->height);
+			pix->width = VENUS_Y_STRIDE(COLOR_FMT_P010,
+				pix->width) / 2;
+			break;
+		case V4L2_PIX_FMT_NV12_UBWC:
+			if (inst->std.enc_raw_generic)
+				pix->pixelformat = V4L2_PIX_FMT_QC08C;
+			break;
+		case V4L2_PIX_FMT_NV12_TP10_UBWC:
+			if (inst->std.enc_raw_generic)
+				pix->pixelformat = V4L2_PIX_FMT_QC10C;
+			break;
+		}
 	}
 	/* the vendor format has no colorimetry: report the client's */
 	if (inst->session_type == MSM_VIDC_ENCODER && f->type == INPUT_MPLANE) {
@@ -1060,9 +1132,9 @@ static const struct {
 };
 
 /*
- * The encoder lists only what a standard client can use: the coded formats
- * on CAPTURE and linear NV12 on OUTPUT (the vendor list adds UBWC, NV21,
- * TP10 and P010 Venus variants and flags the raw side as compressed).
+ * The encoder lists the coded formats on CAPTURE and the raw formats above
+ * on OUTPUT (the vendor list adds NV21 and flags the raw side as
+ * compressed).
  */
 int msm_vidc_std_enum_fmt(struct msm_vidc_inst *inst, struct v4l2_fmtdesc *f)
 {
@@ -1091,10 +1163,11 @@ int msm_vidc_std_enum_fmt(struct msm_vidc_inst *inst, struct v4l2_fmtdesc *f)
 		return 0;
 	}
 	if (f->type == INPUT_MPLANE) {
-		if (f->index)
+		if (f->index >= ARRAY_SIZE(msm_vidc_std_enc_raw))
 			return -EINVAL;
-		f->pixelformat = V4L2_PIX_FMT_NV12;
-		strscpy(f->description, "Y/CbCr 4:2:0", sizeof(f->description));
+		f->pixelformat = msm_vidc_std_enc_raw[f->index].fourcc;
+		strscpy(f->description, msm_vidc_std_enc_raw[f->index].desc,
+			sizeof(f->description));
 		f->flags = 0;
 		return 0;
 	}
@@ -1102,7 +1175,7 @@ int msm_vidc_std_enum_fmt(struct msm_vidc_inst *inst, struct v4l2_fmtdesc *f)
 }
 
 /*
- * Frame size range of a coded format (or of NV12, for which H.264's is
+ * Frame size range of a coded format (or of a raw one, for which H.264's is
  * used). Clients query it right after open, before any S_FMT has picked a
  * codec, so take it from the core's encoder capabilities rather than the
  * instance's (still empty) ones.
@@ -1119,7 +1192,7 @@ int msm_vidc_std_enum_framesizes(struct msm_vidc_inst *inst,
 		return msm_vidc_enum_framesizes(inst, fsize);
 	if (fsize->index)
 		return -EINVAL;
-	if (fourcc == V4L2_PIX_FMT_NV12)
+	if (msm_vidc_std_enc_raw_fourcc(inst, fourcc, false))
 		fourcc = V4L2_PIX_FMT_H264;
 	for (i = 0; i < ARRAY_SIZE(msm_vidc_std_enc_coded); i++)
 		if (msm_vidc_std_enc_coded[i].fourcc == fourcc)
