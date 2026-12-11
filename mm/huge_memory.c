@@ -42,6 +42,7 @@
 #include <linux/pgalloc_tag.h>
 #include <linux/pagewalk.h>
 #include <linux/cleanup.h>
+#include <linux/sizes.h>
 
 #include <asm/tlb.h>
 #include <asm/pgalloc.h>
@@ -805,12 +806,15 @@ static int __init hugepage_init_sysfs(struct kobject **hugepage_kobj)
 	int order;
 
 	/*
-	 * Default to setting PMD-sized THP to inherit the global setting and
-	 * disable all other sizes. powerpc's PMD_ORDER isn't a compile-time
-	 * constant so we have to do this here.
+	 * PMD-sized THP inherits the global policy by default. Other sizes
+	 * stay disabled unless enabled by Kconfig. powerpc's PMD_ORDER
+	 * isn't a compile-time constant so we have to do this here.
 	 */
-	if (!anon_orders_configured)
+	if (!anon_orders_configured) {
 		huge_anon_orders_inherit = BIT(PMD_ORDER);
+		if (IS_ENABLED(CONFIG_TRANSPARENT_HUGEPAGE_64K_ALWAYS))
+			huge_anon_orders_always = BIT(get_order(SZ_64K));
+	}
 
 	*hugepage_kobj = kobject_create_and_add("transparent_hugepage", mm_kobj);
 	if (unlikely(!*hugepage_kobj)) {

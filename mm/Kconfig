@@ -903,6 +903,15 @@ choice
 	  enabled at runtime via sysfs.
 endchoice
 
+config TRANSPARENT_HUGEPAGE_64K_ALWAYS
+	bool "Enable 64 KiB anonymous transparent hugepages by default"
+	depends on ARM64_4K_PAGES && SYSFS
+	help
+	  Set the 64 KiB anonymous THP policy to "always" at boot.
+	  If this option is disabled, 64 KiB anonymous THP defaults to "never".
+	  PMD-sized THP still inherits the global policy. An explicit
+	  thp_anon= boot parameter overrides these per-size defaults.
+
 config THP_SWAP
 	def_bool y
 	depends on TRANSPARENT_HUGEPAGE && ARCH_WANTS_THP_SWAP && SWAP && 64BIT
