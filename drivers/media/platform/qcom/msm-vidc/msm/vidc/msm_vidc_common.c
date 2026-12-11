@@ -4478,6 +4478,8 @@ static void populate_frame_data(struct vidc_frame_data *data,
 		data->extradata_size = inst->std.extradata.size;
 		data->flags |= HAL_BUFFERFLAG_EXTRADATA;
 	}
+	if (inst->std_api)
+		msm_vidc_std_frame_data(inst, mbuf, data);
 }
 
 enum hal_buffer get_hal_buffer_type(unsigned int type,
@@ -7011,6 +7013,10 @@ struct msm_vidc_buffer *msm_comm_get_vidc_buffer(struct msm_vidc_inst *inst,
 		mbuf->smem[i].buffer_type = get_hal_buffer_type(vb->type, i);
 		mbuf->smem[i].fd = vb->planes[i].m.fd;
 		mbuf->smem[i].offset = vb->planes[i].data_offset;
+		/* std encoder: the offset goes to firmware as HFI offset */
+		if (inst->std_api && is_encode_session(inst) &&
+		    vb->type == INPUT_MPLANE)
+			mbuf->smem[i].offset = 0;
 		mbuf->smem[i].size = vb->planes[i].length;
 		rc = inst->smem_ops->smem_map_dma_buf(inst, &mbuf->smem[i]);
 		if (rc) {

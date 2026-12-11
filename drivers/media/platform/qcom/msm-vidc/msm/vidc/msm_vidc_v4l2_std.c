@@ -20,6 +20,7 @@
  *    prepare_extradata, hold_capture); each one says why.
  */
 
+#include <linux/dma-buf.h>
 #include <linux/jiffies.h>
 #include <media/v4l2-event.h>
 #include <media/videobuf2-v4l2.h>
@@ -28,6 +29,7 @@
 #include "msm_vidc_common.h"
 #include "msm_vidc_debug.h"
 #include "msm_vidc_buffer_calculations.h"
+#include "msm_vidc_clocks.h"
 #include "msm_vdec.h"
 #include "msm_venc.h"
 #include "msm_vidc_v4l2_std.h"
@@ -114,6 +116,35 @@ static int msm_vidc_std_vdec_init(struct msm_vidc_inst *inst)
 	return msm_vdec_update_stream_output_mode(inst);
 }
 
+/*
+ * Encoder OUTPUT (raw) is linear single-plane NV12 in the Venus layout
+ * (128-byte stride, 32-line luma scanlines, chroma right after the padded
+ * luma plane). The vendor default is UBWC, which generic clients can't
+ * produce.
+ */
+static int msm_vidc_std_venc_init(struct msm_vidc_inst *inst)
+{
+	struct msm_vidc_format *fmt = &inst->fmts[INPUT_PORT];
+	struct v4l2_pix_format_mplane *pix = &fmt->v4l2_fmt.fmt.pix_mp;
+
+	inst->prop.extradata_ctrls = EXTRADATA_NONE;
+	pix->pixelformat = V4L2_PIX_FMT_NV12;
+	pix->num_planes = 1;
+	pix->plane_fmt[1].sizeimage = 0;
+	pix->plane_fmt[0].sizeimage =
+		msm_vidc_calculate_enc_input_frame_size(inst);
+	pix->plane_fmt[0].bytesperline =
+		VENUS_Y_STRIDE(COLOR_FMT_NV12, pix->width);
+	pix->plane_fmt[0].reserved[0] =
+		VENUS_Y_SCANLINES(COLOR_FMT_NV12, pix->height);
+	strscpy(fmt->name, "YCbCr Semiplanar 4:2:0", sizeof(fmt->name));
+	strscpy(fmt->description, "Y/CbCr 4:2:0", sizeof(fmt->description));
+
+	inst->std.enc_header_mode =
+		V4L2_MPEG_VIDEO_HEADER_MODE_JOINED_WITH_1ST_FRAME;
+	return 0;
+}
+
 int msm_vidc_std_open(struct msm_vidc_inst *inst)
 {
 	int port;
@@ -130,6 +161,8 @@ int msm_vidc_std_open(struct msm_vidc_inst *inst)
 
 	if (inst->session_type == MSM_VIDC_DECODER)
 		return msm_vidc_std_vdec_init(inst);
+	if (inst->session_type == MSM_VIDC_ENCODER)
+		return msm_vidc_std_venc_init(inst);
 
 	return -EINVAL;
 }
@@ -162,12 +195,57 @@ int msm_vidc_std_querybuf(struct msm_vidc_inst *inst, struct v4l2_buffer *b)
 	return rc;
 }
 
+/*
+ * Encoder OUTPUT crop: the firmware encodes the whole OUTPUT format size
+ * (it pads to whole macroblocks and signals the crop in the stream), so the
+ * crop is always the full frame; a different request is adjusted to it, as
+ * the selection API allows. v4l2_codec2 sets the visible size this way and
+ * reads the result back.
+ */
+static int msm_vidc_std_enc_selection(struct msm_vidc_inst *inst,
+		struct v4l2_selection *s, bool set)
+{
+	struct v4l2_pix_format_mplane *pix;
+
+	if (s->type != V4L2_BUF_TYPE_VIDEO_OUTPUT &&
+	    s->type != V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE)
+		return -EINVAL;
+
+	switch (s->target) {
+	case V4L2_SEL_TGT_CROP:
+		break;
+	case V4L2_SEL_TGT_CROP_DEFAULT:
+	case V4L2_SEL_TGT_CROP_BOUNDS:
+		if (set)
+			return -EINVAL;
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	mutex_lock(&inst->lock);
+	pix = &inst->fmts[INPUT_PORT].v4l2_fmt.fmt.pix_mp;
+	s->r = (struct v4l2_rect){ 0, 0, pix->width, pix->height };
+	mutex_unlock(&inst->lock);
+	return 0;
+}
+
+int msm_vidc_std_s_selection(struct msm_vidc_inst *inst,
+		struct v4l2_selection *s)
+{
+	if (inst->session_type != MSM_VIDC_ENCODER)
+		return -ENOTTY;
+	return msm_vidc_std_enc_selection(inst, s, true);
+}
+
 int msm_vidc_std_g_selection(struct msm_vidc_inst *inst,
 		struct v4l2_selection *s)
 {
 	struct v4l2_pix_format_mplane *pix;
 	struct v4l2_rect full;
 
+	if (inst->session_type == MSM_VIDC_ENCODER)
+		return msm_vidc_std_enc_selection(inst, s, false);
 	if (inst->session_type != MSM_VIDC_DECODER)
 		return -ENOTTY;
 	if (s->type != V4L2_BUF_TYPE_VIDEO_CAPTURE &&
@@ -312,10 +390,17 @@ int msm_vidc_std_streamoff(struct msm_vidc_inst *inst,
 	mutex_unlock(&q->lock);
 
 	/*
+	 * An encoder flush keeps the firmware session, so the frame after the
+	 * restart would be a P frame: ask for a sync frame at the next STREAMON.
+	 */
+	if (inst->session_type == MSM_VIDC_ENCODER && type == INPUT_MPLANE)
+		inst->std.enc_kf_pending = true;
+
+	/*
 	 * No frame is with the client any more: G_SELECTION is about the
 	 * sequence CAPTURE restarts with, not the buffer dequeued last.
 	 */
-	if (type == OUTPUT_MPLANE) {
+	if (inst->session_type == MSM_VIDC_DECODER && type == OUTPUT_MPLANE) {
 		mutex_lock(&inst->lock);
 		if (inst->std.seq_crop_valid) {
 			inst->std.sel_crop = inst->std.seq_crop;
@@ -348,6 +433,12 @@ void msm_vidc_std_prepare_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f)
 	struct v4l2_pix_format_mplane *pix = &f->fmt.pix_mp;
 	const struct v4l2_pix_format_mplane *cur;
 
+	/* the encoder takes linear NV12 only; S_FMT adjusts anything else */
+	if (inst->session_type == MSM_VIDC_ENCODER) {
+		if (f->type == INPUT_MPLANE)
+			pix->pixelformat = V4L2_PIX_FMT_NV12;
+		return;
+	}
 	if (inst->session_type != MSM_VIDC_DECODER)
 		return;
 
@@ -401,6 +492,23 @@ void msm_vidc_std_fixup_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f)
 		pix->width = VENUS_Y_STRIDE(COLOR_FMT_P010, pix->width) / 2;
 	}
 
+	/*
+	 * Encoder OUTPUT: like the decoder's CAPTURE, report the padded Venus
+	 * layout (width = stride, height = luma scanlines) with sizeimage the
+	 * exact NV12 footprint. A client that allocates width x height x 3/2
+	 * then gets the size the firmware reads, and its chroma offset
+	 * (bytesperline * height) is the one the firmware uses. The visible
+	 * size is the crop (G/S_SELECTION).
+	 */
+	if (inst->session_type == MSM_VIDC_ENCODER && f->type == INPUT_MPLANE &&
+	    pix->pixelformat == V4L2_PIX_FMT_NV12) {
+		pix->width = VENUS_Y_STRIDE(COLOR_FMT_NV12, pix->width);
+		pix->height = VENUS_Y_SCANLINES(COLOR_FMT_NV12, pix->height);
+		pix->num_planes = 1;
+		pix->plane_fmt[0].bytesperline = pix->width;
+		pix->plane_fmt[0].sizeimage = pix->width * pix->height * 3 / 2;
+	}
+
 	for (i = 0; i < VIDEO_MAX_PLANES; i++)
 		memset(pix->plane_fmt[i].reserved, 0,
 		       sizeof(pix->plane_fmt[i].reserved));
@@ -418,11 +526,12 @@ void msm_vidc_std_fixup_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f)
 int msm_vidc_std_prepare_extradata(struct msm_vidc_inst *inst)
 {
 	struct msm_smem *x = &inst->std.extradata;
-	u32 size = ALIGN(msm_vidc_calculate_dec_output_extra_size(inst), SZ_4K);
+	u32 size;
 	int rc;
 
 	if (inst->session_type != MSM_VIDC_DECODER)
 		return 0;
+	size = ALIGN(msm_vidc_calculate_dec_output_extra_size(inst), SZ_4K);
 	if (x->dma_buf && x->size >= size)
 		return 0;
 	if (x->dma_buf)
@@ -603,10 +712,18 @@ static void msm_vidc_std_frame_crop(struct msm_vidc_inst *inst,
 void msm_vidc_std_fill_buf_done(struct msm_vidc_inst *inst,
 		struct msm_vidc_buffer *mbuf, const struct vidc_hal_fbd *fbd)
 {
-	u32 flags = mbuf->vvb.flags;
-
+	u32 flags;
 	unsigned int idx = mbuf->vvb.vb2_buf.index;
 
+	if (inst->session_type == MSM_VIDC_ENCODER) {
+		flags = mbuf->vvb.flags;
+		if (flags & V4L2_BUF_FLAG_EOS)
+			flags |= V4L2_BUF_FLAG_LAST;
+		mbuf->vvb.flags = flags & MSM_VIDC_STD_BUF_FLAGS;
+		return;
+	}
+
+	flags = mbuf->vvb.flags;
 	if (fbd && fbd->filled_len1)
 		msm_vidc_std_frame_crop(inst, fbd);
 	if (idx < VIDEO_MAX_FRAME) {
@@ -666,4 +783,519 @@ void msm_vidc_std_session_error(struct msm_vidc_inst *inst)
 	s_vpr_e(inst->sid, "%s: session error, queues failed\n", __func__);
 	for (port = INPUT_PORT; port < MAX_PORT_NUM; port++)
 		vb2_queue_error(&inst->bufq[port].vb2_bufq);
+}
+
+/* ---- encoder node ---- */
+
+static const struct {
+	u32 fourcc;
+	const char *desc;
+} msm_vidc_std_enc_coded[] = {
+	{ V4L2_PIX_FMT_H264, "H.264" },
+	{ V4L2_PIX_FMT_VP8, "VP8" },
+	{ V4L2_PIX_FMT_HEVC, "HEVC" },
+};
+
+/*
+ * The encoder lists only what a standard client can use: the coded formats
+ * on CAPTURE and linear NV12 on OUTPUT (the vendor list adds UBWC, NV21,
+ * TP10 and P010 Venus variants and flags the raw side as compressed).
+ */
+int msm_vidc_std_enum_fmt(struct msm_vidc_inst *inst, struct v4l2_fmtdesc *f)
+{
+	if (inst->session_type != MSM_VIDC_ENCODER)
+		return msm_vidc_enum_fmt(inst, f);
+
+	memset(f->reserved, 0, sizeof(f->reserved));
+	if (f->type == OUTPUT_MPLANE) {
+		if (f->index >= ARRAY_SIZE(msm_vidc_std_enc_coded))
+			return -EINVAL;
+		f->pixelformat = msm_vidc_std_enc_coded[f->index].fourcc;
+		strscpy(f->description, msm_vidc_std_enc_coded[f->index].desc,
+			sizeof(f->description));
+		f->flags = V4L2_FMT_FLAG_COMPRESSED;
+		return 0;
+	}
+	if (f->type == INPUT_MPLANE) {
+		if (f->index)
+			return -EINVAL;
+		f->pixelformat = V4L2_PIX_FMT_NV12;
+		strscpy(f->description, "Y/CbCr 4:2:0", sizeof(f->description));
+		f->flags = 0;
+		return 0;
+	}
+	return -EINVAL;
+}
+
+/*
+ * Frame size range of a coded format (or of NV12, for which H.264's is
+ * used). Clients query it right after open, before any S_FMT has picked a
+ * codec, so take it from the core's encoder capabilities rather than the
+ * instance's (still empty) ones.
+ */
+int msm_vidc_std_enum_framesizes(struct msm_vidc_inst *inst,
+		struct v4l2_frmsizeenum *fsize)
+{
+	struct msm_vidc_core *core = inst->core;
+	struct msm_vidc_capability *cap = NULL;
+	u32 fourcc = fsize->pixel_format;
+	int i;
+
+	if (inst->session_type != MSM_VIDC_ENCODER)
+		return msm_vidc_enum_framesizes(inst, fsize);
+	if (fsize->index)
+		return -EINVAL;
+	if (fourcc == V4L2_PIX_FMT_NV12)
+		fourcc = V4L2_PIX_FMT_H264;
+	for (i = 0; i < ARRAY_SIZE(msm_vidc_std_enc_coded); i++)
+		if (msm_vidc_std_enc_coded[i].fourcc == fourcc)
+			break;
+	if (i == ARRAY_SIZE(msm_vidc_std_enc_coded))
+		return -EINVAL;
+
+	for (i = 0; core->capabilities && i < core->resources.codecs_count;
+	     i++) {
+		if (core->capabilities[i].codec ==
+				get_hal_codec(fourcc, inst->sid) &&
+		    core->capabilities[i].domain ==
+				get_hal_domain(MSM_VIDC_ENCODER, inst->sid)) {
+			cap = &core->capabilities[i];
+			break;
+		}
+	}
+	if (!cap || !cap->cap[CAP_FRAME_WIDTH].max ||
+	    !cap->cap[CAP_FRAME_HEIGHT].max)
+		return -EINVAL;
+
+	fsize->type = V4L2_FRMSIZE_TYPE_STEPWISE;
+	fsize->stepwise.min_width = cap->cap[CAP_FRAME_WIDTH].min;
+	fsize->stepwise.max_width = cap->cap[CAP_FRAME_WIDTH].max;
+	fsize->stepwise.step_width =
+		max_t(u32, cap->cap[CAP_FRAME_WIDTH].step_size, 1);
+	fsize->stepwise.min_height = cap->cap[CAP_FRAME_HEIGHT].min;
+	fsize->stepwise.max_height = cap->cap[CAP_FRAME_HEIGHT].max;
+	fsize->stepwise.step_height =
+		max_t(u32, cap->cap[CAP_FRAME_HEIGHT].step_size, 1);
+	return 0;
+}
+
+/*
+ * Controls. The encoder node goes through the standard control framework on
+ * the instance's handler (the vendor nodes have no S_EXT_CTRLS at all), one
+ * control at a time: clients send optional controls in batches and ignore a
+ * failed batch, so one control the firmware has no use for must not drop the
+ * others. Standard controls with no vendor counterpart are kept here and
+ * never added to the shared handler, so the vendor nodes' controls stay as
+ * they are.
+ *
+ * V4L2_CID_MPEG_VIDEO_GOP_SIZE is the key frame distance in the standard API
+ * (0: no automatic key frames) but the number of P frames between I frames
+ * here (0: all intra), so it is translated both ways.
+ */
+#define MSM_VIDC_STD_GOP_INFINITE	0xFFFFFFF	/* MAX_GOP in msm_venc.c */
+
+static int msm_vidc_std_enc_check_ctrl(struct msm_vidc_inst *inst,
+		const struct v4l2_ext_control *ec)
+{
+	switch (ec->id) {
+	case V4L2_CID_MPEG_VIDEO_HEADER_MODE:
+		if (ec->value != V4L2_MPEG_VIDEO_HEADER_MODE_SEPARATE &&
+		    ec->value !=
+			V4L2_MPEG_VIDEO_HEADER_MODE_JOINED_WITH_1ST_FRAME)
+			return -EINVAL;
+		return 0;
+	case V4L2_CID_MPEG_VIDEO_MB_RC_ENABLE:
+		return ec->value < 0 || ec->value > 1 ? -EINVAL : 0;
+	case V4L2_CID_MPEG_VIDEO_H264_MIN_QP:
+	case V4L2_CID_MPEG_VIDEO_H264_MAX_QP:
+		return ec->value < 0 || ec->value > 51 ? -EINVAL : 0;
+	case V4L2_CID_MPEG_VIDEO_BITRATE_PEAK:
+		return ec->value < 0 ? -EINVAL : 0;
+	default:
+		return v4l2_ctrl_find(&inst->ctrl_handler, ec->id) ?
+			0 : -EINVAL;
+	}
+}
+
+static int msm_vidc_std_enc_set_ctrl(struct msm_vidc_inst *inst,
+		const struct v4l2_ext_control *ec)
+{
+	struct v4l2_control c = { .id = ec->id, .value = ec->value };
+	int rc;
+
+	rc = msm_vidc_std_enc_check_ctrl(inst, ec);
+	if (rc)
+		return rc;
+
+	switch (ec->id) {
+	case V4L2_CID_MPEG_VIDEO_HEADER_MODE:
+		inst->std.enc_header_mode = ec->value;
+		return 0;
+	/*
+	 * Accepted without effect: the firmware rate control always works
+	 * per macroblock, its QP range defaults to the full 0-51 and it
+	 * derives the peak rate of VBR itself.
+	 */
+	case V4L2_CID_MPEG_VIDEO_MB_RC_ENABLE:
+	case V4L2_CID_MPEG_VIDEO_H264_MIN_QP:
+	case V4L2_CID_MPEG_VIDEO_H264_MAX_QP:
+	case V4L2_CID_MPEG_VIDEO_BITRATE_PEAK:
+		return 0;
+	case V4L2_CID_MPEG_VIDEO_GOP_SIZE:
+		c.value = c.value > 0 ? c.value - 1 : MSM_VIDC_STD_GOP_INFINITE;
+		break;
+	case V4L2_CID_MPEG_VIDEO_FORCE_KEY_FRAME:
+		/* only acted on while running; keep it for the next start */
+		if (inst->state != MSM_VIDC_START_DONE)
+			inst->std.enc_kf_pending = true;
+		break;
+	case V4L2_CID_MPEG_VIDC_VIDEO_OPERATING_RATE:
+		inst->std.enc_op_rate_set = true;
+		break;
+	default:
+		break;
+	}
+
+	return v4l2_s_ctrl(NULL, &inst->ctrl_handler, &c);
+}
+
+static int msm_vidc_std_enc_get_ctrl(struct msm_vidc_inst *inst,
+		struct v4l2_ext_control *ec)
+{
+	struct v4l2_control c = { .id = ec->id };
+	int rc;
+
+	switch (ec->id) {
+	case V4L2_CID_MPEG_VIDEO_HEADER_MODE:
+		ec->value = inst->std.enc_header_mode;
+		return 0;
+	case V4L2_CID_MPEG_VIDEO_MB_RC_ENABLE:
+		ec->value = 1;
+		return 0;
+	case V4L2_CID_MPEG_VIDEO_H264_MIN_QP:
+		ec->value = 0;
+		return 0;
+	case V4L2_CID_MPEG_VIDEO_H264_MAX_QP:
+		ec->value = 51;
+		return 0;
+	case V4L2_CID_MPEG_VIDEO_BITRATE_PEAK:
+		ec->value = inst->clk_data.bitrate;
+		return 0;
+	default:
+		break;
+	}
+
+	rc = v4l2_g_ctrl(&inst->ctrl_handler, &c);
+	if (rc)
+		return rc;
+	if (ec->id == V4L2_CID_MPEG_VIDEO_GOP_SIZE)
+		c.value = c.value >= MSM_VIDC_STD_GOP_INFINITE ?
+			0 : c.value + 1;
+	ec->value = c.value;
+	return 0;
+}
+
+static bool msm_vidc_std_ctrl_which_ok(u32 which)
+{
+	return which == V4L2_CTRL_WHICH_CUR_VAL ||
+		which == V4L2_CTRL_CLASS_CODEC ||
+		which == V4L2_CTRL_CLASS_USER;
+}
+
+int msm_vidc_std_s_ext_ctrls(struct msm_vidc_inst *inst,
+		struct v4l2_ext_controls *c)
+{
+	u32 i;
+	int rc;
+
+	if (inst->session_type != MSM_VIDC_ENCODER)
+		return -ENOTTY;
+	if (!msm_vidc_std_ctrl_which_ok(c->which))
+		return -EINVAL;
+	for (i = 0; i < c->count; i++) {
+		rc = msm_vidc_std_enc_set_ctrl(inst, &c->controls[i]);
+		if (rc) {
+			s_vpr_e(inst->sid, "std: ctrl %#x = %d failed: %d\n",
+				c->controls[i].id, c->controls[i].value, rc);
+			c->error_idx = i;
+			return rc;
+		}
+	}
+	return 0;
+}
+
+int msm_vidc_std_try_ext_ctrls(struct msm_vidc_inst *inst,
+		struct v4l2_ext_controls *c)
+{
+	u32 i;
+	int rc;
+
+	if (inst->session_type != MSM_VIDC_ENCODER)
+		return -ENOTTY;
+	if (!msm_vidc_std_ctrl_which_ok(c->which))
+		return -EINVAL;
+	for (i = 0; i < c->count; i++) {
+		rc = msm_vidc_std_enc_check_ctrl(inst, &c->controls[i]);
+		if (rc) {
+			c->error_idx = i;
+			return rc;
+		}
+	}
+	return 0;
+}
+
+int msm_vidc_std_g_ext_ctrls(struct msm_vidc_inst *inst,
+		struct v4l2_ext_controls *c)
+{
+	u32 i;
+	int rc;
+
+	if (inst->session_type != MSM_VIDC_ENCODER)
+		return -ENOTTY;
+	if (!msm_vidc_std_ctrl_which_ok(c->which))
+		return -EINVAL;
+	for (i = 0; i < c->count; i++) {
+		rc = msm_vidc_std_enc_get_ctrl(inst, &c->controls[i]);
+		if (rc) {
+			c->error_idx = i;
+			return rc;
+		}
+	}
+	return 0;
+}
+
+int msm_vidc_std_s_ctrl(struct msm_vidc_inst *inst, struct v4l2_control *c)
+{
+	struct v4l2_ext_control ec = { .id = c->id, .value = c->value };
+
+	if (inst->session_type != MSM_VIDC_ENCODER)
+		return -ENOTTY;
+	return msm_vidc_std_enc_set_ctrl(inst, &ec);
+}
+
+int msm_vidc_std_g_ctrl(struct msm_vidc_inst *inst, struct v4l2_control *c)
+{
+	struct v4l2_ext_control ec = { .id = c->id };
+	int rc;
+
+	if (inst->session_type != MSM_VIDC_ENCODER)
+		return -ENOTTY;
+	rc = msm_vidc_std_enc_get_ctrl(inst, &ec);
+	if (!rc)
+		c->value = ec.value;
+	return rc;
+}
+
+/* standard QUERYCTRL/QUERYMENU: names, flags and menu holes as usual */
+int msm_vidc_std_queryctrl(struct msm_vidc_inst *inst,
+		struct v4l2_queryctrl *qc)
+{
+	return v4l2_queryctrl(&inst->ctrl_handler, qc);
+}
+
+int msm_vidc_std_query_ext_ctrl(struct msm_vidc_inst *inst,
+		struct v4l2_query_ext_ctrl *qc)
+{
+	return v4l2_query_ext_ctrl(&inst->ctrl_handler, qc);
+}
+
+int msm_vidc_std_querymenu(struct msm_vidc_inst *inst,
+		struct v4l2_querymenu *qm)
+{
+	return v4l2_querymenu(&inst->ctrl_handler, qm);
+}
+
+/*
+ * Frame rate (S_PARM on either queue; clients use OUTPUT). It drives the
+ * firmware rate control through the frame rate control, and - since
+ * standard clients have no operating rate control - also the operating rate
+ * that clock, bus and DCVS votes follow, as the vendor encoder client sets
+ * it to the stream rate. A client that sets the operating rate itself keeps
+ * its value. Rates outside the hardware range are clamped, not refused:
+ * clients derive them from timestamps.
+ */
+static void msm_vidc_std_timeperframe(struct msm_vidc_inst *inst,
+		struct v4l2_fract *tpf)
+{
+	u32 q16 = inst->clk_data.frame_rate;
+
+	if (!(q16 & 0xffff)) {
+		tpf->numerator = 1;
+		tpf->denominator = q16 >> 16;
+	} else {
+		tpf->numerator = 1 << 16;
+		tpf->denominator = q16;
+	}
+}
+
+static struct v4l2_fract *msm_vidc_std_parm_tpf(struct v4l2_streamparm *a)
+{
+	if (a->type == INPUT_MPLANE) {
+		a->parm.output.capability = V4L2_CAP_TIMEPERFRAME;
+		return &a->parm.output.timeperframe;
+	}
+	if (a->type == OUTPUT_MPLANE) {
+		a->parm.capture.capability = V4L2_CAP_TIMEPERFRAME;
+		return &a->parm.capture.timeperframe;
+	}
+	return NULL;
+}
+
+int msm_vidc_std_g_parm(struct msm_vidc_inst *inst, struct v4l2_streamparm *a)
+{
+	struct v4l2_fract *tpf;
+
+	if (inst->session_type != MSM_VIDC_ENCODER)
+		return -ENOTTY;
+	tpf = msm_vidc_std_parm_tpf(a);
+	if (!tpf)
+		return -EINVAL;
+	msm_vidc_std_timeperframe(inst, tpf);
+	return 0;
+}
+
+int msm_vidc_std_s_parm(struct msm_vidc_inst *inst, struct v4l2_streamparm *a)
+{
+	struct v4l2_ctrl *ctrl;
+	struct v4l2_fract *tpf;
+	u64 q16, max;
+	int rc;
+
+	if (inst->session_type != MSM_VIDC_ENCODER)
+		return -ENOTTY;
+	tpf = msm_vidc_std_parm_tpf(a);
+	if (!tpf)
+		return -EINVAL;
+	if (!tpf->numerator || !tpf->denominator)
+		goto out;
+
+	max = inst->capability.cap[CAP_FRAMERATE].max ?: MAXIMUM_FPS;
+	q16 = div_u64((u64)tpf->denominator << 16, tpf->numerator);
+	q16 = clamp_t(u64, q16, (u64)MINIMUM_FPS << 16, max << 16);
+
+	ctrl = get_ctrl(inst, V4L2_CID_MPEG_VIDC_VIDEO_FRAME_RATE);
+	rc = v4l2_ctrl_s_ctrl(ctrl, (s32)q16);
+	if (rc) {
+		s_vpr_e(inst->sid, "%s: frame rate %#llx: %d\n", __func__,
+			q16, rc);
+		return rc;
+	}
+	if (!inst->std.enc_op_rate_set) {
+		ctrl = get_ctrl(inst, V4L2_CID_MPEG_VIDC_VIDEO_OPERATING_RATE);
+		/* never below the control minimum (the default 30 fps vote) */
+		v4l2_ctrl_s_ctrl(ctrl, max_t(s32, (s32)q16, ctrl->minimum));
+	}
+	if (inst->state == MSM_VIDC_START_DONE)
+		msm_comm_scale_clocks_and_bus(inst, 1);
+out:
+	msm_vidc_std_timeperframe(inst, tpf);
+	return 0;
+}
+
+int msm_vidc_std_try_encoder_cmd(struct msm_vidc_inst *inst,
+		struct v4l2_encoder_cmd *enc)
+{
+	if (inst->session_type != MSM_VIDC_ENCODER)
+		return -ENOTTY;
+
+	switch (enc->cmd) {
+	case V4L2_ENC_CMD_STOP:
+	case V4L2_ENC_CMD_START:
+		break;
+	default:
+		return -EINVAL;
+	}
+	enc->flags = 0;
+	memset(enc->raw.data, 0, sizeof(enc->raw.data));
+	return 0;
+}
+
+/*
+ * Drain (dev-encoder.rst): STOP queues the driver's EOS buffer; the firmware
+ * returns everything pending and then an empty CAPTURE buffer with its EOS
+ * flag, which goes out with V4L2_BUF_FLAG_LAST. START resumes on the same
+ * session.
+ */
+int msm_vidc_std_encoder_cmd(struct msm_vidc_inst *inst,
+		struct v4l2_encoder_cmd *enc)
+{
+	struct buf_queue *q = capture_q(inst);
+	int rc;
+
+	rc = msm_vidc_std_try_encoder_cmd(inst, enc);
+	if (rc)
+		return rc;
+
+	if (enc->cmd == V4L2_ENC_CMD_START) {
+		mutex_lock(&q->lock);
+		vb2_clear_last_buffer_dequeued(&q->vb2_bufq);
+		mutex_unlock(&q->lock);
+		return 0;
+	}
+
+	/* nothing is in flight: drained already */
+	if (inst->state != MSM_VIDC_START_DONE ||
+	    !inst->bufq[INPUT_PORT].vb2_bufq.streaming ||
+	    !q->vb2_bufq.streaming) {
+		s_vpr_h(inst->sid, "%s: stop while idle, drained\n", __func__);
+		mutex_lock(&q->lock);
+		q->vb2_bufq.last_buffer_dequeued = true;
+		wake_up_all(&q->vb2_bufq.done_wq);
+		mutex_unlock(&q->lock);
+		return 0;
+	}
+
+	return msm_vidc_comm_cmd(inst, (union msm_v4l2_cmd *)enc);
+}
+
+/*
+ * vb2's minimum OUTPUT plane size: the NV12 footprint the firmware reads
+ * (the sizeimage G_FMT reports), not the vendor buffer size, which some
+ * clients' allocations don't cover.
+ */
+void msm_vidc_std_queue_sizes(struct msm_vidc_inst *inst,
+		enum v4l2_buf_type type, unsigned int sizes[])
+{
+	struct v4l2_pix_format_mplane *pix =
+		&inst->fmts[INPUT_PORT].v4l2_fmt.fmt.pix_mp;
+
+	if (inst->session_type != MSM_VIDC_ENCODER || type != INPUT_MPLANE ||
+	    pix->pixelformat != V4L2_PIX_FMT_NV12)
+		return;
+	sizes[0] = VENUS_Y_STRIDE(COLOR_FMT_NV12, pix->width) *
+		VENUS_Y_SCANLINES(COLOR_FMT_NV12, pix->height) * 3 / 2;
+}
+
+/* send a key frame request held back while the session was not running */
+void msm_vidc_std_streamon(struct msm_vidc_inst *inst, enum v4l2_buf_type type)
+{
+	if (inst->session_type != MSM_VIDC_ENCODER ||
+	    inst->state != MSM_VIDC_START_DONE || !inst->std.enc_kf_pending)
+		return;
+	inst->std.enc_kf_pending = false;
+	if (msm_venc_set_request_keyframe(inst))
+		s_vpr_e(inst->sid, "%s: key frame request failed\n", __func__);
+}
+
+/*
+ * Encoder OUTPUT buffer as the firmware sees it: the dma-buf is mapped from
+ * its start and the client's data_offset (where the picture starts, e.g. a
+ * gralloc buffer's luma offset) goes in the HFI offset. bytesused counts
+ * from the start of the plane, filled_len from the offset. alloc_len is the
+ * whole dma-buf: the client's plane length only covers the NV12 footprint.
+ */
+void msm_vidc_std_frame_data(struct msm_vidc_inst *inst,
+		struct msm_vidc_buffer *mbuf, struct vidc_frame_data *data)
+{
+	struct vb2_buffer *vb = &mbuf->vvb.vb2_buf;
+	struct dma_buf *dbuf = mbuf->smem[0].dma_buf;
+	u32 off = vb->planes[0].data_offset;
+
+	if (inst->session_type != MSM_VIDC_ENCODER || vb->type != INPUT_MPLANE)
+		return;
+	data->offset = off;
+	data->filled_len = vb->planes[0].bytesused > off ?
+		vb->planes[0].bytesused - off : 0;
+	if (dbuf && dbuf->size > data->alloc_len)
+		data->alloc_len = dbuf->size;
 }

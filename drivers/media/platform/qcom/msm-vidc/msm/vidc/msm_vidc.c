@@ -730,6 +730,9 @@ static int msm_vidc_queue_setup(struct vb2_queue *q,
 		break;
 	}
 
+	if (!rc && inst->std_api)
+		msm_vidc_std_queue_sizes(inst, q->type, sizes);
+
 	s_vpr_h(inst->sid,
 		"queue_setup:type %d num_buffers %d num_planes %d sizes[0] %d sizes[1] %d\n",
 		q->type, *num_buffers, *num_planes, sizes[0], sizes[1]);
@@ -1002,6 +1005,8 @@ static int msm_vidc_start_streaming(struct vb2_queue *q, unsigned int count)
 	}
 
 queue_bufs:
+	if (inst->std_api)
+		msm_vidc_std_streamon(inst, q->type);
 	rc = msm_comm_qbufs(inst);
 	if (rc) {
 		s_vpr_e(inst->sid,
