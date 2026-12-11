@@ -1414,11 +1414,36 @@ void msm_vidc_std_queue_sizes(struct msm_vidc_inst *inst,
 		VENUS_Y_SCANLINES(COLOR_FMT_NV12, pix->height) * 3 / 2;
 }
 
-/* send a key frame request held back while the session was not running */
+/*
+ * Encoder session start: called right before the vendor properties are
+ * sent, so every standard control that depends on the codec, the format or
+ * on other controls is resolved into the vendor controls here.
+ */
+int msm_vidc_std_enc_prepare(struct msm_vidc_inst *inst)
+{
+	inst->std.enc_fresh = true;
+	return 0;
+}
+
+/*
+ * Send a key frame request held back while the session was not running.
+ * A session that has just been started begins with a key frame anyway; a
+ * request sent before its first frame is not consumed by that frame on
+ * every codec (VP8 then makes the second frame a key frame too), so it is
+ * dropped. After a flush the session keeps running and the request is
+ * sent before the deferred frames go out.
+ */
 void msm_vidc_std_streamon(struct msm_vidc_inst *inst, enum v4l2_buf_type type)
 {
 	if (inst->session_type != MSM_VIDC_ENCODER ||
-	    inst->state != MSM_VIDC_START_DONE || !inst->std.enc_kf_pending)
+	    inst->state != MSM_VIDC_START_DONE)
+		return;
+	if (inst->std.enc_fresh) {
+		inst->std.enc_fresh = false;
+		inst->std.enc_kf_pending = false;
+		return;
+	}
+	if (!inst->std.enc_kf_pending)
 		return;
 	inst->std.enc_kf_pending = false;
 	if (msm_venc_set_request_keyframe(inst))

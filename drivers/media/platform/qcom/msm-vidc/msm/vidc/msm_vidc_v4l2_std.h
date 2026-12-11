@@ -79,6 +79,8 @@ struct msm_vidc_std {
 	s32 enc_header_mode;
 	/* the client set the operating rate itself; S_PARM leaves it alone */
 	bool enc_op_rate_set;
+	/* the firmware session was (re)started by the last STREAMON */
+	bool enc_fresh;
 };
 
 int msm_vidc_std_open(struct msm_vidc_inst *inst);
@@ -145,6 +147,7 @@ void msm_vidc_std_session_error(struct msm_vidc_inst *inst);
 void msm_vidc_std_queue_sizes(struct msm_vidc_inst *inst,
 		enum v4l2_buf_type type, unsigned int sizes[]);
 void msm_vidc_std_streamon(struct msm_vidc_inst *inst, enum v4l2_buf_type type);
+int msm_vidc_std_enc_prepare(struct msm_vidc_inst *inst);
 struct vidc_frame_data;
 void msm_vidc_std_frame_data(struct msm_vidc_inst *inst,
 		struct msm_vidc_buffer *mbuf, struct vidc_frame_data *data);
