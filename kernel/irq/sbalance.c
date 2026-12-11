@@ -117,7 +117,8 @@ static int bal_irq_move_node_cmp(void *priv, const struct list_head *lhs_p,
 static bool irq_movable(struct irq_desc *desc)
 {
 	return __irq_can_set_affinity(desc) &&
-	       !irqd_affinity_is_managed(&desc->irq_data);
+	       !irqd_affinity_is_managed(&desc->irq_data) &&
+	       !irqd_is_setaffinity_pending(&desc->irq_data);
 }
 
 static bool update_irq_data(struct bal_irq *bi)
