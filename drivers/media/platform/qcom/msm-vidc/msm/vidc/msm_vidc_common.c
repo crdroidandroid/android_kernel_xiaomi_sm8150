@@ -2765,6 +2765,9 @@ static void handle_fbd(enum hal_command_response cmd, void *data)
 	 * in put_buffer.
 	 */
 	msm_comm_put_vidc_buffer(inst, mbuf);
+	/* not a standard buffer flag; the driver has acted on it */
+	if (inst->std_api)
+		mbuf->vvb.flags &= ~V4L2_BUF_FLAG_READONLY;
 	msm_comm_vb2_buffer_done(inst, mbuf);
 	msm_vidc_debugfs_update(inst, MSM_VIDC_DEBUGFS_EVENT_FBD);
 	kref_put_mbuf(mbuf);
