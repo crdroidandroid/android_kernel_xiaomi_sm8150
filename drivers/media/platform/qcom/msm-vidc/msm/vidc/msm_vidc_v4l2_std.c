@@ -113,15 +113,22 @@ static void msm_vidc_std_set_capture_fourcc(struct msm_vidc_inst *inst,
 }
 
 /*
- * The MPEG-2 decoder writes no separate linear output (OPB): the firmware
- * rejects every CAPTURE buffer of a split-mode session ("OPB is not
- * supported in MPEG2 Decoder", session error 0x1008). Its CAPTURE is UBWC
- * only, as on the vendor node's clients for this chip.
+ * CAPTURE is UBWC only (combined mode) where the firmware writes no usable
+ * separate linear output (OPB):
+ * - MPEG-2: the firmware rejects every CAPTURE buffer of a split-mode
+ *   session ("OPB is not supported in MPEG2 Decoder", session error 0x1008);
+ * - an interlaced sequence (pic_struct from the sequence-changed event): the
+ *   linear OPB comes out striped. The vendor client asks for UBWC for these
+ *   too and converts to linear itself.
+ * Interlaced frames are laid out as two fields in the UBWC buffer (Venus
+ * sizes every UBWC buffer up to 1920x1088 for it); the per-frame interlace
+ * metadata (v4l2_buffer.field) tells the client which frames are.
  */
 static bool msm_vidc_std_ubwc_only(struct msm_vidc_inst *inst)
 {
 	return inst->session_type == MSM_VIDC_DECODER &&
-		get_v4l2_codec(inst) == V4L2_PIX_FMT_MPEG2;
+		(get_v4l2_codec(inst) == V4L2_PIX_FMT_MPEG2 ||
+		 inst->pic_struct != MSM_VIDC_PIC_STRUCT_PROGRESSIVE);
 }
 
 /* linear or UBWC CAPTURE fourcc for the stream's bit depth */
@@ -909,7 +916,7 @@ void msm_vidc_std_seq_changed(struct msm_vidc_inst *inst,
 		inst->std.seq_crop_valid = true;
 	}
 	if (insufficient) {
-		/* the client's choice of linear or UBWC stays */
+		/* the client's choice of linear or UBWC stays, if it can */
 		u32 cur = inst->fmts[OUTPUT_PORT].v4l2_fmt.fmt.pix_mp.pixelformat;
 		u32 fourcc = msm_vidc_std_capture_fourcc(inst,
 			cur == V4L2_PIX_FMT_NV12_UBWC ||
@@ -1161,9 +1168,13 @@ struct msm_smem *msm_vidc_std_md_buf(struct msm_vidc_inst *inst,
 	return m;
 }
 
+/*
+ * The format is a bitmask: MBAFF (0x20) comes with the field order bits,
+ * which decide, as for the vendor client.
+ */
 static u32 msm_vidc_std_field(u32 format)
 {
-	switch (format) {
+	switch (format & 0x1F) {
 	case MSM_VIDC_INTERLACE_INTERLEAVE_FRAME_TOPFIELDFIRST:
 		return V4L2_FIELD_INTERLACED_TB;
 	case MSM_VIDC_INTERLACE_INTERLEAVE_FRAME_BOTTOMFIELDFIRST:
@@ -1172,8 +1183,6 @@ static u32 msm_vidc_std_field(u32 format)
 		return V4L2_FIELD_SEQ_TB;
 	case MSM_VIDC_INTERLACE_FRAME_BOTTOMFIELDFIRST:
 		return V4L2_FIELD_SEQ_BT;
-	case MSM_VIDC_INTERLACE_FRAME_MBAFF:
-		return V4L2_FIELD_INTERLACED;
 	default:
 		return V4L2_FIELD_NONE;
 	}
@@ -1421,14 +1430,14 @@ int msm_vidc_std_enum_fmt(struct msm_vidc_inst *inst, struct v4l2_fmtdesc *f)
 		 * Decoder CAPTURE: NV12, P010, then NV12_UBWC and TP10_UBWC.
 		 * P010 under the name S/G_FMT use for it.
 		 */
-		/* MPEG-2: only UBWC (8-bit), see msm_vidc_std_ubwc_only() */
+		/* only UBWC, see msm_vidc_std_ubwc_only() */
 		if (f->type == OUTPUT_MPLANE && msm_vidc_std_ubwc_only(inst)) {
 			if (f->index)
 				return -EINVAL;
 			memset(f->reserved, 0, sizeof(f->reserved));
 			f->flags = 0;
-			f->pixelformat = V4L2_PIX_FMT_NV12_UBWC;
-			strscpy(f->description, "UBWC YCbCr Semiplanar 4:2:0",
+			f->pixelformat = msm_vidc_std_capture_fourcc(inst, true);
+			strscpy(f->description, "UBWC YCbCr 4:2:0",
 				sizeof(f->description));
 			return 0;
 		}
