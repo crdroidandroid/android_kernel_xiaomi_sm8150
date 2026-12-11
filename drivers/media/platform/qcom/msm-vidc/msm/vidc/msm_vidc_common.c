@@ -2453,6 +2453,8 @@ int msm_comm_vb2_buffer_done(struct msm_vidc_inst *inst,
 	if (inst->bufq[port].vb2_bufq.streaming) {
 		vbuf = to_vb2_v4l2_buffer(vb2);
 		vbuf->flags = mbuf->vvb.flags;
+		if (inst->std_api && port == OUTPUT_PORT)
+			vbuf->field = mbuf->vvb.field;
 		vb2->timestamp = mbuf->vvb.vb2_buf.timestamp;
 		for (i = 0; i < mbuf->vvb.vb2_buf.num_planes; i++) {
 			vb2->planes[i].bytesused =
@@ -4427,6 +4429,7 @@ static void populate_frame_data(struct vidc_frame_data *data,
 	struct v4l2_format *f = NULL;
 	struct vb2_buffer *vb;
 	struct vb2_v4l2_buffer *vbuf;
+	struct msm_smem *md;
 	u32 itag = 0, itag2 = 0;
 
 	if (!inst || !mbuf || !data) {
@@ -4474,6 +4477,13 @@ static void populate_frame_data(struct vidc_frame_data *data,
 	if (f && f->fmt.pix_mp.num_planes > 1) {
 		data->extradata_addr = mbuf->smem[1].device_addr;
 		data->extradata_size = vb->planes[1].length;
+		data->flags |= HAL_BUFFERFLAG_EXTRADATA;
+	} else if (inst->std_api && vb->type == OUTPUT_MPLANE &&
+		   msm_vidc_std_md_on(inst) &&
+		   (md = msm_vidc_std_md_buf(inst, vb->index))) {
+		/* per-buffer metadata the driver reads at FBD */
+		data->extradata_addr = md->device_addr;
+		data->extradata_size = md->size;
 		data->flags |= HAL_BUFFERFLAG_EXTRADATA;
 	} else if (inst->std_api && vb->type == OUTPUT_MPLANE &&
 		   inst->std.extradata.dma_buf) {

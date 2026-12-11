@@ -1460,10 +1460,12 @@ int msm_vdec_set_extradata(struct msm_vidc_inst *inst)
 
 	/*
 	 * Enable Default Extradata. Standard V4L2 clients have no extradata
-	 * plane, so turn it all off explicitly: the firmware defaults differ
-	 * per codec and are not all off.
+	 * plane, so turn it all off explicitly unless they asked for the
+	 * driver to read it (msm_vidc_std_md_on()): the firmware defaults
+	 * differ per codec and are not all off.
 	 */
-	def = inst->std_api ? 0x0 : 0x1;
+	def = inst->std_api &&
+		!(inst->prop.extradata_ctrls & EXTRADATA_DEFAULT) ? 0x0 : 0x1;
 	msm_comm_set_index_extradata(inst,
 		MSM_VIDC_EXTRADATA_OUTPUT_CROP, def);
 	msm_comm_set_extradata(inst,

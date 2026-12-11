@@ -299,6 +299,10 @@ static int msm_v4l2_std_decoder_cmd(struct file *file, void *fh,
 
 static int msm_v4l2_std_enum_fmt(struct file *file, void *fh,
 		struct v4l2_fmtdesc *f);
+static int msm_v4l2_std_g_ext_ctrls(struct file *file, void *fh,
+		struct v4l2_ext_controls *c);
+static int msm_v4l2_std_query_ext_ctrl(struct file *file, void *fh,
+		struct v4l2_query_ext_ctrl *qc);
 
 /*
  * Standard stateful decoder (dev-decoder.rst). Shares the format, buffer and
@@ -322,6 +326,9 @@ static const struct v4l2_ioctl_ops msm_v4l2_std_dec_ioctl_ops = {
 	.vidioc_g_ctrl = msm_v4l2_g_ctrl,
 	.vidioc_queryctrl = msm_v4l2_queryctrl,
 	.vidioc_querymenu = msm_v4l2_querymenu,
+	/* the HDR10 metadata controls are compound */
+	.vidioc_query_ext_ctrl = msm_v4l2_std_query_ext_ctrl,
+	.vidioc_g_ext_ctrls = msm_v4l2_std_g_ext_ctrls,
 	.vidioc_subscribe_event = msm_v4l2_subscribe_event,
 	.vidioc_unsubscribe_event = msm_v4l2_unsubscribe_event,
 	.vidioc_try_decoder_cmd = msm_v4l2_std_try_decoder_cmd,

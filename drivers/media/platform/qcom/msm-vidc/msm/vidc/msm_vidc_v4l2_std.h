@@ -122,6 +122,9 @@ struct msm_vidc_std {
 	bool cap_ubwc_generic;
 	/* the encoder's UBWC OUTPUT was set by its generic name */
 	bool enc_raw_generic;
+	/* decoder metadata (opt-in): per-CAPTURE-index buffers, HDR10 ctrls */
+	struct msm_smem *md_buf;
+	struct v4l2_ctrl *dec_cll, *dec_mdcv;
 	/* firmware metadata sink for CAPTURE buffers, see the .c file */
 	struct msm_smem extradata;
 
@@ -214,6 +217,9 @@ void msm_vidc_std_queue_sizes(struct msm_vidc_inst *inst,
 		enum v4l2_buf_type type, unsigned int sizes[]);
 void msm_vidc_std_streamon(struct msm_vidc_inst *inst, enum v4l2_buf_type type);
 int msm_vidc_std_enc_prepare(struct msm_vidc_inst *inst);
+bool msm_vidc_std_md_on(struct msm_vidc_inst *inst);
+struct msm_smem *msm_vidc_std_md_buf(struct msm_vidc_inst *inst,
+		unsigned int idx);
 int msm_vidc_std_vendor_s_ctrl(struct msm_vidc_inst *inst,
 		struct v4l2_control *c);
 struct vidc_frame_data;
