@@ -21,7 +21,9 @@
  */
 
 #include <linux/dma-buf.h>
+#include <linux/iosys-map.h>
 #include <linux/jiffies.h>
+#include <linux/slab.h>
 #include <media/v4l2-event.h>
 #include <media/videobuf2-v4l2.h>
 
@@ -142,6 +144,7 @@ static int msm_vidc_std_venc_init(struct msm_vidc_inst *inst)
 
 	inst->std.enc_header_mode =
 		V4L2_MPEG_VIDEO_HEADER_MODE_JOINED_WITH_1ST_FRAME;
+	inst->std.enc_need_hdr = true;
 	return 0;
 }
 
@@ -391,10 +394,13 @@ int msm_vidc_std_streamoff(struct msm_vidc_inst *inst,
 
 	/*
 	 * An encoder flush keeps the firmware session, so the frame after the
-	 * restart would be a P frame: ask for a sync frame at the next STREAMON.
+	 * restart would be a P frame without parameter sets: ask for a sync
+	 * frame at the next STREAMON and make it carry the headers.
 	 */
-	if (inst->session_type == MSM_VIDC_ENCODER && type == INPUT_MPLANE)
+	if (inst->session_type == MSM_VIDC_ENCODER && type == INPUT_MPLANE) {
+		inst->std.enc_need_hdr = true;
 		inst->std.enc_kf_pending = true;
+	}
 
 	/*
 	 * No frame is with the client any more: G_SELECTION is about the
@@ -552,6 +558,9 @@ void msm_vidc_std_release(struct msm_vidc_inst *inst)
 	if (inst->std.extradata.dma_buf)
 		msm_comm_smem_free(inst, &inst->std.extradata);
 	memset(&inst->std.extradata, 0, sizeof(inst->std.extradata));
+	kfree(inst->std.enc_hdr);
+	inst->std.enc_hdr = NULL;
+	inst->std.enc_hdr_len = 0;
 }
 
 /*
@@ -709,6 +718,144 @@ static void msm_vidc_std_frame_crop(struct msm_vidc_inst *inst,
 	inst->std.crop_valid = true;
 }
 
+/*
+ * Whether an H.264/HEVC access unit already starts with its parameter sets:
+ * walk the NAL units up to the first slice and look for an SPS.
+ */
+static bool msm_vidc_std_has_param_sets(const u8 *p, u32 len, u32 codec)
+{
+	u32 i = 0, scan = min_t(u32, len, MSM_VIDC_STD_ENC_HDR_MAX + 64);
+
+	while (i + 3 < scan) {
+		u32 type;
+
+		if (p[i] || p[i + 1] || p[i + 2] != 1) {
+			i++;
+			continue;
+		}
+		i += 3;
+		if (codec == V4L2_PIX_FMT_HEVC) {
+			type = (p[i] >> 1) & 0x3f;
+			if (type == 32 || type == 33)	/* VPS, SPS */
+				return true;
+			if (type < 32)			/* slice */
+				return false;
+		} else {
+			type = p[i] & 0x1f;
+			if (type == 7)			/* SPS */
+				return true;
+			if (type >= 1 && type <= 5)	/* slice */
+				return false;
+		}
+	}
+	return false;
+}
+
+/*
+ * Encoder CAPTURE buffers, before they go to the client.
+ *
+ * Venus answers the first frame with a separate CODECCONFIG buffer that
+ * holds only the parameter sets, then the IDR. Standard clients ask for
+ * V4L2_MPEG_VIDEO_HEADER_MODE_JOINED_WITH_1ST_FRAME (and v4l2_codec2 takes
+ * the codec config from the first buffer and expects it to be the first
+ * frame's), so the parameter sets are kept here and the CODECCONFIG buffer
+ * goes back empty; the client just requeues it. A keyframe that has to carry
+ * them - the first one after a start or flush, or every one with
+ * PREPEND_SPSPPS_TO_IDR - gets them prepended unless the firmware already
+ * put them there.
+ *
+ * Clients read the payload from the start of the buffer, so a payload the
+ * firmware wrote at an offset is moved to offset 0.
+ */
+static void msm_vidc_std_enc_fbd(struct msm_vidc_inst *inst,
+		struct msm_vidc_buffer *mbuf)
+{
+	struct vb2_buffer *vb = &mbuf->vvb.vb2_buf;
+	struct msm_vidc_std *std = &inst->std;
+	struct dma_buf *dbuf = mbuf->smem[0].dma_buf;
+	u32 codec = get_v4l2_codec(inst);
+	u32 flags = mbuf->vvb.flags;
+	u32 off = vb->planes[0].data_offset;
+	u32 len = vb->planes[0].bytesused;
+	bool ps = codec == V4L2_PIX_FMT_H264 || codec == V4L2_PIX_FMT_HEVC;
+	bool cfg = ps && (flags & V4L2_BUF_FLAG_CODECCONFIG);
+	bool kf = ps && !cfg && (flags & V4L2_BUF_FLAG_KEYFRAME);
+	bool joined = std->enc_header_mode !=
+		V4L2_MPEG_VIDEO_HEADER_MODE_SEPARATE;
+	struct v4l2_ctrl *prepend;
+	struct iosys_map map;
+	bool want_hdr;
+	u8 *base;
+	int rc;
+
+	if (!len) {
+		vb->planes[0].data_offset = 0;
+		return;
+	}
+
+	prepend = get_ctrl(inst, V4L2_CID_MPEG_VIDEO_PREPEND_SPSPPS_TO_IDR);
+	want_hdr = kf && std->enc_hdr_len &&
+		(std->enc_need_hdr || (prepend && prepend->val));
+	if (!(cfg && joined) && !want_hdr && !off) {
+		if (kf)
+			std->enc_need_hdr = false;
+		return;
+	}
+
+	if (!dbuf || (u64)off + len > dbuf->size) {
+		s_vpr_e(inst->sid, "%s: payload %u+%u outside the buffer\n",
+			__func__, off, len);
+		return;
+	}
+	rc = dma_buf_vmap_unlocked(dbuf, &map);
+	if (rc || map.is_iomem) {
+		s_vpr_e(inst->sid, "%s: no CPU mapping: %d\n", __func__, rc);
+		if (!rc)
+			dma_buf_vunmap_unlocked(dbuf, &map);
+		return;
+	}
+	base = map.vaddr;
+	dma_buf_begin_cpu_access(dbuf, DMA_BIDIRECTIONAL);
+
+	if (cfg && joined && len <= MSM_VIDC_STD_ENC_HDR_MAX) {
+		if (!std->enc_hdr)
+			std->enc_hdr = kmalloc(MSM_VIDC_STD_ENC_HDR_MAX,
+					GFP_KERNEL);
+		if (std->enc_hdr) {
+			memcpy(std->enc_hdr, base + off, len);
+			std->enc_hdr_len = len;
+			std->enc_need_hdr = true;
+			s_vpr_h(inst->sid, "std: kept %u bytes of codec config\n",
+				len);
+			len = 0;
+			off = 0;
+			mbuf->vvb.flags &= ~(V4L2_BUF_FLAG_CODECCONFIG |
+				V4L2_BUF_FLAG_KEYFRAME);
+		}
+	} else if (want_hdr &&
+		   !msm_vidc_std_has_param_sets(base + off, len, codec) &&
+		   (u64)std->enc_hdr_len + len <= dbuf->size) {
+		memmove(base + std->enc_hdr_len, base + off, len);
+		memcpy(base, std->enc_hdr, std->enc_hdr_len);
+		len += std->enc_hdr_len;
+		off = 0;
+		std->enc_need_hdr = false;
+	} else if (kf) {
+		std->enc_need_hdr = false;
+	}
+
+	if (off) {
+		memmove(base, base + off, len);
+		off = 0;
+	}
+
+	dma_buf_end_cpu_access(dbuf, DMA_BIDIRECTIONAL);
+	dma_buf_vunmap_unlocked(dbuf, &map);
+
+	vb->planes[0].bytesused = len;
+	vb->planes[0].data_offset = 0;
+}
+
 void msm_vidc_std_fill_buf_done(struct msm_vidc_inst *inst,
 		struct msm_vidc_buffer *mbuf, const struct vidc_hal_fbd *fbd)
 {
@@ -716,6 +863,7 @@ void msm_vidc_std_fill_buf_done(struct msm_vidc_inst *inst,
 	unsigned int idx = mbuf->vvb.vb2_buf.index;
 
 	if (inst->session_type == MSM_VIDC_ENCODER) {
+		msm_vidc_std_enc_fbd(inst, mbuf);
 		flags = mbuf->vvb.flags;
 		if (flags & V4L2_BUF_FLAG_EOS)
 			flags |= V4L2_BUF_FLAG_LAST;

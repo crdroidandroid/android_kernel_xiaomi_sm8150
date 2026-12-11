@@ -31,6 +31,9 @@ struct msm_vidc_cb_event;
 /* Video node number of the standard encoder */
 #define MSM_VIDC_STD_ENC_NODE	9
 
+/* largest parameter-set prefix kept for the encoder (SPS/PPS, VPS/SPS/PPS) */
+#define MSM_VIDC_STD_ENC_HDR_MAX	4096
+
 struct msm_vidc_std {
 	/* signalled from the SESSION_FLUSH_DONE response */
 	struct completion flush_done;
@@ -65,7 +68,12 @@ struct msm_vidc_std {
 	/* firmware metadata sink for CAPTURE buffers, see the .c file */
 	struct msm_smem extradata;
 
-	/* encoder: a keyframe was requested while the session was not running */
+	/* encoder: parameter sets of the CODECCONFIG buffer, see .c */
+	u8 *enc_hdr;
+	u32 enc_hdr_len;
+	/* the next keyframe must start with the parameter sets */
+	bool enc_need_hdr;
+	/* a keyframe was requested while the session was not running */
 	bool enc_kf_pending;
 	/* V4L2_CID_MPEG_VIDEO_HEADER_MODE */
 	s32 enc_header_mode;
