@@ -112,12 +112,24 @@ static void msm_vidc_std_set_capture_fourcc(struct msm_vidc_inst *inst,
 		VENUS_Y_SCANLINES(color_format, pix->height);
 }
 
+/*
+ * The MPEG-2 decoder writes no separate linear output (OPB): the firmware
+ * rejects every CAPTURE buffer of a split-mode session ("OPB is not
+ * supported in MPEG2 Decoder", session error 0x1008). Its CAPTURE is UBWC
+ * only, as on the vendor node's clients for this chip.
+ */
+static bool msm_vidc_std_ubwc_only(struct msm_vidc_inst *inst)
+{
+	return inst->session_type == MSM_VIDC_DECODER &&
+		get_v4l2_codec(inst) == V4L2_PIX_FMT_MPEG2;
+}
+
 /* linear or UBWC CAPTURE fourcc for the stream's bit depth */
 static u32 msm_vidc_std_capture_fourcc(struct msm_vidc_inst *inst, bool ubwc)
 {
 	bool ten = inst->bit_depth == MSM_VIDC_BIT_DEPTH_10;
 
-	if (ubwc)
+	if (ubwc || msm_vidc_std_ubwc_only(inst))
 		return ten ? V4L2_PIX_FMT_NV12_TP10_UBWC :
 			V4L2_PIX_FMT_NV12_UBWC;
 	return ten ? V4L2_PIX_FMT_SDE_Y_CBCR_H2V2_P010_VENUS :
@@ -582,9 +594,30 @@ static void msm_vidc_std_pick_ubwc(struct msm_vidc_inst *inst, u32 *fourcc)
 		std->cap_ubwc_generic = false;
 		break;
 	default:
-		return;
+		/* linear CAPTURE where there is none: S_FMT adjusts to UBWC */
+		if (!msm_vidc_std_ubwc_only(inst))
+			return;
+		std->cap_ubwc_generic = false;
+		break;
 	}
 	*fourcc = msm_vidc_std_capture_fourcc(inst, true);
+}
+
+/*
+ * After S_FMT: setting the coded format to MPEG-2 moves a linear CAPTURE
+ * (the default) to UBWC, see msm_vidc_std_ubwc_only().
+ */
+void msm_vidc_std_s_fmt_done(struct msm_vidc_inst *inst, struct v4l2_format *f)
+{
+	u32 cur = inst->fmts[OUTPUT_PORT].v4l2_fmt.fmt.pix_mp.pixelformat;
+
+	if (f->type != INPUT_MPLANE || !msm_vidc_std_ubwc_only(inst) ||
+	    cur == V4L2_PIX_FMT_NV12_UBWC || cur == V4L2_PIX_FMT_NV12_TP10_UBWC)
+		return;
+	inst->std.cap_ubwc_generic = false;
+	msm_vidc_std_set_capture_fourcc(inst,
+		msm_vidc_std_capture_fourcc(inst, true));
+	msm_vdec_update_stream_output_mode(inst);
 }
 
 void msm_vidc_std_prepare_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f)
@@ -1388,6 +1421,17 @@ int msm_vidc_std_enum_fmt(struct msm_vidc_inst *inst, struct v4l2_fmtdesc *f)
 		 * Decoder CAPTURE: NV12, P010, then NV12_UBWC and TP10_UBWC.
 		 * P010 under the name S/G_FMT use for it.
 		 */
+		/* MPEG-2: only UBWC (8-bit), see msm_vidc_std_ubwc_only() */
+		if (f->type == OUTPUT_MPLANE && msm_vidc_std_ubwc_only(inst)) {
+			if (f->index)
+				return -EINVAL;
+			memset(f->reserved, 0, sizeof(f->reserved));
+			f->flags = 0;
+			f->pixelformat = V4L2_PIX_FMT_NV12_UBWC;
+			strscpy(f->description, "UBWC YCbCr Semiplanar 4:2:0",
+				sizeof(f->description));
+			return 0;
+		}
 		rc = msm_vidc_enum_fmt(inst, f);
 		if (!rc && f->type == OUTPUT_MPLANE && f->pixelformat ==
 				V4L2_PIX_FMT_SDE_Y_CBCR_H2V2_P010_VENUS)
