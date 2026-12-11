@@ -124,6 +124,10 @@ struct msm_vidc_std {
 	bool enc_raw_generic;
 	/* encoder ROI: rects for the next frame, per-OUTPUT-index buffers */
 	struct v4l2_ctrl *roi_ctrl;
+	/* vendor rate control mode overriding BITRATE_MODE (0: none) */
+	struct v4l2_ctrl *rc_ext_ctrl;
+	s32 rc_ext;
+	bool rc_ext_set;
 	bool roi_on, roi_pending;
 	u32 roi_words;
 	u32 roi[MSM_VIDC_ROI_MAX_RECTS * MSM_VIDC_ROI_RECT_WORDS];
