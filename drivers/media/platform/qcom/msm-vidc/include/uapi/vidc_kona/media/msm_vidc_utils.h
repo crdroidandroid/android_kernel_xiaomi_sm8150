@@ -306,6 +306,14 @@ enum v4l2_mpeg_vidc_video_bitrate_savings_type {
 	(V4L2_CID_MPEG_MSM_VIDC_BASE + 200)
 #define MSM_VIDC_ROI_RECT_WORDS 5
 #define MSM_VIDC_ROI_MAX_RECTS 16
+/*
+ * Standard encoder node only: a firmware rate control mode the standard
+ * BITRATE_MODE menu has no value for. 0 follows BITRATE_MODE; otherwise
+ * the vendor mode (1 CBR, 2 CBR_VFR, 3 MBR, 4 MBR_VFR, 5 CQ), which takes
+ * the place of BITRATE_MODE. Set before STREAMON.
+ */
+#define V4L2_CID_MPEG_VIDC_VIDEO_RC_MODE_EXT \
+	(V4L2_CID_MPEG_MSM_VIDC_BASE + 201)
 /* vendor controls end */
 
 #define MSM_VIDC_EXTRADATA_NONE 0x00000000

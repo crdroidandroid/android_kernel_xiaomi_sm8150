@@ -1692,14 +1692,16 @@ static int msm_vidc_std_apply_rc(struct msm_vidc_inst *inst)
 {
 	int rc = 0;
 
-	if (ec_set(inst, EC_BIT(STD_EC_RC_MODE))) {
+	if (ec_set(inst, EC_BIT(STD_EC_RC_MODE)) || inst->std.rc_ext_set) {
+		/* the vendor mode, if set, takes BITRATE_MODE's place */
+		s32 mode = inst->std.rc_ext ?: msm_vidc_std_rc_to_vendor(
+			ecv(inst, STD_EC_RC_MODE));
+
 		if (inst->rc_type == RATE_CONTROL_OFF) {
 			s_vpr_h(inst->sid, "std: rate control off, mode ignored\n");
 		} else {
 			rc = msm_vidc_std_vendor_set(inst,
-				V4L2_CID_MPEG_VIDEO_BITRATE_MODE,
-				msm_vidc_std_rc_to_vendor(
-					ecv(inst, STD_EC_RC_MODE)));
+				V4L2_CID_MPEG_VIDEO_BITRATE_MODE, mode);
 			if (rc)
 				return rc;
 		}
@@ -2174,6 +2176,21 @@ static int msm_vidc_std_ec_s_ctrl(struct v4l2_ctrl *ctrl)
 
 	if (ctrl == inst->std.roi_ctrl)
 		return msm_vidc_std_roi_set(inst, ctrl);
+	if (ctrl == inst->std.rc_ext_ctrl) {
+		s32 old = inst->std.rc_ext;
+		bool old_set = inst->std.rc_ext_set;
+
+		if (inst->state == MSM_VIDC_START_DONE)
+			return -EBUSY;	/* fixed for the session */
+		inst->std.rc_ext = ctrl->val;
+		inst->std.rc_ext_set = true;
+		rc = msm_vidc_std_apply_rc(inst);
+		if (rc) {
+			inst->std.rc_ext = old;
+			inst->std.rc_ext_set = old_set;
+		}
+		return rc;
+	}
 	for (i = 0; i < MSM_VIDC_STD_EC_NUM; i++)
 		if (inst->std.ec[i] == ctrl)
 			break;
@@ -2314,9 +2331,28 @@ static int msm_vidc_std_enc_ctrls_init(struct msm_vidc_inst *inst)
 				 V4L2_CTRL_FLAG_EXECUTE_ON_WRITE,
 		};
 
+		static const struct v4l2_ctrl_config rc_ext = {
+			.ops = &msm_vidc_std_ec_ops,
+			.id = V4L2_CID_MPEG_VIDC_VIDEO_RC_MODE_EXT,
+			.name = "Vendor Rate Control Mode",
+			.type = V4L2_CTRL_TYPE_INTEGER,
+			.min = 0,
+			.max = MSM_VIDC_VENDOR_RC_CQ,
+			.step = 1,
+			.def = 0,
+			.flags = V4L2_CTRL_FLAG_EXECUTE_ON_WRITE,
+		};
+
 		inst->std.roi_ctrl = v4l2_ctrl_new_custom(hdl, &roi, NULL);
 		if (!inst->std.roi_ctrl) {
 			s_vpr_e(inst->sid, "%s: ROI ctrl: %d, skipped\n",
+				__func__, hdl->error);
+			hdl->error = 0;
+		}
+		inst->std.rc_ext_ctrl = v4l2_ctrl_new_custom(hdl, &rc_ext,
+			NULL);
+		if (!inst->std.rc_ext_ctrl) {
+			s_vpr_e(inst->sid, "%s: RC mode ctrl: %d, skipped\n",
 				__func__, hdl->error);
 			hdl->error = 0;
 		}
