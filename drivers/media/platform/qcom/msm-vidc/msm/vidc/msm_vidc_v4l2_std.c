@@ -1902,6 +1902,10 @@ static int msm_vidc_std_ec_s_ctrl(struct v4l2_ctrl *ctrl)
 	inst->std.ec_busy = ctrl;
 	if (i == STD_EC_LTR_INDEX || i == STD_EC_USE_LTR)
 		rc = msm_vidc_std_ltr_frame(inst, i);
+	else if (i == STD_EC_RC_MODE || i == STD_EC_QUALITY)
+		/* needs no capabilities; S_FMT sizes CQ (image) sessions */
+		rc = msm_vidc_std_apply(inst, i,
+			inst->state == MSM_VIDC_START_DONE);
 	else if (inst->state >= MSM_VIDC_OPEN_DONE)
 		/* the codec is known: check and apply now */
 		rc = msm_vidc_std_apply(inst, i,
@@ -1956,8 +1960,8 @@ static int msm_vidc_std_enc_ctrls_init(struct msm_vidc_inst *inst)
 			max = ltr;
 		else if (i == STD_EC_LTR_INDEX)
 			max = ltr ? ltr - 1 : 0;
-		else if (i == STD_EC_USE_LTR)
-			max = (1 << ltr) - 1;
+		else if (i == STD_EC_USE_LTR)	/* a bitmask: max >= 1 */
+			max = ltr ? (1 << ltr) - 1 : 1;
 
 		switch (d->kind) {
 		case STD_EC_MENU:
@@ -1978,7 +1982,8 @@ static int msm_vidc_std_enc_ctrls_init(struct msm_vidc_inst *inst)
 			break;
 		default:
 			c = v4l2_ctrl_new_std(hdl, &msm_vidc_std_ec_ops,
-				d->id, d->min, max, 1, d->def);
+				d->id, d->min, max,
+				i == STD_EC_USE_LTR ? 0 : 1, d->def);
 			break;
 		}
 		if (!c) {
@@ -1987,9 +1992,11 @@ static int msm_vidc_std_enc_ctrls_init(struct msm_vidc_inst *inst)
 				d->id, rc);
 			return rc;
 		}
-		/* per-frame requests: every write counts */
-		if (i == STD_EC_LTR_INDEX || i == STD_EC_USE_LTR)
-			c->flags |= V4L2_CTRL_FLAG_EXECUTE_ON_WRITE;
+		/*
+		 * Every write counts: LTR requests are per frame, and a value
+		 * equal to the default still has to replace the vendor one.
+		 */
+		c->flags |= V4L2_CTRL_FLAG_EXECUTE_ON_WRITE;
 		inst->std.ec[i] = c;
 	}
 
