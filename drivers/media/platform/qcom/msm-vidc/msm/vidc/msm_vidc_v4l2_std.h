@@ -122,6 +122,12 @@ struct msm_vidc_std {
 	bool cap_ubwc_generic;
 	/* the encoder's UBWC OUTPUT was set by its generic name */
 	bool enc_raw_generic;
+	/* encoder ROI: rects for the next frame, per-OUTPUT-index buffers */
+	struct v4l2_ctrl *roi_ctrl;
+	bool roi_on, roi_pending;
+	u32 roi_words;
+	u32 roi[MSM_VIDC_ROI_MAX_RECTS * MSM_VIDC_ROI_RECT_WORDS];
+	struct msm_smem *roi_buf;
 	/* decoder metadata (opt-in): per-CAPTURE-index buffers, HDR10 ctrls */
 	struct msm_smem *md_buf;
 	struct v4l2_ctrl *dec_cll, *dec_mdcv;

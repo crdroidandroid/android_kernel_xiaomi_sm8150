@@ -294,6 +294,18 @@ enum v4l2_mpeg_vidc_video_bitrate_savings_type {
 	(V4L2_CID_MPEG_MSM_VIDC_BASE + 137)
 #define V4L2_CID_MPEG_VIDC_ENABLE_ONLY_BASE_LAYER_IR \
 	(V4L2_CID_MPEG_MSM_VIDC_BASE + 167)
+/*
+ * Standard encoder node only: per-frame QP offsets for rectangles, applied
+ * to the next OUTPUT (raw) buffer queued after the write. A U32 dynamic
+ * array of up to 16 rectangles, 5 words each: left, top, width, height
+ * (pixels of the coded frame), QP delta (s32, -31..31). Writing it before
+ * STREAMON turns ROI on for the session (H.264 and HEVC); frames without
+ * a write before them are coded without offsets.
+ */
+#define V4L2_CID_MPEG_VIDC_VIDEO_ROI_RECTS \
+	(V4L2_CID_MPEG_MSM_VIDC_BASE + 200)
+#define MSM_VIDC_ROI_RECT_WORDS 5
+#define MSM_VIDC_ROI_MAX_RECTS 16
 /* vendor controls end */
 
 #define MSM_VIDC_EXTRADATA_NONE 0x00000000
