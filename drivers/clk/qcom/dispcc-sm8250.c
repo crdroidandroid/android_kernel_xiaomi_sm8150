@@ -606,6 +606,21 @@ static const struct freq_tbl ftbl_disp_cc_mdss_rot_clk_src[] = {
 	{ }
 };
 
+/*
+ * SM8150 rotator levels: the second level is 171.43 MHz (PLL1 / 3.5), not
+ * 200 MHz. The SDE rotator asks for ~175 MHz for 4K60, which on this table
+ * rounds up to 300 MHz instead of landing on 200 MHz, where a rotated 4K
+ * frame no longer fits in one 60 Hz vsync.
+ */
+static const struct freq_tbl ftbl_disp_cc_mdss_rot_clk_src_sm8150[] = {
+	F(19200000, P_BI_TCXO, 1, 0, 0),
+	F(171428571, P_DISP_CC_PLL1_OUT_MAIN, 3.5, 0, 0),
+	F(300000000, P_DISP_CC_PLL1_OUT_MAIN, 2, 0, 0),
+	F(345000000, P_DISP_CC_PLL0_OUT_MAIN, 4, 0, 0),
+	F(460000000, P_DISP_CC_PLL0_OUT_MAIN, 3, 0, 0),
+	{ }
+};
+
 static struct clk_rcg2 disp_cc_mdss_rot_clk_src = {
 	.cmd_rcgr = 0x20e0,
 	.mnd_width = 0,
@@ -1283,6 +1298,10 @@ static int disp_cc_sm8250_probe(struct platform_device *pdev)
 		disp_cc_pll1_config.config_ctl_hi1_val = 0x00000024;
 		disp_cc_pll1_config.user_ctl_hi1_val = 0x000000D0;
 		disp_cc_pll1_init.ops = &clk_alpha_pll_trion_ops;
+
+		if (of_device_is_compatible(pdev->dev.of_node, "qcom,sm8150-dispcc"))
+			disp_cc_mdss_rot_clk_src.freq_tbl =
+				ftbl_disp_cc_mdss_rot_clk_src_sm8150;
 
 		disp_cc_mdss_dp_link_intf_clk.clkr.hw.init->parent_hws[0] =
 			&disp_cc_mdss_dp_link_clk_src.clkr.hw;
