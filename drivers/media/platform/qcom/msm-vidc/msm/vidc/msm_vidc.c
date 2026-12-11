@@ -1806,6 +1806,9 @@ int msm_vidc_close(void *instance)
 		return -EINVAL;
 	}
 
+	if (inst->std_api)
+		msm_vidc_std_close(inst);
+
 	/*
 	 * Make sure that HW stop working on these buffers that
 	 * we are going to free.
