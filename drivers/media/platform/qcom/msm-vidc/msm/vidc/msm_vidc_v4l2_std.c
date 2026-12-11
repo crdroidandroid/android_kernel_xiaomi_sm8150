@@ -124,7 +124,25 @@ static u32 msm_vidc_std_capture_fourcc(struct msm_vidc_inst *inst, bool ubwc)
 
 static int msm_vidc_std_vdec_init(struct msm_vidc_inst *inst)
 {
+	struct v4l2_ctrl *c;
+
 	inst->prop.extradata_ctrls = EXTRADATA_NONE;
+	c = get_ctrl(inst, V4L2_CID_MPEG_VIDC_VIDEO_EXTRADATA);
+	if (c)
+		update_ctrl(c, EXTRADATA_NONE, inst->sid);
+	/* the stream's HDR10 SEI, with metadata on (see msm_vidc_std_md) */
+	inst->std.dec_cll = v4l2_ctrl_new_std_compound(&inst->ctrl_handler,
+		NULL, V4L2_CID_COLORIMETRY_HDR10_CLL_INFO,
+		v4l2_ctrl_ptr_create(NULL), v4l2_ctrl_ptr_create(NULL),
+		v4l2_ctrl_ptr_create(NULL));
+	inst->std.dec_mdcv = v4l2_ctrl_new_std_compound(&inst->ctrl_handler,
+		NULL, V4L2_CID_COLORIMETRY_HDR10_MASTERING_DISPLAY,
+		v4l2_ctrl_ptr_create(NULL), v4l2_ctrl_ptr_create(NULL),
+		v4l2_ctrl_ptr_create(NULL));
+	if (inst->std.dec_cll)
+		inst->std.dec_cll->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+	if (inst->std.dec_mdcv)
+		inst->std.dec_mdcv->flags |= V4L2_CTRL_FLAG_READ_ONLY;
 	msm_vidc_std_set_capture_fourcc(inst, V4L2_PIX_FMT_NV12);
 
 	return msm_vdec_update_stream_output_mode(inst);
@@ -732,6 +750,13 @@ int msm_vidc_std_prepare_extradata(struct msm_vidc_inst *inst)
 
 void msm_vidc_std_release(struct msm_vidc_inst *inst)
 {
+	int i;
+
+	for (i = 0; inst->std.md_buf && i < VIDEO_MAX_FRAME; i++)
+		if (inst->std.md_buf[i].dma_buf)
+			msm_comm_smem_free(inst, &inst->std.md_buf[i]);
+	kfree(inst->std.md_buf);
+	inst->std.md_buf = NULL;
 	if (inst->std.extradata.dma_buf)
 		msm_comm_smem_free(inst, &inst->std.extradata);
 	memset(&inst->std.extradata, 0, sizeof(inst->std.extradata));
@@ -1036,6 +1061,153 @@ static void msm_vidc_std_enc_fbd(struct msm_vidc_inst *inst,
 	vb->planes[0].data_offset = 0;
 }
 
+/*
+ * Decoder metadata, opt-in: V4L2_CID_MPEG_VIDC_VIDEO_EXTRADATA set to
+ * EXTRADATA_DEFAULT before STREAMON turns the firmware metadata on (it is
+ * off for standard clients). Each CAPTURE buffer then gets its own
+ * driver-owned metadata buffer, read when the frame is done:
+ * - interlace: v4l2_buffer.field of the frame (FIELD_NONE when
+ *   progressive or unknown),
+ * - HDR10 SEI (HEVC): the COLORIMETRY_HDR10_CLL_INFO and
+ *   _MASTERING_DISPLAY controls, updated as the stream carries them.
+ * Without it, CAPTURE buffers share one metadata sink that nothing reads.
+ */
+bool msm_vidc_std_md_on(struct msm_vidc_inst *inst)
+{
+	return inst->std_api && inst->session_type == MSM_VIDC_DECODER &&
+		(inst->prop.extradata_ctrls & EXTRADATA_DEFAULT);
+}
+
+/* the metadata buffer for CAPTURE buffer idx, allocated on first use */
+struct msm_smem *msm_vidc_std_md_buf(struct msm_vidc_inst *inst,
+		unsigned int idx)
+{
+	struct msm_smem *m;
+	u32 size;
+
+	if (!msm_vidc_std_md_on(inst) || idx >= VIDEO_MAX_FRAME)
+		return NULL;
+	if (!inst->std.md_buf) {
+		inst->std.md_buf = kcalloc(VIDEO_MAX_FRAME,
+			sizeof(*inst->std.md_buf), GFP_KERNEL);
+		if (!inst->std.md_buf)
+			return NULL;
+	}
+	m = &inst->std.md_buf[idx];
+	size = ALIGN(msm_vidc_calculate_dec_output_extra_size(inst), SZ_4K);
+	if (m->dma_buf && m->size >= size)
+		return m;
+	if (m->dma_buf)
+		msm_comm_smem_free(inst, m);
+	memset(m, 0, sizeof(*m));
+	if (msm_comm_smem_alloc(inst, size, 1, 0,
+			msm_comm_get_hal_output_buffer(inst), 1, m) ||
+	    !m->kvaddr) {
+		s_vpr_e(inst->sid, "%s: %u bytes failed\n", __func__, size);
+		if (m->dma_buf)
+			msm_comm_smem_free(inst, m);
+		memset(m, 0, sizeof(*m));
+		return NULL;
+	}
+	return m;
+}
+
+static u32 msm_vidc_std_field(u32 format)
+{
+	switch (format) {
+	case MSM_VIDC_INTERLACE_INTERLEAVE_FRAME_TOPFIELDFIRST:
+		return V4L2_FIELD_INTERLACED_TB;
+	case MSM_VIDC_INTERLACE_INTERLEAVE_FRAME_BOTTOMFIELDFIRST:
+		return V4L2_FIELD_INTERLACED_BT;
+	case MSM_VIDC_INTERLACE_FRAME_TOPFIELDFIRST:
+		return V4L2_FIELD_SEQ_TB;
+	case MSM_VIDC_INTERLACE_FRAME_BOTTOMFIELDFIRST:
+		return V4L2_FIELD_SEQ_BT;
+	case MSM_VIDC_INTERLACE_FRAME_MBAFF:
+		return V4L2_FIELD_INTERLACED;
+	default:
+		return V4L2_FIELD_NONE;
+	}
+}
+
+static void msm_vidc_std_hdr10_md(struct msm_vidc_inst *inst, u32 type,
+		const void *p, u32 len)
+{
+	if (type == MSM_VIDC_EXTRADATA_CONTENT_LIGHT_LEVEL_SEI &&
+	    len >= sizeof(struct msm_vidc_content_light_level_sei_payload) &&
+	    inst->std.dec_cll) {
+		const struct msm_vidc_content_light_level_sei_payload *c = p;
+		struct v4l2_ctrl_hdr10_cll_info v = {
+			.max_content_light_level = c->nMaxContentLight,
+			.max_pic_average_light_level = c->nMaxPicAverageLight,
+		};
+
+		v4l2_ctrl_s_ctrl_compound(inst->std.dec_cll,
+			V4L2_CTRL_TYPE_HDR10_CLL_INFO, &v);
+	} else if (type == MSM_VIDC_EXTRADATA_MASTERING_DISPLAY_COLOUR_SEI &&
+		   len >= sizeof(struct
+			msm_vidc_mastering_display_colour_sei_payload) &&
+		   inst->std.dec_mdcv) {
+		const struct msm_vidc_mastering_display_colour_sei_payload *m =
+			p;
+		struct v4l2_ctrl_hdr10_mastering_display v = {
+			.white_point_x = m->nWhitePointX,
+			.white_point_y = m->nWhitePointY,
+			.max_display_mastering_luminance =
+				m->nMaxDisplayMasteringLuminance,
+			.min_display_mastering_luminance =
+				m->nMinDisplayMasteringLuminance,
+		};
+		int c;
+
+		for (c = 0; c < 3; c++) {
+			v.display_primaries_x[c] = m->nDisplayPrimariesX[c];
+			v.display_primaries_y[c] = m->nDisplayPrimariesY[c];
+		}
+		/* the framework refuses values outside the CTA-861 ranges */
+		if (v4l2_ctrl_s_ctrl_compound(inst->std.dec_mdcv,
+				V4L2_CTRL_TYPE_HDR10_MASTERING_DISPLAY, &v))
+			s_vpr_h(inst->sid, "std: mastering display out of range\n");
+	}
+}
+
+/* walk the frame's metadata (bounded by the buffer) */
+static void msm_vidc_std_parse_md(struct msm_vidc_inst *inst,
+		struct msm_vidc_buffer *mbuf)
+{
+	unsigned int idx = mbuf->vvb.vb2_buf.index;
+	struct msm_smem *m;
+	const u8 *p, *end;
+
+	mbuf->vvb.field = V4L2_FIELD_NONE;
+	if (!inst->std.md_buf || idx >= VIDEO_MAX_FRAME)
+		return;
+	m = &inst->std.md_buf[idx];
+	if (!m->kvaddr)
+		return;
+	msm_smem_cache_operations(m, SMEM_CACHE_INVALIDATE, 0, m->size,
+		inst->sid);
+	p = m->kvaddr;
+	end = p + m->size;
+	while (p + sizeof(struct msm_vidc_extradata_header) <= end) {
+		const struct msm_vidc_extradata_header *h = (const void *)p;
+		u32 hdr = offsetof(struct msm_vidc_extradata_header, data);
+
+		if (h->type == MSM_VIDC_EXTRADATA_NONE || h->size < hdr ||
+		    h->size > end - p || h->data_size > h->size - hdr)
+			break;
+		if (h->type == MSM_VIDC_EXTRADATA_INTERLACE_VIDEO &&
+		    h->data_size >= sizeof(struct msm_vidc_interlace_payload))
+			mbuf->vvb.field = msm_vidc_std_field(
+				((const struct msm_vidc_interlace_payload *)
+				 h->data)->format);
+		else
+			msm_vidc_std_hdr10_md(inst, h->type, h->data,
+				h->data_size);
+		p += h->size;
+	}
+}
+
 void msm_vidc_std_fill_buf_done(struct msm_vidc_inst *inst,
 		struct msm_vidc_buffer *mbuf, const struct vidc_hal_fbd *fbd)
 {
@@ -1054,6 +1226,9 @@ void msm_vidc_std_fill_buf_done(struct msm_vidc_inst *inst,
 	flags = mbuf->vvb.flags;
 	if (fbd && fbd->filled_len1)
 		msm_vidc_std_frame_crop(inst, fbd);
+	mbuf->vvb.field = V4L2_FIELD_NONE;
+	if (msm_vidc_std_md_on(inst) && fbd && fbd->filled_len1)
+		msm_vidc_std_parse_md(inst, mbuf);
 	if (idx < VIDEO_MAX_FRAME) {
 		inst->std.buf_crop[idx] = inst->std.crop;
 		inst->std.buf_crop_valid[idx] = inst->std.crop_valid;
@@ -2122,6 +2297,10 @@ int msm_vidc_std_try_ext_ctrls(struct msm_vidc_inst *inst,
 int msm_vidc_std_g_ext_ctrls(struct msm_vidc_inst *inst,
 		struct v4l2_ext_controls *c)
 {
+	/* decoder: the HDR10 metadata controls and the vendor ones */
+	if (inst->session_type == MSM_VIDC_DECODER)
+		return v4l2_g_ext_ctrls(&inst->ctrl_handler,
+			msm_vidc_std_vdev(inst), NULL, c);
 	return msm_vidc_std_enc_ctrls_op(inst, c, 2);
 }
 
@@ -2146,22 +2325,28 @@ int msm_vidc_std_g_ctrl(struct msm_vidc_inst *inst, struct v4l2_control *c)
 }
 
 /* standard QUERYCTRL/QUERYMENU: names, flags and menu holes as usual */
+static struct v4l2_ctrl_handler *msm_vidc_std_hdl(struct msm_vidc_inst *inst)
+{
+	return inst->session_type == MSM_VIDC_ENCODER ? &inst->std.enc_hdl :
+		&inst->ctrl_handler;
+}
+
 int msm_vidc_std_queryctrl(struct msm_vidc_inst *inst,
 		struct v4l2_queryctrl *qc)
 {
-	return v4l2_queryctrl(&inst->std.enc_hdl, qc);
+	return v4l2_queryctrl(msm_vidc_std_hdl(inst), qc);
 }
 
 int msm_vidc_std_query_ext_ctrl(struct msm_vidc_inst *inst,
 		struct v4l2_query_ext_ctrl *qc)
 {
-	return v4l2_query_ext_ctrl(&inst->std.enc_hdl, qc);
+	return v4l2_query_ext_ctrl(msm_vidc_std_hdl(inst), qc);
 }
 
 int msm_vidc_std_querymenu(struct msm_vidc_inst *inst,
 		struct v4l2_querymenu *qm)
 {
-	return v4l2_querymenu(&inst->std.enc_hdl, qm);
+	return v4l2_querymenu(msm_vidc_std_hdl(inst), qm);
 }
 
 /*
