@@ -784,8 +784,12 @@ static int msm_vidc_set_properties(struct msm_vidc_inst *inst)
 
 	if (is_decode_session(inst))
 		rc = msm_vdec_set_properties(inst);
-	else if (is_encode_session(inst))
-		rc = msm_venc_set_properties(inst);
+	else if (is_encode_session(inst)) {
+		if (inst->std_api)
+			rc = msm_vidc_std_enc_prepare(inst);
+		if (!rc)
+			rc = msm_venc_set_properties(inst);
+	}
 
 	return rc;
 }
