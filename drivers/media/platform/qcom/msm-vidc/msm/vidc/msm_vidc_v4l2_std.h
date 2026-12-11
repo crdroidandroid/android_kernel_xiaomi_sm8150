@@ -214,6 +214,7 @@ int msm_vidc_std_encoder_cmd(struct msm_vidc_inst *inst,
 /* hooks called from the shared driver code */
 void msm_vidc_std_prepare_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f);
 void msm_vidc_std_fixup_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f);
+void msm_vidc_std_s_fmt_done(struct msm_vidc_inst *inst, struct v4l2_format *f);
 int msm_vidc_std_prepare_extradata(struct msm_vidc_inst *inst);
 void msm_vidc_std_release(struct msm_vidc_inst *inst);
 void msm_vidc_std_queue_setup(struct msm_vidc_inst *inst,

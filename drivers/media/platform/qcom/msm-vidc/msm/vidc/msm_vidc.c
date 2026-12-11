@@ -216,8 +216,10 @@ int msm_vidc_s_fmt(void *instance, struct v4l2_format *f)
 		rc = msm_vdec_s_fmt(instance, f);
 	if (inst->session_type == MSM_VIDC_ENCODER)
 		rc = msm_venc_s_fmt(instance, f);
-	if (!rc && inst->std_api)
+	if (!rc && inst->std_api) {
+		msm_vidc_std_s_fmt_done(inst, f);
 		msm_vidc_std_fixup_fmt(inst, f);
+	}
 
 	s_vpr_h(inst->sid,
 		"s_fmt: type %d wxh %dx%d pixelfmt %#x num_planes %d size[0] %d size[1] %d in_reconfig %d\n",
