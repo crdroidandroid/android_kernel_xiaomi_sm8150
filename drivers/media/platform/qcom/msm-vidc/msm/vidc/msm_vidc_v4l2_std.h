@@ -118,6 +118,8 @@ struct msm_vidc_std {
 	struct v4l2_rect pending_crop;
 	bool pending_crop_valid;
 	u32 last_frame_w, last_frame_h;
+	/* UBWC CAPTURE was set by its generic QC08C/QC10C name */
+	bool cap_ubwc_generic;
 	/* firmware metadata sink for CAPTURE buffers, see the .c file */
 	struct msm_smem extradata;
 

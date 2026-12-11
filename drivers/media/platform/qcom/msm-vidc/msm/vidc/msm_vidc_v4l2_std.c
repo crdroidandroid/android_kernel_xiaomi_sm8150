@@ -110,6 +110,18 @@ static void msm_vidc_std_set_capture_fourcc(struct msm_vidc_inst *inst,
 		VENUS_Y_SCANLINES(color_format, pix->height);
 }
 
+/* linear or UBWC CAPTURE fourcc for the stream's bit depth */
+static u32 msm_vidc_std_capture_fourcc(struct msm_vidc_inst *inst, bool ubwc)
+{
+	bool ten = inst->bit_depth == MSM_VIDC_BIT_DEPTH_10;
+
+	if (ubwc)
+		return ten ? V4L2_PIX_FMT_NV12_TP10_UBWC :
+			V4L2_PIX_FMT_NV12_UBWC;
+	return ten ? V4L2_PIX_FMT_SDE_Y_CBCR_H2V2_P010_VENUS :
+		V4L2_PIX_FMT_NV12;
+}
+
 static int msm_vidc_std_vdec_init(struct msm_vidc_inst *inst)
 {
 	inst->prop.extradata_ctrls = EXTRADATA_NONE;
@@ -470,6 +482,37 @@ int msm_vidc_std_streamoff(struct msm_vidc_inst *inst,
 /* larger than any decoder's CAP_FRAME_WIDTH/HEIGHT maximum */
 #define MSM_VIDC_STD_MAX_DIM	8192
 
+/*
+ * Compressed (UBWC) CAPTURE, opt-in: a client that sets NV12_UBWC or
+ * TP10_UBWC (or the generic QC08C/QC10C names for them) gets the Venus
+ * UBWC layout in one plane, as gralloc lays out
+ * HAL_PIXEL_FORMAT_YCbCr_420_SP_VENUS_UBWC / _TP10_UBWC for the same size.
+ * The firmware then writes its reference frames straight into the client
+ * buffers (combined mode, no separate DPB). Either name stands for the
+ * family: the bit depth of the stream picks the 8- or 10-bit format, also
+ * across resolution changes. Linear stays the default. A reference frame
+ * the client gets back is held from the firmware when queued again until
+ * the firmware releases it (RBR), invisibly to the client.
+ */
+static void msm_vidc_std_pick_ubwc(struct msm_vidc_inst *inst, u32 *fourcc)
+{
+	struct msm_vidc_std *std = &inst->std;
+
+	switch (*fourcc) {
+	case V4L2_PIX_FMT_QC08C:
+	case V4L2_PIX_FMT_QC10C:
+		std->cap_ubwc_generic = true;
+		break;
+	case V4L2_PIX_FMT_NV12_UBWC:
+	case V4L2_PIX_FMT_NV12_TP10_UBWC:
+		std->cap_ubwc_generic = false;
+		break;
+	default:
+		return;
+	}
+	*fourcc = msm_vidc_std_capture_fourcc(inst, true);
+}
+
 void msm_vidc_std_prepare_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f)
 {
 	struct v4l2_pix_format_mplane *pix = &f->fmt.pix_mp;
@@ -505,6 +548,7 @@ void msm_vidc_std_prepare_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f)
 		pix->height = cur->height;
 		if (pix->pixelformat == V4L2_PIX_FMT_P010)
 			pix->pixelformat = V4L2_PIX_FMT_SDE_Y_CBCR_H2V2_P010_VENUS;
+		msm_vidc_std_pick_ubwc(inst, &pix->pixelformat);
 	}
 }
 
@@ -538,6 +582,18 @@ void msm_vidc_std_fixup_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f)
 		pix->pixelformat = V4L2_PIX_FMT_P010;
 		pix->height = VENUS_Y_SCANLINES(COLOR_FMT_P010, pix->height);
 		pix->width = VENUS_Y_STRIDE(COLOR_FMT_P010, pix->width) / 2;
+	}
+
+	/*
+	 * UBWC CAPTURE keeps the coded size: gralloc derives the same Venus
+	 * UBWC size, strides and metadata planes from it.
+	 */
+	if (inst->session_type == MSM_VIDC_DECODER && f->type == OUTPUT_MPLANE &&
+	    inst->std.cap_ubwc_generic) {
+		if (pix->pixelformat == V4L2_PIX_FMT_NV12_UBWC)
+			pix->pixelformat = V4L2_PIX_FMT_QC08C;
+		else if (pix->pixelformat == V4L2_PIX_FMT_NV12_TP10_UBWC)
+			pix->pixelformat = V4L2_PIX_FMT_QC10C;
 	}
 
 	/*
@@ -707,12 +763,13 @@ void msm_vidc_std_seq_changed(struct msm_vidc_inst *inst,
 		inst->std.seq_crop_valid = true;
 	}
 	if (insufficient) {
-		u32 fourcc = inst->bit_depth == MSM_VIDC_BIT_DEPTH_10 ?
-			V4L2_PIX_FMT_SDE_Y_CBCR_H2V2_P010_VENUS :
-			V4L2_PIX_FMT_NV12;
+		/* the client's choice of linear or UBWC stays */
+		u32 cur = inst->fmts[OUTPUT_PORT].v4l2_fmt.fmt.pix_mp.pixelformat;
+		u32 fourcc = msm_vidc_std_capture_fourcc(inst,
+			cur == V4L2_PIX_FMT_NV12_UBWC ||
+			cur == V4L2_PIX_FMT_NV12_TP10_UBWC);
 
-		if (inst->fmts[OUTPUT_PORT].v4l2_fmt.fmt.pix_mp.pixelformat !=
-		    fourcc)
+		if (cur != fourcc)
 			msm_vidc_std_set_capture_fourcc(inst, fourcc);
 	}
 	mutex_unlock(&inst->lock);
@@ -934,7 +991,14 @@ void msm_vidc_std_fill_buf_done(struct msm_vidc_inst *inst,
 		flags |= V4L2_BUF_FLAG_LAST;
 	if (flags & V4L2_BUF_FLAG_DATA_CORRUPT)
 		flags |= V4L2_BUF_FLAG_ERROR;
-	mbuf->vvb.flags = flags & MSM_VIDC_STD_BUF_FLAGS;
+	/*
+	 * READONLY (UBWC CAPTURE, the buffer is still a reference frame) is
+	 * kept for msm_comm_put_vidc_buffer(), which holds the buffer back
+	 * from the firmware until it is released, and cleared before the
+	 * client sees the buffer.
+	 */
+	mbuf->vvb.flags = flags &
+		(MSM_VIDC_STD_BUF_FLAGS | V4L2_BUF_FLAG_READONLY);
 }
 
 void msm_vidc_std_flush_done(struct msm_vidc_inst *inst, u32 flush_type)
@@ -1002,8 +1066,19 @@ static const struct {
  */
 int msm_vidc_std_enum_fmt(struct msm_vidc_inst *inst, struct v4l2_fmtdesc *f)
 {
-	if (inst->session_type != MSM_VIDC_ENCODER)
-		return msm_vidc_enum_fmt(inst, f);
+	int rc;
+
+	if (inst->session_type != MSM_VIDC_ENCODER) {
+		/*
+		 * Decoder CAPTURE: NV12, P010, then NV12_UBWC and TP10_UBWC.
+		 * P010 under the name S/G_FMT use for it.
+		 */
+		rc = msm_vidc_enum_fmt(inst, f);
+		if (!rc && f->type == OUTPUT_MPLANE && f->pixelformat ==
+				V4L2_PIX_FMT_SDE_Y_CBCR_H2V2_P010_VENUS)
+			f->pixelformat = V4L2_PIX_FMT_P010;
+		return rc;
+	}
 
 	memset(f->reserved, 0, sizeof(f->reserved));
 	if (f->type == OUTPUT_MPLANE) {
