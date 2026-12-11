@@ -1419,36 +1419,21 @@ int msm_vidc_std_enum_framesizes(struct msm_vidc_inst *inst,
 #define MSM_VIDC_STD_GOP_MAX		0xFFFFFFF	/* MAX_GOP in msm_venc.c */
 /* the vendor header redefines V4L2_MPEG_VIDEO_BITRATE_MODE_CQ as 5 */
 #define MSM_VIDC_STD_RC_CQ		2
-#define MSM_VIDC_VENDOR_RC_CBR_VFR	2
 #define MSM_VIDC_VENDOR_RC_CQ		5
 #define MSM_VIDC_STD_MAX_BITRATE	1200000000
 #define MSM_VIDC_STD_MAX_IR_PERIOD	65535
 
 /*
- * Bitrate mode: the standard values 0-2 (VBR, CBR, CQ) and, above them,
- * the vendor modes a standard client could not reach otherwise. Standard
- * CQ (2) is vendor CBR_VFR, so the two swap places.
+ * Bitrate mode: the standard menu (VBR, CBR, CQ). VBR and CBR have the
+ * same values in the vendor menu; standard CQ (2) is vendor CBR_VFR there,
+ * vendor CQ is 5. The vendor-only modes are not offered here.
  */
-static const char * const msm_vidc_std_rc_menu[] = {
-	"Variable Bitrate",
-	"Constant Bitrate",
-	"Constant Quality",
-	"MBR CFR",
-	"MBR VFR",
-	"CBR VFR",
-	NULL,
-};
-
 static s32 msm_vidc_std_rc_to_vendor(s32 v)
 {
-	if (v == MSM_VIDC_STD_RC_CQ)
-		return MSM_VIDC_VENDOR_RC_CQ;
-	if (v == MSM_VIDC_VENDOR_RC_CQ)
-		return MSM_VIDC_VENDOR_RC_CBR_VFR;
-	return v;
+	return v == MSM_VIDC_STD_RC_CQ ? MSM_VIDC_VENDOR_RC_CQ : v;
 }
 
-enum { STD_EC_INT, STD_EC_MENU, STD_EC_RC_MENU, STD_EC_COMPOUND };
+enum { STD_EC_INT, STD_EC_MENU, STD_EC_COMPOUND };
 
 static const struct msm_vidc_std_ec_desc {
 	u32 id;
@@ -1459,7 +1444,8 @@ static const struct msm_vidc_std_ec_desc {
 	[STD_EC_GOP] = { V4L2_CID_MPEG_VIDEO_GOP_SIZE, STD_EC_INT,
 		0, MSM_VIDC_STD_GOP_MAX, 2 * DEFAULT_FPS },
 	[STD_EC_RC_MODE] = { V4L2_CID_MPEG_VIDEO_BITRATE_MODE,
-		STD_EC_RC_MENU, 0, 5, V4L2_MPEG_VIDEO_BITRATE_MODE_VBR },
+		STD_EC_MENU, 0, MSM_VIDC_STD_RC_CQ,
+		V4L2_MPEG_VIDEO_BITRATE_MODE_VBR },
 	[STD_EC_HEADER_MODE] = { V4L2_CID_MPEG_VIDEO_HEADER_MODE, STD_EC_MENU,
 		0, V4L2_MPEG_VIDEO_HEADER_MODE_JOINED_WITH_1ST_FRAME,
 		V4L2_MPEG_VIDEO_HEADER_MODE_JOINED_WITH_1ST_FRAME },
@@ -1552,6 +1538,8 @@ static s32 ecv(struct msm_vidc_inst *inst, int i)
 {
 	struct v4l2_ctrl *c = inst->std.ec[i];
 
+	if (!c)	/* not registered, see msm_vidc_std_enc_ctrls_init() */
+		return msm_vidc_std_ec_descs[i].def;
 	return c == inst->std.ec_busy ? c->val : c->cur.val;
 }
 
@@ -2143,11 +2131,6 @@ static int msm_vidc_std_enc_ctrls_init(struct msm_vidc_inst *inst)
 			c = v4l2_ctrl_new_std_menu(hdl, &msm_vidc_std_ec_ops,
 				d->id, max, d->skip, d->def);
 			break;
-		case STD_EC_RC_MENU:
-			c = v4l2_ctrl_new_std_menu_items(hdl,
-				&msm_vidc_std_ec_ops, d->id, max, 0, d->def,
-				msm_vidc_std_rc_menu);
-			break;
 		case STD_EC_COMPOUND:
 			c = v4l2_ctrl_new_std_compound(hdl,
 				&msm_vidc_std_ec_ops, d->id,
@@ -2162,10 +2145,14 @@ static int msm_vidc_std_enc_ctrls_init(struct msm_vidc_inst *inst)
 			break;
 		}
 		if (!c) {
-			rc = hdl->error ?: -EINVAL;
-			s_vpr_e(inst->sid, "%s: ctrl %#x: %d\n", __func__,
-				d->id, rc);
-			return rc;
+			/*
+			 * Leave it out (the vendor control of that ID, if any,
+			 * stays visible): one control must not cost the node.
+			 */
+			s_vpr_e(inst->sid, "%s: ctrl %#x: %d, skipped\n",
+				__func__, d->id, hdl->error);
+			hdl->error = 0;
+			continue;
 		}
 		/*
 		 * Every write counts: LTR requests are per frame, and a value
@@ -2192,11 +2179,13 @@ static void msm_vidc_std_enc_sync(struct msm_vidc_inst *inst)
 	s32 p = get_ctrl(inst, V4L2_CID_MPEG_VIDEO_GOP_SIZE)->val;
 	s32 b = get_ctrl(inst, V4L2_CID_MPEG_VIDEO_B_FRAMES)->val;
 
-	update_ctrl(inst->std.ec[STD_EC_GOP],
-		msm_vidc_std_gop_from_vendor(p, b), inst->sid);
-	update_ctrl(inst->std.ec[STD_EC_LTR_COUNT],
-		get_ctrl(inst, V4L2_CID_MPEG_VIDC_VIDEO_LTRCOUNT)->val,
-		inst->sid);
+	if (inst->std.ec[STD_EC_GOP])
+		update_ctrl(inst->std.ec[STD_EC_GOP],
+			msm_vidc_std_gop_from_vendor(p, b), inst->sid);
+	if (inst->std.ec[STD_EC_LTR_COUNT])
+		update_ctrl(inst->std.ec[STD_EC_LTR_COUNT],
+			get_ctrl(inst, V4L2_CID_MPEG_VIDC_VIDEO_LTRCOUNT)->val,
+			inst->sid);
 }
 
 static struct video_device *msm_vidc_std_vdev(struct msm_vidc_inst *inst)
