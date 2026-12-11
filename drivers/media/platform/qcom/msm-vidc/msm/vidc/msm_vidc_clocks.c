@@ -1120,8 +1120,15 @@ int msm_dcvs_try_enable(struct msm_vidc_inst *inst)
 			disable_hfr_dcvs = true;
 	}
 
+	/*
+	 * DCVS scales by how many CAPTURE buffers the firmware holds, which
+	 * assumes a client that queues all of them (the vendor ones do).
+	 * Standard clients keep only a few queued, the rest being displayed,
+	 * so DCVS would sit at its lowest level below the calculated load:
+	 * use the load-based clock for them.
+	 */
 	inst->clk_data.dcvs_mode =
-		!(msm_vidc_clock_voting ||
+		!(msm_vidc_clock_voting || inst->std_api ||
 			!inst->core->resources.dcvs ||
 			inst->flags & VIDC_THUMBNAIL ||
 			is_low_latency_hint(inst) ||

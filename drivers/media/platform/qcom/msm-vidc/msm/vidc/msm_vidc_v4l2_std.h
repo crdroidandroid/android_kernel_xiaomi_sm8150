@@ -148,6 +148,8 @@ void msm_vidc_std_queue_sizes(struct msm_vidc_inst *inst,
 		enum v4l2_buf_type type, unsigned int sizes[]);
 void msm_vidc_std_streamon(struct msm_vidc_inst *inst, enum v4l2_buf_type type);
 int msm_vidc_std_enc_prepare(struct msm_vidc_inst *inst);
+int msm_vidc_std_vendor_s_ctrl(struct msm_vidc_inst *inst,
+		struct v4l2_control *c);
 struct vidc_frame_data;
 void msm_vidc_std_frame_data(struct msm_vidc_inst *inst,
 		struct msm_vidc_buffer *mbuf, struct vidc_frame_data *data);
