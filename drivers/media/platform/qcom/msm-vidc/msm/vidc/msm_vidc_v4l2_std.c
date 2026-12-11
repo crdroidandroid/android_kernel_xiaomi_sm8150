@@ -763,6 +763,11 @@ void msm_vidc_std_release(struct msm_vidc_inst *inst)
 			msm_comm_smem_free(inst, &inst->std.md_buf[i]);
 	kfree(inst->std.md_buf);
 	inst->std.md_buf = NULL;
+	for (i = 0; inst->std.roi_buf && i < VIDEO_MAX_FRAME; i++)
+		if (inst->std.roi_buf[i].dma_buf)
+			msm_comm_smem_free(inst, &inst->std.roi_buf[i]);
+	kfree(inst->std.roi_buf);
+	inst->std.roi_buf = NULL;
 	if (inst->std.extradata.dma_buf)
 		msm_comm_smem_free(inst, &inst->std.extradata);
 	memset(&inst->std.extradata, 0, sizeof(inst->std.extradata));
@@ -2037,6 +2042,129 @@ static int msm_vidc_std_apply(struct msm_vidc_inst *inst, int i, bool running)
 	}
 }
 
+/*
+ * ROI QP offsets (V4L2_CID_MPEG_VIDC_VIDEO_ROI_RECTS): kept for the next
+ * raw frame, which carries them to the firmware as ROI metadata (the
+ * firmware reads it only if ROI was on when the session started).
+ */
+static int msm_vidc_std_roi_set(struct msm_vidc_inst *inst,
+		struct v4l2_ctrl *ctrl)
+{
+	u32 n = ctrl->new_elems;
+
+	if (n % MSM_VIDC_ROI_RECT_WORDS || n > ARRAY_SIZE(inst->std.roi))
+		return -EINVAL;
+	if (inst->state == MSM_VIDC_START_DONE && !inst->std.roi_on)
+		return -EBUSY;	/* ROI is fixed at session start */
+	memcpy(inst->std.roi, ctrl->p_new.p_u32, n * sizeof(u32));
+	inst->std.roi_words = n;
+	inst->std.roi_pending = true;
+	if (inst->state != MSM_VIDC_START_DONE)
+		inst->std.roi_on = true;
+	return 0;
+}
+
+/* ROI map grid: 16x16 macroblocks (H.264) or 32x32 CTBs (HEVC) */
+static u32 msm_vidc_std_roi_shift(struct msm_vidc_inst *inst)
+{
+	switch (get_v4l2_codec(inst)) {
+	case V4L2_PIX_FMT_H264:
+		return 4;
+	case V4L2_PIX_FMT_HEVC:
+		return 5;
+	default:
+		return 0;
+	}
+}
+
+/*
+ * Per-frame ROI metadata in the layout the firmware reads (as the vendor
+ * encoder writes it): an extradata record of type ROI_QP whose payload
+ * points (data[0], from &data[0]) at a 256-byte aligned map of 16-bit
+ * entries, one per block, rows padded to 8 blocks; an entry with bit 11
+ * set carries a signed 6-bit QP delta in bits 4-9. A zero record ends the
+ * list (a frame without offsets gets only that).
+ */
+static void msm_vidc_std_roi_frame(struct msm_vidc_inst *inst,
+		unsigned int idx, struct vidc_frame_data *data)
+{
+	const struct v4l2_pix_format_mplane *pix =
+		&inst->fmts[OUTPUT_PORT].v4l2_fmt.fmt.pix_mp;
+	u32 sh = msm_vidc_std_roi_shift(inst), cols, rows, stride, bytes;
+	u32 map_off, size, r;
+	struct msm_vidc_extradata_header *h;
+	struct msm_vidc_roi_deltaqp_payload *pl;
+	struct msm_smem *m;
+	u16 *map;
+
+	if (!sh || idx >= VIDEO_MAX_FRAME)
+		return;
+	cols = ALIGN(pix->width, 1 << sh) >> sh;
+	rows = ALIGN(pix->height, 1 << sh) >> sh;
+	stride = ALIGN(cols, 8);
+	bytes = ALIGN(stride * rows * 2, 4);
+	/* header + payload, the map at the next 256 bytes, a zero record */
+	map_off = 256;
+	size = ALIGN(map_off + bytes + 2 * sizeof(*h), SZ_4K);
+
+	if (!inst->std.roi_buf) {
+		inst->std.roi_buf = kcalloc(VIDEO_MAX_FRAME,
+			sizeof(*inst->std.roi_buf), GFP_KERNEL);
+		if (!inst->std.roi_buf)
+			return;
+	}
+	m = &inst->std.roi_buf[idx];
+	if (m->dma_buf && m->size < size) {
+		msm_comm_smem_free(inst, m);
+		memset(m, 0, sizeof(*m));
+	}
+	if (!m->dma_buf &&
+	    (msm_comm_smem_alloc(inst, size, 1, 0, HAL_BUFFER_INPUT, 1, m) ||
+	     !m->kvaddr)) {
+		s_vpr_e(inst->sid, "%s: %u bytes failed\n", __func__, size);
+		if (m->dma_buf)
+			msm_comm_smem_free(inst, m);
+		memset(m, 0, sizeof(*m));
+		return;
+	}
+
+	h = m->kvaddr;
+	memset(h, 0, sizeof(*h));
+	if (inst->std.roi_pending) {
+		pl = (void *)h->data;
+		map = (u16 *)((u8 *)m->kvaddr + map_off);
+		memset(map, 0, bytes + 2 * sizeof(*h));
+		for (r = 0; r + MSM_VIDC_ROI_RECT_WORDS <= inst->std.roi_words;
+		     r += MSM_VIDC_ROI_RECT_WORDS) {
+			const u32 *q = &inst->std.roi[r];
+			u32 x0 = q[0] >> sh, y0 = q[1] >> sh, x1, y1, x, y;
+			s32 dq = clamp_t(s32, (s32)q[4], -31, 31);
+
+			if (!q[2] || !q[3] || x0 >= cols || y0 >= rows)
+				continue;
+			x1 = min_t(u32, (q[0] + q[2] - 1) >> sh, cols - 1);
+			y1 = min_t(u32, (q[1] + q[3] - 1) >> sh, rows - 1);
+			for (y = y0; y <= y1; y++)
+				for (x = x0; x <= x1; x++)
+					map[y * stride + x] = BIT(11) |
+						((dq & 0x3F) << 4);
+		}
+		pl->b_roi_info = 1;
+		pl->mbi_info_size = bytes;
+		pl->data[0] = map_off - ((u8 *)pl->data - (u8 *)h);
+		h->version = 0x00000101;
+		h->port_index = 0;
+		h->type = MSM_VIDC_EXTRADATA_ROI_QP;
+		/* sizes as the vendor encoder computes them */
+		h->data_size = ALIGN(sizeof(*pl), 256) + bytes;
+		h->size = ALIGN(sizeof(*h) + h->data_size, 4);
+		inst->std.roi_pending = false;
+	}
+	data->extradata_addr = m->device_addr;
+	data->extradata_size = m->size;
+	data->flags |= HAL_BUFFERFLAG_EXTRADATA;
+}
+
 static int msm_vidc_std_ec_s_ctrl(struct v4l2_ctrl *ctrl)
 {
 	struct msm_vidc_inst *inst =
@@ -2044,6 +2172,8 @@ static int msm_vidc_std_ec_s_ctrl(struct v4l2_ctrl *ctrl)
 	u64 old_set;
 	int i, rc;
 
+	if (ctrl == inst->std.roi_ctrl)
+		return msm_vidc_std_roi_set(inst, ctrl);
 	for (i = 0; i < MSM_VIDC_STD_EC_NUM; i++)
 		if (inst->std.ec[i] == ctrl)
 			break;
@@ -2166,6 +2296,30 @@ static int msm_vidc_std_enc_ctrls_init(struct msm_vidc_inst *inst)
 		 */
 		c->flags |= V4L2_CTRL_FLAG_EXECUTE_ON_WRITE;
 		inst->std.ec[i] = c;
+	}
+
+	{
+		static const struct v4l2_ctrl_config roi = {
+			.ops = &msm_vidc_std_ec_ops,
+			.id = V4L2_CID_MPEG_VIDC_VIDEO_ROI_RECTS,
+			.name = "ROI QP Offset Rects",
+			.type = V4L2_CTRL_TYPE_U32,
+			.min = 0,
+			.max = U32_MAX,
+			.step = 1,
+			.def = 0,
+			.dims = { MSM_VIDC_ROI_MAX_RECTS *
+				  MSM_VIDC_ROI_RECT_WORDS },
+			.flags = V4L2_CTRL_FLAG_DYNAMIC_ARRAY |
+				 V4L2_CTRL_FLAG_EXECUTE_ON_WRITE,
+		};
+
+		inst->std.roi_ctrl = v4l2_ctrl_new_custom(hdl, &roi, NULL);
+		if (!inst->std.roi_ctrl) {
+			s_vpr_e(inst->sid, "%s: ROI ctrl: %d, skipped\n",
+				__func__, hdl->error);
+			hdl->error = 0;
+		}
 	}
 
 	/* the vendor controls, minus the ones replaced above */
@@ -2524,6 +2678,11 @@ int msm_vidc_std_enc_prepare(struct msm_vidc_inst *inst)
 	int i;
 
 	inst->std.enc_fresh = true;
+	/* ROI metadata on the raw frames, see msm_vidc_std_roi_frame() */
+	if (inst->std.roi_on && msm_vidc_std_roi_shift(inst))
+		inst->prop.extradata_ctrls |= EXTRADATA_ENC_INPUT_ROI;
+	else
+		inst->prop.extradata_ctrls &= ~EXTRADATA_ENC_INPUT_ROI;
 	/*
 	 * Each was checked when it was set, if the session was open by then;
 	 * a value the firmware refuses now is left out, not the session.
@@ -2585,4 +2744,6 @@ void msm_vidc_std_frame_data(struct msm_vidc_inst *inst,
 		vb->planes[0].bytesused - off : 0;
 	if (dbuf && dbuf->size > data->alloc_len)
 		data->alloc_len = dbuf->size;
+	if (inst->std.roi_on)
+		msm_vidc_std_roi_frame(inst, vb->index, data);
 }
