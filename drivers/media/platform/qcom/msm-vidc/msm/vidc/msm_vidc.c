@@ -907,6 +907,13 @@ static inline int start_streaming(struct msm_vidc_inst *inst)
 				"Failed to set output buffers: %d\n", rc);
 			goto fail_start;
 		}
+	} else if (inst->std_api && is_decode_session(inst)) {
+		/*
+		 * A standard client may move from linear to UBWC CAPTURE at a
+		 * resolution change: the split-mode DPB is not used any more.
+		 */
+		msm_comm_release_dpb_only_buffers(inst,
+			get_v4l2_codec(inst) != V4L2_PIX_FMT_VP9);
 	}
 
 	inst->batch.enable = is_batching_allowed(inst);
