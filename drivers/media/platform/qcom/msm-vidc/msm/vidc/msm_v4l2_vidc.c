@@ -327,6 +327,66 @@ static const struct v4l2_ioctl_ops msm_v4l2_std_dec_ioctl_ops = {
 	.vidioc_g_selection = msm_v4l2_std_g_selection,
 };
 
+#define MSM_V4L2_STD_WRAP(name, type)					\
+static int msm_v4l2_std_##name(struct file *file, void *fh, type arg)	\
+{									\
+	return msm_vidc_std_##name(get_vidc_inst(file, fh), arg);	\
+}
+
+MSM_V4L2_STD_WRAP(enum_fmt, struct v4l2_fmtdesc *)
+MSM_V4L2_STD_WRAP(enum_framesizes, struct v4l2_frmsizeenum *)
+MSM_V4L2_STD_WRAP(queryctrl, struct v4l2_queryctrl *)
+MSM_V4L2_STD_WRAP(query_ext_ctrl, struct v4l2_query_ext_ctrl *)
+MSM_V4L2_STD_WRAP(querymenu, struct v4l2_querymenu *)
+MSM_V4L2_STD_WRAP(g_ctrl, struct v4l2_control *)
+MSM_V4L2_STD_WRAP(s_ctrl, struct v4l2_control *)
+MSM_V4L2_STD_WRAP(g_ext_ctrls, struct v4l2_ext_controls *)
+MSM_V4L2_STD_WRAP(s_ext_ctrls, struct v4l2_ext_controls *)
+MSM_V4L2_STD_WRAP(try_ext_ctrls, struct v4l2_ext_controls *)
+MSM_V4L2_STD_WRAP(g_parm, struct v4l2_streamparm *)
+MSM_V4L2_STD_WRAP(s_parm, struct v4l2_streamparm *)
+MSM_V4L2_STD_WRAP(s_selection, struct v4l2_selection *)
+MSM_V4L2_STD_WRAP(try_encoder_cmd, struct v4l2_encoder_cmd *)
+MSM_V4L2_STD_WRAP(encoder_cmd, struct v4l2_encoder_cmd *)
+
+/*
+ * Standard stateful encoder (dev-encoder.rst). Formats, buffers and
+ * streaming go through the shared handlers; controls use the standard
+ * control framework on the instance's handler (see msm_vidc_v4l2_std.c).
+ */
+static const struct v4l2_ioctl_ops msm_v4l2_std_enc_ioctl_ops = {
+	.vidioc_querycap = msm_v4l2_std_querycap,
+	.vidioc_enum_fmt_vid_cap = msm_v4l2_std_enum_fmt,
+	.vidioc_enum_fmt_vid_out = msm_v4l2_std_enum_fmt,
+	.vidioc_s_fmt_vid_cap_mplane = msm_v4l2_s_fmt,
+	.vidioc_s_fmt_vid_out_mplane = msm_v4l2_s_fmt,
+	.vidioc_g_fmt_vid_cap_mplane = msm_v4l2_g_fmt,
+	.vidioc_g_fmt_vid_out_mplane = msm_v4l2_g_fmt,
+	.vidioc_reqbufs = msm_v4l2_reqbufs,
+	.vidioc_querybuf = msm_v4l2_std_querybuf,
+	.vidioc_qbuf = msm_v4l2_qbuf,
+	.vidioc_dqbuf = msm_v4l2_dqbuf,
+	.vidioc_streamon = msm_v4l2_streamon,
+	.vidioc_streamoff = msm_v4l2_std_streamoff,
+	.vidioc_queryctrl = msm_v4l2_std_queryctrl,
+	.vidioc_query_ext_ctrl = msm_v4l2_std_query_ext_ctrl,
+	.vidioc_querymenu = msm_v4l2_std_querymenu,
+	.vidioc_g_ctrl = msm_v4l2_std_g_ctrl,
+	.vidioc_s_ctrl = msm_v4l2_std_s_ctrl,
+	.vidioc_g_ext_ctrls = msm_v4l2_std_g_ext_ctrls,
+	.vidioc_s_ext_ctrls = msm_v4l2_std_s_ext_ctrls,
+	.vidioc_try_ext_ctrls = msm_v4l2_std_try_ext_ctrls,
+	.vidioc_g_parm = msm_v4l2_std_g_parm,
+	.vidioc_s_parm = msm_v4l2_std_s_parm,
+	.vidioc_g_selection = msm_v4l2_std_g_selection,
+	.vidioc_s_selection = msm_v4l2_std_s_selection,
+	.vidioc_subscribe_event = msm_v4l2_subscribe_event,
+	.vidioc_unsubscribe_event = msm_v4l2_unsubscribe_event,
+	.vidioc_try_encoder_cmd = msm_v4l2_std_try_encoder_cmd,
+	.vidioc_encoder_cmd = msm_v4l2_std_encoder_cmd,
+	.vidioc_enum_framesizes = msm_v4l2_std_enum_framesizes,
+};
+
 static unsigned int msm_v4l2_poll(struct file *filp,
 	struct poll_table_struct *pt)
 {
@@ -557,22 +617,22 @@ static int msm_vidc_register_video_device(enum session_type sess_type,
  * attribute, so the Qualcomm HALs (which look nodes up by it) skip the node.
  */
 static void msm_vidc_register_std_video_device(enum session_type sess_type,
-		int nr, struct msm_vidc_core *core)
+		int nr, struct msm_vidc_core *core,
+		const struct v4l2_ioctl_ops *ops, const char *name)
 {
 	struct msm_video_device *mvdev = &core->vdev_std[sess_type];
 	int rc;
 
 	mvdev->vdev.release = msm_vidc_release_video_device;
 	mvdev->vdev.fops = &msm_v4l2_vidc_fops;
-	mvdev->vdev.ioctl_ops = &msm_v4l2_std_dec_ioctl_ops;
+	mvdev->vdev.ioctl_ops = ops;
 	mvdev->vdev.vfl_dir = VFL_DIR_M2M;
 	mvdev->vdev.v4l2_dev = &core->v4l2_dev;
 	mvdev->vdev.device_caps = V4L2_CAP_VIDEO_M2M_MPLANE |
 		V4L2_CAP_STREAMING;
 	mvdev->type = sess_type;
 	mvdev->std_api = true;
-	strscpy(mvdev->vdev.name, "msm_vidc_vdec_std",
-		sizeof(mvdev->vdev.name));
+	strscpy(mvdev->vdev.name, name, sizeof(mvdev->vdev.name));
 
 	/* drvdata before registration: open() may run as soon as it exists */
 	video_set_drvdata(&mvdev->vdev, core);
@@ -582,7 +642,7 @@ static void msm_vidc_register_std_video_device(enum session_type sess_type,
 			__func__, rc);
 		return;
 	}
-	d_vpr_h("std decoder on %s\n", video_device_node_name(&mvdev->vdev));
+	d_vpr_h("%s on %s\n", name, video_device_node_name(&mvdev->vdev));
 }
 
 static void msm_vidc_unregister_std_video_devices(struct msm_vidc_core *core)
@@ -672,7 +732,11 @@ static int msm_vidc_probe_vidc_device(struct platform_device *pdev)
 	}
 
 	msm_vidc_register_std_video_device(MSM_VIDC_DECODER,
-			MSM_VIDC_STD_DEC_NODE, core);
+			MSM_VIDC_STD_DEC_NODE, core,
+			&msm_v4l2_std_dec_ioctl_ops, "msm_vidc_vdec_std");
+	msm_vidc_register_std_video_device(MSM_VIDC_ENCODER,
+			MSM_VIDC_STD_ENC_NODE, core,
+			&msm_v4l2_std_enc_ioctl_ops, "msm_vidc_venc_std");
 
 	/* finish setting up the 'core' */
 	mutex_lock(&vidc_driver->lock);

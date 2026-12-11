@@ -28,6 +28,8 @@ struct msm_vidc_cb_event;
 
 /* Video node number of the standard decoder (v4l2_codec2 scans 0-9). */
 #define MSM_VIDC_STD_DEC_NODE	8
+/* Video node number of the standard encoder */
+#define MSM_VIDC_STD_ENC_NODE	9
 
 struct msm_vidc_std {
 	/* signalled from the SESSION_FLUSH_DONE response */
@@ -62,6 +64,13 @@ struct msm_vidc_std {
 	u32 last_frame_w, last_frame_h;
 	/* firmware metadata sink for CAPTURE buffers, see the .c file */
 	struct msm_smem extradata;
+
+	/* encoder: a keyframe was requested while the session was not running */
+	bool enc_kf_pending;
+	/* V4L2_CID_MPEG_VIDEO_HEADER_MODE */
+	s32 enc_header_mode;
+	/* the client set the operating rate itself; S_PARM leaves it alone */
+	bool enc_op_rate_set;
 };
 
 int msm_vidc_std_open(struct msm_vidc_inst *inst);
@@ -77,6 +86,33 @@ int msm_vidc_std_decoder_cmd(struct msm_vidc_inst *inst,
 		struct v4l2_decoder_cmd *dec);
 int msm_vidc_std_streamoff(struct msm_vidc_inst *inst,
 		enum v4l2_buf_type type);
+
+/* encoder node */
+int msm_vidc_std_enum_fmt(struct msm_vidc_inst *inst, struct v4l2_fmtdesc *f);
+int msm_vidc_std_enum_framesizes(struct msm_vidc_inst *inst,
+		struct v4l2_frmsizeenum *fsize);
+int msm_vidc_std_queryctrl(struct msm_vidc_inst *inst,
+		struct v4l2_queryctrl *qc);
+int msm_vidc_std_query_ext_ctrl(struct msm_vidc_inst *inst,
+		struct v4l2_query_ext_ctrl *qc);
+int msm_vidc_std_querymenu(struct msm_vidc_inst *inst,
+		struct v4l2_querymenu *qm);
+int msm_vidc_std_g_ctrl(struct msm_vidc_inst *inst, struct v4l2_control *c);
+int msm_vidc_std_s_ctrl(struct msm_vidc_inst *inst, struct v4l2_control *c);
+int msm_vidc_std_g_ext_ctrls(struct msm_vidc_inst *inst,
+		struct v4l2_ext_controls *c);
+int msm_vidc_std_s_ext_ctrls(struct msm_vidc_inst *inst,
+		struct v4l2_ext_controls *c);
+int msm_vidc_std_try_ext_ctrls(struct msm_vidc_inst *inst,
+		struct v4l2_ext_controls *c);
+int msm_vidc_std_g_parm(struct msm_vidc_inst *inst, struct v4l2_streamparm *a);
+int msm_vidc_std_s_parm(struct msm_vidc_inst *inst, struct v4l2_streamparm *a);
+int msm_vidc_std_s_selection(struct msm_vidc_inst *inst,
+		struct v4l2_selection *s);
+int msm_vidc_std_try_encoder_cmd(struct msm_vidc_inst *inst,
+		struct v4l2_encoder_cmd *enc);
+int msm_vidc_std_encoder_cmd(struct msm_vidc_inst *inst,
+		struct v4l2_encoder_cmd *enc);
 
 /* hooks called from the shared driver code */
 void msm_vidc_std_prepare_fmt(struct msm_vidc_inst *inst, struct v4l2_format *f);
@@ -98,5 +134,11 @@ void msm_vidc_std_flush_done(struct msm_vidc_inst *inst, u32 flush_type);
 bool msm_vidc_std_force_reconfig(struct msm_vidc_inst *inst);
 void msm_vidc_std_dqbuf_done(struct msm_vidc_inst *inst, unsigned int index);
 void msm_vidc_std_session_error(struct msm_vidc_inst *inst);
+void msm_vidc_std_queue_sizes(struct msm_vidc_inst *inst,
+		enum v4l2_buf_type type, unsigned int sizes[]);
+void msm_vidc_std_streamon(struct msm_vidc_inst *inst, enum v4l2_buf_type type);
+struct vidc_frame_data;
+void msm_vidc_std_frame_data(struct msm_vidc_inst *inst,
+		struct msm_vidc_buffer *mbuf, struct vidc_frame_data *data);
 
 #endif
