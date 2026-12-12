@@ -17,6 +17,7 @@
 #include <linux/list.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/pm.h>
 #include <linux/slab.h>
 #include <linux/slimbus/slimbus.h>
 #include <linux/sort.h>
@@ -191,6 +192,59 @@ static void dslim_dev_release(struct device *dev)
 {
 }
 
+/*
+ * System sleep for the bound msm-5.4 driver. msm-5.4's SLIMbus bus type
+ * called slim_driver.suspend/resume from its system sleep callbacks; the
+ * wcd9xxx core uses them to mark itself asleep, so its interrupt thread
+ * waits for the resume instead of reading the codec over a bus that is
+ * not back yet. The device is a child of the upstream slim_device and
+ * so of the NGD controller: the PM core suspends it before the
+ * controller and resumes it after.
+ */
+static struct slim_driver *dslim_pm_driver(struct slim_device *sb)
+{
+	struct slim_driver *drv = NULL;
+	struct dslim_dev *d;
+
+	mutex_lock(&dslim_lock);
+	d = dslim_find_sb(sb);
+	if (d && d->bound && !d->probing)
+		drv = sb->driver;
+	mutex_unlock(&dslim_lock);
+	return drv;
+}
+
+static int dslim_pm_suspend(struct device *dev)
+{
+	struct slim_device *sb = to_slim_device(dev);
+	struct slim_driver *drv = dslim_pm_driver(sb);
+
+	if (!drv || !drv->suspend)
+		return 0;
+	dev_dbg(dev, "slim-compat: suspend\n");
+	return drv->suspend(sb, PMSG_SUSPEND);
+}
+
+static int dslim_pm_resume(struct device *dev)
+{
+	struct slim_device *sb = to_slim_device(dev);
+	struct slim_driver *drv = dslim_pm_driver(sb);
+
+	if (!drv || !drv->resume)
+		return 0;
+	dev_dbg(dev, "slim-compat: resume\n");
+	return drv->resume(sb);
+}
+
+static const struct dev_pm_ops dslim_pm_ops = {
+	SYSTEM_SLEEP_PM_OPS(dslim_pm_suspend, dslim_pm_resume)
+};
+
+static const struct device_type dslim_dev_type = {
+	.name = "slim_compat",
+	.pm = &dslim_pm_ops,
+};
+
 int dslim_up_probe(void *up, struct device *up_dev, void *up_ctrl,
 		   const char *name, const u8 *e_addr)
 {
@@ -228,6 +282,7 @@ int dslim_up_probe(void *up, struct device *up_dev, void *up_ctrl,
 	sb->dev.parent = up_dev;
 	sb->dev.of_node = up_dev->of_node;
 	sb->dev.release = dslim_dev_release;
+	sb->dev.type = &dslim_dev_type;
 	dev_set_name(&sb->dev, "%s", name);
 	ret = device_add(&sb->dev);
 	if (ret) {
