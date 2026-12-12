@@ -1257,6 +1257,35 @@ static void msm_vidc_std_hdr10_md(struct msm_vidc_inst *inst, u32 type,
 	}
 }
 
+/*
+ * MPEG-2 FBDs carry no usable crop: the frame's display rectangle comes in
+ * its output crop metadata, as the vendor client takes it.
+ */
+static void msm_vidc_std_output_crop(struct msm_vidc_inst *inst,
+		const u8 *data, u32 len)
+{
+	const struct msm_vidc_output_crop_payload *c;
+	u32 need = sizeof(u32) + offsetof(struct msm_vidc_output_crop_payload,
+		display_height) + sizeof(c->display_height);
+
+	if (get_v4l2_codec(inst) != V4L2_PIX_FMT_MPEG2 || len < need ||
+	    *(const u32 *)data != MSM_VIDC_EXTRADATA_OUTPUT_CROP)
+		return;
+	c = (const void *)(data + sizeof(u32));
+	if (!c->display_width || !c->display_height ||
+	    c->left + c->display_width > MSM_VIDC_STD_MAX_DIM ||
+	    c->top + c->display_height > MSM_VIDC_STD_MAX_DIM)
+		return;
+	inst->std.crop = (struct v4l2_rect){
+		.left = c->left,
+		.top = c->top,
+		.width = c->display_width,
+		.height = c->display_height,
+	};
+	inst->std.crop_valid = true;
+	inst->std.pending_crop_valid = false;
+}
+
 /* walk the frame's metadata (bounded by the buffer) */
 static void msm_vidc_std_parse_md(struct msm_vidc_inst *inst,
 		struct msm_vidc_buffer *mbuf)
@@ -1287,6 +1316,9 @@ static void msm_vidc_std_parse_md(struct msm_vidc_inst *inst,
 			mbuf->vvb.field = msm_vidc_std_field(
 				((const struct msm_vidc_interlace_payload *)
 				 h->data)->format);
+		else if (h->type == MSM_VIDC_EXTRADATA_INDEX)
+			msm_vidc_std_output_crop(inst, (const u8 *)h->data,
+				h->data_size);
 		else
 			msm_vidc_std_hdr10_md(inst, h->type, h->data,
 				h->data_size);
