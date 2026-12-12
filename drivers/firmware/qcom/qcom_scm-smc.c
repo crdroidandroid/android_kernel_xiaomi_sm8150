@@ -13,6 +13,10 @@
 #include <linux/firmware/qcom/qcom_tzmem.h>
 #include <linux/arm-smccc.h>
 #include <linux/dma-mapping.h>
+#include <linux/panic_notifier.h>
+#include <linux/percpu.h>
+#include <linux/nmi.h>
+#include <linux/sched.h>
 
 #include "qcom_scm.h"
 
@@ -38,19 +42,108 @@ static DEFINE_MUTEX(qcom_scm_lock);
 #define SCM_SMC_FIRST_REG_IDX	2
 #define SCM_SMC_LAST_REG_IDX	(SCM_SMC_FIRST_REG_IDX + SCM_SMC_N_REG_ARGS - 1)
 
+/*
+ * Which CPU is inside which secure world call. Some raphael freezes end in
+ * a hard lockup where one CPU no longer answers even a pseudo-NMI, so it
+ * cannot report itself. Each CPU keeps the call it is in (start time,
+ * function id, caller) and the last one it finished; the hard lockup
+ * report and panic print every CPU's record.
+ */
+struct scm_dbg_rec {
+	u64 start_ns;		/* 0 when not in a call */
+	unsigned long fn;
+	unsigned long a1;
+	pid_t pid;
+	char comm[TASK_COMM_LEN];
+	unsigned long last_fn;
+	u64 last_end_ns;
+	u32 last_us;
+	unsigned long calls;
+};
+
+static DEFINE_PER_CPU(struct scm_dbg_rec, scm_dbg);
+
+static void scm_dbg_print(int cpu, const struct scm_dbg_rec *r, u64 now,
+			  const char *why)
+{
+	u64 start = READ_ONCE(r->start_ns);
+
+	if (start)
+		pr_emerg("scm %s: cpu%d IN fn=%#lx (svc %#lx cmd %#lx) a1=%#lx for %llu ms, %s[%d]; calls=%lu\n",
+			 why, cpu, r->fn, (r->fn & 0xffff) >> 8, r->fn & 0xff,
+			 r->a1, div_u64(now - start, NSEC_PER_MSEC), r->comm,
+			 r->pid, r->calls);
+	else
+		pr_emerg("scm %s: cpu%d out; last fn=%#lx took %u us, ended %llu ms ago; calls=%lu\n",
+			 why, cpu, r->last_fn, r->last_us,
+			 r->last_end_ns ? div_u64(now - r->last_end_ns, NSEC_PER_MSEC) : 0,
+			 r->calls);
+}
+
+static struct notifier_block scm_dbg_panic_nb;
+
+static int scm_dbg_dump(struct notifier_block *nb, unsigned long ev, void *p)
+{
+	u64 now = ktime_get_mono_fast_ns();
+	int cpu;
+
+	for_each_possible_cpu(cpu)
+		scm_dbg_print(cpu, per_cpu_ptr(&scm_dbg, cpu), now,
+			      nb == &scm_dbg_panic_nb ? "panic" : "lockup");
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block scm_dbg_panic_nb = {
+	.notifier_call = scm_dbg_dump,
+	.priority = INT_MAX,
+};
+
+#ifdef CONFIG_HARDLOCKUP_DETECTOR_COUNTS_HRTIMER
+static struct notifier_block scm_dbg_lockup_nb = {
+	.notifier_call = scm_dbg_dump,
+};
+#endif
+
+static int __init scm_dbg_init(void)
+{
+	atomic_notifier_chain_register(&panic_notifier_list, &scm_dbg_panic_nb);
+#ifdef CONFIG_HARDLOCKUP_DETECTOR_COUNTS_HRTIMER
+	atomic_notifier_chain_register(&hardlockup_notifier_list,
+				       &scm_dbg_lockup_nb);
+#endif
+	return 0;
+}
+core_initcall(scm_dbg_init);
+
 static void __scm_smc_do_quirk(const struct arm_smccc_args *smc,
 			       struct arm_smccc_res *res)
 {
 	unsigned long a0 = smc->args[0];
 	struct arm_smccc_quirk quirk = { .id = ARM_SMCCC_QUIRK_QCOM_A6 };
+	struct scm_dbg_rec *r;
+	u64 t0;
 
 	quirk.state.a6 = 0;
 
 	do {
 		trace_scm_smc_request(a0, smc);
+		/* stay on this CPU for the one SMC so the record matches */
+		r = get_cpu_ptr(&scm_dbg);
+		r->fn = smc->args[0];
+		r->a1 = smc->args[1];
+		r->pid = current->pid;
+		memcpy(r->comm, current->comm, TASK_COMM_LEN);
+		t0 = ktime_get_mono_fast_ns();
+		smp_store_release(&r->start_ns, t0);
 		arm_smccc_smc_quirk(a0, smc->args[1], smc->args[2],
 				    smc->args[3], smc->args[4], smc->args[5],
 				    quirk.state.a6, smc->args[7], res, &quirk);
+		r->last_end_ns = ktime_get_mono_fast_ns();
+		r->last_fn = r->fn;
+		r->last_us = div_u64(r->last_end_ns - t0, NSEC_PER_USEC);
+		r->calls++;
+		WRITE_ONCE(r->start_ns, 0);
+		put_cpu_ptr(&scm_dbg);
 
 		if (res->a0 == QCOM_SCM_INTERRUPTED)
 			a0 = res->a0;
