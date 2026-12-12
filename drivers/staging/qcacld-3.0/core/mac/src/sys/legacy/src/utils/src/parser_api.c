@@ -1706,12 +1706,14 @@ populate_dot11f_vht_caps(struct mac_context *mac,
 		if (wlan_reg_is_24ghz_ch_freq(pe_session->curr_op_freq))
 			pDot11f->supportedChannelWidthSet = 0;
 
-		if (pe_session->ch_width < CH_WIDTH_80MHZ ||
-		    (pe_session->ch_width == CH_WIDTH_80MHZ &&
-		     wlan_mlme_get_max_curr_bw(
-				mac->pdev,
-				pe_session->curr_op_freq,
-				CH_WIDTH_160MHZ) < CH_WIDTH_160MHZ))
+		/*
+		 * Only claim 160/80+80 MHz when the session really runs at
+		 * 160 MHz. A STA that settled on 80 MHz (gStaPrefer80MHzOver160MHz,
+		 * or the AP's width) but still advertises 160 MHz makes a 160 MHz
+		 * AP send it 160 MHz PPDUs it cannot receive, leaving only 6 Mbps
+		 * legacy frames.
+		 */
+		if (pe_session->ch_width < CH_WIDTH_160MHZ)
 			pDot11f->supportedChannelWidthSet = 0;
 
 		if (pe_session->ht_config.adv_coding_cap)
@@ -1754,7 +1756,9 @@ populate_dot11f_vht_caps(struct mac_context *mac,
 		pDot11f->rxAntPattern = pe_session->vht_config.rx_antpattern;
 
 		pDot11f->txAntPattern = pe_session->vht_config.tx_antpattern;
+		/* Extended NSS BW support also signals 160 MHz (at reduced NSS). */
 		pDot11f->extended_nss_bw_supp =
+			pe_session->ch_width < CH_WIDTH_160MHZ ? 0 :
 			pe_session->vht_config.extended_nss_bw_supp;
 
 		pDot11f->maxAMPDULenExp =
