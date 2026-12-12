@@ -117,6 +117,12 @@ struct msm_vidc_std {
 	 */
 	struct v4l2_rect pending_crop;
 	bool pending_crop_valid;
+	/*
+	 * A sequence change moved CAPTURE between linear (split mode) and UBWC
+	 * (combined mode); the firmware mode follows when CAPTURE stops, see
+	 * msm_vidc_std_seq_changed().
+	 */
+	bool output_mode_pending;
 	u32 last_frame_w, last_frame_h;
 	/* UBWC CAPTURE was set by its generic QC08C/QC10C name */
 	bool cap_ubwc_generic;
