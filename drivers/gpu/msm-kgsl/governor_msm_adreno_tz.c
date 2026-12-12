@@ -60,8 +60,12 @@ static DEFINE_SPINLOCK(tz_lock);
 
 /* A negative value represents elapsed time minus the suspend start time minus one. */
 static atomic64_t suspend_clock;
-/* The high and low halves hold total and normalized busy time. */
-static atomic64_t load_samples;
+
+/* Accumulated microseconds since the last gpu_load read, under devfreq->lock. */
+struct adreno_load {
+	u64 total;
+	u64 busy;
+};
 
 static void tz_set_gpu_suspended(bool suspended)
 {
@@ -80,11 +84,19 @@ static ssize_t gpu_load_show(struct device *dev,
 		struct device_attribute *attr,
 		char *buf)
 {
-	u64 sample = atomic64_xchg(&load_samples, 0);
-	u32 total = upper_32_bits(sample);
-	u32 busy = lower_32_bits(sample);
+	struct devfreq *devfreq = to_devfreq(dev);
+	struct adreno_load *load;
+	u64 total, busy;
 
-	return sysfs_emit(buf, "%llu\n", total ? div_u64((u64)busy * 100, total) : 0);
+	mutex_lock(&devfreq->lock);
+	load = devfreq->governor_data;
+	total = load->total;
+	busy = load->busy;
+	load->total = 0;
+	load->busy = 0;
+	mutex_unlock(&devfreq->lock);
+
+	return sysfs_emit(buf, "%llu\n", total ? div64_u64(busy * 100, total) : 0);
 }
 
 /*
@@ -153,22 +165,12 @@ static const struct device_attribute *adreno_tz_attr_list[] = {
 static void compute_work_load(struct devfreq_dev_status *stats,
 		struct devfreq *devfreq)
 {
-	s64 old = atomic64_read(&load_samples), next;
+	struct adreno_load *load = devfreq->governor_data;
 	u64 busy = (u64)stats->busy_time * stats->current_frequency;
-	u64 total_sum, busy_sum;
 
 	do_div(busy, devfreq->profile->freq_table[0]);
-	do {
-		total_sum = (u64)upper_32_bits(old) + stats->total_time;
-		busy_sum = (u64)lower_32_bits(old) + busy;
-
-		/* Scale both counters together before either half wraps. */
-		while (total_sum > U32_MAX || busy_sum > U32_MAX) {
-			total_sum >>= 1;
-			busy_sum >>= 1;
-		}
-		next = (total_sum << 32) | busy_sum;
-	} while (!atomic64_try_cmpxchg(&load_samples, &old, next));
+	load->total += stats->total_time;
+	load->busy += busy;
 }
 
 /* Trap into the TrustZone, and call funcs there. */
@@ -380,7 +382,7 @@ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
 	int context_count = 0;
 	u64 busy_time;
 
-	if (!priv)
+	if (!priv || !devfreq->governor_data)
 		return 0;
 
 	/* keeps stats.private_data == NULL   */
@@ -525,11 +527,22 @@ static int __tz_init(struct devfreq *devfreq)
 
 static int tz_start(struct devfreq *devfreq)
 {
+	struct adreno_load *load;
 	int i, ret;
 
+	load = kzalloc(sizeof(*load), GFP_KERNEL);
+	if (!load)
+		return -ENOMEM;
+
+	mutex_lock(&devfreq->lock);
 	ret = __tz_init(devfreq);
-	if (ret)
+	if (!ret)
+		devfreq->governor_data = load;
+	mutex_unlock(&devfreq->lock);
+	if (ret) {
+		kfree(load);
 		return ret;
+	}
 
 	for (i = 0; adreno_tz_attr_list[i] != NULL; i++)
 		device_create_file(&devfreq->dev, adreno_tz_attr_list[i]);
@@ -544,8 +557,11 @@ static int tz_stop(struct devfreq *devfreq)
 	for (i = 0; adreno_tz_attr_list[i] != NULL; i++)
 		device_remove_file(&devfreq->dev, adreno_tz_attr_list[i]);
 
-	/* leaving the governor and cleaning the pointer to private data */
+	mutex_lock(&devfreq->lock);
+	kfree(devfreq->governor_data);
+	devfreq->governor_data = NULL;
 	devfreq->data = NULL;
+	mutex_unlock(&devfreq->lock);
 	return 0;
 }
 
