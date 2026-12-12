@@ -6889,8 +6889,15 @@ int msm_comm_qbuf_cache_operations(struct msm_vidc_inst *inst,
 					cache_op = SMEM_CACHE_CLEAN_INVALIDATE;
 				}
 			} else if (vb->type == OUTPUT_MPLANE) {
-				if (!i && inst->max_filled_len)
-					size = inst->max_filled_len;
+				/*
+				 * Bitstream: the whole buffer, not just the
+				 * largest frame so far. A cached dma-buf heap
+				 * zeroes new pages through the CPU and leaves
+				 * the lines dirty (ION flushed them at
+				 * allocation); a dirty line past the cleaned
+				 * range is written back over the firmware's
+				 * output and the frame reads zeros there.
+				 */
 			}
 		}
 
