@@ -2351,6 +2351,14 @@ void msm_venc_decide_bframe(struct msm_vidc_inst *inst)
 	if (num_mbs_per_sec > res->max_bframe_mbs_per_sec)
 		goto disable_bframe;
 
+	/*
+	 * Above 60 fps the firmware codes the first frame of a B-frame GOP
+	 * and then holds every following input without output, at any
+	 * resolution and input queue depth.
+	 */
+	if ((inst->clk_data.frame_rate >> 16) > 60)
+		goto disable_bframe;
+
 	ctrl = get_ctrl(inst,
 		V4L2_CID_MPEG_VIDC_VIDEO_HEVC_MAX_HIER_CODING_LAYER);
 	if (ctrl->val > 1)
