@@ -5,6 +5,7 @@
 #ifndef LINUX_NMI_H
 #define LINUX_NMI_H
 
+#include <linux/notifier.h>
 #include <linux/sched.h>
 #include <asm/irq.h>
 
@@ -97,6 +98,9 @@ static inline void arch_touch_nmi_watchdog(void) { }
 #if defined(CONFIG_HARDLOCKUP_DETECTOR_COUNTS_HRTIMER)
 void watchdog_hardlockup_touch_cpu(unsigned int cpu);
 void watchdog_hardlockup_check(unsigned int cpu, struct pt_regs *regs);
+
+/* Called with the stuck CPU as the action, from the lockup report. */
+extern struct atomic_notifier_head hardlockup_notifier_list;
 #endif
 
 #if defined(CONFIG_HARDLOCKUP_DETECTOR_PERF)

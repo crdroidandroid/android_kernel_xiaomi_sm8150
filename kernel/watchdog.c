@@ -112,6 +112,13 @@ static DEFINE_PER_CPU(bool, watchdog_hardlockup_warned);
 static DEFINE_PER_CPU(bool, watchdog_hardlockup_touched);
 static unsigned long hard_lockup_nmi_warn;
 
+/*
+ * Called with the stuck CPU's number right after a hard lockup is reported,
+ * before the NMI backtraces: lets firmware interfaces say what each CPU was
+ * doing in firmware, which a CPU stuck there cannot tell itself.
+ */
+ATOMIC_NOTIFIER_HEAD(hardlockup_notifier_list);
+
 notrace void arch_touch_nmi_watchdog(void)
 {
 	/*
@@ -194,6 +201,7 @@ void watchdog_hardlockup_check(unsigned int cpu, struct pt_regs *regs)
 		 * get the message about the lockup out.
 		 */
 		pr_emerg("Watchdog detected hard LOCKUP on cpu %d\n", cpu);
+		atomic_notifier_call_chain(&hardlockup_notifier_list, cpu, NULL);
 		printk_cpu_sync_get_irqsave(flags);
 
 		print_modules();
