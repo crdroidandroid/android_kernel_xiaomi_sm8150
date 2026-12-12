@@ -488,6 +488,13 @@ int msm_vidc_std_streamoff(struct msm_vidc_inst *inst,
 	rc2 = vb2_streamoff(&q->vb2_bufq, type);
 	mutex_unlock(&q->lock);
 
+	/* every CAPTURE buffer is back: the firmware mode may change now */
+	if (inst->session_type == MSM_VIDC_DECODER && type == OUTPUT_MPLANE &&
+	    inst->std.output_mode_pending) {
+		inst->std.output_mode_pending = false;
+		msm_vdec_update_stream_output_mode(inst);
+	}
+
 	/*
 	 * An encoder flush keeps the firmware session, so the frame after the
 	 * restart would be a P frame without parameter sets: ask for a sync
@@ -857,6 +864,16 @@ bool msm_vidc_std_defer_reconfig(struct msm_vidc_inst *inst,
 	return inst->std_api && inst->in_reconfig && !inst->std.reconfig_bufs;
 }
 
+/* the firmware output mode the current CAPTURE format asks for */
+static enum multi_stream msm_vidc_std_output_mode(struct msm_vidc_inst *inst)
+{
+	u32 format = inst->fmts[OUTPUT_PORT].v4l2_fmt.fmt.pix_mp.pixelformat;
+
+	return format == V4L2_PIX_FMT_NV12 ||
+		format == V4L2_PIX_FMT_SDE_Y_CBCR_H2V2_P010_VENUS ?
+		HAL_VIDEO_DECODER_SECONDARY : HAL_VIDEO_DECODER_PRIMARY;
+}
+
 /*
  * vb2_streamon() hands queued buffers to the driver before start_streaming().
  * During a resolution change the session is still started with the old
@@ -927,9 +944,20 @@ void msm_vidc_std_seq_changed(struct msm_vidc_inst *inst,
 	}
 	mutex_unlock(&inst->lock);
 
-	/* the DPB follows the bit depth too (TP10_UBWC for 10-bit) */
-	if (insufficient)
-		msm_vdec_update_stream_output_mode(inst);
+	/*
+	 * The DPB follows the bit depth too (TP10_UBWC for 10-bit). A change
+	 * between split (linear) and combined (UBWC) mode waits for CAPTURE to
+	 * stop: the buffers of the old sequence are still with the firmware,
+	 * and their FILL_BUFFER_DONEs are routed by the current mode, so with
+	 * the new one the flush would return OPBs and DPBs the driver can't
+	 * find (an interlaced sequence moving a linear client to UBWC).
+	 */
+	if (insufficient) {
+		if (msm_vidc_std_output_mode(inst) != inst->stream_output_mode)
+			inst->std.output_mode_pending = true;
+		else
+			msm_vdec_update_stream_output_mode(inst);
+	}
 
 	if (insufficient)
 		v4l2_event_queue_fh(&inst->event_handler, &src_change);
