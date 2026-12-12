@@ -26,6 +26,9 @@
 #define BIT_BYTE(nr)			((nr) / BITS_PER_BYTE)
 
 #define WCD9XXX_SYSTEM_RESUME_TIMEOUT_MS 100
+/* a status read that fails right after resume is retried this long */
+#define WCD9XXX_STATUS_READ_TRIES	10
+#define WCD9XXX_STATUS_READ_RETRY_MS	20
 
 #ifndef NO_IRQ
 #define NO_IRQ	(-1)
@@ -281,7 +284,7 @@ static void wcd9xxx_irq_dispatch(struct wcd9xxx_core_resource *wcd9xxx_res,
 static irqreturn_t wcd9xxx_irq_thread(int irq, void *data)
 {
 	int ret;
-	int i;
+	int i, tries;
 	struct intr_data irqdata;
 	char linebuf[128];
 	static DEFINE_RATELIMIT_STATE(ratelimit, 5 * HZ, 1);
@@ -319,16 +322,30 @@ static irqreturn_t wcd9xxx_irq_thread(int irq, void *data)
 		msleep(10);
 	}
 
-	memset(status, 0, sizeof(status));
-	ret = regmap_bulk_read(wcd9xxx_res->wcd_core_regmap,
-		wcd9xxx_res->intr_reg[WCD9XXX_INTR_STATUS_BASE],
-		status, num_irq_regs);
+	/*
+	 * The codec is read over SLIMbus. A read can fail for a moment, e.g.
+	 * while the bus controller is still resuming; retry before giving up
+	 * on the interrupt, which also carries headset jack detection.
+	 */
+	for (tries = 1; ; tries++) {
+		memset(status, 0, sizeof(status));
+		ret = regmap_bulk_read(wcd9xxx_res->wcd_core_regmap,
+			wcd9xxx_res->intr_reg[WCD9XXX_INTR_STATUS_BASE],
+			status, num_irq_regs);
+		if (ret >= 0 || tries >= WCD9XXX_STATUS_READ_TRIES)
+			break;
+		msleep(WCD9XXX_STATUS_READ_RETRY_MS);
+	}
 
 	if (ret < 0) {
 		dev_err(wcd9xxx_res->dev,
-				"Failed to read interrupt status: %d\n", ret);
+			"Failed to read interrupt status %d times: %d, codec interrupts (jack detection) disabled\n",
+			tries, ret);
 		goto err_disable_irq;
 	}
+	if (tries > 1)
+		dev_warn(wcd9xxx_res->dev,
+			 "interrupt status read OK after %d tries\n", tries);
 	/*
 	 * If status is 0 return without clearing.
 	 * status contains: HW status - masked interrupts
