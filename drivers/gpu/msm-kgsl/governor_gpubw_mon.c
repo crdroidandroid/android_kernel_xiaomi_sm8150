@@ -5,6 +5,7 @@
  */
 
 #include <linux/devfreq.h>
+#include <linux/math64.h>
 #include <linux/slab.h>
 
 #include "governor.h"
@@ -92,15 +93,16 @@ static u32 generate_hint(struct devfreq_msm_adreno_tz_data *priv, int buslevel,
 	int act_level;
 	int norm_max_cycles;
 	int norm_cycles;
-	int wait_active_percent;
+	u64 wait_active_percent = 0;
 	int gpu_percent;
 
 	norm_max_cycles = (unsigned int)(priv->bus.ram_time) /
 			(unsigned int) priv->bus.total_time;
 	norm_cycles = (unsigned int)(priv->bus.ram_time + priv->bus.ram_wait) /
 			(unsigned int) priv->bus.total_time;
-	wait_active_percent = (100 * (unsigned int)priv->bus.ram_wait) /
-			(unsigned int) priv->bus.ram_time;
+	if (priv->bus.ram_time)
+		wait_active_percent = div64_u64(priv->bus.ram_wait * 100,
+						priv->bus.ram_time);
 	gpu_percent = (100 * (unsigned int)priv->bus.gpu_time) /
 			(unsigned int) priv->bus.total_time;
 
