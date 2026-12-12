@@ -1236,6 +1236,60 @@ fail:
 	return  ret;
 }
 
+/*
+ * Wait for the ADSP to render the EOS sent by TRIGGER_STOP, so CMD_CLOSE
+ * doesn't cut off the queued audio. The EOS only renders while the ADM COPP
+ * and AFE port behind this stream are still running.
+ */
+static void msm_pcm_playback_wait_eos(struct snd_pcm_substream *substream)
+{
+	struct snd_pcm_runtime *runtime = substream->runtime;
+	struct msm_audio *prtd = runtime->private_data;
+	uint32_t timeout;
+
+	if (!prtd || !prtd->audio_client ||
+	    !test_bit(CMD_EOS, &prtd->cmd_pending))
+		return;
+
+	/* determine timeout length */
+	if (runtime->frame_bits == 0 || runtime->rate == 0) {
+		timeout = CMD_EOS_MIN_TIMEOUT_LENGTH;
+	} else {
+		timeout = (runtime->period_size *
+				CMD_EOS_TIMEOUT_MULTIPLIER) /
+				((runtime->frame_bits / 8) *
+				 runtime->rate);
+		if (timeout < CMD_EOS_MIN_TIMEOUT_LENGTH)
+			timeout = CMD_EOS_MIN_TIMEOUT_LENGTH;
+	}
+	pr_debug("%s: CMD_EOS timeout is %d\n", __func__, timeout);
+
+	if (!wait_event_timeout(the_locks.eos_wait,
+				!test_bit(CMD_EOS, &prtd->cmd_pending),
+				timeout)) {
+		pr_err("%s: CMD_EOS failed, cmd_pending 0x%lx\n",
+		       __func__, prtd->cmd_pending);
+		/* don't wait for it again in close */
+		clear_bit(CMD_EOS, &prtd->cmd_pending);
+	}
+}
+
+/*
+ * On 4.14 the DPCM core closed the front end before its back ends, so
+ * msm_pcm_playback_close() waited for the EOS while the COPP was still up.
+ * Upstream DPCM shuts the back ends down first, so the deep-buffer EOS
+ * (still ~2 periods of queued audio to render) never arrived and close
+ * stalled for the whole timeout. The front end's hw_free still runs before
+ * the back ends' hw_free and shutdown: wait for it here.
+ */
+static int msm_pcm_hw_free(struct snd_pcm_substream *substream)
+{
+	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK &&
+	    substream->runtime->private_data)
+		msm_pcm_playback_wait_eos(substream);
+	return 0;
+}
+
 static int msm_pcm_playback_close(struct snd_pcm_substream *substream)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
@@ -1244,9 +1298,7 @@ static int msm_pcm_playback_close(struct snd_pcm_substream *substream)
 	struct snd_soc_component *component =
 			snd_soc_rtdcom_lookup(soc_prtd, DRV_NAME);
 	struct msm_plat_data *pdata;
-	uint32_t timeout;
 	int dir = 0;
-	int ret = 0;
 	int close_ret;
 	int port_id = 0, copp_idx = -1;
 	bool found = false;
@@ -1276,25 +1328,8 @@ static int msm_pcm_playback_close(struct snd_pcm_substream *substream)
 			if (pdata->perf_mode == LOW_LATENCY_PCM_MODE)
 				apr_end_rx_rt(prtd->audio_client->apr);
 		}
-		/* determine timeout length */
-		if (runtime->frame_bits == 0 || runtime->rate == 0) {
-			timeout = CMD_EOS_MIN_TIMEOUT_LENGTH;
-		} else {
-			timeout = (runtime->period_size *
-					CMD_EOS_TIMEOUT_MULTIPLIER) /
-					((runtime->frame_bits / 8) *
-					 runtime->rate);
-			if (timeout < CMD_EOS_MIN_TIMEOUT_LENGTH)
-				timeout = CMD_EOS_MIN_TIMEOUT_LENGTH;
-		}
-		pr_debug("%s: CMD_EOS timeout is %d\n", __func__, timeout);
-
-		ret = wait_event_timeout(the_locks.eos_wait,
-					 !test_bit(CMD_EOS, &prtd->cmd_pending),
-					 timeout);
-		if (!ret)
-			pr_err("%s: CMD_EOS failed, cmd_pending 0x%lx\n",
-			       __func__, prtd->cmd_pending);
+		/* normally already done in hw_free, see msm_pcm_hw_free() */
+		msm_pcm_playback_wait_eos(substream);
 		WRITE_ONCE(prtd->closing, true);
 		WRITE_ONCE(prtd->substream, NULL);
 		close_ret = q6asm_cmd(prtd->audio_client, CMD_CLOSE);
@@ -1677,6 +1712,7 @@ static const struct audio_compat_pcm_ops msm_pcm_ops = {
 	.open           = msm_pcm_open,
 	.copy_user	= msm_pcm_copy,
 	.hw_params	= msm_pcm_hw_params,
+	.hw_free	= msm_pcm_hw_free,
 	.close          = msm_pcm_close,
 	.ioctl          = msm_pcm_ioctl,
 #if IS_ENABLED(CONFIG_AUDIO_QGKI)
