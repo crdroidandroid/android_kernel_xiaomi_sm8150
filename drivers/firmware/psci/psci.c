@@ -12,6 +12,7 @@
 #include <linux/debugfs.h>
 #include <linux/errno.h>
 #include <linux/linkage.h>
+#include <linux/nmi.h>
 #include <linux/of.h>
 #include <linux/pm.h>
 #include <linux/printk.h>
@@ -475,6 +476,57 @@ late_initcall(psci_debugfs_init)
 #endif
 
 #ifdef CONFIG_CPU_IDLE
+/*
+ * The idle power state each CPU has asked the firmware for and since when,
+ * for the hard lockup report: a CPU that never comes back from CPU_SUSPEND
+ * cannot answer a pseudo-NMI, the same as one stuck in a secure call.
+ */
+struct psci_idle_rec {
+	u64 since_ns;		/* 0 when not in CPU_SUSPEND */
+	u32 state;
+	u32 last_state;
+	u64 last_exit_ns;
+};
+
+static DEFINE_PER_CPU(struct psci_idle_rec, psci_idle_rec);
+
+#ifdef CONFIG_HARDLOCKUP_DETECTOR_COUNTS_HRTIMER
+static int psci_idle_lockup(struct notifier_block *nb, unsigned long stuck,
+			    void *unused)
+{
+	u64 now = ktime_get_mono_fast_ns();
+	int cpu;
+
+	for_each_possible_cpu(cpu) {
+		struct psci_idle_rec *r = per_cpu_ptr(&psci_idle_rec, cpu);
+		u64 since = READ_ONCE(r->since_ns);
+
+		if (since)
+			pr_emerg("psci lockup: cpu%d IN CPU_SUSPEND %#x for %llu ms\n",
+				 cpu, READ_ONCE(r->state),
+				 div_u64(now - since, NSEC_PER_MSEC));
+		else
+			pr_emerg("psci lockup: cpu%d out; last state %#x left %llu ms ago\n",
+				 cpu, READ_ONCE(r->last_state),
+				 r->last_exit_ns ?
+				 div_u64(now - READ_ONCE(r->last_exit_ns), NSEC_PER_MSEC) : 0);
+	}
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block psci_idle_lockup_nb = {
+	.notifier_call = psci_idle_lockup,
+};
+
+static int __init psci_idle_rec_init(void)
+{
+	atomic_notifier_chain_register(&hardlockup_notifier_list,
+				       &psci_idle_lockup_nb);
+	return 0;
+}
+core_initcall(psci_idle_rec_init);
+#endif
+
 static noinstr int psci_suspend_finisher(unsigned long state)
 {
 	u32 power_state = state;
@@ -487,7 +539,11 @@ static noinstr int psci_suspend_finisher(unsigned long state)
 
 int psci_cpu_suspend_enter(u32 state)
 {
+	struct psci_idle_rec *r = this_cpu_ptr(&psci_idle_rec);
 	int ret;
+
+	r->state = state;
+	WRITE_ONCE(r->since_ns, ktime_get_mono_fast_ns());
 
 	if (!psci_power_state_loses_context(state)) {
 		struct arm_cpuidle_irq_context context;
@@ -510,6 +566,9 @@ int psci_cpu_suspend_enter(u32 state)
 			ct_cpuidle_exit();
 	}
 
+	r->last_state = state;
+	r->last_exit_ns = ktime_get_mono_fast_ns();
+	WRITE_ONCE(r->since_ns, 0);
 	return ret;
 }
 #endif
