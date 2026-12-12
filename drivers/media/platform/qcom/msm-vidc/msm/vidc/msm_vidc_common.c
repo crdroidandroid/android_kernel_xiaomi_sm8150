@@ -6053,6 +6053,18 @@ int msm_vidc_check_scaling_supported(struct msm_vidc_inst *inst)
 	output_height = f->fmt.pix_mp.height;
 	output_width = f->fmt.pix_mp.width;
 
+	/*
+	 * A quarter turn (VPE rotation) gives a bitstream of the transposed
+	 * size: compare the input against it un-rotated, or every rotated
+	 * session reads as scaling.
+	 */
+	if (is_encode_session(inst)) {
+		struct v4l2_ctrl *rotation = get_ctrl(inst, V4L2_CID_ROTATE);
+
+		if (rotation->val == 90 || rotation->val == 270)
+			swap(output_width, output_height);
+	}
+
 	if (!input_height || !input_width || !output_height || !output_width) {
 		s_vpr_e(inst->sid, "Invalid : Input height = %d width = %d",
 			input_height, input_width);
