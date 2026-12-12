@@ -38,7 +38,7 @@ void nmi_trigger_cpumask_backtrace(const cpumask_t *mask,
 				   int exclude_cpu,
 				   void (*raise)(cpumask_t *mask))
 {
-	int i, this_cpu = get_cpu();
+	int i, timeout_ms, this_cpu = get_cpu();
 
 	if (test_and_set_bit(0, &backtrace_flag)) {
 		/*
@@ -69,13 +69,24 @@ void nmi_trigger_cpumask_backtrace(const cpumask_t *mask,
 		raise(to_cpumask(backtrace_mask));
 	}
 
-	/* Wait for up to 10 seconds for all CPUs to do the backtrace */
-	for (i = 0; i < 10 * 1000; i++) {
+	/*
+	 * Wait for up to 10 seconds for all CPUs to do the backtrace, but only
+	 * half a second from the lockup detectors (hard IRQ or NMI context):
+	 * CPUs that answer do so within milliseconds, and a CPU stuck where
+	 * it cannot take the NMI never will. Waiting longer only delays the
+	 * hard lockup panic until a hardware watchdog resets the SoC first,
+	 * and the panic and its pstore dump are lost.
+	 */
+	timeout_ms = (in_hardirq() || in_nmi()) ? 500 : 10 * 1000;
+	for (i = 0; i < timeout_ms; i++) {
 		if (cpumask_empty(to_cpumask(backtrace_mask)))
 			break;
 		mdelay(1);
 		touch_softlockup_watchdog();
 	}
+	if (!cpumask_empty(to_cpumask(backtrace_mask)))
+		pr_emerg("NMI backtrace: no answer from CPUs %*pbl in %d ms\n",
+			 nr_cpumask_bits, to_cpumask(backtrace_mask), timeout_ms);
 	nmi_backtrace_stall_check(to_cpumask(backtrace_mask));
 
 	/*
