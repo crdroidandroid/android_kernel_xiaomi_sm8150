@@ -2746,12 +2746,25 @@ static ssize_t double_tap_store(struct kobject *kobj,
 				size_t count)
 {
 	int rc, val;
+	static const char *fts_gesture_on = "01 20";
+	char gesture_result[16] = { 0 };
 
 	rc = kstrtoint(buf, 10, &val);
 	if (rc)
 		return -EINVAL;
 
 	fts_info->gesture_enabled = !!val;
+
+	if (fts_info->gesture_enabled) {
+		fts_gesture_mask_store(fts_info->dev, NULL, fts_gesture_on,
+				       strlen(fts_gesture_on));
+		fts_gesture_mask_show(fts_info->dev, NULL, gesture_result);
+		if (strncmp("{ 00000000 }", gesture_result,
+			    sizeof("{ 00000000 }") - 1)) {
+			logError(1, "%s %s:store gesture mask error\n", tag,
+				 __func__);
+		}
+	}
 
 	return count;
 }
