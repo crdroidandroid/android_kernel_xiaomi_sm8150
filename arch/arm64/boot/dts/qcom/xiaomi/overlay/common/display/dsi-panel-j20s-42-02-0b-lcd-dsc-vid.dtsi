@@ -222,14 +222,14 @@
 						15 00 00 00 00 00 02 FF 10
 						39 01 00 00 00 00 03 51 0E A0];
 				qcom,mdss-dsi-dispparam-lcd-hbm-l1-on-command-state = "dsi_lp_mode";
-				qcom,mdss-dsi-dispparam-lcd-hbm-l2-on-command = [
+				qcom,mdss-dsi-dispparam-hbm-fod-on-command = [
 						15 00 00 00 00 00 02 FF 10
 						39 01 00 00 00 00 03 51 FF FF];
-				qcom,mdss-dsi-dispparam-lcd-hbm-l2-on-command-state = "dsi_lp_mode";
-				qcom,mdss-dsi-dispparam-lcd-hbm-off-command = [
+				qcom,mdss-dsi-dispparam-hbm-fod-on-command-state = "dsi_lp_mode";
+				qcom,mdss-dsi-dispparam-hbm-fod-off-command = [
 						15 00 00 00 00 00 02 FF 10
 						39 01 00 00 00 00 03 51 0D B5];
-				qcom,mdss-dsi-dispparam-lcd-hbm-off-command-state = "dsi_lp_mode";
+				qcom,mdss-dsi-dispparam-hbm-fod-off-command-state = "dsi_lp_mode";
 
 				qcom,mdss-dsi-h-sync-pulse = <1>;
 				qcom,compression-mode = "dsc";
