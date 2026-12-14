@@ -1650,14 +1650,14 @@ static void glink_spi_rx_close_ack(struct glink_spi *glink, unsigned int lcid)
 	kref_put(&channel->refcount, glink_spi_channel_release);
 }
 
-static int glink_spi_send(struct rpmsg_endpoint *ept, const void *data, int len)
+static int glink_spi_send(struct rpmsg_endpoint *ept, void *data, int len)
 {
 	struct glink_channel *channel = to_glink_channel(ept);
 
 	return __glink_spi_send(channel, data, len, true);
 }
 
-static int glink_spi_trysend(struct rpmsg_endpoint *ept, const void *data, int len)
+static int glink_spi_trysend(struct rpmsg_endpoint *ept, void *data, int len)
 {
 	struct glink_channel *channel = to_glink_channel(ept);
 
