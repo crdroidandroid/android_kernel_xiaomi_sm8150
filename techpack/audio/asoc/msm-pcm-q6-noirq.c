@@ -35,6 +35,10 @@
 #include "msm-pcm-q6-v2.h"
 #include "msm-pcm-routing-v2.h"
 
+/* Preserve msm-5.4's backend interface number without changing ALSA's UAPI. */
+#ifndef SNDRV_HWDEP_IFACE_AUDIO_BE
+#define SNDRV_HWDEP_IFACE_AUDIO_BE 27
+#endif
 
 #define DRV_NAME "msm-pcm-q6-noirq"
 
@@ -460,7 +464,7 @@ static int msm_pcm_trigger(struct snd_pcm_substream *substream, int cmd)
 	return ret;
 }
 
-#if IS_ENABLED(CONFIG_AUDIO_QGKI)
+#if (IS_ENABLED(CONFIG_AUDIO_QGKI) || IS_ENABLED(CONFIG_RAPHAEL_AUDIO_TECHPACK))
 static int msm_pcm_mmap_fd(struct snd_pcm_substream *substream,
 			   struct snd_pcm_mmap_fd *mmap_fd)
 {
@@ -542,7 +546,7 @@ static int msm_pcm_ioctl(struct snd_pcm_substream *substream,
 	return snd_pcm_lib_ioctl(substream, cmd, arg);
 }
 
-#if IS_ENABLED(CONFIG_COMPAT) && IS_ENABLED(CONFIG_AUDIO_QGKI)
+#if IS_ENABLED(CONFIG_COMPAT) && (IS_ENABLED(CONFIG_AUDIO_QGKI) || IS_ENABLED(CONFIG_RAPHAEL_AUDIO_TECHPACK))
 static int msm_pcm_compat_ioctl(struct snd_pcm_substream *substream,
 				unsigned int cmd, void *arg)
 {
@@ -716,7 +720,7 @@ static int msm_pcm_close(struct snd_pcm_substream *substream)
 	return 0;
 }
 
-#if IS_ENABLED(CONFIG_AUDIO_QGKI)
+#if (IS_ENABLED(CONFIG_AUDIO_QGKI) || IS_ENABLED(CONFIG_RAPHAEL_AUDIO_TECHPACK))
 static int msm_pcm_set_volume(struct msm_audio *prtd, uint32_t volume)
 {
 	int rc = 0;
@@ -1248,7 +1252,7 @@ static int msm_pcm_add_app_type_controls(struct snd_soc_pcm_runtime *rtd)
 	return 0;
 }
 
-#if IS_ENABLED(CONFIG_AUDIO_QGKI)
+#if (IS_ENABLED(CONFIG_AUDIO_QGKI) || IS_ENABLED(CONFIG_RAPHAEL_AUDIO_TECHPACK))
 static int msm_pcm_hwdep_ioctl(struct snd_hwdep *hw, struct file *file,
 			       unsigned int cmd, unsigned long arg)
 {
@@ -1402,7 +1406,7 @@ static const struct audio_compat_pcm_ops msm_pcm_ops = {
 	.copy_user      = msm_pcm_copy,
 	.hw_params	= msm_pcm_hw_params,
 	.ioctl          = msm_pcm_ioctl,
-#if IS_ENABLED(CONFIG_COMPAT) && IS_ENABLED(CONFIG_AUDIO_QGKI)
+#if IS_ENABLED(CONFIG_COMPAT) && (IS_ENABLED(CONFIG_AUDIO_QGKI) || IS_ENABLED(CONFIG_RAPHAEL_AUDIO_TECHPACK))
 	.compat_ioctl   = msm_pcm_compat_ioctl,
 #endif
 	.trigger        = msm_pcm_trigger,
