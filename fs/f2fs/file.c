@@ -3574,7 +3574,12 @@ static int f2fs_ioc_set_pin_file(struct file *filp, unsigned long arg)
 		goto done;
 	}
 
-	if (F2FS_HAS_BLOCKS(inode)) {
+	/*
+	 * Only zoned devices need the file to be pinned before it gets blocks.
+	 * uncrypt pins a fully written non-A/B OTA package so f2fs GC can't
+	 * move it before recovery reads it through the block map.
+	 */
+	if (f2fs_sb_has_blkzoned(sbi) && F2FS_HAS_BLOCKS(inode)) {
 		ret = -EFBIG;
 		goto out;
 	}
