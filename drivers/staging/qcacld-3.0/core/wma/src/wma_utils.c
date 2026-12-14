@@ -2305,15 +2305,6 @@ static int __wma_unified_radio_tx_power_level_stats_event_handler(
 							 fixed_param->radio_id;
 	tx_power_level_values = (uint8_t *) param_tlvs->tx_time_per_power_level;
 
-	if (rs_results->total_num_tx_power_levels &&
-	    fixed_param->total_num_tx_power_levels >
-		rs_results->total_num_tx_power_levels) {
-		wma_err("excess tx_power buffers:%d, total_num_tx_power_levels:%d",
-			 fixed_param->total_num_tx_power_levels,
-			 rs_results->total_num_tx_power_levels);
-		return -EINVAL;
-	}
-
 	rs_results->total_num_tx_power_levels =
 				fixed_param->total_num_tx_power_levels;
 	if (!rs_results->total_num_tx_power_levels) {
@@ -2334,9 +2325,16 @@ static int __wma_unified_radio_tx_power_level_stats_event_handler(
 	}
 
 	if (!rs_results->tx_time_per_power_level) {
+		/*
+		 * Allocate once for the worst case: total_num_tx_power_levels
+		 * may differ between events of the same radio, and later events
+		 * fill the buffer incrementally via power_level_offset. Do not
+		 * free/realloc per event or previously received fragments are
+		 * lost.
+		 */
 		rs_results->tx_time_per_power_level =
 			qdf_mem_malloc(sizeof(uint32_t) *
-				       rs_results->total_num_tx_power_levels);
+				       max_total_num_tx_power_levels);
 		if (!rs_results->tx_time_per_power_level) {
 			/* In error case, atleast send the radio stats without
 			 * tx_power_level stats
