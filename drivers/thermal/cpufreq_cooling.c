@@ -499,13 +499,14 @@ static int cpufreq_set_cur_state(struct thermal_cooling_device *cdev,
 
 /**
  * __cpufreq_cooling_register - helper function to create cpufreq cooling device
+ * @prefix: first part of the cooling device name
  * @np: a valid struct device_node to the cooling device tree node
  * @policy: cpufreq policy
  * Normally this should be same as cpufreq policy->related_cpus.
  * @em: Energy Model of the cpufreq policy
  *
  * This interface function registers the cpufreq cooling device with the name
- * "cpufreq-%s". This API can support multiple instances of cpufreq
+ * "<prefix>-%s". This API can support multiple instances of cpufreq
  * cooling devices. It also gives the opportunity to link the cooling device
  * with a device tree node, in order to bind it via the thermal DT code.
  *
@@ -513,7 +514,7 @@ static int cpufreq_set_cur_state(struct thermal_cooling_device *cdev,
  * on failure, it returns a corresponding ERR_PTR().
  */
 static struct thermal_cooling_device *
-__cpufreq_cooling_register(struct device_node *np,
+__cpufreq_cooling_register(const char *prefix, struct device_node *np,
 			struct cpufreq_policy *policy,
 			struct em_perf_domain *em)
 {
@@ -589,7 +590,7 @@ __cpufreq_cooling_register(struct device_node *np,
 	}
 
 	cdev = ERR_PTR(-ENOMEM);
-	name = kasprintf(GFP_KERNEL, "cpufreq-%s", dev_name(dev));
+	name = kasprintf(GFP_KERNEL, "%s-%s", prefix, dev_name(dev));
 	if (!name)
 		goto remove_qos_req;
 
@@ -625,9 +626,30 @@ free_cdev:
 struct thermal_cooling_device *
 cpufreq_cooling_register(struct cpufreq_policy *policy)
 {
-	return __cpufreq_cooling_register(NULL, policy, NULL);
+	return __cpufreq_cooling_register("cpufreq", NULL, policy, NULL);
 }
 EXPORT_SYMBOL_GPL(cpufreq_cooling_register);
+
+/**
+ * cpufreq_user_cooling_register - create a cooling device for user space.
+ * @policy: cpufreq policy
+ *
+ * The thermal core sets a cooling device to the deepest state its kernel zones
+ * ask for and forgets any state written through sysfs. This registers a second
+ * cooling device, "user-cpufreq-%s", for a user space thermal daemon. No zone
+ * can bind to it and it has its own frequency QoS request, so the lower of the
+ * kernel's and the daemon's limits applies.
+ *
+ * Return: a valid struct thermal_cooling_device pointer on success,
+ * on failure, it returns a corresponding ERR_PTR().
+ */
+struct thermal_cooling_device *
+cpufreq_user_cooling_register(struct cpufreq_policy *policy)
+{
+	return __cpufreq_cooling_register("user-cpufreq", NULL, policy,
+					  em_cpu_get(policy->cpu));
+}
+EXPORT_SYMBOL_GPL(cpufreq_user_cooling_register);
 
 /**
  * of_cpufreq_cooling_register - function to create cpufreq cooling device.
@@ -660,7 +682,7 @@ of_cpufreq_cooling_register(struct cpufreq_policy *policy)
 	if (of_property_present(np, "#cooling-cells")) {
 		struct em_perf_domain *em = em_cpu_get(policy->cpu);
 
-		cdev = __cpufreq_cooling_register(np, policy, em);
+		cdev = __cpufreq_cooling_register("cpufreq", np, policy, em);
 		if (IS_ERR(cdev)) {
 			pr_err("cpufreq_cooling: cpu%d failed to register as cooling device: %ld\n",
 			       policy->cpu, PTR_ERR(cdev));

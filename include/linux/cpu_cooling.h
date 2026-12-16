@@ -27,6 +27,13 @@ struct thermal_cooling_device *
 cpufreq_cooling_register(struct cpufreq_policy *policy);
 
 /**
+ * cpufreq_user_cooling_register - create a cooling device for user space.
+ * @policy: cpufreq policy.
+ */
+struct thermal_cooling_device *
+cpufreq_user_cooling_register(struct cpufreq_policy *policy);
+
+/**
  * cpufreq_cooling_unregister - function to remove cpufreq cooling device.
  * @cdev: thermal cooling device pointer.
  */
@@ -42,6 +49,12 @@ of_cpufreq_cooling_register(struct cpufreq_policy *policy);
 #else /* !CONFIG_CPU_FREQ_THERMAL */
 static inline struct thermal_cooling_device *
 cpufreq_cooling_register(struct cpufreq_policy *policy)
+{
+	return ERR_PTR(-ENOSYS);
+}
+
+static inline struct thermal_cooling_device *
+cpufreq_user_cooling_register(struct cpufreq_policy *policy)
 {
 	return ERR_PTR(-ENOSYS);
 }

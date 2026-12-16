@@ -5,6 +5,7 @@
 
 #include <linux/bitfield.h>
 #include <linux/clk-provider.h>
+#include <linux/cpu_cooling.h>
 #include <linux/cpufreq.h>
 #include <linux/init.h>
 #include <linux/interconnect.h>
@@ -59,6 +60,7 @@ struct qcom_cpufreq_data {
 	struct delayed_work throttle_work;
 	struct cpufreq_policy *policy;
 	struct clk_hw cpu_clk;
+	struct thermal_cooling_device *user_cdev;
 
 	bool per_core_dcvs;
 };
@@ -600,6 +602,8 @@ static void qcom_cpufreq_hw_cpu_exit(struct cpufreq_policy *policy)
 	struct device *cpu_dev = get_cpu_device(policy->cpu);
 	struct qcom_cpufreq_data *data = policy->driver_data;
 
+	cpufreq_cooling_unregister(data->user_cdev);
+	data->user_cdev = NULL;
 	dev_pm_opp_remove_all_dynamic(cpu_dev);
 	dev_pm_opp_of_cpumask_remove_table(policy->related_cpus);
 	qcom_cpufreq_hw_lmh_exit(data);
@@ -619,6 +623,16 @@ static void qcom_cpufreq_ready(struct cpufreq_policy *policy)
 
 	if (data->throttle_irq >= 0)
 		enable_irq(data->throttle_irq);
+
+	/* Also called when the policy comes back online; register it once. */
+	if (!data->user_cdev) {
+		data->user_cdev = cpufreq_user_cooling_register(policy);
+		if (IS_ERR(data->user_cdev)) {
+			pr_err("cpu%u: no user space cooling device: %ld\n",
+			       policy->cpu, PTR_ERR(data->user_cdev));
+			data->user_cdev = NULL;
+		}
+	}
 }
 
 static struct freq_attr *qcom_cpufreq_hw_attr[] = {
