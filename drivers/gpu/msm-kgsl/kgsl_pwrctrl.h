@@ -19,11 +19,13 @@
 /**
  * enum kgsl_cooling_id - Sources of a thermal power level limit
  * @KGSL_COOLING_USER: thermal-devfreq-0 (user space daemons)
- * @KGSL_COOLING_GUARD: kgsl-thermal-guard (the kernel's GPU, skin and BCL zones)
+ * @KGSL_COOLING_GUARD: kgsl-thermal-guard (the kernel's GPU and skin zones)
+ * @KGSL_COOLING_BCL: kgsl-bcl-guard (the battery current limit zones)
  */
 enum kgsl_cooling_id {
 	KGSL_COOLING_USER,
 	KGSL_COOLING_GUARD,
+	KGSL_COOLING_BCL,
 	KGSL_COOLING_MAX,
 };
 
@@ -210,8 +212,8 @@ struct kgsl_pwrctrl {
 	u32 pmqos_max_pwrlevel;
 	/* cooling_dev: Handle to thermal cooling dev */
 	struct thermal_cooling_device *cooling_dev;
-	/** @guard_cdev: Cooling device for the kernel's own thermal zones */
-	struct thermal_cooling_device *guard_cdev;
+	/** @guard_cdev: Cooling devices for the kernel's own thermal zones */
+	struct thermal_cooling_device *guard_cdev[KGSL_COOLING_MAX];
 	/** @cooling_level: Power level limit asked for by each cooling device */
 	u32 cooling_level[KGSL_COOLING_MAX];
 	/** @cooling_lock: Serialises @cooling_level against @thermal_pwrlevel */

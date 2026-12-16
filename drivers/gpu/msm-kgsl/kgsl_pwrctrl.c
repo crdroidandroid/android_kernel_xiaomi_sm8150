@@ -2273,14 +2273,16 @@ static int kgsl_cooling_get_max_state(struct thermal_cooling_device *cooling_dev
 }
 
 /*
- * KGSL has two cooling devices. thermal-devfreq-0 belongs to user space
- * (mi_thermald, thermal-engine); kgsl-thermal-guard belongs to the
- * kernel's own GPU, skin and BCL zones. The thermal core sets
+ * KGSL has three cooling devices. thermal-devfreq-0 belongs to user space
+ * (the thermal HAL or daemon), kgsl-thermal-guard to the kernel's own GPU
+ * and skin zones, kgsl-bcl-guard to the BCL zones. The thermal core sets
  * a cooling device to the deepest state its kernel zones ask for, and
  * to 0 once they all let go, so a kernel zone sharing thermal-devfreq-0
  * with a user space daemon would overwrite the daemon's limit, even
- * raise the clock above it. Keep one request per cooling device and
- * apply the slowest of them.
+ * raise the clock above it. BCL is separate because step_wise steps from
+ * the current state: a GPU or skin zone sharing a device with BCL would
+ * step up from the droop limit and keep it after the droop is over. Keep
+ * one request per cooling device and apply the slowest of them.
  */
 static int kgsl_cooling_get(struct thermal_cooling_device *cooling_dev,
 		enum kgsl_cooling_id id, unsigned long *state)
@@ -2304,8 +2306,9 @@ static int kgsl_cooling_set(struct thermal_cooling_device *cooling_dev,
 
 	spin_lock(&pwr->cooling_lock);
 	WRITE_ONCE(pwr->cooling_level[id], state);
-	level = max(pwr->cooling_level[KGSL_COOLING_USER],
-		    pwr->cooling_level[KGSL_COOLING_GUARD]);
+	level = max3(pwr->cooling_level[KGSL_COOLING_USER],
+		     pwr->cooling_level[KGSL_COOLING_GUARD],
+		     pwr->cooling_level[KGSL_COOLING_BCL]);
 	changed = level != pwr->thermal_pwrlevel;
 	if (changed)
 		WRITE_ONCE(pwr->thermal_pwrlevel, level);
@@ -2355,33 +2358,51 @@ static const struct thermal_cooling_device_ops kgsl_guard_cooling_ops = {
 	.set_cur_state = kgsl_guard_set_cur_state,
 };
 
-/*
- * The guard is registered against the kgsl-thermal-guard child node, so
- * DT cooling maps pick it by phandle. Without that node there is no
- * guard, as before. A registration failure only loses the kernel zones;
- * user space keeps throttling through thermal-devfreq-0.
- */
-static void register_thermal_guard(struct kgsl_device *device, struct device_node *np)
+static int kgsl_bcl_get_cur_state(struct thermal_cooling_device *cooling_dev,
+		unsigned long *state)
 {
-	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
+	return kgsl_cooling_get(cooling_dev, KGSL_COOLING_BCL, state);
+}
+
+static int kgsl_bcl_set_cur_state(struct thermal_cooling_device *cooling_dev,
+		unsigned long state)
+{
+	return kgsl_cooling_set(cooling_dev, KGSL_COOLING_BCL, state);
+}
+
+static const struct thermal_cooling_device_ops kgsl_bcl_cooling_ops = {
+	.get_max_state = kgsl_cooling_get_max_state,
+	.get_cur_state = kgsl_bcl_get_cur_state,
+	.set_cur_state = kgsl_bcl_set_cur_state,
+};
+
+/*
+ * A guard is registered against the child node of the same name, so DT
+ * cooling maps pick it by phandle. Without that node there is no guard, as
+ * before. A registration failure only loses the zones bound to it; user
+ * space keeps throttling through thermal-devfreq-0.
+ */
+static void register_thermal_guard(struct kgsl_device *device, struct device_node *np,
+		enum kgsl_cooling_id id, const char *name,
+		const struct thermal_cooling_device_ops *ops)
+{
 	struct thermal_cooling_device *cdev;
 	struct device_node *child;
 
-	child = of_get_child_by_name(np, "kgsl-thermal-guard");
+	child = of_get_child_by_name(np, name);
 	if (!child)
 		return;
 
-	cdev = thermal_of_cooling_device_register(child, "kgsl-thermal-guard",
-			device, &kgsl_guard_cooling_ops);
+	cdev = thermal_of_cooling_device_register(child, name, device, ops);
 	if (IS_ERR(cdev)) {
-		dev_err(device->dev, "Unable to register the thermal guard: %ld\n",
+		dev_err(device->dev, "Unable to register %s: %ld\n", name,
 			PTR_ERR(cdev));
 		of_node_put(child);
 		return;
 	}
 
 	/* The cooling device keeps pointing at the node; put it on close */
-	pwr->guard_cdev = cdev;
+	device->pwrctrl.guard_cdev[id] = cdev;
 }
 
 static int register_thermal_cooling_device(struct kgsl_device *device, struct device_node *np)
@@ -2408,7 +2429,10 @@ static int register_thermal_cooling_device(struct kgsl_device *device, struct de
 		goto err;
 	}
 
-	register_thermal_guard(device, np);
+	register_thermal_guard(device, np, KGSL_COOLING_GUARD,
+			"kgsl-thermal-guard", &kgsl_guard_cooling_ops);
+	register_thermal_guard(device, np, KGSL_COOLING_BCL,
+			"kgsl-bcl-guard", &kgsl_bcl_cooling_ops);
 
 	return 0;
 
@@ -2566,16 +2590,21 @@ err:
 void kgsl_pwrctrl_close(struct kgsl_device *device)
 {
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
+	int i;
 
 	sysfs_remove_bin_file(&device->dev->kobj, &bin_attr_gpu_trans_stat);
 
 	pwr->power_flags = 0;
 
-	if (pwr->guard_cdev) {
-		struct device_node *np = pwr->guard_cdev->np;
+	for (i = 0; i < KGSL_COOLING_MAX; i++) {
+		struct device_node *np;
 
-		thermal_cooling_device_unregister(pwr->guard_cdev);
-		pwr->guard_cdev = NULL;
+		if (!pwr->guard_cdev[i])
+			continue;
+
+		np = pwr->guard_cdev[i]->np;
+		thermal_cooling_device_unregister(pwr->guard_cdev[i]);
+		pwr->guard_cdev[i] = NULL;
 		of_node_put(np);
 	}
 

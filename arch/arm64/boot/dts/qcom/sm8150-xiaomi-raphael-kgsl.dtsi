@@ -40,7 +40,7 @@
 		qcom,min-access-length = <32>;
 		qcom,ubwc-mode = <3>;
 		qcom,tzone-names = "gpuss-0-usr", "gpuss-1-usr";
-		/* thermal-devfreq-0: user space (mi_thermald) and BCL */
+		/* thermal-devfreq-0: user space (thermal HAL or daemon) */
 		#cooling-cells = <2>;
 
 		clocks = <&gpucc GPU_CC_CXO_CLK>,
@@ -69,12 +69,17 @@
 		};
 
 		/*
-		 * kgsl-thermal-guard: the kernel's GPU, skin and BCL zones. KGSL
-		 * applies the slower of the two cooling devices, so neither
-		 * side can undo the other's limit. State N caps the GPU at
-		 * power level N (0 = no limit; the last state is the lowest level).
+		 * kgsl-thermal-guard: the kernel's GPU and skin zones.
+		 * kgsl-bcl-guard: the battery current limit zones. KGSL applies
+		 * the slowest of these and the user space cooling device, so
+		 * none can undo another's limit. State N caps the GPU at power
+		 * level N (0 = no limit; the last state is the lowest level).
 		 */
 		kgsl_thermal_guard: kgsl-thermal-guard {
+			#cooling-cells = <2>;
+		};
+
+		kgsl_bcl_guard: kgsl-bcl-guard {
 			#cooling-cells = <2>;
 		};
 
