@@ -1109,6 +1109,11 @@ include-$(CONFIG_KMSAN)		+= scripts/Makefile.kmsan
 include-$(CONFIG_UBSAN)		+= scripts/Makefile.ubsan
 include-$(CONFIG_KCOV)		+= scripts/Makefile.kcov
 include-$(CONFIG_RANDSTRUCT)	+= scripts/Makefile.randstruct
+# Default to the in-tree AutoFDO profile (Google ACK base merged with raphael device samples)
+ifdef CONFIG_AUTOFDO_CLANG
+CLANG_AUTOFDO_PROFILE ?= $(abs_srctree)/gki/aarch64/afdo/kernel.afdo
+export CLANG_AUTOFDO_PROFILE
+endif
 include-$(CONFIG_AUTOFDO_CLANG)	+= scripts/Makefile.autofdo
 include-$(CONFIG_GCC_PLUGINS)	+= scripts/Makefile.gcc-plugins
 
