@@ -88,3 +88,7 @@ We use the following command to perform the conversion.
          --profile=kernel.autofdo --format=extbinary --use_fs_discriminator \
          --out=kernel.afdo --prof_sym_list=false
 ```
+
+## raphael device profile (this fork)
+
+kernel.afdo here is **not** the stock ACK profile. It is the Google 6.12.96 ACK profile (weight 1) merged with AutoFDO samples collected on this device (Redmi K20 Pro, SM8150) via PMU pseudo-NMI sampling (weight ~1/2 of ACK total): everyday UI + app install/download (LZ4/f2fs), Bluetooth A2DP audio, and GPU/gaming (KGSL) workloads. The kernel Makefile defaults CLANG_AUTOFDO_PROFILE to this file, so ROM builds consume it automatically.
