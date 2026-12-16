@@ -2274,8 +2274,8 @@ static int kgsl_cooling_get_max_state(struct thermal_cooling_device *cooling_dev
 
 /*
  * KGSL has two cooling devices. thermal-devfreq-0 belongs to user space
- * (mi_thermald, thermal-engine) and the BCL zones; kgsl-thermal-guard
- * belongs to the kernel's own GPU and skin zones. The thermal core sets
+ * (mi_thermald, thermal-engine); kgsl-thermal-guard belongs to the
+ * kernel's own GPU, skin and BCL zones. The thermal core sets
  * a cooling device to the deepest state its kernel zones ask for, and
  * to 0 once they all let go, so a kernel zone sharing thermal-devfreq-0
  * with a user space daemon would overwrite the daemon's limit, even
@@ -2359,7 +2359,7 @@ static const struct thermal_cooling_device_ops kgsl_guard_cooling_ops = {
  * The guard is registered against the kgsl-thermal-guard child node, so
  * DT cooling maps pick it by phandle. Without that node there is no
  * guard, as before. A registration failure only loses the kernel zones;
- * user space and BCL keep throttling through thermal-devfreq-0.
+ * user space keeps throttling through thermal-devfreq-0.
  */
 static void register_thermal_guard(struct kgsl_device *device, struct device_node *np)
 {

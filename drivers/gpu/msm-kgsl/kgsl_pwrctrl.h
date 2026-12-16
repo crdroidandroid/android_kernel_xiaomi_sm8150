@@ -18,8 +18,8 @@
 
 /**
  * enum kgsl_cooling_id - Sources of a thermal power level limit
- * @KGSL_COOLING_USER: thermal-devfreq-0 (user space daemons, BCL zones)
- * @KGSL_COOLING_GUARD: kgsl-thermal-guard (the kernel's GPU and skin zones)
+ * @KGSL_COOLING_USER: thermal-devfreq-0 (user space daemons)
+ * @KGSL_COOLING_GUARD: kgsl-thermal-guard (the kernel's GPU, skin and BCL zones)
  */
 enum kgsl_cooling_id {
 	KGSL_COOLING_USER,

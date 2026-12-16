@@ -81,7 +81,7 @@
 
 				vbat_gpu0 {
 					trip = <&b_bcl_lvl0>;
-					cooling-device = <&kgsl_3d0 2 2>;
+					cooling-device = <&kgsl_thermal_guard 2 2>;
 				};
 			};
 		};
@@ -112,7 +112,7 @@
 
 				vbat_gpu1 {
 					trip = <&b_bcl_lvl1>;
-					cooling-device = <&kgsl_3d0 4 4>;
+					cooling-device = <&kgsl_thermal_guard 4 4>;
 				};
 			};
 		};
@@ -133,8 +133,8 @@
 			cooling-maps {
 				vbat_gpu2 {
 					trip = <&b_bcl_lvl2>;
-					cooling-device = <&kgsl_3d0 THERMAL_NO_LIMIT
-								THERMAL_NO_LIMIT>;
+					cooling-device = <&kgsl_thermal_guard
+							  THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 				};
 			};
 		};

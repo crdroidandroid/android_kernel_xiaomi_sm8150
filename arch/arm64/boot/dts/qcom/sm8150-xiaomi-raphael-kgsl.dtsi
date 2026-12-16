@@ -69,7 +69,7 @@
 		};
 
 		/*
-		 * kgsl-thermal-guard: the kernel's GPU and skin zones. KGSL
+		 * kgsl-thermal-guard: the kernel's GPU, skin and BCL zones. KGSL
 		 * applies the slower of the two cooling devices, so neither
 		 * side can undo the other's limit. State N caps the GPU at
 		 * power level N (0 = no limit; the last state is the lowest level).
