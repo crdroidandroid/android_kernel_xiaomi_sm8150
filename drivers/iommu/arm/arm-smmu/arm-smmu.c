@@ -472,12 +472,21 @@ static irqreturn_t arm_smmu_context_fault(int irq, void *dev)
 	static DEFINE_RATELIMIT_STATE(rs, DEFAULT_RATELIMIT_INTERVAL,
 				      DEFAULT_RATELIMIT_BURST);
 	int idx = smmu_domain->cfg.cbndx;
-	int ret;
+	irqreturn_t irq_ret = IRQ_NONE;
+	int ret, rpm;
+
+	/*
+	 * The handler can be threaded: keep the SMMU powered until it is done.
+	 * 0 means it is already off, < 0 that it does not use runtime PM.
+	 */
+	rpm = pm_runtime_get_if_active(smmu->dev);
+	if (!rpm)
+		return IRQ_NONE;
 
 	arm_smmu_read_context_fault_info(smmu, idx, &cfi);
 
 	if (!(cfi.fsr & ARM_SMMU_CB_FSR_FAULT))
-		return IRQ_NONE;
+		goto out;
 
 	ret = report_iommu_fault(&smmu_domain->domain, NULL, cfi.iova,
 		cfi.fsynr & ARM_SMMU_CB_FSYNR0_WNR ? IOMMU_FAULT_WRITE : IOMMU_FAULT_READ);
@@ -486,7 +495,11 @@ static irqreturn_t arm_smmu_context_fault(int irq, void *dev)
 		arm_smmu_print_context_fault_info(smmu, idx, &cfi);
 
 	arm_smmu_cb_write(smmu, idx, ARM_SMMU_CB_FSR, cfi.fsr);
-	return IRQ_HANDLED;
+	irq_ret = IRQ_HANDLED;
+out:
+	if (rpm > 0)
+		arm_smmu_rpm_put(smmu);
+	return irq_ret;
 }
 
 static irqreturn_t arm_smmu_global_fault(int irq, void *dev)
