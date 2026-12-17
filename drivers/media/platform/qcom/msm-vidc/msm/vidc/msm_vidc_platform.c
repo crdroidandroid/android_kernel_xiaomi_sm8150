@@ -2140,10 +2140,10 @@ static struct msm_vidc_platform_data sm8150_data = {
  */
 static struct msm_vidc_codec_capability sdmmagpie_capabilities[] = {
 	/* {cap_type, domains, codecs, min, max, step_size, default_value,} */
-	{CAP_FRAME_WIDTH, DOMAINS_ALL, CODECS_ALL, 128, 4096, 1, 1920},
-	{CAP_FRAME_HEIGHT, DOMAINS_ALL, CODECS_ALL, 128, 4096, 1, 1080},
+	{CAP_FRAME_WIDTH, DOMAINS_ALL, CODECS_ALL, 96, 4096, 1, 1920},
+	{CAP_FRAME_HEIGHT, DOMAINS_ALL, CODECS_ALL, 96, 4096, 1, 1080},
 	/* (8192 * 4320) / 256 */
-	{CAP_MBS_PER_FRAME, DOMAINS_ALL, CODECS_ALL, 64, 36864, 1, 36864},
+	{CAP_MBS_PER_FRAME, DOMAINS_ALL, CODECS_ALL, 36, 36864, 1, 36864},
 	/* ((1920 * 1088) / 256) * 960 fps */
 	{CAP_MBS_PER_SECOND, DOMAINS_ALL, CODECS_ALL, 64, 6220800, 1, 6220800},
 	{CAP_FRAMERATE, DOMAINS_ALL, CODECS_ALL, 1, 960, 1, 30},
@@ -2173,10 +2173,10 @@ static struct msm_vidc_codec_capability sdmmagpie_capabilities[] = {
 	{CAP_MAX_VIDEOCORES, DOMAINS_ALL, CODECS_ALL, 0, 1, 1, 1},
 
 	/* VP8 specific */
-	{CAP_FRAME_WIDTH, ENC|DEC, VP8, 128, 4096, 1, 1920},
-	{CAP_FRAME_HEIGHT, ENC|DEC, VP8, 128, 4096, 1, 1080},
+	{CAP_FRAME_WIDTH, ENC|DEC, VP8, 96, 4096, 1, 1920},
+	{CAP_FRAME_HEIGHT, ENC|DEC, VP8, 96, 4096, 1, 1080},
 	/* (4096 * 2304) / 256 */
-	{CAP_MBS_PER_FRAME, ENC|DEC, VP8, 64, 36864, 1, 8160},
+	{CAP_MBS_PER_FRAME, ENC|DEC, VP8, 36, 36864, 1, 8160},
 	/* ((4096 * 2304) / 256) * 120 */
 	{CAP_MBS_PER_SECOND, ENC|DEC, VP8, 64, 4423680, 1, 244800},
 	{CAP_BFRAME, ENC, VP8, 0, 0, 1, 0},
