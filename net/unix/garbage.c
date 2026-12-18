@@ -173,6 +173,7 @@ static void unix_del_edge(struct scm_fp_list *fpl, struct unix_edge *edge)
 	if (!vertex->out_degree) {
 		edge->predecessor->vertex = NULL;
 		list_move_tail(&vertex->entry, &fpl->vertices);
+		list_del(&vertex->scc_entry);
 	}
 }
 
@@ -314,9 +315,6 @@ void unix_peek_fpl(struct scm_fp_list *fpl)
 	static DEFINE_SPINLOCK(unix_peek_lock);
 
 	if (!fpl || !fpl->count_unix)
-		return;
-
-	if (!READ_ONCE(gc_in_progress))
 		return;
 
 	/* Invalidate the final refcnt check in unix_vertex_dead(). */
