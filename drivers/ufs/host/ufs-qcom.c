@@ -753,36 +753,31 @@ static int ufs_qcom_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
 	if (status == PRE_CHANGE)
 		return 0;
 
-	if (ufs_qcom_is_link_off(hba)) {
+	if (!ufs_qcom_is_link_active(hba)) {
+		ufs_qcom_disable_lane_clks(host);
 		/*
-		 * Disable the tx/rx lane symbol clocks before PHY is
-		 * powered down as the PLL source should be disabled
-		 * after downstream clocks are disabled.
+		 * With the link in hibern8 setup_clocks() keeps the PHY powered:
+		 * gate it here so its reference clocks don't keep CXO voted.
 		 */
-		ufs_qcom_disable_lane_clks(host);
-		phy_power_off(phy);
-
-		/* reset the connected UFS device during power down */
-		if (host->device_reset) {
-			ufs_qcom_device_reset_ctrl(hba, true);
-			/*
-			 * After sending the SSU command, asserting the rst_n
-			 * line causes the device firmware to wake up and
-			 * execute its reset routine.
-			 *
-			 * During this process, the device may draw current
-			 * beyond the permissible limit for low-power mode (LPM).
-			 * A 10ms delay, based on experimental observations,
-			 * allows the UFS device to complete its hardware reset
-			 * before transitioning the power rail to LPM.
-			 */
-			usleep_range(10000, 11000);
-		}
-
-	} else if (!ufs_qcom_is_link_active(hba)) {
-		ufs_qcom_disable_lane_clks(host);
-		if (pm_op == UFS_SYSTEM_PM)
+		if (!ufs_qcom_is_link_off(hba) && pm_op == UFS_SYSTEM_PM)
 			qcom_qmp_ufs_phy_hibern8_suspend(phy);
+	}
+
+	/* reset the connected UFS device during power down */
+	if (ufs_qcom_is_link_off(hba) && host->device_reset) {
+		ufs_qcom_device_reset_ctrl(hba, true);
+		/*
+		 * After sending the SSU command, asserting the rst_n
+		 * line causes the device firmware to wake up and
+		 * execute its reset routine.
+		 *
+		 * During this process, the device may draw current
+		 * beyond the permissible limit for low-power mode (LPM).
+		 * A 10ms delay, based on experimental observations,
+		 * allows the UFS device to complete its hardware reset
+		 * before transitioning the power rail to LPM.
+		 */
+		usleep_range(10000, 11000);
 	}
 
 	return ufs_qcom_ice_suspend(host);
@@ -794,30 +789,18 @@ static int ufs_qcom_resume(struct ufs_hba *hba, enum ufs_pm_op pm_op)
 	struct phy *phy = host->generic_phy;
 	int err;
 
-	if (ufs_qcom_is_link_off(hba)) {
-		err = phy_power_on(phy);
-		if (err) {
-			dev_err(hba->dev, "%s: failed PHY power on: %d\n",
-				__func__, err);
-			return err;
-		}
-
-		err = ufs_qcom_enable_lane_clks(host);
-		if (err)
-			return err;
-
-	} else if (!ufs_qcom_is_link_active(hba)) {
+	if (!ufs_qcom_is_link_active(hba) && !ufs_qcom_is_link_off(hba)) {
 		err = qcom_qmp_ufs_phy_hibern8_resume(phy);
 		if (err) {
 			dev_err(hba->dev, "%s: PHY hibern8 resume: %d\n",
 				__func__, err);
 			return err;
 		}
-
-		err = ufs_qcom_enable_lane_clks(host);
-		if (err)
-			return err;
 	}
+
+	err = ufs_qcom_enable_lane_clks(host);
+	if (err)
+		return err;
 
 	return ufs_qcom_ice_resume(host);
 }
@@ -1143,12 +1126,20 @@ static void ufs_qcom_set_caps(struct ufs_hba *hba)
  * @on: If true, enable clocks else disable them.
  * @status: PRE_CHANGE or POST_CHANGE notify
  *
+ * There are certain clocks which comes from the PHY so it needs
+ * to be managed together along with controller clocks which also
+ * provides a better power saving. Hence keep phy_power_off/on calls
+ * in ufs_qcom_setup_clocks, so that PHY's regulators & clks can be
+ * turned on/off along with UFS's clocks.
+ *
  * Return: 0 on success, non-zero on failure.
  */
 static int ufs_qcom_setup_clocks(struct ufs_hba *hba, bool on,
 				 enum ufs_notify_change_status status)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct phy *phy;
+	int err;
 
 	/*
 	 * In case ufs_qcom_init() is not yet done, simply ignore.
@@ -1157,6 +1148,8 @@ static int ufs_qcom_setup_clocks(struct ufs_hba *hba, bool on,
 	 */
 	if (!host)
 		return 0;
+
+	phy = host->generic_phy;
 
 	switch (status) {
 	case PRE_CHANGE:
@@ -1167,10 +1160,32 @@ static int ufs_qcom_setup_clocks(struct ufs_hba *hba, bool on,
 				/* disable device ref_clk */
 				ufs_qcom_dev_ref_clk_ctrl(host, false);
 			}
+
+			/*
+			 * Only power the PHY down with the link off. Clock
+			 * gating leaves the link in hibern8; on sm8150 a PHY
+			 * power cycle under it ends in PA errors and a host
+			 * reset on every ungate.
+			 */
+			if (ufs_qcom_is_link_off(hba)) {
+				err = phy_power_off(phy);
+				if (err) {
+					dev_err(hba->dev, "phy power off failed, ret=%d\n", err);
+					return err;
+				}
+			}
 		}
 		break;
 	case POST_CHANGE:
 		if (on) {
+			if (!phy->power_count) {
+				err = phy_power_on(phy);
+				if (err) {
+					dev_err(hba->dev, "phy power on failed, ret = %d\n", err);
+					return err;
+				}
+			}
+
 			/* enable the device ref clock for HS mode*/
 			if (ufshcd_is_hs_mode(&hba->pwr_info))
 				ufs_qcom_dev_ref_clk_ctrl(host, true);

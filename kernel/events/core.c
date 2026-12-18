@@ -1212,7 +1212,7 @@ void perf_pmu_enable(struct pmu *pmu)
 
 bool perf_pmu_enabled(struct pmu *pmu)
 {
-	int *count = &this_cpc(pmu)->pmu_disable_count;
+	int *count = this_cpu_ptr(pmu->pmu_disable_count);
 	return *count == 0;
 }
 
