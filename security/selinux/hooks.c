@@ -3878,7 +3878,8 @@ static int selinux_mmap_file(struct file *file,
 	}
 
 	return file_map_prot_check(file, prot,
-				   (flags & MAP_TYPE) == MAP_SHARED);
+				   (flags & MAP_TYPE) == MAP_SHARED ||
+				   (flags & MAP_TYPE) == MAP_SHARED_VALIDATE);
 }
 
 static int selinux_file_mprotect(struct vm_area_struct *vma,
