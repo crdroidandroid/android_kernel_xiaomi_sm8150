@@ -236,15 +236,26 @@ FIXTURE_SETUP(heap_recycle)
 {
 	char path[256];
 	long pagesize = sysconf(_SC_PAGESIZE);
+	uint32_t probe_in_fd = UINT32_MAX, probe_out_fd = UINT32_MAX;
+	uint64_t probe_out_len;
 
 	ASSERT_GT(pagesize, 0);
 	self->page_size = (size_t)pagesize;
+	probe_out_len = self->page_size;
 
 	snprintf(path, sizeof(path), "%s/%s", DEVPATH, variant->heap_name);
 	self->heap_fd = open(path, O_RDONLY | O_CLOEXEC);
 	if (self->heap_fd < 0 && errno == ENOENT)
 		SKIP(return, "Heap %s not present", path);
 	ASSERT_GE(self->heap_fd, 0);
+
+	if (dmabuf_heap_recycle_raw(self->heap_fd, O_RDWR | O_CLOEXEC, EMPTY_HEAP_FLAGS,
+				    1, &probe_in_fd, 1, &probe_out_len, &probe_out_fd) < 0 &&
+	    (errno == EOPNOTSUPP || errno == ENOTTY)) {
+		close(self->heap_fd);
+		self->heap_fd = -1;
+		SKIP(return, "Heap %s does not support DMA_HEAP_IOCTL_RECYCLE", path);
+	}
 }
 
 FIXTURE_TEARDOWN(heap_recycle)

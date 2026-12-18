@@ -14,6 +14,7 @@
   __alloc_skb
   alloc_workqueue
   alt_cb_patch_nops
+  android_rvh_probe_register
   anon_inode_getfd
   anon_inode_getfile
   arc4_crypt
@@ -27,6 +28,7 @@
   __arm_smccc_smc
   atomic_notifier_chain_register
   autoremove_wake_function
+  available_idle_cpu
   backlight_device_register
   backlight_device_unregister
   bcmp
@@ -171,6 +173,8 @@
   _copy_from_iter
   __copy_overflow
   _copy_to_iter
+  __cpu_active_mask
+  cpu_busy_with_softirqs
   cpufreq_cpu_get
   cpufreq_cpu_get_raw
   cpufreq_cpu_put
@@ -188,6 +192,9 @@
   __cpu_online_mask
   __cpu_possible_mask
   __cpu_present_mask
+  cpu_scale
+  cpus_read_lock
+  cpus_read_unlock
   cpu_topology
   crc32_be
   __crc32c_le
@@ -1004,6 +1011,7 @@
   __hid_register_driver
   hid_safe_input_report
   hid_unregister_driver
+  housekeeping_cpumask
   hrtimer_active
   hrtimer_cancel
   hrtimer_forward
@@ -2090,6 +2098,8 @@
   srcu_notifier_chain_unregister
   sscanf
   __stack_chk_fail
+  static_key_disable
+  static_key_enable
   static_key_slow_inc
   strcasecmp
   strchr
@@ -2168,12 +2178,18 @@
   trace_event_raw_init
   trace_event_reg
   trace_handle_return
+  __traceiter_android_rvh_find_lowest_rq
+  __traceiter_android_rvh_get_nohz_timer_target
+  __traceiter_android_rvh_select_task_rq_rt
   __traceiter_android_vh_vb2_plane_fill_v4l2_plane
   __traceiter_gpu_mem_total
   __traceiter_mmap_lock_acquire_returned
   __traceiter_mmap_lock_released
   __traceiter_mmap_lock_start_locking
   trace_output_call
+  __tracepoint_android_rvh_find_lowest_rq
+  __tracepoint_android_rvh_get_nohz_timer_target
+  __tracepoint_android_rvh_select_task_rq_rt
   __tracepoint_android_vh_vb2_plane_fill_v4l2_plane
   __tracepoint_gpu_mem_total
   __tracepoint_mmap_lock_acquire_returned
@@ -2237,6 +2253,7 @@
   uart_get_baud_rate
   uart_get_divisor
   uart_update_timeout
+  uclamp_eff_value
   ucsi_create
   ucsi_destroy
   ucsi_get_drvdata

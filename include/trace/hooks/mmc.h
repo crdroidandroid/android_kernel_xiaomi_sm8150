@@ -22,6 +22,10 @@ DECLARE_HOOK(android_vh_mmc_attach_sd,
 	TP_PROTO(struct mmc_host *host, int err),
 	TP_ARGS(host, err));
 
+DECLARE_HOOK(android_vh_mmc_sd_init_card,
+	TP_PROTO(struct mmc_host *host, int err),
+	TP_ARGS(host, err));
+
 DECLARE_HOOK(android_vh_sdhci_get_cd,
 	TP_PROTO(struct sdhci_host *host),
 	TP_ARGS(host));

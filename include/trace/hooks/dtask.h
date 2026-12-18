@@ -77,6 +77,19 @@ DECLARE_HOOK(android_vh_dpm_wait_finish,
 	TP_PROTO(struct device *dev),
 	TP_ARGS(dev));
 
+DECLARE_HOOK(android_vh_rpm_suspend_wait_start,
+	TP_PROTO(struct device *dev),
+	TP_ARGS(dev));
+DECLARE_HOOK(android_vh_rpm_suspend_wait_finish,
+	TP_PROTO(struct device *dev),
+	TP_ARGS(dev));
+DECLARE_HOOK(android_vh_rpm_resume_wait_start,
+	TP_PROTO(struct device *dev),
+	TP_ARGS(dev));
+DECLARE_HOOK(android_vh_rpm_resume_wait_finish,
+	TP_PROTO(struct device *dev),
+	TP_ARGS(dev));
+
 struct irq_desc;
 DECLARE_HOOK(android_vh_sync_irq_wait_start,
 	TP_PROTO(struct irq_desc *desc),

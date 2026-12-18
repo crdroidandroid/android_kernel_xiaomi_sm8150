@@ -791,6 +791,8 @@ static unsigned long count_shadow_nodes(struct shrinker *shrinker,
 #endif
 		pages = node_present_pages(sc->nid);
 
+	trace_android_vh_count_shadow_nodes(sc, &pages);
+
 	max_nodes = pages >> (XA_CHUNK_SHIFT - 3);
 
 	if (nodes <= max_nodes)
