@@ -652,11 +652,11 @@ static void ssg_prepare_request(struct request *rq)
 		if (ssg_blkcg_check_boost(rqi->blkg))
 			rqi->rq_type = BOOST;
 		rcu_read_unlock();
-
+		/* Remember the charge even if the command flags change. */
+		rqi->async_write = ssg_op_is_async_write(rq->cmd_flags);
+		if (rqi->async_write)
+			atomic_inc(&ssg->async_write_rqs);
 	}
-
-	if (ssg_op_is_async_write(rq->cmd_flags))
-		atomic_inc(&ssg->async_write_rqs);
 }
 
 static void ssg_finish_request(struct request *rq)
@@ -674,13 +674,11 @@ static void ssg_finish_request(struct request *rq)
 	if (likely(rqi)) {
 		rqi->tgid = 0;
 		rqi->rq_type = RQ_TYPE_UNKNOWN;
+		if (rqi->async_write)
+			atomic_dec(&ssg->async_write_rqs);
 		ssg_blkcg_dec_rq(rqi->blkg);
 		rqi->blkg = NULL;
-
 	}
-
-	if (ssg_op_is_async_write(rq->cmd_flags))
-		atomic_dec(&ssg->async_write_rqs);
 }
 
 static bool ssg_has_work(struct blk_mq_hw_ctx *hctx)

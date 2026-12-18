@@ -22,6 +22,7 @@ struct ssg_request_info {
 	int rq_type;
 	sector_t sector;
 	unsigned int data_size;
+	bool async_write;
 
 	struct blkcg_gq *blkg;
 
