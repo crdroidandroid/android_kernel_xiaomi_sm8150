@@ -136,7 +136,11 @@
 		vin-supply = <&vph_pwr>;
 	};
 
-	/* Panel VCI enable on GPIO 99, left on by the bootloader (5.4: disp_vci_vreg) */
+	/*
+	 * Panel VCI enable on GPIO 99, left on by the bootloader (5.4:
+	 * disp_vci_vreg). The panel driver switches it through its vcie
+	 * supply entry, as on the stock kernel.
+	 */
 	disp_vci_vreg: disp-vci-regulator {
 		compatible = "regulator-fixed";
 		regulator-name = "disp_vci_vreg";
@@ -144,7 +148,6 @@
 		enable-active-high;
 		startup-delay-us = <4000>;
 		regulator-boot-on;
-		regulator-always-on;
 	};
 
 	reserved-memory {
