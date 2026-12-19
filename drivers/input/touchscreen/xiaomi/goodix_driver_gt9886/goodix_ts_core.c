@@ -2085,8 +2085,18 @@ static int goodix_ts_pm_suspend(struct device *dev)
 		enable_irq_wake(core_data->irq);
 	}
 
-	core_data->tp_already_suspend = true;
 	reinit_completion(&core_data->pm_resume_completion);
+	core_data->tp_already_suspend = true;
+	/*
+	 * A gesture IRQ thread that started before the flag was set still
+	 * reads the IC. Let it finish now, while the i2c controller's IRQ is
+	 * enabled. Otherwise suspend_device_irqs() disables that IRQ, every
+	 * transfer times out (2 s each, ~100 of them with the doze retries)
+	 * and synchronize_irq() on our wake IRQ holds the whole suspend --
+	 * and the power key -- for ~3.5 minutes. Later IRQs see the flag and
+	 * defer to sleep_work.
+	 */
+	synchronize_irq(core_data->irq);
 
 	return 0;
 }
