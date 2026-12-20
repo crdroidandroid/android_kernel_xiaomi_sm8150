@@ -6701,6 +6701,8 @@ static const struct bpf_raw_tp_null_args raw_tp_null_args[] = {
 	{ "mm_page_pcpu_drain", 0x1 },
 	/* .. from mm_page event class */
 	{ "mm_page_alloc_zone_locked", 0x1 },
+	/* neigh */
+	{ "neigh_create", 0x4000 },
 	/* netfs */
 	{ "netfs_failure", 0x10 },
 	/* power */
@@ -6919,6 +6921,9 @@ bool btf_ctx_access(int off, int size, enum bpf_access_type type,
 			/* Is the current arg IS_ERR? */
 			if (raw_tp_null_args[i].mask & (0x2ULL << (arg * 4)))
 				ptr_err_raw_tp = true;
+			/* It can be NULL, and programs that do not check it have to load */
+			if (raw_tp_null_args[i].mask & (0x4ULL << (arg * 4)))
+				info->reg_type = PTR_TO_BTF_ID | PTR_UNTRUSTED;
 			break;
 		}
 		/* If we don't know NULL-ness specification and the tracepoint
@@ -8096,14 +8101,9 @@ struct btf *btf_get_by_fd(int fd)
 	struct btf *btf;
 	CLASS(fd, f)(fd);
 
-	if (fd_empty(f))
-		return ERR_PTR(-EBADF);
-
-	if (fd_file(f)->f_op != &btf_fops)
-		return ERR_PTR(-EINVAL);
-
-	btf = fd_file(f)->private_data;
-	refcount_inc(&btf->refcnt);
+	btf = __btf_get_by_fd(f);
+	if (!IS_ERR(btf))
+		refcount_inc(&btf->refcnt);
 
 	return btf;
 }

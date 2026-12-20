@@ -73,6 +73,8 @@ DECLARE_KVM_NVHE_PER_CPU(struct kvm_cpu_context, kvm_hyp_ctxt);
 
 static bool vgic_present, kvm_arm_initialised;
 
+static struct kmem_cache *kvm_vm_cache;
+
 static DEFINE_PER_CPU(unsigned char, kvm_hyp_initialized);
 
 bool is_kvm_arm_initialised(void)
@@ -441,6 +443,9 @@ long kvm_arch_dev_ioctl(struct file *filp,
 struct kvm *kvm_arch_alloc_vm(void)
 {
 	size_t sz = sizeof(struct kvm);
+
+	if (kvm_vm_cache)
+		return kmem_cache_zalloc(kvm_vm_cache, GFP_KERNEL_ACCOUNT);
 
 	if (!has_vhe())
 		return kzalloc(sz, GFP_KERNEL_ACCOUNT);
@@ -2991,13 +2996,30 @@ static __init int kvm_arm_init(void)
 		 in_hyp_mode ? "" : (cpus_have_final_cap(ARM64_KVM_HVHE) ?
 				     "h" : "n"));
 
+	if (is_protected_kvm_enabled()) {
+		/*
+		 * struct kvm is shared with the hypervisor, and pKVM rejects
+		 * IOMMU mappings of shared pages. Do not merge the cache, so
+		 * that no DMA buffer shares a page with a struct kvm.
+		 */
+		kvm_vm_cache =
+			kmem_cache_create_usercopy("kvm_vm", sizeof(struct kvm),
+						   __alignof__(struct kvm),
+						   SLAB_ACCOUNT | SLAB_NO_MERGE,
+						   0, sizeof(struct kvm), NULL);
+		if (!kvm_vm_cache) {
+			err = -ENOMEM;
+			goto out_subs;
+		}
+	}
+
 	/*
 	 * FIXME: Do something reasonable if kvm_init() fails after pKVM
 	 * hypervisor protection is finalized.
 	 */
 	err = kvm_init(sizeof(struct kvm_vcpu), 0, THIS_MODULE);
 	if (err)
-		goto out_subs;
+		goto out_vm_cache;
 
 	/*
 	 * This should be called after initialization is done and failure isn't
@@ -3010,6 +3032,8 @@ static __init int kvm_arm_init(void)
 
 	return 0;
 
+out_vm_cache:
+	kmem_cache_destroy(kvm_vm_cache);
 out_subs:
 	teardown_subsystems();
 out_hyp:

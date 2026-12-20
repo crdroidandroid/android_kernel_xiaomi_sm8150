@@ -322,6 +322,9 @@ common_kernel(
     arch = "arm64",
     build_gki_artifacts = True,
     check_defconfig = "disabled",
+    # Use the mobile aarch64 AutoFDO profile until a TV-specific profile is available.
+    # See b/523292291 for evaluation details.
+    clang_autofdo_profile = ":gki/aarch64/afdo/kernel.afdo",
     ddk_headers_archive = ":kernel_aarch64_ddk_headers_archive",
     ddk_module_headers = [":all_headers_aarch64"],
     defconfig = "arch/arm64/configs/gki_defconfig",

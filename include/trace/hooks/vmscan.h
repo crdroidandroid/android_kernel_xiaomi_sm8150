@@ -12,6 +12,7 @@
 struct mem_cgroup_reclaim_cookie;
 struct lruvec;
 struct scan_control;
+struct mem_cgroup;
 
 DECLARE_RESTRICTED_HOOK(android_rvh_set_balance_anon_file_reclaim,
 			TP_PROTO(bool *balance_anon_file_reclaim),
@@ -250,6 +251,9 @@ DECLARE_HOOK(android_vh_sort_folio_protect,
 	TP_PROTO(struct lruvec *lruvec, struct folio *folio, int tier_idx,
 		 bool *protect),
 	TP_ARGS(lruvec, folio, tier_idx, protect));
+DECLARE_HOOK(android_vh_tune_swappiness_memcg,
+	TP_PROTO(int *swappiness, struct mem_cgroup *memcg),
+	TP_ARGS(swappiness, memcg));
 
 #endif /* _TRACE_HOOK_VMSCAN_H */
 /* This part must be outside protection */

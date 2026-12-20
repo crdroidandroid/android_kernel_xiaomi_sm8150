@@ -108,16 +108,68 @@ static int erofs_map_blocks_flatmode(struct inode *inode,
 	return 0;
 }
 
-int erofs_map_blocks(struct inode *inode, struct erofs_map_blocks *map)
+static int erofs_map_chunks(struct inode *inode, struct erofs_map_blocks *map)
 {
 	struct super_block *sb = inode->i_sb;
 	struct erofs_inode *vi = EROFS_I(inode);
-	struct erofs_inode_chunk_index *idx;
 	struct erofs_buf buf = __EROFS_BUF_INITIALIZER;
-	u64 chunknr;
-	unsigned int unit;
-	erofs_off_t pos;
+	struct erofs_inode_chunk_index *idx;
+	unsigned int unit = vi->chunkformat & EROFS_CHUNK_FORMAT_INDEXES ?
+		sizeof(*idx) : EROFS_BLOCK_MAP_ENTRY_SIZE;
+	u64 nr = map->m_la >> vi->chunkbits, chunksize = 1ULL << vi->chunkbits;
+	erofs_off_t pos = ALIGN(erofs_iloc(inode) + vi->inode_isize +
+				vi->xattr_isize, unit) + unit * nr;
+	/* m_plen will be clamped to EOF in the end */
+	erofs_off_t endpos = round_up(pos + 1, sb->s_blocksize);
+	u64 last, addr;
 	void *kaddr;
+
+	kaddr = erofs_read_metabuf(&buf, sb, pos, EROFS_KMAP);
+	if (IS_ERR(kaddr))
+		return PTR_ERR(kaddr);
+	idx = kaddr;
+
+	map->m_la = nr << vi->chunkbits;
+	map->m_plen = 0;
+	nr = 0;
+	do {
+		if (unit == EROFS_BLOCK_MAP_ENTRY_SIZE)
+			addr = le32_to_cpu(((__le32 *)kaddr)[nr]);
+		else
+			addr = le32_to_cpu(idx[nr].blkaddr);
+		if (addr == (u32)EROFS_NULL_ADDR)
+			addr = EROFS_NULL_ADDR;
+		else if (unit != EROFS_BLOCK_MAP_ENTRY_SIZE)
+			addr |= (u64)(le16_to_cpu(idx[nr].device_id) &
+				EROFS_SB(sb)->device_id_mask) << 32;
+		if (!nr) {
+			last = addr;
+			continue;
+		}
+		/* expand and account the prior chunk here */
+		map->m_plen += chunksize;
+		if (last != EROFS_NULL_ADDR)
+			last += erofs_blknr(sb, chunksize);
+	} while (addr == last && pos + (++nr) * unit < endpos);
+
+	if (last != EROFS_NULL_ADDR) {
+		map->m_pa = erofs_pos(sb, (erofs_blk_t)last) - map->m_plen;
+		map->m_deviceid = last >> 32;
+		map->m_flags = EROFS_MAP_MAPPED;
+	} else {
+		map->m_flags = 0;
+	}
+	if (addr == last)
+		map->m_plen += chunksize;
+	map->m_plen = min_t(erofs_off_t, map->m_plen,
+			round_up(inode->i_size - map->m_la, sb->s_blocksize));
+	erofs_put_metabuf(&buf);
+	return 0;
+}
+
+int erofs_map_blocks(struct inode *inode, struct erofs_map_blocks *map)
+{
+	struct erofs_inode *vi = EROFS_I(inode);
 	int err = 0;
 
 	trace_erofs_map_blocks_enter(inode, map, 0);
@@ -129,56 +181,10 @@ int erofs_map_blocks(struct inode *inode, struct erofs_map_blocks *map)
 		goto out;
 	}
 
-	if (vi->datalayout != EROFS_INODE_CHUNK_BASED) {
-		err = erofs_map_blocks_flatmode(inode, map);
-		goto out;
-	}
-
-	if (vi->chunkformat & EROFS_CHUNK_FORMAT_INDEXES)
-		unit = sizeof(*idx);			/* chunk index */
+	if (vi->datalayout == EROFS_INODE_CHUNK_BASED)
+		err = erofs_map_chunks(inode, map);
 	else
-		unit = EROFS_BLOCK_MAP_ENTRY_SIZE;	/* block map */
-
-	chunknr = map->m_la >> vi->chunkbits;
-	pos = ALIGN(erofs_iloc(inode) + vi->inode_isize +
-		    vi->xattr_isize, unit) + unit * chunknr;
-
-	kaddr = erofs_read_metabuf(&buf, sb, pos, EROFS_KMAP);
-	if (IS_ERR(kaddr)) {
-		err = PTR_ERR(kaddr);
-		goto out;
-	}
-	map->m_la = chunknr << vi->chunkbits;
-	map->m_plen = min_t(erofs_off_t, 1UL << vi->chunkbits,
-			round_up(inode->i_size - map->m_la, sb->s_blocksize));
-
-	/* handle block map */
-	if (!(vi->chunkformat & EROFS_CHUNK_FORMAT_INDEXES)) {
-		__le32 *blkaddr = kaddr;
-
-		if (le32_to_cpu(*blkaddr) == EROFS_NULL_ADDR) {
-			map->m_flags = 0;
-		} else {
-			map->m_pa = erofs_pos(sb, le32_to_cpu(*blkaddr));
-			map->m_flags = EROFS_MAP_MAPPED;
-		}
-		goto out_unlock;
-	}
-	/* parse chunk indexes */
-	idx = kaddr;
-	switch (le32_to_cpu(idx->blkaddr)) {
-	case EROFS_NULL_ADDR:
-		map->m_flags = 0;
-		break;
-	default:
-		map->m_deviceid = le16_to_cpu(idx->device_id) &
-			EROFS_SB(sb)->device_id_mask;
-		map->m_pa = erofs_pos(sb, le32_to_cpu(idx->blkaddr));
-		map->m_flags = EROFS_MAP_MAPPED;
-		break;
-	}
-out_unlock:
-	erofs_put_metabuf(&buf);
+		err = erofs_map_blocks_flatmode(inode, map);
 out:
 	if (!err)
 		map->m_llen = map->m_plen;

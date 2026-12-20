@@ -19,6 +19,7 @@ use kernel::{
     prelude::*,
     sync::{Arc, Completion, SpinLockIrq},
     types::{ARef, Opaque},
+    warn_on,
 };
 
 /// A low-memory page, zero-initialized on allocation.
@@ -311,9 +312,7 @@ impl IoContext {
          * at the tail which may cross into another page.
          */
         let end_bounce_len = file_read_len - start_bounce_len - dio_buf_len;
-        if end_bounce_len > PAGE_SIZE * 2 {
-            pr_warn!("end_bounce_len > PAGE_SIZE * 2\n");
-        }
+        warn_on!(end_bounce_len > PAGE_SIZE * 2);
 
         let mut bounce_bufs = KVec::new();
         let nr_bounce_pages = (start_bounce_len + end_bounce_len) / PAGE_SIZE;
@@ -429,9 +428,7 @@ impl IoContext {
             let mut start_bounce_idx = (if self.start_bounce_len != 0 { 1 } else { 0 })
                 + (cur_file_offs - global_end_bounce_file_offs) / PAGE_SIZE;
 
-            if remaining_req_len > PAGE_SIZE * 2 {
-                pr_warn!("remaining_req_len > PAGE_SIZE * 2\n");
-            }
+            warn_on!(remaining_req_len > PAGE_SIZE * 2);
 
             while remaining_req_len != 0 {
                 iov[nr_segs].iov_base = self.bounce_bufs[start_bounce_idx].as_mut_ptr().cast();
@@ -443,9 +440,7 @@ impl IoContext {
             }
         }
 
-        if remaining_req_len != 0 {
-            pr_warn!("remaining_req_len != 0\n");
-        }
+        warn_on!(remaining_req_len != 0);
 
         let request = KBox::pin_init(
             IoRequest::new(shared_context, file, req_file_offs, req_len, nr_segs, iov),
@@ -647,9 +642,7 @@ impl IoContext {
             cur_bounce_page += 1;
         }
 
-        if tot_len != 0 {
-            pr_warn!("tot_len != 0\n");
-        }
+        warn_on!(tot_len != 0);
 
         Ok(())
     }

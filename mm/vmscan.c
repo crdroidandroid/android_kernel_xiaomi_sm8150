@@ -258,9 +258,15 @@ static bool writeback_throttling_sane(struct scan_control *sc)
 
 static int sc_swappiness(struct scan_control *sc, struct mem_cgroup *memcg)
 {
+	int swappiness;
+
 	if (sc->proactive && sc->proactive_swappiness)
 		return *sc->proactive_swappiness;
-	return mem_cgroup_swappiness(memcg);
+
+	swappiness = mem_cgroup_swappiness(memcg);
+	trace_android_vh_tune_swappiness_memcg(&swappiness, memcg);
+
+	return swappiness;
 }
 #else
 static bool cgroup_reclaim(struct scan_control *sc)

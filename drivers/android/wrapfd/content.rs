@@ -14,6 +14,7 @@ use kernel::{
     prelude::*,
     sync::{Arc, Completion, Mutex},
     types::ARef,
+    warn_on,
 };
 
 #[pin_data]
@@ -158,6 +159,7 @@ impl DmaBufContent {
         };
 
         let inner_clone = Arc::clone(&wrap.inner);
+        let make_inode = wrap.make_inode;
 
         let file = match create_wrap_file(c_str!("[wrapfd]"), wrap, flags) {
             Ok(file) => file,
@@ -183,13 +185,16 @@ impl DmaBufContent {
 
         inner_clone.lock().content = Some(content);
 
-        // SAFETY: `file` is a valid `kernel::fs::File` reference, ensuring `file.as_ptr()` is
-        // non-null and points to an active `struct file`.
-        let inode = unsafe { bindings::file_inode(file.as_ptr()) };
-
-        // SAFETY: `file_inode` on a valid `struct file` returns a non-null, valid pointer to its
-        // `struct inode`.
-        unsafe { bindings::i_size_write(inode, size) };
+        // i_size_write() cannot be called safely on the singleton anon inode, so only invoke it on
+        // distinct anon inodes.
+        if make_inode {
+            // SAFETY: `file` is a valid `kernel::fs::File` reference, ensuring `file.as_ptr()` is
+            // non-null and points to an active `struct file`.
+            let inode = unsafe { bindings::file_inode(file.as_ptr()) };
+            // SAFETY: `file_inode` on a valid `struct file` returns a non-null, valid pointer to
+            // its `struct inode`.
+            unsafe { bindings::i_size_write(inode, size) };
+        }
 
         let fd = reservation.reserved_fd();
         reservation.fd_install(file);
@@ -350,16 +355,17 @@ impl ContentListeners {
             guard.state
         {
             if current!().pid() == notify_task_pid {
-                if Arc::ptr_eq(active_listener, listener) {
-                    // We are being called from within the `on_content_release` callback, the
-                    // particulars of our `notify_listeners` implementation guarantee that we
-                    // won't touch `ops` or `param` again, so it's safe to free them.
-                    return Ok(());
-                } else {
+                // TODO: Use warn_on_once!() when it becomes available.
+                if warn_on!(!Arc::ptr_eq(active_listener, listener)) {
                     // Calls from within `on_content_release` may only remove the listener
                     // associated with that callback.
                     return Err(EINVAL);
                 }
+
+                // We are being called from within the `on_content_release` callback, the
+                // particulars of our `notify_listeners` implementation guarantee that we
+                // won't touch `ops` or `param` again, so it's safe to free them.
+                return Ok(());
             }
         }
 

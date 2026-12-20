@@ -28,6 +28,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
@@ -449,11 +450,36 @@ static int fuse_reply(int dev_fd, uint64_t unique, int32_t err,
 	return writev(dev_fd, iov, cnt) < 0 ? -errno : 0;
 }
 
+static int fuse_reply_init(int dev_fd, uint64_t unique,
+			   const struct fuse_init_in *in, uint32_t flags)
+{
+	struct fuse_init_out out = {
+		.major = FUSE_KERNEL_VERSION,
+		.minor = in->minor < FUSE_KERNEL_MINOR_VERSION ?
+			 in->minor : FUSE_KERNEL_MINOR_VERSION,
+		.max_readahead = in->max_readahead,
+		.flags = flags,
+		.max_background = 16,
+		.congestion_threshold = 12,
+		.max_write = 4096,
+		.time_gran = 1,
+	};
+
+	return fuse_reply(dev_fd, unique, 0, &out, sizeof(out), NULL, 0);
+}
+
+struct fuse_mount_env {
+	char tmp_dir[128], mnt_dir[256];
+	int fuse_dev_fd, lock_fd;
+	bool mounted;
+};
+
 FIXTURE(fuse_bpf)
 {
-	char tmp_dir[128], backing_dir[256], mnt_dir[256];
-	int fuse_dev_fd, stop_pipe[2], bpf_fd, lock_fd, daemon_err;
-	bool mounted, thread_started, unpriv_mp;
+	struct fuse_mount_env env;
+	char backing_dir[256];
+	int stop_pipe[2], bpf_fd, daemon_err;
+	bool thread_started, unpriv_mp;
 	pthread_t daemon_tid;
 	uint32_t lookup_cnt, rw_cnt, unlink_cnt, canonical_cnt, prefilter_cnt;
 };
@@ -462,7 +488,7 @@ static void daemon_reply_err(struct _test_data_fuse_bpf *self,
 			     uint64_t unique, int err)
 {
 	__atomic_store_n(&self->daemon_err, err, __ATOMIC_SEQ_CST);
-	fuse_reply(self->fuse_dev_fd, unique, err, NULL, 0, NULL, 0);
+	fuse_reply(self->env.fuse_dev_fd, unique, err, NULL, 0, NULL, 0);
 }
 
 static void daemon_lookup(struct _test_data_fuse_bpf *self,
@@ -494,7 +520,7 @@ static void daemon_lookup(struct _test_data_fuse_bpf *self,
 		eo.attr.uid = self->unpriv_mp ? KSFT_AID_APP : 0;
 		eo.attr.gid = self->unpriv_mp ? KSFT_AID_MP : 0;
 		eo.attr.nlink = 2;
-		ret = fuse_reply(self->fuse_dev_fd, ih->unique, 0,
+		ret = fuse_reply(self->env.fuse_dev_fd, ih->unique, 0,
 				 &eo, sizeof(eo), &bo, sizeof(bo));
 		close(dir_fd);
 		if (ret < 0)
@@ -515,7 +541,7 @@ static void daemon_lookup(struct _test_data_fuse_bpf *self,
 		eo.attr.nlink = 1;
 		eo.attr.size = 7;
 		ret = sfd < 0 ? -errno :
-		      fuse_reply(self->fuse_dev_fd, ih->unique, 0,
+		      fuse_reply(self->env.fuse_dev_fd, ih->unique, 0,
 				 &eo, sizeof(eo), &bo, sizeof(bo));
 		close_fd(&sfd);
 		if (ret < 0)
@@ -541,7 +567,7 @@ static void daemon_lookup(struct _test_data_fuse_bpf *self,
 		eo.attr.mode = S_IFREG | 0644;
 		eo.attr.nlink = 1;
 		eo.attr.size = (uint64_t)st.st_size;
-		fuse_reply(self->fuse_dev_fd, ih->unique, 0,
+		fuse_reply(self->env.fuse_dev_fd, ih->unique, 0,
 			   &eo, sizeof(eo), &bo, sizeof(bo));
 		close(ffd);
 	} else if (ih->nodeid == FUSE_ROOT_ID && !strcmp(name, "eloop_node")) {
@@ -556,7 +582,7 @@ static void daemon_lookup(struct _test_data_fuse_bpf *self,
 		eo.attr.ino = FUSE_ELOOP_NODEID;
 		eo.attr.mode = S_IFREG | 0444;
 		eo.attr.nlink = 1;
-		fuse_reply(self->fuse_dev_fd, ih->unique, 0,
+		fuse_reply(self->env.fuse_dev_fd, ih->unique, 0,
 			   &eo, sizeof(eo), &bo, sizeof(bo));
 		close(pfd);
 	} else if (ih->nodeid == FUSE_ROOT_ID && !strcmp(name, "unbacked")) {
@@ -565,10 +591,10 @@ static void daemon_lookup(struct _test_data_fuse_bpf *self,
 		eo.attr.mode = S_IFREG | 0644;
 		eo.attr.nlink = 1;
 		eo.attr.size = 9;
-		fuse_reply(self->fuse_dev_fd, ih->unique, 0,
+		fuse_reply(self->env.fuse_dev_fd, ih->unique, 0,
 			   &eo, sizeof(eo), NULL, 0);
 	} else {
-		fuse_reply(self->fuse_dev_fd, ih->unique, -ENOENT,
+		fuse_reply(self->env.fuse_dev_fd, ih->unique, -ENOENT,
 			   NULL, 0, NULL, 0);
 	}
 }
@@ -578,7 +604,7 @@ static void *fuse_mini_daemon(void *arg)
 	struct _test_data_fuse_bpf *self = arg;
 	uint64_t req[(FUSE_MIN_READ_BUFFER + 4096) / sizeof(uint64_t)];
 	struct pollfd pfds[2] = {
-		{ .fd = self->fuse_dev_fd, .events = POLLIN },
+		{ .fd = self->env.fuse_dev_fd, .events = POLLIN },
 		{ .fd = self->stop_pipe[0], .events = POLLIN },
 	};
 
@@ -599,7 +625,7 @@ static void *fuse_mini_daemon(void *arg)
 		if (!(pfds[0].revents & POLLIN))
 			continue;
 
-		n = read(self->fuse_dev_fd, req, sizeof(req));
+		n = read(self->env.fuse_dev_fd, req, sizeof(req));
 		if (n < 0 && (errno == EINTR || errno == ENOENT))
 			continue;
 		if (n < (ssize_t)sizeof(*ih))
@@ -610,20 +636,9 @@ static void *fuse_mini_daemon(void *arg)
 			continue;
 		if (op == FUSE_INIT) {
 			const struct fuse_init_in *in = (const void *)body;
-			struct fuse_init_out out = {
-				.major = FUSE_KERNEL_VERSION,
-				.minor = in->minor < FUSE_KERNEL_MINOR_VERSION ?
-					 in->minor : FUSE_KERNEL_MINOR_VERSION,
-				.max_readahead = in->max_readahead,
-				.flags = in->flags & FUSE_ATOMIC_O_TRUNC,
-				.max_background = 16,
-				.congestion_threshold = 12,
-				.max_write = 4096,
-				.time_gran = 1,
-			};
 
-			fuse_reply(self->fuse_dev_fd, ih->unique, 0,
-				   &out, sizeof(out), NULL, 0);
+			fuse_reply_init(self->env.fuse_dev_fd, ih->unique, in,
+					in->flags & FUSE_ATOMIC_O_TRUNC);
 		} else if (op == FUSE_GETATTR &&
 			   (ih->nodeid == FUSE_ROOT_ID ||
 			    ih->nodeid == FUSE_UNBACKED_NODEID)) {
@@ -636,25 +651,25 @@ static void *fuse_mini_daemon(void *arg)
 				.attr.size = root ? 0 : 9,
 			};
 
-			fuse_reply(self->fuse_dev_fd, ih->unique, 0,
+			fuse_reply(self->env.fuse_dev_fd, ih->unique, 0,
 				   &ao, sizeof(ao), NULL, 0);
 		} else if (op == FUSE_LOOKUP) {
 			daemon_lookup(self, ih, body);
 		} else if (op == FUSE_CANONICAL_PATH) {
 			__atomic_add_fetch(&self->canonical_cnt, 1,
 					   __ATOMIC_SEQ_CST);
-			fuse_reply(self->fuse_dev_fd, ih->unique, 0,
+			fuse_reply(self->env.fuse_dev_fd, ih->unique, 0,
 				   self->backing_dir,
 				   strlen(self->backing_dir) + 1, NULL, 0);
 		} else if (op == FUSE_OPEN || op == FUSE_OPENDIR) {
 			struct fuse_open_out oo = { .fh = 1 };
 
-			fuse_reply(self->fuse_dev_fd, ih->unique, 0,
+			fuse_reply(self->env.fuse_dev_fd, ih->unique, 0,
 				   &oo, sizeof(oo), NULL, 0);
 		} else if (op == FUSE_READ && (ih->opcode & FUSE_PREFILTER)) {
 			__atomic_add_fetch(&self->prefilter_cnt, 1,
 					   __ATOMIC_SEQ_CST);
-			fuse_reply(self->fuse_dev_fd, ih->unique, 0,
+			fuse_reply(self->env.fuse_dev_fd, ih->unique, 0,
 				   body, sizeof(struct fuse_read_in), NULL, 0);
 		} else if (op == FUSE_READ || op == FUSE_WRITE) {
 			const char *data = ih->nodeid == FUSE_REDACTED_NODEID ?
@@ -664,32 +679,48 @@ static void *fuse_mini_daemon(void *arg)
 				   ih->nodeid == FUSE_REDACTED_NODEID);
 
 			__atomic_add_fetch(&self->rw_cnt, 1, __ATOMIC_SEQ_CST);
-			fuse_reply(self->fuse_dev_fd, ih->unique,
+			fuse_reply(self->env.fuse_dev_fd, ih->unique,
 				   ok ? 0 : -EIO, data, 9, NULL, 0);
 		} else if (op == FUSE_UNLINK) {
 			__atomic_add_fetch(&self->unlink_cnt, 1,
 					   __ATOMIC_SEQ_CST);
-			fuse_reply(self->fuse_dev_fd, ih->unique, -EOPNOTSUPP,
-				   NULL, 0, NULL, 0);
+			fuse_reply(self->env.fuse_dev_fd, ih->unique,
+				   -EOPNOTSUPP, NULL, 0, NULL, 0);
 		} else if (op == FUSE_FLUSH || op == FUSE_RELEASE ||
 			   op == FUSE_RELEASEDIR || op == FUSE_DESTROY) {
-			fuse_reply(self->fuse_dev_fd, ih->unique, 0,
+			fuse_reply(self->env.fuse_dev_fd, ih->unique, 0,
 				   NULL, 0, NULL, 0);
 		} else {
-			fuse_reply(self->fuse_dev_fd, ih->unique, -EOPNOTSUPP,
-				   NULL, 0, NULL, 0);
+			fuse_reply(self->env.fuse_dev_fd, ih->unique,
+				   -EOPNOTSUPP, NULL, 0, NULL, 0);
 		}
 	}
 	return NULL;
+}
+
+static void fuse_mount_env_cleanup(struct fuse_mount_env *env)
+{
+	close_fd(&env->fuse_dev_fd);
+	if (env->mounted) {
+		umount2(env->mnt_dir, MNT_DETACH);
+		env->mounted = false;
+	}
+	close_fd(&env->lock_fd);
+	if (env->tmp_dir[0] != '\0') {
+		rm_rf(env->tmp_dir);
+		env->tmp_dir[0] = '\0';
+	}
+	if (ksft_shm)
+		__atomic_store_n(&ksft_shm->active_pgid, 0, __ATOMIC_SEQ_CST);
 }
 
 static void fuse_bpf_cleanup_fixture(struct _test_data_fuse_bpf *self)
 {
 	int prog_fd;
 
-	if (self->mounted) {
-		umount2(self->mnt_dir, MNT_DETACH);
-		self->mounted = false;
+	if (self->env.mounted) {
+		umount2(self->env.mnt_dir, MNT_DETACH);
+		self->env.mounted = false;
 	}
 	close_fd(&self->stop_pipe[1]);
 	if (self->thread_started) {
@@ -697,42 +728,26 @@ static void fuse_bpf_cleanup_fixture(struct _test_data_fuse_bpf *self)
 		self->thread_started = false;
 	}
 	close_fd(&self->stop_pipe[0]);
-	close_fd(&self->fuse_dev_fd);
 	prog_fd = __atomic_exchange_n(&self->bpf_fd, -1, __ATOMIC_SEQ_CST);
 	close_fd(&prog_fd);
-	close_fd(&self->lock_fd);
-	if (self->tmp_dir[0] != '\0') {
-		rm_rf(self->tmp_dir);
-		self->tmp_dir[0] = '\0';
-	}
-	if (ksft_shm)
-		__atomic_store_n(&ksft_shm->active_pgid, 0, __ATOMIC_SEQ_CST);
+	fuse_mount_env_cleanup(&self->env);
 }
 
-FIXTURE_SETUP(fuse_bpf)
+static bool fuse_mount_env_setup(struct __test_metadata *_metadata,
+				 struct fuse_mount_env *env)
 {
-	char feat[32] = { 0 }, lock_path[256], opts[128];
+	char lock_path[256], opts[128];
 	const char *base_tmp;
-	int err, ret;
+	int dummy_fd0, err;
 
-	memset(self, 0, sizeof(*self));
-	self->fuse_dev_fd = -1;
-	self->stop_pipe[0] = -1;
-	self->stop_pipe[1] = -1;
-	self->bpf_fd = -1;
-	self->lock_fd = -1;
-
-	ret = read_sysfs_str(FUSE_BPF_FEAT_PATH, feat, sizeof(feat));
-	if (ret == -ENOENT || ret == -EACCES)
-		SKIP(return, "fuse-bpf not supported");
-	ASSERT_EQ(0, ret);
-	if (strcmp(feat, "supported\n") != 0)
-		SKIP(return, "fuse-bpf not supported");
+	memset(env, 0, sizeof(*env));
+	env->fuse_dev_fd = -1;
+	env->lock_fd = -1;
 
 	if (unshare(CLONE_NEWNS) != 0 ||
 	    mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) {
 		if (errno == EPERM || errno == EACCES || errno == EINVAL)
-			SKIP(return, "CAP_SYS_ADMIN required");
+			SKIP(return false, "CAP_SYS_ADMIN required");
 		ASSERT_EQ(0, -errno);
 	}
 
@@ -749,48 +764,90 @@ FIXTURE_SETUP(fuse_bpf)
 
 	base_tmp = access("/data/local/tmp", W_OK) == 0 ?
 		   "/data/local/tmp" : "/tmp";
-	snprintf(self->tmp_dir, sizeof(self->tmp_dir),
+	snprintf(env->tmp_dir, sizeof(env->tmp_dir),
 		 "%s/fuse_bpf_ksft.XXXXXX", base_tmp);
-	if (!mkdtemp(self->tmp_dir)) {
-		self->tmp_dir[0] = '\0';
+	if (!mkdtemp(env->tmp_dir)) {
+		env->tmp_dir[0] = '\0';
 		err = -errno;
 		goto err_cleanup;
 	}
-	snprintf(lock_path, sizeof(lock_path), "%s/.lock", self->tmp_dir);
-	self->lock_fd = open(lock_path, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-	if (self->lock_fd < 0 || flock(self->lock_fd, LOCK_EX | LOCK_NB) != 0) {
-		err = -errno;
-		goto err_cleanup;
-	}
-
-	snprintf(self->backing_dir, sizeof(self->backing_dir), "%s/backing",
-		 self->tmp_dir);
-	snprintf(self->mnt_dir, sizeof(self->mnt_dir), "%s/mnt", self->tmp_dir);
-	if (mkdir(self->backing_dir, 0755) != 0 ||
-	    mkdir(self->mnt_dir, 0755) != 0 ||
-	    pipe2(self->stop_pipe, O_CLOEXEC | O_NONBLOCK) != 0) {
+	snprintf(lock_path, sizeof(lock_path), "%s/.lock", env->tmp_dir);
+	env->lock_fd = open(lock_path, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+	if (env->lock_fd < 0 || flock(env->lock_fd, LOCK_EX | LOCK_NB) != 0) {
 		err = -errno;
 		goto err_cleanup;
 	}
 
-	self->fuse_dev_fd = open("/dev/fuse", O_RDWR | O_CLOEXEC);
-	if (self->fuse_dev_fd < 0) {
+	snprintf(env->mnt_dir, sizeof(env->mnt_dir), "%s/mnt", env->tmp_dir);
+	if (mkdir(env->mnt_dir, 0755) != 0) {
 		err = -errno;
-		if (err == -ENOENT || err == -EACCES || err == -EPERM) {
-			fuse_bpf_cleanup_fixture(self);
-			SKIP(return, "/dev/fuse unavailable");
+		goto err_cleanup;
+	}
+
+	env->fuse_dev_fd = open("/dev/fuse", O_RDWR | O_CLOEXEC);
+	if (env->fuse_dev_fd < 0) {
+		err = -errno;
+		if (err == -ENOENT || err == -ENODEV ||
+		    err == -EACCES || err == -EPERM) {
+			fuse_mount_env_cleanup(env);
+			SKIP(return false, "/dev/fuse unavailable");
 		}
 		goto err_cleanup;
 	}
 
+	dummy_fd0 = ensure_fd0_open();
 	snprintf(opts, sizeof(opts),
 		 "fd=%d,rootmode=040755,user_id=0,group_id=0",
-		 self->fuse_dev_fd);
-	if (mount("fuse", self->mnt_dir, "fuse", MS_NOSUID | MS_NODEV, opts)) {
+		 env->fuse_dev_fd);
+	err = mount("fuse", env->mnt_dir, "fuse", MS_NOSUID | MS_NODEV, opts) ?
+	      -errno : 0;
+	close_fd(&dummy_fd0);
+	if (err) {
+		if (err == -EPERM || err == -ENODEV) {
+			fuse_mount_env_cleanup(env);
+			SKIP(return false, "mount(fuse) unsupported");
+		}
+		goto err_cleanup;
+	}
+	env->mounted = true;
+	return true;
+
+err_cleanup:
+	fuse_mount_env_cleanup(env);
+	TH_LOG("Mount setup failed: %s (errno=%d)", strerror(-err), -err);
+	ASSERT_EQ(0, err);
+	return false;
+}
+
+FIXTURE_SETUP(fuse_bpf)
+{
+	char feat[32] = { 0 };
+	int err, ret;
+
+	memset(self, 0, sizeof(*self));
+	self->env.fuse_dev_fd = -1;
+	self->env.lock_fd = -1;
+	self->stop_pipe[0] = -1;
+	self->stop_pipe[1] = -1;
+	self->bpf_fd = -1;
+
+	ret = read_sysfs_str(FUSE_BPF_FEAT_PATH, feat, sizeof(feat));
+	if (ret == -ENOENT || ret == -EACCES)
+		SKIP(return, "fuse-bpf not supported");
+	ASSERT_EQ(0, ret);
+	if (strcmp(feat, "supported\n") != 0)
+		SKIP(return, "fuse-bpf not supported");
+
+	if (!fuse_mount_env_setup(_metadata, &self->env))
+		return;
+
+	snprintf(self->backing_dir, sizeof(self->backing_dir), "%s/backing",
+		 self->env.tmp_dir);
+	if (mkdir(self->backing_dir, 0755) != 0 ||
+	    pipe2(self->stop_pipe, O_CLOEXEC | O_NONBLOCK) != 0) {
 		err = -errno;
 		goto err_cleanup;
 	}
-	self->mounted = true;
 
 	ret = pthread_create(&self->daemon_tid, NULL, fuse_mini_daemon, self);
 	if (ret != 0) {
@@ -913,10 +970,10 @@ TEST_F(fuse_bpf, backed_file_rw_mmap)
 	__atomic_store_n(&self->bpf_fd, prog_fd, __ATOMIC_SEQ_CST);
 
 	snprintf(fuse_file, sizeof(fuse_file), "%s/backed/io.bin",
-		 self->mnt_dir);
+		 self->env.mnt_dir);
 	snprintf(back_file, sizeof(back_file), "%s/io.bin", self->backing_dir);
 	snprintf(unbacked_file, sizeof(unbacked_file), "%s/unbacked",
-		 self->mnt_dir);
+		 self->env.mnt_dir);
 
 	fd = open(fuse_file, O_CREAT | O_RDWR | O_TRUNC | O_CLOEXEC, 0644);
 	ASSERT_GE(fd, 0);
@@ -976,7 +1033,7 @@ TEST_F(fuse_bpf, bpf_prefilter_policy_deny)
 	snprintf(back_file, sizeof(back_file), "%s/protected.txt",
 		 self->backing_dir);
 	snprintf(fuse_file, sizeof(fuse_file), "%s/backed/protected.txt",
-		 self->mnt_dir);
+		 self->env.mnt_dir);
 
 	bfd = open(back_file, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0644);
 	ASSERT_GE(bfd, 0);
@@ -1011,8 +1068,8 @@ TEST_F(fuse_bpf, no_daemon_mount)
 	int dir_fd = -1, fd = -1, null_fd = -1, prog_fd = -1, ret;
 	struct stat st;
 
-	snprintf(nd_back, sizeof(nd_back), "%s/nd_back", self->tmp_dir);
-	snprintf(nd_mnt, sizeof(nd_mnt), "%s/nd_mnt", self->tmp_dir);
+	snprintf(nd_back, sizeof(nd_back), "%s/nd_back", self->env.tmp_dir);
+	snprintf(nd_mnt, sizeof(nd_mnt), "%s/nd_mnt", self->env.tmp_dir);
 	ASSERT_EQ(0, mkdir(nd_back, 0755));
 	ASSERT_EQ(0, mkdir(nd_mnt, 0755));
 
@@ -1075,7 +1132,7 @@ TEST_F(fuse_bpf, canonical_path_inotify)
 	__atomic_store_n(&self->bpf_fd, prog_fd, __ATOMIC_SEQ_CST);
 
 	snprintf(fuse_file, sizeof(fuse_file), "%s/backed/watch.txt",
-		 self->mnt_dir);
+		 self->env.mnt_dir);
 	snprintf(back_file, sizeof(back_file), "%s/watch.txt",
 		 self->backing_dir);
 
@@ -1154,7 +1211,7 @@ TEST_F(fuse_bpf, namespace_dir_and_rename)
 	ASSERT_GE(prog_fd, 0);
 	__atomic_store_n(&self->bpf_fd, prog_fd, __ATOMIC_SEQ_CST);
 
-	snprintf(sub_dir, sizeof(sub_dir), "%s/backed/sub", self->mnt_dir);
+	snprintf(sub_dir, sizeof(sub_dir), "%s/backed/sub", self->env.mnt_dir);
 	snprintf(back_sub, sizeof(back_sub), "%s/sub", self->backing_dir);
 	snprintf(f_a, sizeof(f_a), "%s/a.txt", sub_dir);
 	snprintf(f_b, sizeof(f_b), "%s/b.txt", sub_dir);
@@ -1228,9 +1285,9 @@ TEST_F(fuse_bpf, links_symlinks_setattr_statfs)
 	ASSERT_GE(prog_fd, 0);
 	__atomic_store_n(&self->bpf_fd, prog_fd, __ATOMIC_SEQ_CST);
 
-	snprintf(src, sizeof(src), "%s/backed/orig.txt", self->mnt_dir);
-	snprintf(hlink, sizeof(hlink), "%s/backed/hard.txt", self->mnt_dir);
-	snprintf(slink, sizeof(slink), "%s/backed/sym.lnk", self->mnt_dir);
+	snprintf(src, sizeof(src), "%s/backed/orig.txt", self->env.mnt_dir);
+	snprintf(hlink, sizeof(hlink), "%s/backed/hard.txt", self->env.mnt_dir);
+	snprintf(slink, sizeof(slink), "%s/backed/sym.lnk", self->env.mnt_dir);
 
 	fd = open(src, O_CREAT | O_RDWR | O_TRUNC | O_CLOEXEC, 0644);
 	ASSERT_GE(fd, 0);
@@ -1274,7 +1331,7 @@ TEST_F(fuse_bpf, xattr_operations)
 	__atomic_store_n(&self->bpf_fd, prog_fd, __ATOMIC_SEQ_CST);
 
 	snprintf(fuse_file, sizeof(fuse_file), "%s/backed/xattr.txt",
-		 self->mnt_dir);
+		 self->env.mnt_dir);
 	snprintf(back_file, sizeof(back_file), "%s/xattr.txt",
 		 self->backing_dir);
 
@@ -1357,7 +1414,8 @@ TEST_F(fuse_bpf, readdir_and_excl_race)
 	ASSERT_GE(prog_fd, 0);
 	__atomic_store_n(&self->bpf_fd, prog_fd, __ATOMIC_SEQ_CST);
 
-	snprintf(backed_dir, sizeof(backed_dir), "%s/backed", self->mnt_dir);
+	snprintf(backed_dir, sizeof(backed_dir), "%s/backed",
+		 self->env.mnt_dir);
 	snprintf(f1, sizeof(f1), "%s/d_one", backed_dir);
 	snprintf(f2, sizeof(f2), "%s/d_two", backed_dir);
 	snprintf(race_f, sizeof(race_f), "%s/excl_race", backed_dir);
@@ -1445,9 +1503,9 @@ TEST_F(fuse_bpf, bpf_postfilter_attr_and_err_rewrite)
 	snprintf(back_moved, sizeof(back_moved), "%s/moved.txt",
 		 self->backing_dir);
 	snprintf(fuse_file, sizeof(fuse_file), "%s/backed/post.txt",
-		 self->mnt_dir);
+		 self->env.mnt_dir);
 	snprintf(fuse_moved, sizeof(fuse_moved), "%s/backed/moved.txt",
-		 self->mnt_dir);
+		 self->env.mnt_dir);
 
 	bfd = open(back_file, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0644);
 	ASSERT_GE(bfd, 0);
@@ -1498,7 +1556,8 @@ TEST_F(fuse_bpf, bpf_user_filter_daemon_fallback)
 
 	snprintf(back_file, sizeof(back_file), "%s/redacted",
 		 self->backing_dir);
-	snprintf(fuse_file, sizeof(fuse_file), "%s/redacted", self->mnt_dir);
+	snprintf(fuse_file, sizeof(fuse_file), "%s/redacted",
+		 self->env.mnt_dir);
 
 	bfd = open(back_file, O_CREAT | O_RDWR | O_TRUNC | O_CLOEXEC, 0644);
 	ASSERT_GE(bfd, 0);
@@ -1537,8 +1596,8 @@ TEST_F(fuse_bpf, stacking_depth_eloop)
 	int dir_fd = -1, fuse_dir_fd = -1, null_fd = -1, proc_fd = -1, prog_fd;
 	char st_back[256], st_mnt[256], opts[160];
 
-	snprintf(st_back, sizeof(st_back), "%s/st_back", self->tmp_dir);
-	snprintf(st_mnt, sizeof(st_mnt), "%s/st_mnt", self->tmp_dir);
+	snprintf(st_back, sizeof(st_back), "%s/st_back", self->env.tmp_dir);
+	snprintf(st_mnt, sizeof(st_mnt), "%s/st_mnt", self->env.tmp_dir);
 	ASSERT_EQ(0, mkdir(st_back, 0755));
 	ASSERT_EQ(0, mkdir(st_mnt, 0755));
 
@@ -1565,7 +1624,8 @@ TEST_F(fuse_bpf, stacking_depth_eloop)
 	EXPECT_EQ(EINVAL, errno);
 	close_fd(&proc_fd);
 
-	fuse_dir_fd = open(self->mnt_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	fuse_dir_fd = open(self->env.mnt_dir,
+			   O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 	ASSERT_GE(fuse_dir_fd, 0);
 	snprintf(opts, sizeof(opts), "no_daemon,root_dir=%d,root_bpf=%d,%s",
 		 fuse_dir_fd, prog_fd, tail);
@@ -1600,7 +1660,7 @@ TEST_F(fuse_bpf, stacking_depth_lookup_eloop)
 	__atomic_store_n(&self->bpf_fd, prog_fd, __ATOMIC_SEQ_CST);
 
 	snprintf(eloop_path, sizeof(eloop_path), "%s/eloop_node",
-		 self->mnt_dir);
+		 self->env.mnt_dir);
 	errno = 0;
 	EXPECT_EQ(-1, stat(eloop_path, &st));
 	EXPECT_EQ(ELOOP, errno);
@@ -1621,7 +1681,7 @@ TEST_F(fuse_bpf, file_ops_lseek_flock_fallocate)
 		psize = 4096;
 
 	snprintf(fuse_file, sizeof(fuse_file), "%s/backed/fops.bin",
-		 self->mnt_dir);
+		 self->env.mnt_dir);
 	snprintf(back_file, sizeof(back_file), "%s/fops.bin",
 		 self->backing_dir);
 	fd1 = open(fuse_file, O_CREAT | O_RDWR | O_TRUNC | O_CLOEXEC, 0644);
@@ -1680,7 +1740,8 @@ TEST_F(fuse_bpf, epoch_invalidation)
 	ASSERT_GE(prog_fd, 0);
 	__atomic_store_n(&self->bpf_fd, prog_fd, __ATOMIC_SEQ_CST);
 
-	snprintf(backed_dir, sizeof(backed_dir), "%s/backed", self->mnt_dir);
+	snprintf(backed_dir, sizeof(backed_dir), "%s/backed",
+		 self->env.mnt_dir);
 	ASSERT_EQ(0, stat(backed_dir, &st));
 	cnt_before = __atomic_load_n(&self->lookup_cnt, __ATOMIC_SEQ_CST);
 	ASSERT_GE(cnt_before, 1U);
@@ -1700,7 +1761,7 @@ TEST_F(fuse_bpf, epoch_invalidation)
 	pre_fd = open(pre_file, O_RDONLY | O_CLOEXEC);
 	ASSERT_GE(pre_fd, 0);
 
-	n = write(self->fuse_dev_fd, &oh, sizeof(oh));
+	n = write(self->env.fuse_dev_fd, &oh, sizeof(oh));
 	if (n < 0 && errno == EINVAL) {
 		close_fd(&pre_fd);
 		SKIP(return, "FUSE_NOTIFY_INC_EPOCH unsupported");
@@ -1750,7 +1811,8 @@ TEST_F(fuse_bpf, android_f2fs_casefold)
 	__atomic_store_n(&self->bpf_fd, prog_fd, __ATOMIC_SEQ_CST);
 
 	snprintf(back_cf, sizeof(back_cf), "%s/cfdir", self->backing_dir);
-	snprintf(fuse_cf, sizeof(fuse_cf), "%s/backed/cfdir", self->mnt_dir);
+	snprintf(fuse_cf, sizeof(fuse_cf), "%s/backed/cfdir",
+		 self->env.mnt_dir);
 	ASSERT_EQ(0, mkdir(back_cf, 0755));
 
 	dfd = open(back_cf, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -1904,9 +1966,9 @@ TEST_F(fuse_bpf, vold_mediaprovider_unpriv_model)
 
 	if (geteuid() != 0)
 		SKIP(return, "root UID required");
-	ASSERT_EQ(0, chmod(self->tmp_dir, 0755));
-	snprintf(bdir, sizeof(bdir), "%s/unpriv_backing", self->tmp_dir);
-	snprintf(umnt, sizeof(umnt), "%s/unpriv_mnt", self->tmp_dir);
+	ASSERT_EQ(0, chmod(self->env.tmp_dir, 0755));
+	snprintf(bdir, sizeof(bdir), "%s/unpriv_backing", self->env.tmp_dir);
+	snprintf(umnt, sizeof(umnt), "%s/unpriv_mnt", self->env.tmp_dir);
 	snprintf(spath, sizeof(spath), "%s/secret_1023.txt", bdir);
 	ASSERT_EQ(0, mkdir(bdir, 0770));
 	ASSERT_EQ(0, chmod(bdir, 0770));
@@ -1941,7 +2003,7 @@ TEST_F(fuse_bpf, vold_mediaprovider_unpriv_model)
 	}
 	mounted = true;
 	snprintf(mp->backing_dir, sizeof(mp->backing_dir), "unpriv_backing");
-	mp->fuse_dev_fd = dev_fd;
+	mp->env.fuse_dev_fd = dev_fd;
 	mp->stop_pipe[0] = stop_p[0];
 	mp->bpf_fd = prog_fd;
 	mp->unpriv_mp = true;
@@ -1952,11 +2014,11 @@ TEST_F(fuse_bpf, vold_mediaprovider_unpriv_model)
 		goto cleanup;
 	}
 	if (daemon_pid == 0) {
-		int err = chdir(self->tmp_dir) ? -errno :
+		int err = chdir(self->env.tmp_dir) ? -errno :
 			  drop_to_unpriv_uid(KSFT_AID_MP, KSFT_AID_MP);
 
 		close_fd(&stop_p[1]);
-		close_fd(&self->fuse_dev_fd);
+		close_fd(&self->env.fuse_dev_fd);
 		__atomic_store_n(&mp->daemon_err, err, __ATOMIC_SEQ_CST);
 		if (!err)
 			fuse_mini_daemon(mp);
@@ -1968,8 +2030,8 @@ TEST_F(fuse_bpf, vold_mediaprovider_unpriv_model)
 	client_pid = fork();
 	if (client_pid == 0) {
 		close_fd(&stop_p[1]);
-		close_fd(&self->fuse_dev_fd);
-		if (chdir(self->tmp_dir))
+		close_fd(&self->env.fuse_dev_fd);
+		if (chdir(self->env.tmp_dir))
 			_exit(1);
 		run_unpriv_consumer_app("unpriv_mnt");
 	}
@@ -2000,6 +2062,208 @@ cleanup:
 	EXPECT_GE(snap.lookup_cnt, 2U);
 	EXPECT_EQ(0U, snap.rw_cnt);
 	EXPECT_EQ(0U, snap.unlink_cnt);
+}
+
+static void fuse_resend_sigusr1_noop(int sig)
+{
+	(void)sig;
+}
+
+static int fuse_resend_handle_init(int fd, uint64_t *req, size_t req_size,
+				   bool *out_has_resend)
+{
+	const size_t min_init = offsetof(struct fuse_init_in, flags2);
+	const struct fuse_in_header *ih = (const void *)req;
+	const struct fuse_init_in *in;
+	uint64_t in_flags;
+	ssize_t n;
+
+	n = read(fd, req, req_size);
+	if (n < (ssize_t)(sizeof(*ih) + min_init))
+		return -1;
+	if (ih->opcode != FUSE_INIT)
+		return -1;
+
+	in = (const void *)(ih + 1);
+	if (in->major != FUSE_KERNEL_VERSION)
+		return -1;
+
+	in_flags = in->flags;
+	if (in->minor >= 36 &&
+	    (size_t)n >= sizeof(*ih) + offsetof(struct fuse_init_in, unused) &&
+	    (in->flags & FUSE_INIT_EXT))
+		in_flags |= (uint64_t)in->flags2 << 32;
+
+	*out_has_resend = (in_flags & FUSE_HAS_RESEND) != 0;
+
+	return fuse_reply_init(fd, ih->unique, in,
+			       in->flags & FUSE_PARALLEL_DIROPS);
+}
+
+static pid_t fuse_resend_fork_waiter(int fuse_fd, const char *mnt_dir,
+				     const char *name)
+{
+	pid_t pid = fork();
+
+	if (pid < 0)
+		return -1;
+	if (pid == 0) {
+		struct sigaction sa = { 0 };
+		char path[PATH_MAX];
+		struct stat st;
+
+		prctl(PR_SET_PDEATHSIG, SIGKILL);
+		close_fd(&fuse_fd);
+
+		sa.sa_handler = fuse_resend_sigusr1_noop;
+		sigemptyset(&sa.sa_mask);
+		sigaction(SIGUSR1, &sa, NULL);
+
+		snprintf(path, sizeof(path), "%s/%s", mnt_dir, name);
+		stat(path, &st);
+		_exit(0);
+	}
+	return pid;
+}
+
+static int fuse_resend_read_until_lookup(int fd, uint64_t *req,
+					 size_t req_size,
+					 const char *expected_name)
+{
+	for (;;) {
+		const struct fuse_in_header *ih = (const void *)req;
+		ssize_t n = read(fd, req, req_size);
+
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			return -1;
+		}
+		if (n < (ssize_t)sizeof(*ih))
+			return -1;
+
+		if (ih->opcode == FUSE_LOOKUP) {
+			const char *name = (const char *)(ih + 1);
+			size_t name_len;
+
+			if (n <= (ssize_t)sizeof(*ih))
+				return -1;
+			name_len = (size_t)n - sizeof(*ih);
+			if (!memchr(name, '\0', name_len))
+				return -1;
+
+			return strcmp(expected_name, name) == 0 ? 0 : -1;
+		}
+
+		switch (ih->opcode) {
+		case FUSE_GETATTR: {
+			struct fuse_attr_out ao = {
+				.attr_valid = 60,
+				.attr.ino = FUSE_ROOT_ID,
+				.attr.mode = S_IFDIR | 0755,
+				.attr.nlink = 2,
+			};
+
+			if (fuse_reply(fd, ih->unique, 0, &ao, sizeof(ao),
+				       NULL, 0) < 0)
+				return -1;
+			break;
+		}
+		case FUSE_FORGET:
+		case FUSE_BATCH_FORGET:
+		case FUSE_INTERRUPT:
+			break;
+		default:
+			if (fuse_reply(fd, ih->unique, -EOPNOTSUPP,
+				       NULL, 0, NULL, 0) < 0)
+				return -1;
+			break;
+		}
+	}
+}
+
+static bool fuse_resend_wait_state_d(pid_t pid)
+{
+	struct timespec ts = { .tv_sec = 0, .tv_nsec = 2000000L };
+	char status_path[64], buf[256];
+	int i;
+
+	snprintf(status_path, sizeof(status_path), "/proc/%d/status", pid);
+	for (i = 0; i < 1000; i++) {
+		if (read_sysfs_str(status_path, buf, sizeof(buf)) != 0)
+			return false;
+		if (strstr(buf, "State:\tD"))
+			return true;
+		nanosleep(&ts, NULL);
+	}
+	return false;
+}
+
+/*
+ * Regression test for b/500836733: cancelling an interrupted FUSE request via
+ * SIGKILL after FUSE_NOTIFY_RESEND re-enables FR_PENDING must unlink
+ * req->intr_entry from fiq->interrupts rather than leaving a dangling entry.
+ *
+ * Detect any dangling intr_entry safely via poll(POLLIN) after reaping the
+ * sole waiter without reading /dev/fuse or dereferencing the freed fuse_req.
+ */
+TEST(resend_then_kill_removes_interrupt_entry)
+{
+	uint64_t req[(FUSE_MIN_READ_BUFFER + 4096) / sizeof(uint64_t)];
+	struct fuse_out_header notify = {
+		.len = sizeof(notify),
+		.error = FUSE_NOTIFY_RESEND,
+		.unique = 0,
+	};
+	struct pollfd pfd = { .events = POLLIN };
+	struct fuse_mount_env env;
+	bool has_resend = false;
+	int status = 0;
+	pid_t w1 = -1;
+	ssize_t w;
+
+	if (!fuse_mount_env_setup(_metadata, &env))
+		return;
+
+	ASSERT_EQ(0, fuse_resend_handle_init(env.fuse_dev_fd, req, sizeof(req),
+					     &has_resend));
+	if (!has_resend)
+		SKIP(goto cleanup,
+		     "FUSE_HAS_RESEND is not supported by this kernel");
+
+	w1 = fuse_resend_fork_waiter(env.fuse_dev_fd, env.mnt_dir, "a");
+	ASSERT_GT(w1, 0);
+	ASSERT_EQ(0, fuse_resend_read_until_lookup(env.fuse_dev_fd, req,
+						   sizeof(req), "a"));
+
+	ASSERT_EQ(0, kill(w1, SIGUSR1));
+	pfd.fd = env.fuse_dev_fd;
+	ASSERT_EQ(1, poll(&pfd, 1, 5000));
+	ASSERT_NE(0, pfd.revents & POLLIN);
+	ASSERT_TRUE(fuse_resend_wait_state_d(w1)) {
+		TH_LOG("W1 did not reach TASK_KILLABLE (State: D)");
+	}
+
+	w = write(env.fuse_dev_fd, &notify, sizeof(notify));
+	if (w < 0 && errno == EINVAL)
+		SKIP(goto cleanup, "FUSE_NOTIFY_RESEND is not supported");
+	ASSERT_EQ((ssize_t)sizeof(notify), w) {
+		TH_LOG("FUSE_NOTIFY_RESEND write failed: %s", strerror(errno));
+	}
+
+	kill_and_reap(w1, &status);
+	w1 = -1;
+	ASSERT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
+
+	ASSERT_GE(poll(&pfd, 1, 0), 0);
+	EXPECT_EQ(0, pfd.revents & POLLIN) {
+		TH_LOG("Dangling intr_entry after FUSE_NOTIFY_RESEND + SIGKILL");
+	}
+
+cleanup:
+	close_fd(&env.fuse_dev_fd);
+	kill_and_reap(w1, NULL);
+	fuse_mount_env_cleanup(&env);
 }
 
 TEST_HARNESS_MAIN

@@ -157,7 +157,7 @@ impl<T: AnonInodeFileInterface> AnonInodeFileVTable<T> {
         }
 
         // SAFETY: Because `f_op` points to `self.fops` (which is private and only attached to
-        // files in `anon_inode_create_getfile`), `private_data` is guaranteed to be a valid
+        // files in `anon_inode_[create]_getfile`), `private_data` is guaranteed to be a valid
         // pointer produced by `T::Ptr::into_foreign()` that remains alive while `file` is live.
         let private = unsafe { (*file.as_ptr()).private_data };
         Some(unsafe { <T::Ptr as ForeignOwnable>::borrow(private.cast()) })
@@ -166,7 +166,7 @@ impl<T: AnonInodeFileInterface> AnonInodeFileVTable<T> {
     /// # Safety
     ///
     /// `file` and `inode` must be the file and inode for a file that is being released. The file
-    /// must have been created via "anon_inode_create_getfile".
+    /// must have been created via "anon_inode_[create]_getfile".
     unsafe extern "C" fn release(
         _inode: *mut bindings::inode,
         file: *mut bindings::file,
@@ -179,7 +179,7 @@ impl<T: AnonInodeFileInterface> AnonInodeFileVTable<T> {
             p
         };
 
-        // SAFETY: This file was created via `anon_inode_create_getfile`, which set `private_data`
+        // SAFETY: This file was created via `anon_inode_[create]_getfile`, which set `private_data`
         // to a pointer from `T::Ptr::into_foreign`. The release call of a file owns the private
         // data and is called only once, so we can safely reclaim ownership.
         let ptr = unsafe { <T::Ptr as ForeignOwnable>::from_foreign(private) };
@@ -191,7 +191,7 @@ impl<T: AnonInodeFileInterface> AnonInodeFileVTable<T> {
 
     /// # Safety
     ///
-    /// `file` must be a valid file created via "anon_inode_create_getfile".
+    /// `file` must be a valid file created via "anon_inode_[create]_getfile".
     unsafe extern "C" fn llseek(
         file: *mut bindings::file,
         offs: Offset,
@@ -200,8 +200,8 @@ impl<T: AnonInodeFileInterface> AnonInodeFileVTable<T> {
         // SAFETY: By the safety contract of this function, `file` is valid. The llseek call of a
         // file can access the private data.
         let private = unsafe { (*file).private_data };
-        // SAFETY: This file was created via `anon_inode_create_getfile`, so `into_foreign` was
-        // called in `anon_inode_create_getfile` and `from_foreign` will be called in `release`,
+        // SAFETY: This file was created via `anon_inode_[create]_getfile`, so `into_foreign` was
+        // called in `anon_inode_[create]_getfile` and `from_foreign` will be called in `release`,
         // and `llseek` is guaranteed to be called between those two operations.
         let device = unsafe { <T::Ptr as ForeignOwnable>::borrow(private.cast()) };
         match T::llseek(device, offs, whence) {
@@ -212,7 +212,7 @@ impl<T: AnonInodeFileInterface> AnonInodeFileVTable<T> {
 
     /// # Safety
     ///
-    /// `file` must be a valid file created via "anon_inode_create_getfile".
+    /// `file` must be a valid file created via "anon_inode_[create]_getfile".
     /// `vma` must be a vma that is currently being mmap'ed with this file.
     unsafe extern "C" fn mmap(
         file: *mut bindings::file,
@@ -221,8 +221,8 @@ impl<T: AnonInodeFileInterface> AnonInodeFileVTable<T> {
         // SAFETY: By the safety contract of this function, `file` is valid. The mmap call of a
         // file can access the private data.
         let private = unsafe { (*file).private_data };
-        // SAFETY: This file was created via `anon_inode_create_getfile`, so `into_foreign` was
-        // called in `anon_inode_create_getfile` and `from_foreign` will be called in `release`,
+        // SAFETY: This file was created via `anon_inode_[create]_getfile`, so `into_foreign` was
+        // called in `anon_inode_[create]_getfile` and `from_foreign` will be called in `release`,
         // and `mmap` is guaranteed to be called between those two operations.
         let device = unsafe { <T::Ptr as ForeignOwnable>::borrow(private.cast()) };
         // SAFETY: By the safety contract, the caller provides a valid `vma` that is undergoing
@@ -241,7 +241,7 @@ impl<T: AnonInodeFileInterface> AnonInodeFileVTable<T> {
 
     /// # Safety
     ///
-    /// `file` must be a valid file created via "anon_inode_create_getfile".
+    /// `file` must be a valid file created via "anon_inode_[create]_getfile".
     unsafe extern "C" fn ioctl(
         file: *mut bindings::file,
         cmd: ffi::c_uint,
@@ -250,8 +250,8 @@ impl<T: AnonInodeFileInterface> AnonInodeFileVTable<T> {
         // SAFETY: By the safety contract of this function, `file` is valid. The ioctl call of a
         // file can access the private data.
         let private = unsafe { (*file).private_data };
-        // SAFETY: This file was created via `anon_inode_create_getfile`, so `into_foreign` was
-        // called in `anon_inode_create_getfile` and `from_foreign` will be called in `release`,
+        // SAFETY: This file was created via `anon_inode_[create]_getfile`, so `into_foreign` was
+        // called in `anon_inode_[create]_getfile` and `from_foreign` will be called in `release`,
         // and `ioctl` is guaranteed to be called between those two operations.
         let device = unsafe { <T::Ptr as ForeignOwnable>::borrow(private.cast()) };
 
@@ -268,7 +268,7 @@ impl<T: AnonInodeFileInterface> AnonInodeFileVTable<T> {
 
     /// # Safety
     ///
-    /// `file` must be a valid file created via "anon_inode_create_getfile".
+    /// `file` must be a valid file created via "anon_inode_[create]_getfile".
     #[cfg(CONFIG_COMPAT)]
     unsafe extern "C" fn compat_ioctl(
         file: *mut bindings::file,
@@ -278,8 +278,8 @@ impl<T: AnonInodeFileInterface> AnonInodeFileVTable<T> {
         // SAFETY: By the safety contract of this function, `file` is valid. The compat_ioctl call
         // of a file can access the private data.
         let private = unsafe { (*file).private_data };
-        // SAFETY: This file was created via `anon_inode_create_getfile`, so `into_foreign` was
-        // called in `anon_inode_create_getfile` and `from_foreign` will be called in `release`,
+        // SAFETY: This file was created via `anon_inode_[create]_getfile`, so `into_foreign` was
+        // called in `anon_inode_[create]_getfile` and `from_foreign` will be called in `release`,
         // and `compat_ioctl` is guaranteed to be called between those two operations.
         let device = unsafe { <T::Ptr as ForeignOwnable>::borrow(private.cast()) };
 
@@ -296,15 +296,15 @@ impl<T: AnonInodeFileInterface> AnonInodeFileVTable<T> {
 
     /// # Safety
     ///
-    /// `file` must be a valid file created via "anon_inode_create_getfile".
+    /// `file` must be a valid file created via "anon_inode_[create]_getfile".
     /// - `seq_file` must be a valid `struct seq_file` that we can write to.
     #[cfg(CONFIG_PROC_FS)]
     unsafe extern "C" fn show_fdinfo(seq_file: *mut bindings::seq_file, file: *mut bindings::file) {
         // SAFETY: By the safety contract of this function, `file` is valid. The show_fdinfo call
         // of a file can access the private data.
         let private = unsafe { (*file).private_data };
-        // SAFETY: This file was created via `anon_inode_create_getfile`, so `into_foreign` was
-        // called in `anon_inode_create_getfile` and `from_foreign` will be called in `release`,
+        // SAFETY: This file was created via `anon_inode_[create]_getfile`, so `into_foreign` was
+        // called in `anon_inode_[create]_getfile` and `from_foreign` will be called in `release`,
         // and `show_fdinfo` is guaranteed to be called between those two operations.
         let device = unsafe { <T::Ptr as ForeignOwnable>::borrow(private.cast()) };
 
@@ -320,36 +320,49 @@ impl<T: AnonInodeFileInterface> AnonInodeFileVTable<T> {
     }
 }
 
-/// Creates a new file hooking it on a new !S_PRIVATE anon inode.
-pub fn anon_inode_create_getfile<T: AnonInodeFileInterface>(
+fn __anon_inode_getfile<T: AnonInodeFileInterface>(
     name: &CStr,
     ptr: T::Ptr,
     flags: u32,
     vtable: &'static AnonInodeFileVTable<T>,
+    make_inode: bool,
 ) -> Result<ARef<File>, (Error, T::Ptr)> {
     let priv_data = ptr.into_foreign();
 
-    // SAFETY:
-    // * `name` is a valid NUL-terminated C string.
-    // * `&vtable.fops` references a valid static `file_operations` table.
-    // * `priv_data` is a foreign pointer from `T::Ptr::into_foreign` whose ownership is
-    //   transferred to the file on success (and freed in `release`) or reclaimed on error.
-    // * `context_inode` is optional and may be NULL.
-    let raw_file_or_err = from_err_ptr(unsafe {
-        bindings::anon_inode_create_getfile(
-            name.as_ptr().cast(),
-            &vtable.fops,
-            priv_data as _,
-            flags as i32,
-            core::ptr::null(), // context_inode
-        )
-    });
+    let name = name.as_ptr().cast();
+    let fops = &vtable.fops;
+    let flags = flags as i32;
 
-    match raw_file_or_err {
+    let raw_file = if make_inode {
+        // SAFETY:
+        // * `name` is a valid NUL-terminated C string.
+        // * `fops` references a valid static `file_operations` table.
+        // * `priv_data` is a foreign pointer from `T::Ptr::into_foreign` whose ownership is
+        //   transferred to the file on success (and freed in `release`) or reclaimed on error.
+        // * `context_inode` is optional and may be NULL.
+        unsafe {
+            bindings::anon_inode_create_getfile(
+                name,
+                fops,
+                priv_data as _,
+                flags,
+                core::ptr::null(),
+            )
+        }
+    } else {
+        // SAFETY:
+        // * `name` is a valid NUL-terminated C string.
+        // * `fops` references a valid static `file_operations` table.
+        // * `priv_data` is a foreign pointer from `T::Ptr::into_foreign` whose ownership is
+        //   transferred to the file on success (and freed in `release`) or reclaimed on error.
+        unsafe { bindings::anon_inode_getfile(name, fops, priv_data as _, flags) }
+    };
+
+    match from_err_ptr(raw_file) {
         Err(err) => {
             // Convert foreign-owned pointer back to a rust-owned one.
             // SAFETY: `priv_data` was created by `ptr.into_foreign()` above, and since
-            // `anon_inode_create_getfile` failed, the kernel did not take ownership of it and
+            // `anon_inode_[create]_getfile` failed, the kernel did not take ownership of it and
             // `release` will not be called.
             let ptr = unsafe { <T::Ptr as ForeignOwnable>::from_foreign(priv_data) };
             Err((err, ptr))
@@ -362,11 +375,31 @@ pub fn anon_inode_create_getfile<T: AnonInodeFileInterface>(
             //   `fdget_pos` region on this file.
             let file: &File = unsafe { File::from_raw_file(raw_file) };
 
-            // SAFETY: `anon_inode_create_getfile` returns a file with an initial reference count
+            // SAFETY: `anon_inode_[create]_getfile` returns a file with an initial reference count
             // of 1 owned by the caller, and `ARef::from_raw` takes ownership of this reference.
             let file_ref = unsafe { ARef::from_raw(file.into()) };
 
             Ok(file_ref)
         }
     }
+}
+
+/// Creates a new file hooking it on a new !S_PRIVATE anon inode.
+pub fn anon_inode_create_getfile<T: AnonInodeFileInterface>(
+    name: &CStr,
+    ptr: T::Ptr,
+    flags: u32,
+    vtable: &'static AnonInodeFileVTable<T>,
+) -> Result<ARef<File>, (Error, T::Ptr)> {
+    __anon_inode_getfile(name, ptr, flags, vtable, true)
+}
+
+/// Creates a new file hooking it on an anon inode.
+pub fn anon_inode_getfile<T: AnonInodeFileInterface>(
+    name: &CStr,
+    ptr: T::Ptr,
+    flags: u32,
+    vtable: &'static AnonInodeFileVTable<T>,
+) -> Result<ARef<File>, (Error, T::Ptr)> {
+    __anon_inode_getfile(name, ptr, flags, vtable, false)
 }

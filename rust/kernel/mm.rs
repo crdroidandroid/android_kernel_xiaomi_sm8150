@@ -15,7 +15,11 @@ use crate::{
     bindings,
     types::{ARef, AlwaysRefCounted, NotThreadSafe, Opaque},
 };
-use core::{ops::Deref, ptr::NonNull};
+use core::{
+    cmp::{Eq, PartialEq},
+    ops::Deref,
+    ptr::{self, NonNull},
+};
 
 pub mod virt;
 use virt::VmaRef;
@@ -148,7 +152,33 @@ impl Mm {
             None
         }
     }
+
+    /// Returns whether this address space still has any users (`mm_users > 0`).
+    ///
+    /// Unlike [`Mm::mmget_not_zero`], this does not increment or decrement `mm_users` and
+    /// therefore cannot trigger `mmput()` / `exit_mmap()`. This makes it safe to use solely as
+    /// a liveness check while holding locks (including spinlocks or another `mm`'s `mmap_lock`)
+    /// without risking lock recursion or sleeping, and without atomic refcount churn.
+    ///
+    /// Because no `mmget` reference is acquired, `mm_users` may drop to zero concurrently after
+    /// this call returns `true`; callers that need to access the address space itself must use
+    /// [`Mm::mmget_not_zero`] instead.
+    #[inline]
+    pub fn has_users(&self) -> bool {
+        // SAFETY: The pointer is valid since `self` is a shared reference (`mmgrab` refcount is
+        // non-zero), and `mm_users` is read atomically.
+        unsafe { bindings::mm_has_users(self.as_raw().cast_const()) }
+    }
 }
+
+impl PartialEq for Mm {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        ptr::eq(self.as_raw(), other.as_raw())
+    }
+}
+
+impl Eq for Mm {}
 
 // These methods require `mm_users` to be non-zero.
 impl MmWithUser {
