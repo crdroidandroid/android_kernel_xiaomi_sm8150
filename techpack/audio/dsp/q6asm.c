@@ -1193,8 +1193,10 @@ int q6asm_audio_client_buf_free(unsigned int dir,
 		}
 		cnt = port->max_buf_cnt - 1;
 
-		if (cnt >= 0) {
+		if (!list_empty(&port->mem_map_handle)) {
 			rc = q6asm_memory_unmap_regions(ac, dir);
+			/* All entries share the allocation freed by unmap. */
+			INIT_LIST_HEAD(&port->mem_map_handle);
 			if (rc < 0)
 				pr_err("%s: Memory_unmap_regions failed %d\n",
 								__func__, rc);
@@ -1669,12 +1671,10 @@ int q6asm_audio_client_buf_alloc(unsigned int dir,
 					   buf[cnt].data,
 					   &buf[cnt].phys,
 					   &buf[cnt].phys);
-					cnt++;
+					ac->port[dir].max_buf_cnt = ++cnt;
 				}
 			}
 		}
-		ac->port[dir].max_buf_cnt = cnt;
-
 		mutex_unlock(&ac->cmd_lock);
 		rc = q6asm_memory_map_regions(ac, dir, bufsz, cnt, 0);
 		if (rc < 0) {
@@ -10784,7 +10784,7 @@ static int __q6asm_cmd(struct audio_client *ac, int cmd, uint32_t stream_id)
 		goto fail_cmd;
 	}
 
-	if (cmd == CMD_FLUSH)
+	if (cmd == CMD_FLUSH || (cmd == CMD_CLOSE && (ac->io_mode & NT_MODE)))
 		q6asm_reset_buf_state(ac);
 	if (cmd == CMD_CLOSE) {
 		/* check if DSP return all buffers */
@@ -11036,9 +11036,11 @@ static void q6asm_reset_buf_state(struct audio_client *ac)
 	struct audio_port_data *port = NULL;
 
 	if (ac->io_mode & SYNC_IO_MODE) {
-		used = (ac->io_mode & TUN_WRITE_IO_MODE ? 1 : 0);
 		mutex_lock(&ac->cmd_lock);
 		for (loopcnt = 0; loopcnt <= OUT; loopcnt++) {
+			/* A read/write session also needs writable PCM buffers. */
+			used = (ac->io_mode & TUN_WRITE_IO_MODE) ||
+				((ac->io_mode & NT_MODE) && loopcnt == IN);
 			port = &ac->port[loopcnt];
 			cnt = port->max_buf_cnt - 1;
 			port->dsp_buf = 0;
