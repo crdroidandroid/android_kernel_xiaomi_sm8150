@@ -1130,10 +1130,9 @@ int dsi_message_validate_tx_mode(struct dsi_ctrl *dsi_ctrl,
 	} else if (*flags & DSI_CTRL_CMD_FETCH_MEMORY) {
 		const size_t transfer_size = dsi_ctrl->cmd_len + cmd_len + 4;
 
-		if (transfer_size > DSI_EMBEDDED_MODE_DMA_MAX_SIZE_BYTES) {
-			pr_err("Cannot transfer, size: %zu is greater than %d\n",
-			       transfer_size,
-			       DSI_EMBEDDED_MODE_DMA_MAX_SIZE_BYTES);
+		if (transfer_size > dsi_ctrl->cmd_buffer_size) {
+			pr_err("Cannot transfer, size: %zu is greater than %u\n",
+			       transfer_size, dsi_ctrl->cmd_buffer_size);
 			return -ENOTSUPP;
 		}
 	}
