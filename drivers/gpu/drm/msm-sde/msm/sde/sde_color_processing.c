@@ -3018,7 +3018,8 @@ static uint64_t _sde_cp_crtc_legacy_lut_blob(struct drm_crtc *crtc,
 		return val;
 	}
 
-	if (prop_node->compat_blob && prop_node->compat_src_id == val)
+	if (prop_node->compat_src_blob &&
+	    prop_node->compat_src_blob->base.id == val)
 		return prop_node->compat_blob->base.id;
 
 	blob = drm_property_lookup_blob(crtc->dev, val);
@@ -3036,12 +3037,14 @@ static uint64_t _sde_cp_crtc_legacy_lut_blob(struct drm_crtc *crtc,
 	}
 	memcpy(nblob->data, blob->data, legacy_sz);
 	*(u64 *)nblob->data &= ~hp_flag;
-	drm_property_blob_put(blob);
 
 	if (prop_node->compat_blob)
 		drm_property_blob_put(prop_node->compat_blob);
+	if (prop_node->compat_src_blob)
+		drm_property_blob_put(prop_node->compat_src_blob);
 	prop_node->compat_blob = nblob;
-	prop_node->compat_src_id = val;
+	/* Keep the source alive so DRM cannot reuse its ID for a different LUT. */
+	prop_node->compat_src_blob = blob;
 	DRM_DEBUG_DRIVER("feature %d: legacy %zu byte LUT padded to %zu\n",
 			 prop_node->feature, legacy_sz, exp_sz);
 	return nblob->base.id;
@@ -3284,6 +3287,8 @@ void sde_cp_crtc_destroy_properties(struct drm_crtc *crtc)
 		_sde_cp_destroy_local_blob(prop_node);
 		if (prop_node->compat_blob)
 			drm_property_blob_put(prop_node->compat_blob);
+		if (prop_node->compat_src_blob)
+			drm_property_blob_put(prop_node->compat_src_blob);
 		kfree(prop_node);
 	}
 
