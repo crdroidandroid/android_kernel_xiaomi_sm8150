@@ -214,6 +214,30 @@ unsigned long get_capacity_ref_freq(struct cpufreq_policy *policy)
 	return policy->cur + (policy->cur >> 2);
 }
 
+static unsigned int sugov_resolve_freq(struct cpufreq_policy *policy,
+				       unsigned int freq)
+{
+	unsigned int upper, lower, min_freq, idx;
+
+	upper = cpufreq_driver_resolve_freq(policy, freq);
+	if (!policy->freq_table || upper <= freq)
+		return upper;
+
+	min_freq = READ_ONCE(policy->min);
+	if (freq <= min_freq)
+		return upper;
+
+	idx = cpufreq_frequency_table_target(policy, freq, CPUFREQ_RELATION_HE);
+	lower = policy->freq_table[idx].frequency;
+
+	/* Select the lower step within the first fifth of the interval. */
+	if (lower >= min_freq && lower <= freq &&
+	    5ULL * (freq - lower) < upper - lower)
+		return cpufreq_driver_resolve_freq(policy, lower);
+
+	return upper;
+}
+
 /**
  * get_next_freq - Compute a new frequency for a given cpufreq policy.
  * @sg_policy: schedutil policy object to compute the new frequency for.
@@ -232,16 +256,14 @@ unsigned long get_capacity_ref_freq(struct cpufreq_policy *policy)
  *
  * Take C = 1.25 for the frequency tipping point at (util / max) = 0.8.
  *
- * The lowest driver-supported frequency which is equal or greater than the raw
- * next_freq (as calculated above) is returned, subject to policy min/max and
- * cpufreq driver limitations.
+ * Resolve the raw frequency to a driver-supported target, preferring the
+ * lower step when the target is close to it.
  */
 static unsigned int get_next_freq(struct sugov_policy *sg_policy,
 				  unsigned long util, unsigned long max)
 {
 	struct cpufreq_policy *policy = sg_policy->policy;
 	unsigned int freq;
-	unsigned int idx, l_freq, h_freq;
 	unsigned long next_freq = 0;
 
 	freq = get_capacity_ref_freq(policy);
@@ -256,21 +278,7 @@ static unsigned int get_next_freq(struct sugov_policy *sg_policy,
 		return sg_policy->next_freq;
 
 	sg_policy->cached_raw_freq = freq;
-	l_freq = cpufreq_driver_resolve_freq(policy, freq);
-	idx = cpufreq_frequency_table_target(policy, freq, CPUFREQ_RELATION_H);
-	h_freq = policy->freq_table[idx].frequency;
-	h_freq = clamp(h_freq, policy->min, policy->max);
-	if (l_freq <= h_freq || l_freq == policy->min)
-		return l_freq;
-
-	/*
-	 * Use the frequency step below if the calculated frequency is <20%
-	 * higher than it.
-	 */
-	if (mult_frac(100, freq - h_freq, l_freq - h_freq) < 20)
-		return h_freq;
-
-	return l_freq;
+	return sugov_resolve_freq(policy, freq);
 }
 
 /*
