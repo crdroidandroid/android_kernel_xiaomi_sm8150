@@ -74,6 +74,7 @@
 #ifdef CONFIG_KSU_SUSFS
 extern bool susfs_is_current_ksu_domain(void);
 extern bool susfs_is_sus_type_rcu(u32 sid);
+extern struct selinux_policy *backup_sepolicy;
 extern void susfs_spoof_avd_allowed_rcu(u32 s_type, u32 t_type, u32 c_type, u32 *avd_allowed);
 extern struct selinux_state selinux_state;
 #endif // #ifdef CONFIG_KSU_SUSFS
@@ -4152,6 +4153,7 @@ static int susfs_string_to_context_struct(struct policydb *pol,
 	struct role_datum *role;
 	struct type_datum *typdatum;
 	struct user_datum *usrdatum;
+	struct selinux_policy *bpol;
 	char *scontextp, *p, oldc;
 	int rc = 0;
 
@@ -4199,6 +4201,20 @@ static int susfs_string_to_context_struct(struct policydb *pol,
 		p++;
 	oldc = *p;
 	*p++ = 0;
+
+	/*
+	 * Look the type up in the policy from before KernelSU added its
+	 * rules first. Types KernelSU added are missing there, so they fail
+	 * on the same lookup as a type that does not exist at all, instead
+	 * of taking a measurably longer path through the live policy and
+	 * the sus type table.
+	 */
+	bpol = READ_ONCE(backup_sepolicy);
+	if (bpol) {
+		typdatum = symtab_search(&bpol->policydb.p_types, scontextp);
+		if (!typdatum || typdatum->attribute)
+			goto out;
+	}
 
 	typdatum = symtab_search(&pol->p_types, scontextp);
 	if (typdatum && !typdatum->attribute) {
