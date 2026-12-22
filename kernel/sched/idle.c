@@ -111,11 +111,13 @@ void __cpuidle default_idle_call(void)
 	if (!current_clr_polling_and_test()) {
 		cond_tick_broadcast_enter();
 		trace_cpu_idle(1, smp_processor_id());
+		fie_idle_enter();
 		stop_critical_timings();
 
 		ct_cpuidle_enter();
 		arch_cpu_idle();
 		ct_cpuidle_exit();
+		fie_idle_exit();
 
 		start_critical_timings();
 		trace_cpu_idle(PWR_EVENT_EXIT, smp_processor_id());
