@@ -153,27 +153,13 @@ static bool sugov_update_next_freq(struct sugov_policy *sg_policy, u64 time,
 		 * specifically wants that to happen on every update of the
 		 * policy limits.
 		 */
-		if (cpufreq_driver_test_flags(CPUFREQ_NEED_UPDATE_LIMITS))
-			goto must_update;
+		if (next_freq == sg_policy->next_freq &&
+		    !cpufreq_driver_test_flags(CPUFREQ_NEED_UPDATE_LIMITS))
+			return false;
+	} else if (next_freq == sg_policy->next_freq) {
+		return false;
 	}
 
-	/*
-	 * When a frequency update isn't mandatory (!need_freq_update), the rate
-	 * limit is checked again upon frequency reduction because systems with
-	 * frequency-invariant utilization bypass the rate limit check entirely
-	 * in sugov_should_update_freq(). This is done so that the rate limit
-	 * can be applied only for frequency reduction when frequency-invariant
-	 * utilization is present. Now that the next frequency is known, the
-	 * rate limit can be selectively applied to frequency reduction on such
-	 * systems. A check for arch_scale_freq_invariant() is omitted here
-	 * because unconditionally rechecking the rate limit is cheaper.
-	 */
-	if (next_freq == sg_policy->next_freq ||
-	    (next_freq < sg_policy->next_freq &&
-	     sugov_should_rate_limit(sg_policy, time)))
-		return false;
-
-must_update:
 	sg_policy->next_freq = next_freq;
 	sg_policy->last_freq_update_time = time;
 
@@ -243,6 +229,7 @@ static unsigned int sugov_resolve_freq(struct cpufreq_policy *policy,
  * @sg_policy: schedutil policy object to compute the new frequency for.
  * @util: Current CPU utilization.
  * @max: CPU capacity.
+ * @time: Scheduler update timestamp.
  *
  * If the utilization is frequency-invariant, choose the new frequency to be
  * proportional to it, that is
@@ -260,10 +247,10 @@ static unsigned int sugov_resolve_freq(struct cpufreq_policy *policy,
  * lower step when the target is close to it.
  */
 static unsigned int get_next_freq(struct sugov_policy *sg_policy,
-				  unsigned long util, unsigned long max)
+				  unsigned long util, unsigned long max, u64 time)
 {
 	struct cpufreq_policy *policy = sg_policy->policy;
-	unsigned int freq;
+	unsigned int freq, resolved;
 	unsigned long next_freq = 0;
 
 	freq = get_capacity_ref_freq(policy);
@@ -277,8 +264,14 @@ static unsigned int get_next_freq(struct sugov_policy *sg_policy,
 	if (freq == sg_policy->cached_raw_freq && !sg_policy->need_freq_update)
 		return sg_policy->next_freq;
 
+	resolved = sugov_resolve_freq(policy, freq);
+	/* Keep the previous cache entry so a deferred reduction is retried. */
+	if (!sg_policy->need_freq_update && resolved < sg_policy->next_freq &&
+	    sugov_should_rate_limit(sg_policy, time))
+		return sg_policy->next_freq;
+
 	sg_policy->cached_raw_freq = freq;
-	return sugov_resolve_freq(policy, freq);
+	return resolved;
 }
 
 /*
@@ -521,7 +514,7 @@ static void sugov_update_single_freq(struct update_util_data *hook, u64 time,
 	if (!sugov_update_single_common(sg_cpu, time, max_cap, flags))
 		return;
 
-	next_f = get_next_freq(sg_policy, sg_cpu->util, max_cap);
+	next_f = get_next_freq(sg_policy, sg_cpu->util, max_cap, time);
 
 	if (!sugov_update_next_freq(sg_policy, time, next_f))
 		return;
@@ -586,7 +579,7 @@ static unsigned int sugov_next_freq_shared(struct sugov_cpu *sg_cpu, u64 time)
 		util = max(j_sg_cpu->util, util);
 	}
 
-	return get_next_freq(sg_policy, util, max_cap);
+	return get_next_freq(sg_policy, util, max_cap, time);
 }
 
 static void
