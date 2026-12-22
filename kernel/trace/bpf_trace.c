@@ -35,8 +35,10 @@
 #include "trace_probe.h"
 #include "trace.h"
 
+#ifndef CONFIG_DISABLE_TRACE_PRINTK
 #define CREATE_TRACE_POINTS
 #include "bpf_trace.h"
+#endif
 
 #define bpf_event_rcu_dereference(p)					\
 	rcu_dereference_protected(p, lockdep_is_held(&bpf_event_mutex))
@@ -365,6 +367,7 @@ static const struct bpf_func_proto bpf_probe_write_user_proto = {
 BPF_CALL_5(bpf_trace_printk, char *, fmt, u32, fmt_size, u64, arg1,
 	   u64, arg2, u64, arg3)
 {
+#ifndef CONFIG_DISABLE_TRACE_PRINTK
 	u64 args[MAX_TRACE_PRINTK_VARARGS] = { arg1, arg2, arg3 };
 	struct bpf_bprintf_data data = {
 		.get_bin_args	= true,
@@ -384,6 +387,9 @@ BPF_CALL_5(bpf_trace_printk, char *, fmt, u32, fmt_size, u64, arg1,
 	bpf_bprintf_cleanup(&data);
 
 	return ret;
+#else
+	return 0;
+#endif
 }
 
 static const struct bpf_func_proto bpf_trace_printk_proto = {
@@ -394,6 +400,7 @@ static const struct bpf_func_proto bpf_trace_printk_proto = {
 	.arg2_type	= ARG_CONST_SIZE,
 };
 
+#ifndef CONFIG_DISABLE_TRACE_PRINTK
 static void __set_printk_clr_event(struct work_struct *work)
 {
 	/*
@@ -408,16 +415,20 @@ static void __set_printk_clr_event(struct work_struct *work)
 		pr_warn_ratelimited("could not enable bpf_trace_printk events");
 }
 static DECLARE_WORK(set_printk_work, __set_printk_clr_event);
+#endif
 
 const struct bpf_func_proto *bpf_get_trace_printk_proto(void)
 {
+#ifndef CONFIG_DISABLE_TRACE_PRINTK
 	schedule_work(&set_printk_work);
+#endif
 	return &bpf_trace_printk_proto;
 }
 
 BPF_CALL_4(bpf_trace_vprintk, char *, fmt, u32, fmt_size, const void *, args,
 	   u32, data_len)
 {
+#ifndef CONFIG_DISABLE_TRACE_PRINTK
 	struct bpf_bprintf_data data = {
 		.get_bin_args	= true,
 		.get_buf	= true,
@@ -440,6 +451,9 @@ BPF_CALL_4(bpf_trace_vprintk, char *, fmt, u32, fmt_size, const void *, args,
 	bpf_bprintf_cleanup(&data);
 
 	return ret;
+#else
+	return 0;
+#endif
 }
 
 static const struct bpf_func_proto bpf_trace_vprintk_proto = {
@@ -454,7 +468,9 @@ static const struct bpf_func_proto bpf_trace_vprintk_proto = {
 
 const struct bpf_func_proto *bpf_get_trace_vprintk_proto(void)
 {
+#ifndef CONFIG_DISABLE_TRACE_PRINTK
 	schedule_work(&set_printk_work);
+#endif
 	return &bpf_trace_vprintk_proto;
 }
 
