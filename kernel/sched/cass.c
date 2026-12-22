@@ -286,7 +286,8 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		sync_idle = sync && cpu == this_cpu &&
 			    rq->nr_running - cfs_h_nr_delayed(rq) == 1;
 		truly_idle = !sync_idle && available_idle_cpu(cpu);
-		is_idle = sync_idle || truly_idle || sched_idle_cpu(cpu);
+		is_idle = sync_idle || truly_idle ||
+			  (sched_idle_cpu(cpu) && !task_has_idle_policy(p));
 
 		/* Avoid remote RT and capacity reads for discarded busy CPUs. */
 		if (has_idle && !is_idle)
