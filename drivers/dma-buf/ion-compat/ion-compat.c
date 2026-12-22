@@ -513,7 +513,7 @@ static int ion_compat_hyp_assign(struct ion_compat_buffer *buffer, bool to_secur
 		pr_debug("ion-compat: %s: %pa+%#lx %s VMID %#x\n", heap->name,
 			 &paddr, buffer->len,
 			 to_secure ? "assigned to" : "returned from", heap->vmid);
-	return ret;
+	return ret > 0 ? -EIO : ret;
 }
 
 /* The VMID msm-5.4 get_secure_vmid() gives the one CP flag of a buffer */
@@ -740,8 +740,16 @@ static struct dma_buf *ion_compat_cma_alloc(struct ion_compat_heap *heap,
 	 */
 	if (heap->vmid) {
 		ret = ion_compat_hyp_assign(buffer, true);
-		if (ret)
-			goto free_page_array;
+		if (ret) {
+			/* Only a successful handback proves that HLOS owns the pages */
+			if (!ion_compat_hyp_assign(buffer, false))
+				goto free_page_array;
+			pr_err("ion-compat: %s: retaining %lu pages of unknown ownership\n",
+			       heap->name, pagecount);
+			kfree(buffer->pages);
+			kfree(buffer);
+			return ERR_PTR(ret);
+		}
 		buffer->secure = true;
 	}
 
@@ -858,6 +866,8 @@ static struct dma_buf *ion_compat_cp_alloc(struct ion_compat_heap *heap,
 			/* A failed assignment can leave the ownership indeterminate. */
 			pr_err("ion-compat: assignment to VMID %#x failed: %d; retaining pages\n",
 			       vmid, ret);
+			if (ret > 0)
+				ret = -EIO;
 			ion_compat_cp_free(buffer, i, i);
 			goto free_array;
 		}
