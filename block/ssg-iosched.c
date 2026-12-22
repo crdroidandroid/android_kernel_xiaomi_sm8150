@@ -84,6 +84,30 @@ static inline int ssg_rq_type(struct ssg_data *ssg, struct request *rq)
 	return rq_data_dir(rq);
 }
 
+#ifdef CONFIG_MQ_IOSCHED_SSG_CGROUP
+static bool ssg_allow_merge(struct request_queue *q, struct request *rq,
+			    struct bio *bio)
+{
+	struct ssg_data *ssg = q->elevator->elevator_data;
+	struct ssg_request_info *rqi = ssg_rq_info(ssg, rq);
+
+	if (!rqi)
+		return true;
+	if (ssg->merge_class == SSG_CLASS_NR)
+		ssg->merge_class = ssg_bio_class();
+	return rqi->io_class == ssg->merge_class;
+}
+
+static bool ssg_allow_request_merge(struct request *rq, struct request *next)
+{
+	struct ssg_data *ssg = rq->q->elevator->elevator_data;
+	struct ssg_request_info *a = ssg_rq_info(ssg, rq);
+	struct ssg_request_info *b = ssg_rq_info(ssg, next);
+
+	return (!a && !b) || (a && b && a->io_class == b->io_class);
+}
+#endif
+
 static inline struct rb_root *ssg_rb_root(struct ssg_data *ssg, int rq_type)
 {
 	return &ssg->sort_list[rq_type];
@@ -359,19 +383,19 @@ static void ssg_completed_request(struct request *rq, u64 now)
 static void ssg_set_shallow_depth(struct ssg_data *ssg, struct blk_mq_tags *tags)
 {
 	unsigned int depth = tags->bitmap_tags.sb.depth;
-	unsigned int map_nr = tags->bitmap_tags.sb.map_nr;
+
+	/* Shallow depth is a tag count across the entire bitmap. */
+	ssg_set_class_depth(ssg, tags);
 
 	ssg->max_async_write_rqs =
 		max_t(int, depth * max_async_write_ratio / 100U, 1);
 	ssg->max_async_write_rqs =
 		min_t(int, ssg->max_async_write_rqs, MAX_ASYNC_WRITE_RQS);
-	ssg->async_write_shallow_depth =
-		max_t(unsigned int, ssg->max_async_write_rqs / map_nr, 1);
+	ssg->async_write_shallow_depth = ssg->max_async_write_rqs;
 
 	ssg->max_tgroup_rqs =
 		max_t(int, depth * max_tgroup_io_ratio / 100U, 1);
-	ssg->tgroup_shallow_depth =
-		max_t(unsigned int, ssg->max_tgroup_rqs / map_nr, 1);
+	ssg->tgroup_shallow_depth = ssg->max_tgroup_rqs;
 }
 
 static void ssg_depth_updated(struct blk_mq_hw_ctx *hctx)
@@ -390,7 +414,6 @@ static void ssg_depth_updated(struct blk_mq_hw_ctx *hctx)
 	sbitmap_queue_min_shallow_depth(&tags->bitmap_tags,
 			ssg->async_write_shallow_depth);
 
-	ssg_blkcg_depth_updated(hctx);
 	ssg_wb_depth_updated(hctx);
 }
 
@@ -437,7 +460,9 @@ static unsigned int ssg_tgroup_shallow_depth(struct blk_mq_alloc_data *data)
 static void ssg_limit_depth(unsigned int op, struct blk_mq_alloc_data *data)
 {
 	struct ssg_data *ssg = data->q->elevator->elevator_data;
-	unsigned int shallow_depth = ssg_blkcg_shallow_depth(data->q);
+	unsigned int shallow_depth;
+
+	shallow_depth = ssg_blkcg_shallow_depth(ssg, data->hctx->sched_tags);
 
 	shallow_depth = min_not_zero(shallow_depth,
 			ssg_async_write_shallow_depth(op, data));
@@ -562,6 +587,10 @@ static bool ssg_bio_merge(struct request_queue *q, struct bio *bio,
 	bool ret;
 
 	spin_lock(&ssg->lock);
+#ifdef CONFIG_MQ_IOSCHED_SSG_CGROUP
+	/* All candidates for this bio share one class under ssg->lock. */
+	ssg->merge_class = SSG_CLASS_NR;
+#endif
 	ret = blk_mq_sched_try_merge(q, bio, nr_segs, &free);
 	spin_unlock(&ssg->lock);
 
@@ -629,10 +658,6 @@ static void ssg_insert_requests(struct blk_mq_hw_ctx *hctx,
 	spin_unlock(&ssg->lock);
 }
 
-/*
- * Nothing to do here. This is defined only to ensure that .finish_request
- * method is called upon request completion.
- */
 static void ssg_prepare_request(struct request *rq)
 {
 	struct ssg_data *ssg = rq->q->elevator->elevator_data;
@@ -645,13 +670,7 @@ static void ssg_prepare_request(struct request *rq)
 	rqi = ssg_rq_info(ssg, rq);
 	if (likely(rqi)) {
 		rqi->tgid = task_tgid_nr(current->group_leader);
-
-		rcu_read_lock();
-		rqi->blkg = blkg_lookup(css_to_blkcg(curr_css()), rq->q);
-		ssg_blkcg_inc_rq(rqi->blkg);
-		if (ssg_blkcg_check_boost(rqi->blkg))
-			rqi->rq_type = BOOST;
-		rcu_read_unlock();
+		ssg_blkcg_prepare_request(ssg, rqi);
 		/* Remember the charge even if the command flags change. */
 		rqi->async_write = ssg_op_is_async_write(rq->cmd_flags);
 		if (rqi->async_write)
@@ -676,8 +695,7 @@ static void ssg_finish_request(struct request *rq)
 		rqi->rq_type = RQ_TYPE_UNKNOWN;
 		if (rqi->async_write)
 			atomic_dec(&ssg->async_write_rqs);
-		ssg_blkcg_dec_rq(rqi->blkg);
-		rqi->blkg = NULL;
+		ssg_blkcg_finish_request(ssg, rqi);
 	}
 }
 
@@ -790,6 +808,10 @@ static struct elevator_type ssg_iosched = {
 		.completed_request = ssg_completed_request,
 		.prepare_request = ssg_prepare_request,
 		.finish_request = ssg_finish_request,
+#ifdef CONFIG_MQ_IOSCHED_SSG_CGROUP
+		.allow_merge = ssg_allow_merge,
+		.allow_request_merge = ssg_allow_request_merge,
+#endif
 		.next_request = elv_rb_latter_request,
 		.former_request = elv_rb_former_request,
 		.bio_merge = ssg_bio_merge,
