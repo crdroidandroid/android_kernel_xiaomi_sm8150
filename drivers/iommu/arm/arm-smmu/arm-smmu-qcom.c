@@ -410,6 +410,8 @@ static int qcom_smmu_init_secure_tables(struct arm_smmu_domain *domain,
 	if (ret) {
 		/* As downstream, quarantine pages whose ownership is unknown. */
 		dev_err(dev, "secure table assignment failed: %d; retaining pages\n", ret);
+		if (ret > 0)
+			ret = -EIO;
 		goto destroy_pool;
 	}
 	domain->impl_priv = secure;
