@@ -90,6 +90,7 @@ struct pmu_stat {
 
 struct cpu_pmu {
 	struct pmu_stat last;
+	bool has_counter;
 	struct sfd_data {
 		raw_spinlock_t lock;
 		u64 cpu_cyc;
@@ -233,6 +234,16 @@ static int create_perf_events(int cpu)
 		cpev->pev[i] = create_pev(&attr, cpu);
 		if (IS_ERR(cpev->pev[i]))
 			goto release_pevs;
+	}
+
+	/*
+	 * armv8pmu_get_event_idx() may use a programmable counter when
+	 * the cycle counter is busy. fie_pmu_read() reads PMCCNTR_EL0 directly.
+	 */
+	if (READ_ONCE(cpev->pev[CPU_CYCLES]->state) != PERF_EVENT_STATE_ACTIVE ||
+	    READ_ONCE(cpev->pev[CPU_CYCLES]->hw.idx) != ARMV8_PMU_CYCLE_IDX) {
+		release_perf_events(cpu);
+		return -EBUSY;
 	}
 
 	return 0;
@@ -427,7 +438,7 @@ static void update_cpu_hw_throttle(void)
 	struct fie_rate_info rate_info;
 	u64 freq, max_freq, ns;
 
-	if (!t)
+	if (!t || !pmu->has_counter)
 		goto reset_stats;
 
 	/*
@@ -571,6 +582,10 @@ static void update_freq_scale(int cpu, struct rq *rq, bool local_cpu)
 	struct htd_data *htd = &pmu->htd;
 	struct pmu_stat cur, prev;
 
+	/* cpufreq estimates the scale of a CPU without a cycle counter */
+	if (!pmu->has_counter)
+		goto remote;
+
 	if (local_cpu) {
 		pmu_update_stats(cpu, pmu, &cur, &prev);
 		add_htd_data(htd, &cur, &prev);
@@ -626,6 +641,7 @@ static void update_freq_scale(int cpu, struct rq *rq, bool local_cpu)
 	}
 	raw_spin_unlock(&sfd->lock);
 
+remote:
 	/*
 	 * Update the frequency scale data for the remote CPU when the updated
 	 * runqueue doesn't belong to this CPU. This recursion is bounded.
@@ -703,6 +719,8 @@ static void fie_cpu_idle(int cpu, bool idle)
 		return;
 
 	set_cpu_hw_throttle_idle(cpu, idle);
+	if (!pmu->has_counter)
+		return;
 
 	if (idle) {
 		/* Update the current counters one last time before idling */
@@ -751,6 +769,8 @@ static int fie_cpuhp_up(unsigned int cpu)
 	struct cpu_pmu *pmu = &per_cpu(cpu_pmu_evs, cpu);
 	struct sfd_data *sfd = &pmu->sfd;
 	struct htd_data *htd = &pmu->htd;
+	struct cpufreq_policy *policy;
+	unsigned int freq;
 	int ret;
 
 	/*
@@ -761,8 +781,21 @@ static int fie_cpuhp_up(unsigned int cpu)
 	if (ret) {
 		pr_err("fie: CPU%u has no cycle counter (%d), not measuring it\n",
 		       cpu, ret);
+		topology_clear_scale_freq_source(SCALE_FREQ_SOURCE_ARCH,
+						 cpumask_of(cpu));
+
+		/* Seed the fallback even if the policy stays at its current OPP */
+		policy = cpufreq_cpu_get_raw(cpu);
+		if (policy && policy->cur) {
+			do {
+				freq = READ_ONCE(policy->cur);
+				arch_set_freq_scale(cpumask_of(cpu), freq,
+						    arch_scale_freq_ref(cpu));
+			} while (freq != READ_ONCE(policy->cur));
+		}
 		return 0;
 	}
+	pmu->has_counter = true;
 
 	/*
 	 * Update and reset the statistics for this CPU as it comes online. No
@@ -786,13 +819,17 @@ static int fie_cpuhp_up(unsigned int cpu)
 
 static int fie_cpuhp_down(unsigned int cpu)
 {
+	struct cpu_pmu *pmu = &per_cpu(cpu_pmu_evs, cpu);
+
 	/*
-	 * The scale freq source stays registered for the offline CPU: cpufreq
-	 * only skips its own frequency scale update when counters cover every
-	 * related CPU, so dropping it would let cpufreq overwrite the measured
-	 * scale of the online siblings.
+	 * The scale freq source stays registered for the offline CPU: nothing
+	 * uses its scale, and fie_cpuhp_up() drops the source if the counter
+	 * isn't available anymore when the CPU returns.
 	 */
-	release_perf_events(cpu);
+	if (pmu->has_counter) {
+		pmu->has_counter = false;
+		release_perf_events(cpu);
+	}
 
 	/*
 	 * Set the hardware throttle idle flag for this CPU, so this CPU is

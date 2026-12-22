@@ -35,21 +35,18 @@ static bool scale_freq_invariant;
 DEFINE_PER_CPU(unsigned long, capacity_freq_ref) = 1;
 EXPORT_PER_CPU_SYMBOL_GPL(capacity_freq_ref);
 
-static bool supports_scale_freq_counters(const struct cpumask *cpus)
+static const struct cpumask *freq_counter_mask(void)
 {
 	bool use_amu_fie = true;
 
 	trace_android_vh_use_amu_fie(&use_amu_fie);
-	if (!use_amu_fie)
-		return false;
-
-	return cpumask_subset(cpus, &scale_freq_counters_mask);
+	return use_amu_fie ? &scale_freq_counters_mask : cpu_none_mask;
 }
 
 bool topology_scale_freq_invariant(void)
 {
 	return cpufreq_supports_freq_invariance() ||
-	       supports_scale_freq_counters(cpu_online_mask);
+	       cpumask_subset(cpu_online_mask, freq_counter_mask());
 }
 
 static void update_scale_freq_invariant(bool status)
@@ -143,26 +140,24 @@ EXPORT_PER_CPU_SYMBOL_GPL(arch_freq_scale);
 void topology_set_freq_scale(const struct cpumask *cpus, unsigned long cur_freq,
 			     unsigned long max_freq)
 {
+	const struct cpumask *counters;
 	unsigned long scale;
 	int i;
 
 	if (WARN_ON_ONCE(!cur_freq || !max_freq))
 		return;
 
-	/*
-	 * If the use of counters for FIE is enabled, just return as we don't
-	 * want to update the scale factor with information from CPUFREQ.
-	 * Instead the scale factor will be updated from arch_scale_freq_tick.
-	 */
-	if (supports_scale_freq_counters(cpus))
+	/* A shared policy can have counters on only some of its CPUs. */
+	counters = freq_counter_mask();
+	if (cpumask_subset(cpus, counters))
 		return;
 
 	scale = (cur_freq << SCHED_CAPACITY_SHIFT) / max_freq;
 
 	trace_android_vh_arch_set_freq_scale(cpus, cur_freq, max_freq, &scale);
 
-	for_each_cpu(i, cpus)
-		per_cpu(arch_freq_scale, i) = scale;
+	for_each_cpu_andnot(i, cpus, counters)
+		WRITE_ONCE(per_cpu(arch_freq_scale, i), scale);
 }
 
 DEFINE_PER_CPU(unsigned long, arch_min_freq_scale);
