@@ -19,6 +19,7 @@ struct fie_rate_info {
 };
 
 #ifdef CONFIG_SCHED_FIE
+unsigned int fie_get_cpu_freq(unsigned int cpu, unsigned int max_age_ms);
 void fie_update_rq_clock(struct rq *rq);
 void fie_tick_entry(void);
 void fie_idle_enter(void);
@@ -28,6 +29,11 @@ void fie_init_cpu_domain(const struct cpumask *cpus, unsigned int max_freq,
 void fie_cpufreq_pressure(const struct cpumask *cpus, unsigned int capped_freq);
 void fie_rate_set(int cpu, unsigned int freq);
 #else
+static inline unsigned int fie_get_cpu_freq(unsigned int cpu,
+					    unsigned int max_age_ms)
+{
+	return 0;
+}
 static inline void fie_update_rq_clock(struct rq *rq) { }
 static inline void fie_tick_entry(void) { }
 static inline void fie_idle_enter(void) { }

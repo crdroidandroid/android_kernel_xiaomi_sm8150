@@ -90,6 +90,9 @@ struct cpu_pmu {
 		u64 cpu_cyc;
 		u64 const_cyc;
 		bool stale;
+		u64 window_end;
+		u64 sample_end;
+		unsigned int freq_khz;
 	} sfd; /* Scale Frequency Data */
 	struct htd_data {
 		u64 start;
@@ -199,6 +202,47 @@ void fie_init_cpu_domain(const struct cpumask *cpus, unsigned int max_freq,
 		smp_store_release(&per_cpu(domain_throt_data, cpu), t);
 }
 EXPORT_SYMBOL_GPL(fie_init_cpu_domain);
+
+static unsigned int fie_recent_freq(int cpu, u64 max_age)
+{
+	struct sfd_data *sfd = &per_cpu(cpu_pmu_evs, cpu).sfd;
+	unsigned int freq = 0;
+	unsigned long flags;
+
+	raw_spin_lock_irqsave(&sfd->lock, flags);
+	if (sfd->freq_khz && __arch_counter_get_cntpct() - sfd->sample_end <= max_age)
+		freq = sfd->freq_khz;
+	raw_spin_unlock_irqrestore(&sfd->lock, flags);
+	return freq;
+}
+
+/* The last measured frequency, or 0 if the clock domain has no recent one */
+unsigned int fie_get_cpu_freq(unsigned int cpu, unsigned int max_age_ms)
+{
+	struct throt_data *t = READ_ONCE(per_cpu(domain_throt_data, cpu));
+	unsigned int freq;
+	u64 max_age;
+	int peer;
+
+	if (!static_branch_unlikely(&fie_ready) || !t)
+		return 0;
+
+	max_age = ns_to_cntpct((u64)max_age_ms * NSEC_PER_MSEC);
+	if (cpu_active(cpu)) {
+		freq = fie_recent_freq(cpu, max_age);
+		if (freq)
+			return freq;
+	}
+
+	for_each_cpu_and(peer, &t->cpus, cpu_active_mask) {
+		if (peer == cpu || idle_cpu(peer))
+			continue;
+		freq = fie_recent_freq(peer, max_age);
+		if (freq)
+			return freq;
+	}
+	return 0;
+}
 
 static struct perf_event *create_pev(struct perf_event_attr *attr, int cpu)
 {
@@ -659,6 +703,7 @@ static bool fie_sample(int cpu, struct cpu_pmu *pmu, struct pmu_stat *cur,
 	reset_htd_data(&pmu->htd);
 	raw_spin_lock(&sfd->lock);
 	reset_sfd_data(sfd);
+	sfd->freq_khz = 0;
 	raw_spin_unlock(&sfd->lock);
 	return false;
 }
@@ -678,6 +723,7 @@ static void add_sfd_data(struct sfd_data *sfd, const struct pmu_stat *cur,
 	/* Accumulate data for calculating the CPU's frequency */
 	sfd->cpu_cyc += cur->cpu_cyc - prev->cpu_cyc;
 	sfd->const_cyc += delta_const_cyc;
+	sfd->window_end = cur->cntpct;
 }
 
 static void update_freq_scale(int cpu, struct rq *rq, bool local_cpu)
@@ -729,6 +775,8 @@ static void update_freq_scale(int cpu, struct rq *rq, bool local_cpu)
 							       sfd->const_cyc));
 			WRITE_ONCE(per_cpu(arch_freq_scale, cpu),
 				   SCHED_CAPACITY_SCALE * freq / max_freq);
+			sfd->sample_end = sfd->window_end;
+			sfd->freq_khz = freq;
 			reset_sfd_data(sfd);
 		} else if (sfd->const_cyc) {
 			/*
@@ -934,6 +982,9 @@ static int fie_cpuhp_down(unsigned int cpu)
 	 */
 	if (pmu->has_counter) {
 		pmu->has_counter = false;
+		raw_spin_lock_irq(&pmu->sfd.lock);
+		pmu->sfd.freq_khz = 0;
+		raw_spin_unlock_irq(&pmu->sfd.lock);
 		release_perf_events(cpu);
 	}
 
