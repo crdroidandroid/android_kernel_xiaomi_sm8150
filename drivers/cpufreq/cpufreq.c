@@ -20,6 +20,7 @@
 #include <linux/cpu_cooling.h>
 #include <linux/delay.h>
 #include <linux/device.h>
+#include <linux/fie.h>
 #include <linux/init.h>
 #include <linux/kernel_stat.h>
 #include <linux/module.h>
@@ -758,6 +759,8 @@ static ssize_t show_scaling_cur_freq(struct cpufreq_policy *policy, char *buf)
 	unsigned int freq;
 
 	freq = arch_freq_get_on_cpu(policy->cpu);
+	if (!freq)
+		freq = fie_get_cpu_freq(policy->cpu, 20);
 	if (freq)
 		ret = sysfs_emit(buf, "%u\n", freq);
 	else if (cpufreq_driver->setpolicy && cpufreq_driver->get)
