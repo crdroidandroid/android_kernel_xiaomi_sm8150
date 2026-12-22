@@ -2801,7 +2801,15 @@ static int task_is_throttled_rt(struct task_struct *p, int cpu)
 }
 #endif
 
-#include "cass_rt.h"
+#ifdef CONFIG_SCHED_CASS
+/* Use CASS. A dummy wrapper ensures the replaced function is still "used". */
+static inline void *select_task_rq_rt_dummy(void)
+{
+	return (void *)select_task_rq_rt;
+}
+#define select_task_rq_rt cass_select_task_rq_rt
+#endif /* CONFIG_SCHED_CASS */
+
 DEFINE_SCHED_CLASS(rt) = {
 
 	.enqueue_task		= enqueue_task_rt,
