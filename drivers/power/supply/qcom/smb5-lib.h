@@ -747,6 +747,7 @@ struct smb_charger {
 	struct delayed_work	icl_change_work;
 	struct delayed_work	pl_enable_work;
 	struct delayed_work	uusb_otg_work;
+	struct delayed_work	pd_gate_work;
 	struct delayed_work	bb_removal_work;
 #ifdef CONFIG_MACH_XIAOMI_SM8150
 #if defined(CONFIG_MACH_XIAOMI_VAYU)
@@ -898,6 +899,7 @@ struct smb_charger {
 	bool			hvdcp_disable;
 	bool			prefer_hvdcp;
 	bool			hvdcp_before_pd;
+	unsigned long		hvdcp_before_pd_end;
 	int			hw_max_icl_ua;
 	int			auto_recharge_soc;
 #if defined(CONFIG_MACH_XIAOMI_VAYU)
