@@ -14,6 +14,7 @@ struct rq;
 
 struct fie_rate_info {
 	u64 set_time;
+	u64 last_change;
 	unsigned int freq;
 };
 
@@ -22,7 +23,8 @@ void fie_update_rq_clock(struct rq *rq);
 void fie_tick_entry(void);
 void fie_idle_enter(void);
 void fie_idle_exit(void);
-void fie_init_cpu_domain(const struct cpumask *cpus, unsigned int max_freq);
+void fie_init_cpu_domain(const struct cpumask *cpus, unsigned int max_freq,
+			 unsigned int cur_freq);
 void fie_cpufreq_pressure(const struct cpumask *cpus, unsigned int capped_freq);
 void fie_rate_set(int cpu, unsigned int freq);
 #else
@@ -31,7 +33,8 @@ static inline void fie_tick_entry(void) { }
 static inline void fie_idle_enter(void) { }
 static inline void fie_idle_exit(void) { }
 static inline void fie_init_cpu_domain(const struct cpumask *cpus,
-				       unsigned int max_freq) { }
+				       unsigned int max_freq,
+				       unsigned int cur_freq) { }
 static inline void fie_cpufreq_pressure(const struct cpumask *cpus,
 					unsigned int capped_freq)
 {
