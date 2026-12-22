@@ -5812,6 +5812,14 @@ int smblib_get_pe_start(struct smb_charger *chg,
 	if (!*val || !chg->hvdcp_before_pd || chg->pd_active)
 		return 0;
 
+	/*
+	 * Give up waiting once the detection had its time: with APSD left
+	 * off or never finishing, the source would otherwise get no answer
+	 * to its Source_Capabilities and hard-reset the port for ever.
+	 */
+	if (time_after_eq(jiffies, chg->hvdcp_before_pd_end))
+		return 0;
+
 	/* PD disables APSD, so let QC detection finish before starting PE. */
 	rc = smblib_read(chg, APSD_STATUS_REG, &stat);
 	if (rc < 0)
@@ -8768,6 +8776,18 @@ static void typec_sink_insertion(struct smb_charger *chg)
 					&& !chg->pd_not_supported;
 }
 
+/* HVDCP detection normally finishes within about 1.5 s of attach. */
+#define HVDCP_BEFORE_PD_TIMEOUT_MS	3000
+
+static void smblib_pd_gate_work(struct work_struct *work)
+{
+	struct smb_charger *chg = container_of(work, struct smb_charger,
+						pd_gate_work.work);
+
+	if (chg->usb_psy)
+		power_supply_changed(chg->usb_psy);
+}
+
 static void typec_src_insertion(struct smb_charger *chg)
 {
 	int rc = 0;
@@ -8791,10 +8811,21 @@ static void typec_src_insertion(struct smb_charger *chg)
 			|| chg->early_usb_attach) && !chg->pd_not_supported;
 
 	chg->hvdcp_before_pd = false;
-	if (ok_to_pd && chg->prefer_hvdcp && !chg->hvdcp_disable) {
+	/*
+	 * A source attached since boot may be in a PD contract from the
+	 * last boot, with APSD still off: start PD at once for it.
+	 */
+	if (ok_to_pd && chg->prefer_hvdcp && !chg->hvdcp_disable &&
+	    !chg->early_usb_attach) {
 		rc = smblib_hvdcp_detect_enable(chg, true);
-		if (!rc)
+		if (!rc) {
+			chg->hvdcp_before_pd_end = jiffies +
+				msecs_to_jiffies(HVDCP_BEFORE_PD_TIMEOUT_MS);
 			chg->hvdcp_before_pd = true;
+			/* Make the PE look at PE_START again once it expires. */
+			schedule_delayed_work(&chg->pd_gate_work,
+				msecs_to_jiffies(HVDCP_BEFORE_PD_TIMEOUT_MS + 100));
+		}
 	}
 	/* Publish the detection policy before the PE can observe permission. */
 	smp_store_release(&chg->ok_to_pd, ok_to_pd);
@@ -9185,6 +9216,7 @@ static void typec_src_removal(struct smb_charger *chg)
 
 	chg->typec_legacy = false;
 	chg->hvdcp_before_pd = false;
+	cancel_delayed_work(&chg->pd_gate_work);
 
 	del_timer_sync(&chg->apsd_timer);
 	chg->apsd_ext_timeout = false;
@@ -11586,6 +11618,7 @@ int smblib_init(struct smb_charger *chg)
 	INIT_DELAYED_WORK(&chg->icl_change_work, smblib_icl_change_work);
 	INIT_DELAYED_WORK(&chg->pl_enable_work, smblib_pl_enable_work);
 	INIT_DELAYED_WORK(&chg->uusb_otg_work, smblib_uusb_otg_work);
+	INIT_DELAYED_WORK(&chg->pd_gate_work, smblib_pd_gate_work);
 	INIT_DELAYED_WORK(&chg->bb_removal_work, smblib_bb_removal_work);
 	INIT_DELAYED_WORK(&chg->lpd_ra_open_work, smblib_lpd_ra_open_work);
 	INIT_DELAYED_WORK(&chg->lpd_detach_work, smblib_lpd_detach_work);
@@ -11794,6 +11827,7 @@ int smblib_deinit(struct smb_charger *chg)
 			cancel_work_sync(&chg->chg_termination_work);
 		}
 		del_timer_sync(&chg->apsd_timer);
+		cancel_delayed_work_sync(&chg->pd_gate_work);
 		cancel_work_sync(&chg->bms_update_work);
 		cancel_work_sync(&chg->jeita_update_work);
 		cancel_work_sync(&chg->pl_update_work);
