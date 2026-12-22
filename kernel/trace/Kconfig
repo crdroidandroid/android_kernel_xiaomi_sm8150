@@ -178,6 +178,8 @@ config DISABLE_TRACE_PRINTK
 	  When trace_printk() is used in any of the kernel source, it enables
 	  debugging functions which are not desired for production kernel.
 	  Enabling this option will replace trace_printk() with pr_debug().
+	  The BPF trace_printk and trace_vprintk helpers will return zero
+	  without writing to the trace buffer.
 
 	  If in doubt, say Y.
 
