@@ -481,12 +481,21 @@ static int qcom_cpufreq_hw_lmh_init(struct cpufreq_policy *policy, int index)
 	return 0;
 }
 
+/* The requested rate: ->get() may report the LMh limit instead */
+static unsigned int qcom_cpufreq_fie_freq(struct cpufreq_policy *policy)
+{
+	unsigned int freq = qcom_cpufreq_get_freq(policy);
+
+	return freq < CPUFREQ_TABLE_END ? freq : 0;
+}
+
 static int qcom_cpufreq_hw_cpu_online(struct cpufreq_policy *policy)
 {
 	struct qcom_cpufreq_data *data = policy->driver_data;
 	struct platform_device *pdev = cpufreq_get_driver_data();
 	int ret;
 
+	fie_rate_set(policy->cpu, qcom_cpufreq_fie_freq(policy));
 	if (data->throttle_irq <= 0)
 		return 0;
 
@@ -506,6 +515,7 @@ static int qcom_cpufreq_hw_cpu_offline(struct cpufreq_policy *policy)
 {
 	struct qcom_cpufreq_data *data = policy->driver_data;
 
+	fie_rate_set(policy->cpu, 0);
 	if (data->throttle_irq <= 0)
 		return 0;
 
@@ -615,7 +625,8 @@ static void qcom_cpufreq_ready(struct cpufreq_policy *policy)
 	 * so FIE and PELT share the same reference frequency, and that the
 	 * policy can no longer fail to initialise.
 	 */
-	fie_init_cpu_domain(policy->related_cpus, policy->cpuinfo.max_freq);
+	fie_init_cpu_domain(policy->related_cpus, policy->cpuinfo.max_freq,
+			    qcom_cpufreq_fie_freq(policy));
 
 	if (data->throttle_irq >= 0)
 		enable_irq(data->throttle_irq);
