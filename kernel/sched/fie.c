@@ -91,6 +91,7 @@ struct pmu_stat {
 struct cpu_pmu {
 	struct pmu_stat last;
 	bool has_counter;
+	bool baseline;
 	struct sfd_data {
 		raw_spinlock_t lock;
 		u64 cpu_cyc;
@@ -438,7 +439,8 @@ static void update_cpu_hw_throttle(void)
 	struct fie_rate_info rate_info;
 	u64 freq, max_freq, ns;
 
-	if (!t || !pmu->has_counter)
+	if (!t || !pmu->has_counter || !cpu_active(cpu) ||
+	    per_cpu(hw_throttle_idle, cpu))
 		goto reset_stats;
 
 	/*
@@ -452,7 +454,7 @@ static void update_cpu_hw_throttle(void)
 
 	/* Calculate the measured frequency */
 	max_freq = per_cpu(cpu_max_freq, cpu);
-	if (!max_freq || !htd->cpu_cyc)
+	if (!max_freq)
 		goto reset_stats;
 	ns = cntpct_to_ns(htd->const_cyc);
 	freq = min(max_freq, USEC_PER_SEC * htd->cpu_cyc / ns);
@@ -558,6 +560,35 @@ static void reset_sfd_data(struct sfd_data *sfd)
 	sfd->cpu_cyc = sfd->const_cyc = sfd->stale = 0;
 }
 
+/*
+ * The first reading can follow a long delay between CPU startup and
+ * activation. Never subtract across that gap or a counter reset.
+ */
+static bool fie_sample(int cpu, struct cpu_pmu *pmu, struct pmu_stat *cur,
+		       struct pmu_stat *prev)
+{
+	struct sfd_data *sfd = &pmu->sfd;
+
+	pmu_update_stats(cpu, pmu, cur, prev);
+	if (unlikely(!pmu->baseline)) {
+		pmu->baseline = true;
+		return false;
+	}
+	if (likely(cur->cpu_cyc > prev->cpu_cyc &&
+		   cur->const_cyc > prev->const_cyc))
+		return true;
+
+	/* Two reads can fall within the same timer tick. */
+	if (cur->const_cyc == prev->const_cyc && cur->cpu_cyc >= prev->cpu_cyc)
+		return true;
+
+	reset_htd_data(&pmu->htd);
+	raw_spin_lock(&sfd->lock);
+	reset_sfd_data(sfd);
+	raw_spin_unlock(&sfd->lock);
+	return false;
+}
+
 static void add_sfd_data(struct sfd_data *sfd, const struct pmu_stat *cur,
 			 const struct pmu_stat *prev)
 {
@@ -586,8 +617,13 @@ static void update_freq_scale(int cpu, struct rq *rq, bool local_cpu)
 	if (!pmu->has_counter)
 		goto remote;
 
+	/* The timer includes WFI time: leave the baseline to the idle exit. */
+	if (local_cpu && per_cpu(hw_throttle_idle, cpu))
+		local_cpu = false;
+
 	if (local_cpu) {
-		pmu_update_stats(cpu, pmu, &cur, &prev);
+		if (!fie_sample(cpu, pmu, &cur, &prev))
+			goto remote;
 		add_htd_data(htd, &cur, &prev);
 	}
 
@@ -612,17 +648,10 @@ static void update_freq_scale(int cpu, struct rq *rq, bool local_cpu)
 			u64 max_freq = per_cpu(cpu_max_freq, cpu);
 			u64 freq, ns = cntpct_to_ns(sfd->const_cyc);
 
-			/*
-			 * A cycle counter which did not advance would read as a
-			 * frequency of 0: keep the last scale in that case.
-			 */
-			if (sfd->cpu_cyc) {
-				/* Report the measured frequency */
-				freq = min(max_freq,
-					   USEC_PER_SEC * sfd->cpu_cyc / ns);
-				per_cpu(arch_freq_scale, cpu) =
-					SCHED_CAPACITY_SCALE * freq / max_freq;
-			}
+			/* Report the measured frequency and reset the stats */
+			freq = min(max_freq, USEC_PER_SEC * sfd->cpu_cyc / ns);
+			WRITE_ONCE(per_cpu(arch_freq_scale, cpu),
+				   SCHED_CAPACITY_SCALE * freq / max_freq);
 			reset_sfd_data(sfd);
 		} else if (sfd->const_cyc) {
 			/*
@@ -724,7 +753,8 @@ static void fie_cpu_idle(int cpu, bool idle)
 
 	if (idle) {
 		/* Update the current counters one last time before idling */
-		pmu_update_stats(cpu, pmu, &cur, &prev);
+		if (!fie_sample(cpu, pmu, &cur, &prev))
+			return;
 
 		/* Accumulate data for calculating the CPU's frequency */
 		raw_spin_lock(&sfd->lock);
@@ -739,6 +769,7 @@ static void fie_cpu_idle(int cpu, bool idle)
 		 * counter doesn't because the CPU clock is gated in idle.
 		 */
 		pmu_update_stats(cpu, pmu, &cur, NULL);
+		pmu->baseline = true;
 
 		/* Discard stale hardware throttle detection data */
 		reset_htd_data(htd);
@@ -798,15 +829,12 @@ static int fie_cpuhp_up(unsigned int cpu)
 	pmu->has_counter = true;
 
 	/*
-	 * Update and reset the statistics for this CPU as it comes online. No
-	 * need to take any locks since `cpu_active(cpu) == false`, so no shared
-	 * data can be accessed concurrently with the hotplug handler. Disabling
-	 * IRQs when reading the PMU statistics is needed to prevent interrupts
-	 * from firing during the measurement and thus skewing the data.
+	 * Reset the statistics for this CPU as it comes online. No need to take
+	 * any locks since `cpu_active(cpu) == false`, so no shared data can be
+	 * accessed concurrently with the hotplug handler. The first reading
+	 * after activation sets the baseline.
 	 */
-	local_irq_disable();
-	pmu_get_stats(&pmu->last);
-	local_irq_enable();
+	pmu->baseline = false;
 	reset_sfd_data(sfd);
 	reset_htd_data(htd);
 
