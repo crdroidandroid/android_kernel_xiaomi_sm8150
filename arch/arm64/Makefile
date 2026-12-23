@@ -57,6 +57,17 @@ endif
 KBUILD_CFLAGS	+= $(call cc-option,-mabi=lp64)
 KBUILD_AFLAGS	+= $(call cc-option,-mabi=lp64)
 
+# Before 1.32, pahole ignores the offset of variables that LLVM's GlobalMerge pass
+# grouped together (DW_OP_plus_uconst). Several per-CPU variables then get the same
+# offset and btf_parse_vmlinux() rejects the whole BTF ("Invalid offset").
+# With LTO the pass runs in the linker, which does not see the compiler flag.
+ifeq ($(CONFIG_CC_IS_CLANG)$(CONFIG_DEBUG_INFO_BTF)$(call test-lt, $(CONFIG_PAHOLE_VERSION), 132),yyy)
+KBUILD_CFLAGS	+= -mno-global-merge
+ifdef CONFIG_LTO_CLANG
+KBUILD_LDFLAGS	+= -mllvm -enable-global-merge=false
+endif
+endif
+
 # Avoid generating .eh_frame* sections.
 ifneq ($(CONFIG_UNWIND_TABLES),y)
 KBUILD_CFLAGS	+= -fno-asynchronous-unwind-tables -fno-unwind-tables
