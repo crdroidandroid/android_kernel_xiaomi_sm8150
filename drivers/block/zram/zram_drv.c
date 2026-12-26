@@ -1249,11 +1249,13 @@ int zram_prefetch_slots(struct zram *zram, struct zram_pp_ctl *ctl,
 	u32 index = 0;
 	unsigned long blk_idx;
 	struct page *page = NULL;
+	struct blk_plug plug;
 
 	atomic_set(&pf_ctl.num_inflight, 0);
 	atomic64_set(&pf_ctl.processed_bytes, 0);
 	init_waitqueue_head(&pf_ctl.done_wait);
 
+	blk_start_plug(&plug);
 	while ((pps = select_pp_slot(ctl))) {
 		index = pps->index;
 		zram_slot_lock(zram, index);
@@ -1290,6 +1292,8 @@ unlock_next:
 		release_pp_slot(zram, pps);
 	}
 
+	blk_finish_plug(&plug);
+
 	if (page)
 		__free_page(page);
 
@@ -1307,7 +1311,9 @@ int zram_writeback_slots(struct zram *zram,
 	struct zram_pp_slot *pps;
 	int ret = 0, err = 0;
 	u32 index = 0;
+	struct blk_plug plug;
 
+	blk_start_plug(&plug);
 	while ((pps = select_pp_slot(ctl))) {
 		if (zram->wb_limit_enable && !zram->bd_wb_limit) {
 			ret = -EIO;
@@ -1399,6 +1405,8 @@ next:
 
 	if (blk_idx != INVALID_BDEV_BLOCK)
 		zram_release_bdev_block(zram, blk_idx);
+
+	blk_finish_plug(&plug);
 
 	while (atomic_read(&wb_ctl->num_inflight) > 0) {
 		wait_event(wb_ctl->done_wait, !list_empty(&wb_ctl->done_reqs));

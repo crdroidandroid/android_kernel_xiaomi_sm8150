@@ -218,7 +218,11 @@ DEFINE_STATIC_KEY_TRUE(vm_numa_stat_key);
  * not restricted from CMA region), when there is sufficient space there.
  * (see __rmqueue()).
  */
+#ifdef CONFIG_CMA
 DEFINE_STATIC_KEY_TRUE(restrict_cma_redirect);
+#else
+DEFINE_STATIC_KEY_FALSE(restrict_cma_redirect);
+#endif
 
 static int __init restrict_cma_redirect_setup(char *str)
 {
@@ -716,18 +720,31 @@ static inline bool pcp_allowed_order(unsigned int order)
  * This usage means that zero-order pages may not be compound.
  */
 
-void prep_compound_page(struct page *page, unsigned int order)
+/*
+ * Set up the metadata on head page and tail pages.
+ * Caller must set PG_head before this.
+ */
+void __prep_compound_page(struct page *page, unsigned int order)
 {
 	int i;
 	int nr_pages = 1 << order;
 
-	__SetPageHead(page);
 	for (i = 1; i < nr_pages; i++)
 		prep_compound_tail(page, i);
 
 	prep_compound_head(page, order);
 }
 EXPORT_SYMBOL_GPL(prep_compound_page);
+
+/*
+ * PG_head is set non-atomically. It should be used when no one else can modify
+ * @page's flags.
+ */
+void prep_compound_page(struct page *page, unsigned int order)
+{
+	__SetPageHead(page);
+	__prep_compound_page(page, order);
+}
 
 static inline void set_buddy_order(struct page *page, unsigned int order)
 {
@@ -3320,14 +3337,15 @@ struct page *__rmqueue_pcplist(struct zone *zone, unsigned int order,
 {
 
 	if (cma_redirect_restricted() && alloc_flags & ALLOC_CMA) {
+		struct list_head *cma_list;
 		struct page *page;
 		int cma_migratetype;
 
 		/* Use CMA pcp list */
 		cma_migratetype = get_cma_migrate_type();
-		list = &pcp->lists[order_to_pindex(cma_migratetype, order)];
+		cma_list = &pcp->lists[order_to_pindex(cma_migratetype, order)];
 		page = ___rmqueue_pcplist(zone, order, cma_migratetype,
-					  alloc_flags, pcp, list);
+					  alloc_flags, pcp, cma_list);
 		if (page)
 			return page;
 	}
@@ -5187,7 +5205,6 @@ unsigned long alloc_pages_bulk_noprof(gfp_t gfp, int preferred_nid,
 	struct per_cpu_pages *pcp;
 	struct list_head *pcp_list;
 	struct alloc_context ac;
-	gfp_t alloc_gfp;
 	unsigned int alloc_flags = ALLOC_WMARK_LOW;
 	unsigned int zonelist_iter_cookie;
 	int nr_populated = 0, nr_account = 0;
@@ -5227,13 +5244,13 @@ unsigned long alloc_pages_bulk_noprof(gfp_t gfp, int preferred_nid,
 		goto failed;
 #endif
 
+	zonelist_iter_cookie = zonelist_iter_sample();
+
 	/* May set ALLOC_NOFRAGMENT, fragmentation will return 1 page. */
 	gfp &= gfp_allowed_mask;
-	alloc_gfp = gfp;
-	zonelist_iter_cookie = zonelist_iter_sample();
-	if (!prepare_alloc_pages(gfp, 0, preferred_nid, nodemask, &ac, &alloc_gfp, &alloc_flags))
+	gfp = current_gfp_context(gfp);
+	if (!prepare_alloc_pages(gfp, 0, preferred_nid, nodemask, &ac, &gfp, &alloc_flags))
 		goto out;
-	gfp = alloc_gfp;
 
 	/* Read once; see get_page_from_freelist(). */
 	preferred_zone = zonelist_zone(ac.preferred_zoneref);

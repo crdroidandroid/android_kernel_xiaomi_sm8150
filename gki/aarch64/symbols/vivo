@@ -231,6 +231,7 @@
   __traceiter_android_vh_shrink_folio_lock_owner_clear
   __traceiter_android_vh_shrink_node_memcgs
   __traceiter_android_vh_shrink_node_memcgs_bypass
+  __traceiter_android_vh_tune_swappiness_memcg
   __traceiter_android_vh_free_unref_folios_to_pcp_bypass
   __traceiter_android_vh_sk_alloc
   __traceiter_android_vh_sk_free
@@ -407,6 +408,7 @@
   __tracepoint_android_vh_shrink_folio_lock_owner_clear
   __tracepoint_android_vh_shrink_node_memcgs
   __tracepoint_android_vh_shrink_node_memcgs_bypass
+  __tracepoint_android_vh_tune_swappiness_memcg
   __tracepoint_android_vh_free_unref_folios_to_pcp_bypass
   __tracepoint_android_vh_sk_alloc
   __tracepoint_android_vh_sk_free

@@ -59,12 +59,22 @@ int android_acc_setup_composite(struct usb_composite_dev *cdev,
  * android_acc_disconnect - used to cleanup the accessory function
  * and update the connection state on device disconnection.
  *
- * This should be called in the composite driver's __composite_disconnect()
+ * This should be called in the composite driver's composite_disconnect()
  * path to notify the accessory function of device disconnect. This is
  * required because the accessory function exists outside of a gadget config
  * and therefore the composite driver's standard cleanup paths may not apply.
  */
 void android_acc_disconnect(void);
+
+/**
+ * android_acc_reset - cleanup accessory HID devices and mark bulk endpoints
+ * offline on USB bus reset without permanently disconnecting open files.
+ *
+ * Called from composite_reset() so transient bus resets (such as USB 2.0
+ * enumeration resets or host-initiated bus resets) tear down AOA HID devices
+ * without permanently invalidating open /dev/usb_accessory file descriptors.
+ */
+void android_acc_reset(void);
 
 #else
 
@@ -81,6 +91,10 @@ static inline int android_acc_setup_composite(struct usb_composite_dev *cdev,
 }
 
 static inline void android_acc_disconnect(void)
+{
+}
+
+static inline void android_acc_reset(void)
 {
 }
 #endif /* CONFIG_ANDROID_USB_CONFIGFS_F_ACC */

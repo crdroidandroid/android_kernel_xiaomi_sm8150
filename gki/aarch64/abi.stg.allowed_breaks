@@ -365,3 +365,7 @@ type 'struct ff_effect' changed
     type changed from 'union { struct ff_constant_effect constant; struct ff_ramp_effect ramp; struct ff_periodic_effect periodic; struct ff_condition_effect condition[2]; struct ff_rumble_effect rumble; }' to 'union { struct ff_constant_effect constant; struct ff_ramp_effect ramp; struct ff_periodic_effect periodic; struct ff_condition_effect condition[2]; struct ff_rumble_effect rumble; union { struct ff_haptic_effect haptic; unsigned char __kabi_ignored1; }; }'
       member 'union { struct ff_haptic_effect haptic; unsigned char __kabi_ignored1; }' was added
 
+type 'struct net_device_ops' changed
+  member 'u64 __kabi_reserved1' was removed
+  member 'union { const struct apf_ops* apf_ops; struct { u64 __kabi_reserved1; }; union { }; }' was added
+

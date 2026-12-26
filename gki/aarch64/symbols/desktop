@@ -1847,6 +1847,7 @@
   rtnl_lock
   rtnl_unlock
   sched_clock
+  sched_setattr_nocheck
   sched_set_fifo
   sched_set_fifo_low
   sched_set_normal
@@ -2169,6 +2170,7 @@
   timecounter_read
   timer_delete
   timer_delete_sync
+  timer_shutdown_sync
   timer_unstable_counter_workaround
   topup_hyp_memcache
   _totalram_pages

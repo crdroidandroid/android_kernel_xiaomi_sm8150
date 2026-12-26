@@ -12,22 +12,24 @@ use crate::{
 
 use kernel::{
     alloc::{AllocError, Flags},
-    anon_inodes::{anon_inode_create_getfile, AnonInodeFileInterface, AnonInodeFileVTable},
+    anon_inodes::{
+        anon_inode_create_getfile, anon_inode_getfile, AnonInodeFileInterface, AnonInodeFileVTable,
+    },
     bindings, device,
     dma_buf::DmaBuf,
     error::to_result,
     ffi,
     fs::{file::mode, file::Offset, File, LocalFile},
-    mm::virt::VmaNew,
+    mm::{virt::VmaNew, Mm},
     new_mutex,
     prelude::*,
     seq_file::SeqFile,
     seq_print,
     sync::{Arc, Mutex},
-    task::Task,
+    task::Pid,
     types::{ARef, AlwaysRefCounted, ForeignOwnable},
     uaccess::UserSlice,
-    uapi,
+    uapi, warn_on,
 };
 
 pub(crate) static WRAP_FOPS: AnonInodeFileVTable<Wrap> = AnonInodeFileVTable::new(&THIS_MODULE);
@@ -37,11 +39,15 @@ pub(crate) fn create_wrap_file(
     ptr: <Wrap as AnonInodeFileInterface>::Ptr,
     flags: u32,
 ) -> Result<ARef<File>, (Error, <Wrap as AnonInodeFileInterface>::Ptr)> {
-    anon_inode_create_getfile::<Wrap>(name, ptr, flags, &WRAP_FOPS)
+    if ptr.make_inode {
+        anon_inode_create_getfile::<Wrap>(name, ptr, flags, &WRAP_FOPS)
+    } else {
+        anon_inode_getfile::<Wrap>(name, ptr, flags, &WRAP_FOPS)
+    }
 }
 
 enum WrapOwner {
-    Task(ARef<Task>),
+    Process { mm: ARef<Mm>, pid: Pid },
     Device(ARef<device::Device>),
     None,
 }
@@ -124,15 +130,15 @@ impl WrapInfo {
         }
     }
 
-    fn get_valid_owner(&mut self) -> Option<&Task> {
-        if let WrapOwner::Task(task) = &self.owner {
-            if !task.has_mm() {
+    fn get_valid_owner(&mut self) -> Option<(&Mm, Pid)> {
+        if let WrapOwner::Process { mm, .. } = &self.owner {
+            if !mm.has_users() {
                 self.reset_owner();
             }
-        };
+        }
 
         match &self.owner {
-            WrapOwner::Task(task) => Some(task),
+            WrapOwner::Process { mm, pid } => Some((mm, *pid)),
             _ => None,
         }
     }
@@ -140,7 +146,7 @@ impl WrapInfo {
     fn has_owner(&mut self) -> bool {
         match &self.owner {
             WrapOwner::None => false,
-            WrapOwner::Task(_task) => self.get_valid_owner().is_some(),
+            WrapOwner::Process { .. } => self.get_valid_owner().is_some(),
             WrapOwner::Device(_dev) => true,
         }
     }
@@ -157,10 +163,10 @@ impl WrapInfo {
     }
 
     fn owned_by_current_task(&mut self) -> bool {
-        let Some(task) = self.get_valid_owner() else {
+        let Some((mm, _pid)) = self.get_valid_owner() else {
             return false;
         };
-        task == current!().group_leader()
+        current!().mm().map(|cmm| &**cmm) == Some(mm)
     }
 
     fn owned_by_device(&self, dev: &device::Device) -> bool {
@@ -327,6 +333,10 @@ enum AllowState {
 #[pin_data]
 pub(crate) struct Wrap {
     pub(crate) inner: Arc<Mutex<WrapInfo>>,
+
+    // Set once on construction, never modified afterwards, does not need to be guarded by
+    // the lock.
+    pub(crate) make_inode: bool,
 }
 
 struct UseGuard<'a>(&'a Wrap);
@@ -335,7 +345,10 @@ impl<'a> Drop for UseGuard<'a> {
     fn drop(&mut self) {
         let mut guard = self.0.inner.lock();
         guard.state = match guard.state {
-            WrapState::Available => panic!(),
+            WrapState::Available => {
+                warn_on!(true);
+                WrapState::Available
+            }
             WrapState::InUse(1) => WrapState::Available,
             WrapState::InUse(n) => WrapState::InUse(n - 1),
         };
@@ -343,9 +356,10 @@ impl<'a> Drop for UseGuard<'a> {
 }
 
 impl Wrap {
-    pub(crate) fn new(close_on_exec: bool) -> impl PinInit<Self, Error> {
+    pub(crate) fn new(close_on_exec: bool, make_inode: bool) -> impl PinInit<Self, Error> {
         try_pin_init!(Self {
             inner: Arc::pin_init(new_mutex!(WrapInfo::new(close_on_exec)), GFP_KERNEL)?,
+            make_inode,
         })
     }
 
@@ -415,7 +429,12 @@ impl Wrap {
             return Err(EINVAL);
         }
 
-        guard.owner = WrapOwner::Task(ARef::from(current!().group_leader()));
+        let current = current!();
+        let mm: &Mm = current.mm().ok_or(EINVAL)?;
+        guard.owner = WrapOwner::Process {
+            mm: ARef::from(mm),
+            pid: current.tgid(),
+        };
         guard.generate_event(uapi::WRAPFD_EVENT_OWN);
 
         Ok(0)
@@ -543,7 +562,7 @@ impl Wrap {
             )
         };
 
-        let result = match KBox::pin_init(Wrap::new(close_on_exec), GFP_KERNEL) {
+        let result = match KBox::pin_init(Wrap::new(close_on_exec, self.make_inode), GFP_KERNEL) {
             Ok(new_wrap) => DmaBufContent::publish_wrap(new_wrap, content, close_on_exec, true),
             Err(err) => Err((err, content)),
         };
@@ -633,13 +652,17 @@ impl Wrap {
         // failed.
         let close_on_exec = unsafe { bindings::get_close_on_exec(fd) };
 
-        // SAFETY: `file` is a valid `kernel::fs::File` reference, ensuring `file.as_ptr()` is
-        // non-null and points to an active `struct file`.
-        let inode = unsafe { bindings::file_inode(wrap_file.as_ptr()) };
+        // i_size_write() cannot be called safely on the singleton anon inode, so only invoke it on
+        // distinct anon inodes.
+        if self.make_inode {
+            // SAFETY: `wrap_file` is a valid `kernel::fs::LocalFile` reference, ensuring
+            // `wrap_file.as_ptr()` is non-null and points to an active `struct file`.
+            let inode = unsafe { bindings::file_inode(wrap_file.as_ptr()) };
 
-        // SAFETY: `file_inode` on a valid `struct file` returns a non-null, valid pointer to its
-        // `struct inode`.
-        unsafe { bindings::i_size_write(inode, size) };
+            // SAFETY: `file_inode` on a valid `struct file` returns a non-null, valid pointer to
+            // its `struct inode`.
+            unsafe { bindings::i_size_write(inode, size) };
+        }
 
         let mut guard = self.inner.lock();
         guard.content = Some(content);
@@ -694,6 +717,57 @@ impl AnonInodeFileInterface for Wrap {
             make_rdonly = (vma.flags() & kernel::mm::virt::flags::MAYWRITE) != 0;
         }
 
+        // SAFETY: is_cow_mapping() only tests a scalar value with bit operations using well-defined
+        // constants, and is therefore safe.
+        let is_cow_mapping = unsafe { bindings::is_cow_mapping(vma.flags()) };
+
+        // COW-capable mappings can be used to extract the pfn of the different pages that can back
+        // a buffer. In this context, COW-capable mappings do not make much sense, as a COW
+        // allocated page, would not be part of the DMABUF's constituent pages anyway, so just
+        // forbid those types of mappings.
+        if is_cow_mapping {
+            return Err(EINVAL);
+        }
+
+        // SAFETY: Reading the personality field of the current task is always safe.
+        let personality = unsafe { (*current!().as_ptr()).personality };
+        let read_implies_exec = (personality & bindings::READ_IMPLIES_EXEC) != 0;
+
+        // wrapfds are not meant to be executable. PROT_EXEC can be set explicitly by the caller,
+        // implicitly in do_mmap() if the process' personality contains the READ_IMPLIES_EXEC flag,
+        // or both.
+        //
+        // On kernel versions 6.15+ SB_I_NOEXEC is set on the anonymous inode superblock via
+        // commit 1ed95281c0c7 ("anon_inode: raise SB_I_NODEV and SB_I_NOEXEC"). So, the
+        // READ_IMPLIES_EXEC flag does not set PROT_EXEC, and if the caller requests it, mmap()
+        // fails with errno set to EPERM. This is only necessary for kernels that do not set
+        // SB_I_NOEXEC on the anonymous inode superblock, so anything prior to 6.15.
+        //
+        // To emulate that as closely as possible, if the process' personality flags contains
+        // READ_IMPLIES_EXEC, and prot contains PROT_READ, then assume it contains PROT_EXEC because
+        // it was set implicitly--even if the caller set it themselves--and clear the corresponding
+        // VM_EXEC flag, as well as VM_MAYEXEC to prevent upgrades via mprotect().
+        //
+        // Otherwise, the caller set PROT_EXEC explicitly, and that is rejected with errno set to
+        // EPERM.
+        //
+        // The catch is that callers with the READ_IMPLIES_EXEC personality flag that explicitly
+        // request PROT_EXEC will succeed, but their mappings will not be executable.
+        if read_implies_exec && vma.readable() {
+            // SAFETY: By the type invariants, `vma` is a valid struct undergoing initialization.
+            // Since `vma` has not been used yet to create any mappings, clearing `VM_EXEC` at this
+            // point is also safe.
+            unsafe {
+                bindings::vm_flags_clear(vma.as_ptr(), bindings::VM_EXEC as bindings::vm_flags_t)
+            };
+            // SAFETY: By the type invariants, `vma` is a valid struct undergoing initialization.
+            unsafe { bindings::vma_set_page_prot(vma.as_ptr()) };
+        }
+
+        if vma.executable() {
+            return Err(EPERM);
+        }
+
         let dmabuf_ptr = content.dmabuf.as_ptr();
 
         // We're going to assume that this `mmap` call will succeed,  we'll increment the "pending"
@@ -716,6 +790,13 @@ impl AnonInodeFileInterface for Wrap {
 
             vma.try_clear_maywrite()?;
         }
+
+        if vma.executable() {
+            pr_warn!("wrapfd content cannot be mapped as executable\n");
+            return Err(EPERM);
+        }
+
+        vma.try_clear_mayexec()?;
 
         /*
          * If remap_file_pages() succeeds on a VMA that maps a wrapped file, it will unconditionally
@@ -827,8 +908,8 @@ impl AnonInodeFileInterface for Wrap {
         let mut guard = wrap.inner.lock();
         if matches!(&guard.owner, WrapOwner::Device(_dev)) {
             seq_print!(m, "owner:\t<device>\n");
-        } else if let Some(task) = guard.get_valid_owner() {
-            seq_print!(m, "owner:\t{}\n", task.pid());
+        } else if let Some((_mm, pid)) = guard.get_valid_owner() {
+            seq_print!(m, "owner:\t{}\n", pid);
         } else {
             seq_print!(m, "owner:\t<none>\n");
         }
@@ -959,13 +1040,8 @@ impl DeferredMmapCounter {
 
 /// Performs argument validation and extracts a reference to a Wrap from the supplied `file`,
 /// iff that file is one we created earlier in `create_wrap_file`.
-fn with_wrap_helper(
-    file: *mut bindings::file,
-    label: &'static str,
-    f: impl FnOnce(&Wrap) -> Result,
-) -> Result {
+fn with_wrap_helper(file: *mut bindings::file, f: impl FnOnce(&Wrap) -> Result) -> Result {
     if file.is_null() {
-        pr_warn!("{label}: file is NULL!\n");
         return Err(EBADF);
     }
 
@@ -992,9 +1068,8 @@ unsafe extern "C" fn rust_wrapfd_get_mappable(
     dev: *mut bindings::device,
     mappable: *mut bindings::wrapfd_mappable,
 ) -> ffi::c_int {
-    let result = with_wrap_helper(file, "wrapfd_get_mappable", |wrap| {
+    let result = with_wrap_helper(file, |wrap| {
         if dev.is_null() {
-            pr_warn!("wrapfd_get_mappable: dev is NULL!\n");
             return Err(ENODEV);
         }
 
@@ -1052,9 +1127,8 @@ unsafe extern "C" fn rust_wrapfd_put_mappable(
     dev: *mut bindings::device,
     mappable: *mut bindings::wrapfd_mappable,
 ) -> ffi::c_int {
-    let result = with_wrap_helper(file, "wrapfd_put_mappable", |wrap| {
+    let result = with_wrap_helper(file, |wrap| {
         if dev.is_null() {
-            pr_warn!("wrapfd_put_mappable: dev is NULL!\n");
             return Err(ENODEV);
         }
 
@@ -1074,7 +1148,7 @@ unsafe extern "C" fn rust_wrapfd_put_mappable(
             return Err(EINVAL);
         }
 
-        if guard.num_mappable_refs == 0 {
+        if warn_on!(guard.num_mappable_refs == 0) {
             return Err(EINVAL);
         }
 
@@ -1117,9 +1191,8 @@ unsafe extern "C" fn rust_wrapfd_add_listener(
     param: *mut ffi::c_void,
     handlep: *mut *mut ffi::c_void,
 ) -> ffi::c_int {
-    let result = with_wrap_helper(file, "wrapfd_add_listener", |wrap| {
+    let result = with_wrap_helper(file, |wrap| {
         if dev.is_null() {
-            pr_warn!("wrapfd_add_listener: dev is NULL!\n");
             return Err(ENODEV);
         }
 
@@ -1228,7 +1301,7 @@ unsafe extern "C" fn rust_wrapfd_acquire_ownership(
     file: *mut bindings::file,
     dev: *mut bindings::device,
 ) -> ffi::c_int {
-    let result = with_wrap_helper(file, "wrapfd_acquire_ownership", |wrap| {
+    let result = with_wrap_helper(file, |wrap| {
         if dev.is_null() {
             return Err(ENODEV);
         }
@@ -1284,7 +1357,7 @@ unsafe extern "C" fn rust_wrapfd_release_ownership(
     file: *mut bindings::file,
     dev: *mut bindings::device,
 ) -> ffi::c_int {
-    let result = with_wrap_helper(file, "wrapfd_release_ownership", |wrap| {
+    let result = with_wrap_helper(file, |wrap| {
         if dev.is_null() {
             return Err(ENODEV);
         }
@@ -1330,7 +1403,7 @@ unsafe extern "C" fn rust_empty_wrapfd(
     file: *mut bindings::file,
     dev: *mut bindings::device,
 ) -> ffi::c_int {
-    let result = with_wrap_helper(file, "empty_wrapfd", |wrap| {
+    let result = with_wrap_helper(file, |wrap| {
         if dev.is_null() {
             return Err(ENODEV);
         }
@@ -1388,10 +1461,9 @@ unsafe extern "C" fn rust_is_wrapfd_file(file: *mut bindings::file) -> bool {
 unsafe fn wrapfd_set_guest_policy(
     file: *mut bindings::file,
     dev: *mut bindings::device,
-    label: &'static str,
     allow: AllowState,
 ) -> ffi::c_int {
-    let result = with_wrap_helper(file, label, |wrap| {
+    let result = with_wrap_helper(file, |wrap| {
         if dev.is_null() {
             return Err(ENODEV);
         }
@@ -1422,7 +1494,7 @@ unsafe extern "C" fn rust_wrapfd_allow_guests(
 ) -> ffi::c_int {
     // SAFETY: The caller guarantees `file` and `dev` are NULL or valid pointers to live objects
     // for the duration of this call.
-    unsafe { wrapfd_set_guest_policy(file, dev, "wrapfd_allow_guests", AllowState::AllowGuests) }
+    unsafe { wrapfd_set_guest_policy(file, dev, AllowState::AllowGuests) }
 }
 
 #[export]
@@ -1438,12 +1510,5 @@ unsafe extern "C" fn rust_wrapfd_prohibit_guests(
 ) -> ffi::c_int {
     // SAFETY: The caller guarantees `file` and `dev` are NULL or valid pointers to live objects
     // for the duration of this call.
-    unsafe {
-        wrapfd_set_guest_policy(
-            file,
-            dev,
-            "wrapfd_prohibit_guests",
-            AllowState::ProhibitGuests,
-        )
-    }
+    unsafe { wrapfd_set_guest_policy(file, dev, AllowState::ProhibitGuests) }
 }

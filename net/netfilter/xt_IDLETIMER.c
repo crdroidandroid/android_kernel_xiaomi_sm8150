@@ -31,6 +31,7 @@
 #include <linux/suspend.h>
 #include <net/sock.h>
 #include <net/inet_sock.h>
+#include <net/net_namespace.h>
 
 #define NLMSG_MAX_SIZE 64
 
@@ -561,6 +562,9 @@ static int idletimer_tg_checkentry(const struct xt_tgchk_param *par)
 
 	pr_debug("checkentry targinfo%s\n", info->label);
 
+	if (!net_eq(par->net, &init_net))
+		return -EOPNOTSUPP;
+
 	ret = idletimer_tg_helper(info);
 	if(ret < 0)
 	{
@@ -600,6 +604,9 @@ static int idletimer_tg_checkentry_v1(const struct xt_tgchk_param *par)
 	int ret;
 
 	pr_debug("checkentry targinfo%s\n", info->label);
+
+	if (!net_eq(par->net, &init_net))
+		return -EOPNOTSUPP;
 
 	ret = idletimer_tg_helper((struct idletimer_tg_info *)info);
 	if(ret < 0)

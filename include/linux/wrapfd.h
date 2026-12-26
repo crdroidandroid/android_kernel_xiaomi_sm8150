@@ -206,9 +206,10 @@ int empty_wrapfd(struct file *file, struct device *dev);
 bool is_wrapfd_file(struct file *file);
 
 /*
- * Allow other tasks to use the buffer. The caller should own the buffer, and
- * the wrap should not be empty. If guests are already allowed, this is a no-op
- * and returns 0.
+ * Allow other tasks to use the buffer (e.g. via mmap(), llseek(),
+ * WRAPFD_DEV_IOC_LOAD, or forwarded ioctls on the underlying file). The caller
+ * should own the buffer, and the wrap should not be empty. If guests are
+ * already allowed, this is a no-op and returns 0.
  *
  * file: wrap file associated with the mappable object.
  * dev: device requesting the operation.
@@ -223,9 +224,11 @@ bool is_wrapfd_file(struct file *file);
 int wrapfd_allow_guests(struct file *file, struct device *dev);
 
 /*
- * Prohibit other tasks from using the buffer. The caller should own the buffer,
- * and the buffer should not be in use (e.g. mapped). If guests are already
- * prohibited, this is a no-op and returns 0.
+ * Prohibit other tasks from using the buffer (e.g. via mmap(), llseek(),
+ * WRAPFD_DEV_IOC_LOAD, or forwarded ioctls on the underlying file). The caller
+ * should own the buffer, and the buffer should not be in use (e.g. mapped or
+ * undergoing a load or forwarded ioctl). If guests are already prohibited, this
+ * is a no-op and returns 0.
  *
  * file: wrap file associated with the mappable object.
  * dev: device requesting the operation.
