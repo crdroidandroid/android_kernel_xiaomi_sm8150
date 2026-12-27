@@ -308,6 +308,7 @@ static void _sde_plane_set_qos_lut(struct drm_plane *plane,
 	struct sde_plane_state *pstate;
 	struct sde_crtc *sde_crtc = to_sde_crtc(crtc);
 	bool inline_rot = false, landscape = false;
+	bool use_qseed;
 	struct drm_display_mode *mode;
 	u32 fl_require0 = 0;
 	enum msm_disp_op disp_op = sde_plane_get_disp_op(plane);
@@ -369,8 +370,15 @@ static void _sde_plane_set_qos_lut(struct drm_plane *plane,
 					SDE_QOS_LUT_USAGE_OFFLINE_WB : SDE_QOS_LUT_USAGE_NRT;
 	}
 
+	/* SM8150 tiled fetch uses the pipe's QSEED capability even at 1:1. */
+	if (lut_index == SDE_QOS_LUT_USAGE_MACROTILE &&
+	    test_bit(SDE_FEATURE_CREQ_BY_PIPE, psde->catalog->features))
+		use_qseed = psde->features & BIT(SDE_SSPP_SCALER_QSEED3);
+	else
+		use_qseed = psde->scaler3_cfg.enable;
+
 	creq_lut_index = lut_index * SDE_CREQ_LUT_TYPE_MAX;
-	if (psde->scaler3_cfg.enable)
+	if (use_qseed)
 		creq_lut_index += SDE_CREQ_LUT_TYPE_QSEED;
 	creq_lut_index += (fps_index * SDE_QOS_LUT_USAGE_MAX * SDE_CREQ_LUT_TYPE_MAX);
 	psde->pipe_qos_cfg.creq_lut = perf->creq_lut[creq_lut_index];
