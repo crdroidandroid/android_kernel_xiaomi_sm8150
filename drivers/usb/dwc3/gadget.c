@@ -14,6 +14,7 @@
 #include <linux/spinlock.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+#include <linux/pm_wakeup.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/list.h>
@@ -2707,6 +2708,26 @@ static int dwc3_gadget_run_stop(struct dwc3 *dwc, int is_on)
 
 static void dwc3_gadget_disable_irq(struct dwc3 *dwc);
 static void __dwc3_gadget_stop(struct dwc3 *dwc);
+
+/*
+ * Keep the system awake while a host is talking to the gadget. With a
+ * role switch (no extcon) nothing else holds a wakeup source for the
+ * cable, so the system tries to suspend once the screen is off, the
+ * controller drops off the bus and the host sees a disconnect every time
+ * system_suspend retries. Only a bus reset from a host takes the wakeup
+ * source, so a wall charger does not keep the system awake; a host that
+ * suspends the bus releases it.
+ */
+static void dwc3_gadget_host_awake(struct dwc3 *dwc, bool awake)
+{
+	if (!dwc->host_ws)
+		return;
+
+	if (awake)
+		__pm_stay_awake(dwc->host_ws);
+	else
+		__pm_relax(dwc->host_ws);
+}
 static int __dwc3_gadget_start(struct dwc3 *dwc);
 
 static int dwc3_gadget_soft_disconnect(struct dwc3 *dwc)
@@ -3060,6 +3081,7 @@ static int dwc3_gadget_start(struct usb_gadget *g,
 
 static void __dwc3_gadget_stop(struct dwc3 *dwc)
 {
+	dwc3_gadget_host_awake(dwc, false);
 	dwc3_gadget_disable_irq(dwc);
 	__dwc3_gadget_ep_disable(dwc->eps[0]);
 	__dwc3_gadget_ep_disable(dwc->eps[1]);
@@ -4126,6 +4148,7 @@ static void dwc3_gadget_disconnect_interrupt(struct dwc3 *dwc)
 	dwc3_gadget_dctl_write_safe(dwc, reg);
 
 	dwc->connected = false;
+	dwc3_gadget_host_awake(dwc, false);
 
 	dwc3_disconnect_gadget(dwc);
 
@@ -4150,6 +4173,7 @@ static void dwc3_gadget_reset_interrupt(struct dwc3 *dwc)
 	u32			reg;
 
 	dwc->suspended = false;
+	dwc3_gadget_host_awake(dwc, true);
 
 	/*
 	 * Ideally, dwc3_reset_gadget() would trigger the function
@@ -4372,6 +4396,8 @@ static void dwc3_gadget_conndone_interrupt(struct dwc3 *dwc)
 static void dwc3_gadget_wakeup_interrupt(struct dwc3 *dwc, unsigned int evtinfo)
 {
 	dwc->suspended = false;
+	if (dwc->connected)
+		dwc3_gadget_host_awake(dwc, true);
 
 	/*
 	 * TODO take core out of low power mode when that's
@@ -4514,6 +4540,7 @@ static void dwc3_gadget_suspend_interrupt(struct dwc3 *dwc,
 	if (!dwc->suspended && next == DWC3_LINK_STATE_U3) {
 		dwc->suspended = true;
 		dwc3_suspend_gadget(dwc);
+		dwc3_gadget_host_awake(dwc, false);
 	}
 
 	dwc->link_state = next;
@@ -4852,6 +4879,8 @@ int dwc3_gadget_init(struct dwc3 *dwc)
 	if (dwc->sys_wakeup)
 		device_wakeup_disable(dwc->sysdev);
 
+	dwc->host_ws = wakeup_source_register(dwc->dev, "dwc3-gadget-host");
+
 	return 0;
 
 err5:
@@ -4883,6 +4912,8 @@ void dwc3_gadget_exit(struct dwc3 *dwc)
 
 	dwc3_enable_susphy(dwc, true);
 	usb_del_gadget(dwc->gadget);
+	wakeup_source_unregister(dwc->host_ws);
+	dwc->host_ws = NULL;
 	dwc3_gadget_free_endpoints(dwc);
 	usb_put_gadget(dwc->gadget);
 	dma_free_coherent(dwc->sysdev, DWC3_BOUNCE_SIZE, dwc->bounce,

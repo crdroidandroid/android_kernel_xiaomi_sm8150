@@ -1215,6 +1215,7 @@ struct dwc3 {
 
 	struct usb_gadget	*gadget;
 	struct usb_gadget_driver *gadget_driver;
+	struct wakeup_source	*host_ws;
 
 	struct clk		*bus_clk;
 	struct clk		*ref_clk;
