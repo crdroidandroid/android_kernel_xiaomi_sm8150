@@ -6711,6 +6711,8 @@ static bool skip_event_handling_required(struct drm_crtc *crtc, u32 event)
 static void sde_crtc_handle_power_event(u32 event_type, void *arg)
 {
 	struct drm_crtc *crtc = arg;
+	struct msm_drm_private *priv;
+	struct sde_kms *kms;
 	struct sde_crtc *sde_crtc;
 	struct drm_encoder *encoder;
 	u32 power_on;
@@ -6725,9 +6727,22 @@ static void sde_crtc_handle_power_event(u32 event_type, void *arg)
 	}
 	disp_op = sde_crtc_get_disp_op(crtc);
 	sde_crtc = to_sde_crtc(crtc);
+	priv = crtc->dev->dev_private;
+	kms = to_sde_kms(priv->kms);
 	mutex_lock(&sde_crtc->crtc_lock);
 
 	SDE_EVT32(DRMID(crtc), event_type);
+
+	/* AD4 resumes without memory initialization after idle power collapse. */
+	if ((event_type == SDE_POWER_EVENT_PRE_DISABLE ||
+	     event_type == SDE_POWER_EVENT_POST_ENABLE) &&
+	    test_bit(SDE_FEATURE_LUT_RETENTION, kms->catalog->features)) {
+		bool retain = event_type == SDE_POWER_EVENT_PRE_DISABLE;
+
+		ret = sde_power_set_clk_retention(&priv->phandle, "lut_clk", retain);
+		if (ret)
+			SDE_ERROR("failed to set LUT retention to %d: %d\n", retain, ret);
+	}
 
 	switch (event_type) {
 	case SDE_POWER_EVENT_POST_ENABLE:

@@ -1433,28 +1433,19 @@ struct clk *sde_power_clk_get_clk(struct sde_power_handle *phandle,
 	return clk;
 }
 
-void sde_power_set_clk_retention(struct sde_power_handle *phandle,
-		char *clock_name, bool enable)
+int sde_power_set_clk_retention(struct sde_power_handle *phandle,
+				char *clock_name, bool enable)
 {
-	struct clk *clk = NULL;
+	struct clk *clk;
 
-	if (!phandle) {
-		pr_err("invalid input power handle\n");
-		return;
-	}
-
-	if (!clock_name) {
-		pr_err("invalid clock\n");
-		return;
-	}
+	if (!clock_name)
+		return -EINVAL;
 
 	clk = sde_power_clk_get_clk(phandle, clock_name);
-	if (!clk) {
-		pr_err("invalid clock handle\n");
-		return;
-	}
+	if (!clk)
+		return -ENOENT;
 
-	qcom_clk_set_flags(clk, enable ? CLKFLAG_RETAIN_MEM : CLKFLAG_NORETAIN_MEM);
+	return qcom_dispcc_set_lut_retention(clk, enable);
 }
 
 struct sde_power_event *sde_power_handle_register_event(

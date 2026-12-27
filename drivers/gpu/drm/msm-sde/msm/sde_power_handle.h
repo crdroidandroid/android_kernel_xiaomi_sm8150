@@ -388,10 +388,10 @@ void sde_power_data_bus_bandwidth_ctrl(struct sde_power_handle *phandle,
  * @clock_name: clock name
  * @enable: true to enable clock retention
  *
- * Return: none
+ * Return: 0 on success or a negative error code.
  */
-void sde_power_set_clk_retention(struct sde_power_handle *phandle,
-		char *clock_name, bool enable);
+int sde_power_set_clk_retention(struct sde_power_handle *phandle,
+				char *clock_name, bool enable);
 
 /**
  * sde_power_handle_register_event - register a callback function for an event.

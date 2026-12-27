@@ -6119,6 +6119,7 @@ static void _sde_get_hw_caps_for_sdm670(struct sde_mdss_cfg *sde_cfg, uint32_t h
 
 static void _sde_get_hw_caps_for_sdm8150(struct sde_mdss_cfg *sde_cfg, uint32_t hw_rev)
 {
+	set_bit(SDE_FEATURE_LUT_RETENTION, sde_cfg->features);
 	set_bit(SDE_FEATURE_CWB, sde_cfg->features);
 	set_bit(SDE_FEATURE_WB_UBWC, sde_cfg->features);
 	set_bit(SDE_FEATURE_QSYNC, sde_cfg->features);
