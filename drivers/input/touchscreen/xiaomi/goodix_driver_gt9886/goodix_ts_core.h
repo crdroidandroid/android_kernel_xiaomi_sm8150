@@ -497,10 +497,8 @@ struct goodix_ts_core {
 	struct device *gtp_touch_dev;
 	char *current_clicknum_file;
 	struct mutex work_stat;
-	struct work_struct sleep_work;
-	bool tp_already_suspend;
+	atomic_t pm_irq_state;
 	bool palm_sensor_switch;
-	struct completion pm_resume_completion;
 #ifdef CONFIG_TOUCHSCREEN_GOODIX_DEBUG_FS
 	struct dentry *debugfs;
 #endif
