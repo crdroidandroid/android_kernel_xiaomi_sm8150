@@ -1014,54 +1014,11 @@ static int goodix_ts_input_report(struct input_dev *dev,
 	return 0;
 }
 
-static void goodix_ts_sleep_work(struct work_struct *work)
-{
-	struct goodix_ts_core *core_data =
-		container_of(work, struct goodix_ts_core, sleep_work);
-	struct goodix_ts_device *ts_dev = core_data->ts_dev;
-	struct goodix_ext_module *ext_module;
-	struct goodix_ts_event *ts_event = &core_data->ts_event;
-	int r;
-
-	ts_info("enter");
-
-	if (core_data->tp_already_suspend) {
-		r = wait_for_completion_timeout(
-			&core_data->pm_resume_completion,
-			msecs_to_jiffies(500));
-		if (!r) {
-			ts_info("pm_resume_completion timeout, i2c is closed");
-			return;
-		} else {
-			ts_info("pm_resume_completion be completed, handling irq");
-		}
-	}
-
-	mutex_lock(&goodix_modules.mutex);
-	list_for_each_entry(ext_module, &goodix_modules.head, list) {
-		if (!ext_module->funcs->irq_event)
-			continue;
-		r = ext_module->funcs->irq_event(core_data, ext_module);
-		if (r == EVT_CANCEL_IRQEVT) {
-			ts_info("irq exit");
-			mutex_unlock(&goodix_modules.mutex);
-			return;
-		}
-	}
-	mutex_unlock(&goodix_modules.mutex);
-
-	/* read touch data from touch device */
-	r = ts_dev->hw_ops->event_handler(ts_dev, ts_event);
-	if (likely(r >= 0)) {
-		if (ts_event->event_type == EVENT_TOUCH) {
-			/* report touch */
-			goodix_ts_input_report(
-				core_data->input_dev,
-				&ts_event->event_data.touch_data);
-		}
-	}
-	ts_info("exit");
-}
+enum goodix_pm_irq_state {
+	GOODIX_IRQ_ACTIVE,
+	GOODIX_IRQ_DEFER,
+	GOODIX_IRQ_PENDING,
+};
 
 /**
  * goodix_ts_threadirq_func - Bottom half of interrupt
@@ -1085,16 +1042,15 @@ static irqreturn_t goodix_ts_threadirq_func(int irq, void *data)
 	client = to_i2c_client(ts_dev->dev);
 	i2c_set_clientdata(client, core_data);
 
-	core_data->irq_trig_cnt++;
-	/* inform external module */
-	/* ts_err("enter %s\n", __func__);*/
-	if (core_data->tp_already_suspend) {
-		ts_info("device in suspend noirq, schedue to work");
-		pm_wakeup_event(&client->dev, msecs_to_jiffies(500));
-		queue_work(core_data->event_wq, &core_data->sleep_work);
+	/* The IC holds the event until the threaded handler acknowledges it. */
+	if (unlikely(atomic_read(&core_data->pm_irq_state) != GOODIX_IRQ_ACTIVE) &&
+	    atomic_cmpxchg(&core_data->pm_irq_state, GOODIX_IRQ_DEFER,
+			   GOODIX_IRQ_PENDING) != GOODIX_IRQ_ACTIVE) {
+		pm_wakeup_event(&client->dev, 500);
 		return IRQ_HANDLED;
 	}
 
+	core_data->irq_trig_cnt++;
 	/* before the first i2c read, so a touch after idle is not slowed by wakeup latency */
 	goodix_touch_qos(core_data, true);
 	mutex_lock(&goodix_modules.mutex);
@@ -1671,9 +1627,6 @@ static void goodix_ts_esd_work(struct work_struct *work)
 	int r = 0;
 	u8 data = GOODIX_ESD_TICK_WRITE_DATA;
 
-	if (ts_esd->esd_on == false)
-		return;
-
 	if (hw_ops->check_hw)
 		r = hw_ops->check_hw(core->ts_dev);
 	if (r < 0) {
@@ -1694,11 +1647,8 @@ static void goodix_ts_esd_work(struct work_struct *work)
 		if (r < 0)
 			ts_err("esd init watch dog FAILED, i2c write ERROR");
 	}
-	mutex_lock(&ts_esd->esd_mutex);
-	if (ts_esd->esd_on)
-		schedule_delayed_work(&ts_esd->esd_work,
-				      GOODIX_ESD_CHECK_INTERVAL * HZ);
-	mutex_unlock(&ts_esd->esd_mutex);
+	/* esd_off synchronously cancels this requeue under esd_mutex. */
+	schedule_delayed_work(&ts_esd->esd_work, GOODIX_ESD_CHECK_INTERVAL * HZ);
 }
 
 /**
@@ -1733,7 +1683,7 @@ static void goodix_ts_esd_off(struct goodix_ts_core *core)
 	mutex_lock(&ts_esd->esd_mutex);
 	if (ts_esd->esd_on == true) {
 		ts_esd->esd_on = false;
-		cancel_delayed_work(&ts_esd->esd_work);
+		cancel_delayed_work_sync(&ts_esd->esd_work);
 		mutex_unlock(&ts_esd->esd_mutex);
 		ts_info("Esd off");
 		return;
@@ -2066,6 +2016,9 @@ void goodix_ts_panel_notifier_callback(enum panel_event_notifier_tag tag,
 			notification->notif_type == DRM_PANEL_EVENT_BLANK ?
 				"blank" : "doze");
 		queue_work(core_data->event_wq, &core_data->suspend_work);
+		/* SDE can blank after our PM callback has drained the queue. */
+		if (atomic_read(&core_data->pm_irq_state) != GOODIX_IRQ_ACTIVE)
+			flush_work(&core_data->suspend_work);
 		break;
 	case DRM_PANEL_EVENT_UNBLANK:
 		if (!early)
@@ -2110,18 +2063,13 @@ static int goodix_ts_pm_suspend(struct device *dev)
 		enable_irq_wake(core_data->irq);
 	}
 
-	reinit_completion(&core_data->pm_resume_completion);
-	core_data->tp_already_suspend = true;
 	/*
-	 * A gesture IRQ thread that started before the flag was set still
-	 * reads the IC. Let it finish now, while the i2c controller's IRQ is
-	 * enabled. Otherwise suspend_device_irqs() disables that IRQ, every
-	 * transfer times out (2 s each, ~100 of them with the doze retries)
-	 * and synchronize_irq() on our wake IRQ holds the whole suspend --
-	 * and the power key -- for ~3.5 minutes. Later IRQs see the flag and
-	 * defer to sleep_work.
+	 * Finish IRQs and panel work already using I2C before late suspend
+	 * disables runtime PM on the adapter. Later IRQs only latch an event.
 	 */
+	atomic_set(&core_data->pm_irq_state, GOODIX_IRQ_DEFER);
 	synchronize_irq(core_data->irq);
+	flush_workqueue(core_data->event_wq);
 
 	return 0;
 }
@@ -2132,12 +2080,20 @@ static int goodix_ts_pm_suspend(struct device *dev)
 static int goodix_ts_pm_resume(struct device *dev)
 {
 	struct goodix_ts_core *core_data = dev_get_drvdata(dev);
+
 	if (device_may_wakeup(dev) && core_data->gesture_enabled) {
 		disable_irq_wake(core_data->irq);
 	}
 
-	core_data->tp_already_suspend = false;
-	complete(&core_data->pm_resume_completion);
+	/*
+	 * Serialize with panel reset and replay through the normal IRQ path.
+	 * The panel may have unblanked since the interrupt was latched.
+	 */
+	mutex_lock(&core_data->work_stat);
+	if (atomic_xchg(&core_data->pm_irq_state, GOODIX_IRQ_ACTIVE) == GOODIX_IRQ_PENDING &&
+	    atomic_read(&core_data->irq_enabled))
+		irq_wake_thread(core_data->irq, core_data);
+	mutex_unlock(&core_data->work_stat);
 
 	return 0;
 }
@@ -2381,7 +2337,8 @@ static void gtp_power_supply_work(struct work_struct *work)
 	u8 state_data[3];
 	int is_usb_exist = 0;
 
-	if (!atomic_read(&core_data->suspend_stat) &&
+	if (atomic_read(&core_data->pm_irq_state) == GOODIX_IRQ_ACTIVE &&
+	    !atomic_read(&core_data->suspend_stat) &&
 	    !goodix_modules.core_exit) {
 		is_usb_exist = !!power_supply_is_system_supplied();
 		if (is_usb_exist != core_data->is_usb_exist ||
@@ -2483,9 +2440,7 @@ static int goodix_ts_probe(struct platform_device *pdev)
 	/*init lock to protect suspend_stat*/
 	mutex_init(&core_data->work_stat);
 	mutex_init(&ts_device->report_mutex);
-	/*init complete and pm status*/
-	core_data->tp_already_suspend = false;
-	init_completion(&core_data->pm_resume_completion);
+	atomic_set(&core_data->pm_irq_state, GOODIX_IRQ_ACTIVE);
 
 	/*create sysfs files*/
 	goodix_ts_sysfs_init(core_data);
@@ -2523,7 +2478,6 @@ static int goodix_ts_probe(struct platform_device *pdev)
 
 	INIT_WORK(&core_data->resume_work, goodix_ts_resume_work);
 	INIT_WORK(&core_data->suspend_work, goodix_ts_suspend_work);
-	INIT_WORK(&core_data->sleep_work, goodix_ts_sleep_work);
 	device_init_wakeup(&pdev->dev, 1);
 
 	core_data->is_usb_exist = -1;
