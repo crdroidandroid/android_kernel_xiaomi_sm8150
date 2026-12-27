@@ -1657,8 +1657,8 @@ static int goodix_event_handler(struct goodix_ts_device *dev,
 		ts_event->event_type = EVENT_REQUEST;
 		goodix_request_handler(dev, &ts_event->event_data.request_data);
 	} else if ((event_sta & GOODIX_GESTURE_EVENT) == GOODIX_GESTURE_EVENT) {
-		/* handle gesture event */
-		ts_info("Gesture event");
+		/* A late gesture contains no coordinates from the current scan. */
+		ts_event->event_type = EVENT_INVALID;
 	} else if ((event_sta & GOODIX_HOTKNOT_EVENT) == GOODIX_HOTKNOT_EVENT) {
 		/* handle hotknot event */
 		ts_info("Hotknot event");
@@ -1698,27 +1698,34 @@ static int goodix_hw_suspend(struct goodix_ts_device *dev)
  */
 static int goodix_hw_resume(struct goodix_ts_device *dev)
 {
-	int r = 0, retry = GOODIX_BUS_RETRY_TIMES;
-	u8 temp_buf[256], checksum;
+	int r, retry;
+	u8 temp_buf[256], zero = 0;
 
-	for (; retry > 0; retry--) {
-		/*resume IC*/
-		if (dev->ic_type == IC_TYPE_NORMANDY)
+	for (retry = GOODIX_BUS_RETRY_TIMES; retry > 0; retry--) {
+		if (dev->ic_type == IC_TYPE_NORMANDY) {
 			goodix_hw_reset(dev);
+			/* Reset exits doze, invalidating any outstanding votes. */
+			mutex_lock(&dev->doze_mode_lock);
+			dev->doze_mode_set_count = 0;
+			mutex_unlock(&dev->doze_mode_lock);
+		}
 
-		/*read version and check checksum*/
-		if (dev->reg.version_base && dev->reg.version_len < 256) {
+		if (dev->reg.version_base && dev->reg.version_len) {
 			r = goodix_i2c_read(dev, dev->reg.version_base,
 					    temp_buf, dev->reg.version_len);
 			if (r < 0)
 				continue;
 
-			checksum = checksum_u8(temp_buf, dev->reg.version_len);
-			if (!checksum) {
-				ts_info("read version SUCCESS");
-				break;
+			if (checksum_u8(temp_buf, dev->reg.version_len)) {
+				r = -EBADMSG;
+				continue;
 			}
 		}
+
+		/* Clear reset status before enabling the falling-edge IRQ. */
+		r = goodix_i2c_write_trans(dev, dev->reg.coor, &zero, 1);
+		if (!r)
+			break;
 	}
 	return r;
 }
