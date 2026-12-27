@@ -66,11 +66,10 @@ struct clk_mem_branch {
 #define CBCR_SLEEP			GENMASK(7, 4)
 #define CBCR_CLOCK_ENABLE		BIT(0)
 
-static inline void qcom_branch_set_force_mem_core(struct regmap *regmap,
-						  struct clk_branch clk, bool on)
+static inline int qcom_branch_set_force_mem_core(struct regmap *regmap,
+						 struct clk_branch clk, bool on)
 {
-	regmap_update_bits(regmap, clk.halt_reg, CBCR_FORCE_MEM_CORE_ON,
-			   on ? CBCR_FORCE_MEM_CORE_ON : 0);
+	return regmap_assign_bits(regmap, clk.halt_reg, CBCR_FORCE_MEM_CORE_ON, on);
 }
 
 static inline void qcom_branch_set_force_periph_on(struct regmap *regmap,

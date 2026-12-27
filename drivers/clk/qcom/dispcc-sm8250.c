@@ -4,7 +4,10 @@
  */
 
 #include <linux/clk-provider.h>
+#include <linux/clk/qcom.h>
+#include <linux/delay.h>
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/regmap.h>
@@ -1031,6 +1034,28 @@ static struct clk_branch disp_cc_mdss_mdp_lut_clk = {
 		},
 	},
 };
+
+/* The caller holds the LUT clock enabled throughout the power transition. */
+int qcom_dispcc_set_lut_retention(struct clk *clk, bool retain)
+{
+	struct clk_branch *lut = &disp_cc_mdss_mdp_lut_clk;
+	struct clk_hw *hw = __clk_get_hw(clk);
+	int ret;
+
+	if (hw != &lut->clkr.hw ||
+	    !of_device_is_compatible(clk_hw_get_of_node(hw), "qcom,sm8150-dispcc"))
+		return -EOPNOTSUPP;
+
+	ret = qcom_branch_set_force_mem_core(lut->clkr.regmap, *lut, retain);
+	if (ret)
+		return ret;
+
+	/* Let the retention request settle before gating or reusing the LUT. */
+	mb();
+	udelay(1);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(qcom_dispcc_set_lut_retention);
 
 static struct clk_branch disp_cc_mdss_non_gdsc_ahb_clk = {
 	.halt_reg = 0x4004,
