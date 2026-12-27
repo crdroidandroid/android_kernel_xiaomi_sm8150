@@ -669,9 +669,11 @@ static int goodix_wakeup_and_set_suspend_func(struct goodix_ts_core *core_data)
 		}
 	}
 
-	if (ts_dev && ts_dev->hw_ops->resume)
-		ts_dev->hw_ops->resume(ts_dev);
-	goodix_ts_irq_enable(core_data, true);
+	if (ts_dev && ts_dev->hw_ops->resume) {
+		r = ts_dev->hw_ops->resume(ts_dev);
+		if (r < 0)
+			return r;
+	}
 	/*finish resume*/
 
 	/*start suspend*/
@@ -681,6 +683,8 @@ static int goodix_wakeup_and_set_suspend_func(struct goodix_ts_core *core_data)
 			ts_info("Send doze command failed, retry");
 		}
 	} while (r < 0 && ++retry < 3);
+	if (r < 0)
+		return r;
 
 	if (core_data->double_wakeup && goodix_fod_gesture_wanted(core_data)) {
 		atomic_set(&core_data->suspend_stat, TP_GESTURE_DBCLK_FOD);
@@ -691,6 +695,7 @@ static int goodix_wakeup_and_set_suspend_func(struct goodix_ts_core *core_data)
 	} else {
 		atomic_set(&core_data->suspend_stat, TP_SLEEP);
 	}
+	goodix_ts_irq_enable(core_data, true);
 	ts_info("suspend_stat[%d]", atomic_read(&core_data->suspend_stat));
 
 	/*finish suspend*/

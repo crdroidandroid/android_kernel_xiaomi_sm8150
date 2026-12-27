@@ -1872,7 +1872,7 @@ int goodix_ts_resume(struct goodix_ts_core *core_data)
 	struct goodix_ext_module *ext_module;
 	struct goodix_ts_device *ts_dev = core_data->ts_dev;
 	bool irq_masked = false;
-	u8 zero = 0;
+	bool irq_was_enabled;
 	int r = 0;
 
 	ts_info("Resume start");
@@ -1892,6 +1892,7 @@ int goodix_ts_resume(struct goodix_ts_core *core_data)
 	 * the next suspend. disable_irq() also waits for a running handler,
 	 * so mask it for the whole resume.
 	 */
+	irq_was_enabled = atomic_read(&core_data->irq_enabled);
 	goodix_ts_irq_enable(core_data, false);
 	irq_masked = true;
 
@@ -1922,21 +1923,17 @@ int goodix_ts_resume(struct goodix_ts_core *core_data)
 	}
 #endif
 
-	atomic_set(&core_data->suspended, 0);
-	/* resume device */
-	if (ts_dev && ts_dev->hw_ops->resume)
-		ts_dev->hw_ops->resume(ts_dev);
-
-	if (ts_dev) {
-		/* The reset took the IC out of doze: drop stale doze votes. */
-		mutex_lock(&ts_dev->doze_mode_lock);
-		ts_dev->doze_mode_set_count = 0;
-		mutex_unlock(&ts_dev->doze_mode_lock);
-		/* Re-arm the IC's interrupt: clear any status left by the reset. */
-		if (ts_dev->hw_ops->write_trans)
-			ts_dev->hw_ops->write_trans(ts_dev, ts_dev->reg.coor, &zero, 1);
+	if (ts_dev && ts_dev->hw_ops->resume) {
+		r = ts_dev->hw_ops->resume(ts_dev);
+		if (r < 0) {
+			if (irq_was_enabled)
+				goodix_ts_irq_enable(core_data, true);
+			mutex_unlock(&core_data->work_stat);
+			return r;
+		}
 	}
 
+	atomic_set(&core_data->suspended, 0);
 	atomic_set(&core_data->suspend_stat, TP_NO_SUSPEND);
 
 	mutex_lock(&goodix_modules.mutex);
@@ -2043,7 +2040,11 @@ static void goodix_ts_resume_work(struct work_struct *work)
 {
 	struct goodix_ts_core *core_data =
 		container_of(work, struct goodix_ts_core, resume_work);
-	goodix_ts_resume(core_data);
+	int ret;
+
+	ret = goodix_ts_resume(core_data);
+	if (ret)
+		dev_err_ratelimited(&core_data->pdev->dev, "resume failed: %d\n", ret);
 }
 static void goodix_ts_suspend_work(struct work_struct *work)
 {
