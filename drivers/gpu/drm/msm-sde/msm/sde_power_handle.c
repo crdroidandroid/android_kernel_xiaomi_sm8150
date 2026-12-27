@@ -7,6 +7,7 @@
 #define pr_fmt(fmt)	"[drm:%s:%d]: " fmt, __func__, __LINE__
 
 #include <linux/clk.h>
+#include <linux/clk/qcom-dispcc.h>
 #include <linux/clk/qcom.h>
 #include <linux/kernel.h>
 #include <linux/of.h>

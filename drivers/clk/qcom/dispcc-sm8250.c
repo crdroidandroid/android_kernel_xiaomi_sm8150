@@ -4,7 +4,7 @@
  */
 
 #include <linux/clk-provider.h>
-#include <linux/clk/qcom.h>
+#include <linux/clk/qcom-dispcc.h>
 #include <linux/delay.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -1039,11 +1039,14 @@ static struct clk_branch disp_cc_mdss_mdp_lut_clk = {
 int qcom_dispcc_set_lut_retention(struct clk *clk, bool retain)
 {
 	struct clk_branch *lut = &disp_cc_mdss_mdp_lut_clk;
-	struct clk_hw *hw = __clk_get_hw(clk);
+	struct device *dev;
 	int ret;
 
-	if (hw != &lut->clkr.hw ||
-	    !of_device_is_compatible(clk_hw_get_of_node(hw), "qcom,sm8150-dispcc"))
+	if (__clk_get_hw(clk) != &lut->clkr.hw)
+		return -EOPNOTSUPP;
+
+	dev = regmap_get_device(lut->clkr.regmap);
+	if (!of_device_is_compatible(dev_of_node(dev), "qcom,sm8150-dispcc"))
 		return -EOPNOTSUPP;
 
 	ret = qcom_branch_set_force_mem_core(lut->clkr.regmap, *lut, retain);

@@ -12,15 +12,6 @@
 #include <linux/regulator/consumer.h>
 #include <soc/qcom/crm.h>
 
-#if IS_REACHABLE(CONFIG_SM_DISPCC_8250)
-int qcom_dispcc_set_lut_retention(struct clk *clk, bool retain);
-#else
-static inline int qcom_dispcc_set_lut_retention(struct clk *clk, bool retain)
-{
-	return -EOPNOTSUPP;
-}
-#endif
-
 static inline int qcom_clk_get_voltage(struct clk *clk, unsigned long rate)
 {
 	return -EOPNOTSUPP;

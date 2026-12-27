@@ -69,7 +69,8 @@ struct clk_mem_branch {
 static inline int qcom_branch_set_force_mem_core(struct regmap *regmap,
 						 struct clk_branch clk, bool on)
 {
-	return regmap_assign_bits(regmap, clk.halt_reg, CBCR_FORCE_MEM_CORE_ON, on);
+	return regmap_update_bits(regmap, clk.halt_reg, CBCR_FORCE_MEM_CORE_ON,
+				  on ? CBCR_FORCE_MEM_CORE_ON : 0);
 }
 
 static inline void qcom_branch_set_force_periph_on(struct regmap *regmap,
