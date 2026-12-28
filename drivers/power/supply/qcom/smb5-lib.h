@@ -899,6 +899,7 @@ struct smb_charger {
 	bool			hvdcp_disable;
 	bool			prefer_hvdcp;
 	bool			hvdcp_before_pd;
+	bool			pd_after_qc_class_a;
 	unsigned long		hvdcp_before_pd_end;
 	int			hw_max_icl_ua;
 	int			auto_recharge_soc;

@@ -8036,6 +8036,30 @@ static void smblib_raise_qc3_vbus_work(struct work_struct *work)
 		if (vbus_now <= vol_qc_ab_thr) {	
 #endif
 			pr_info("qc_class_a charger is detected, batt_profile_fcc=%d\n", chg->batt_profile_fcc_ua);
+			/*
+			 * HVDCP was preferred over PD for the charge pump,
+			 * which QC3 class A does not get: it charges at
+			 * HVDCP_CLASS_A_MAX_UA through the main charger
+			 * alone. A source that also offers PD (a USB-C
+			 * charger with QC on D+/D-) does better on PD, so
+			 * let the policy engine have it, once per attach:
+			 * if PD fails, the hard-reset fallback detects QC
+			 * again and this charger stays on class A.
+			 */
+			if (chg->hvdcp_before_pd && !chg->pd_after_qc_class_a) {
+				pr_info("QC3 class A: trying PD\n");
+				chg->pd_after_qc_class_a = true;
+				chg->hvdcp_before_pd = false;
+				chg->raise_vbus_to_detect = false;
+				rc = smblib_force_vbus_voltage(chg, FORCE_5V_BIT);
+				if (rc < 0)
+					pr_err("Failed to force 5V\n");
+				/* Pairs with smblib_get_pe_start(). */
+				smp_store_release(&chg->ok_to_pd, true);
+				if (chg->usb_psy)
+					power_supply_changed(chg->usb_psy);
+				return;
+			}
 			chg->is_qc_class_a = true;
 			vote(chg->fcc_votable,
 					CLASSA_QC_FCC_VOTER, true, QC_CLASS_A_CURRENT_UA);
@@ -9216,6 +9240,7 @@ static void typec_src_removal(struct smb_charger *chg)
 
 	chg->typec_legacy = false;
 	chg->hvdcp_before_pd = false;
+	chg->pd_after_qc_class_a = false;
 	cancel_delayed_work(&chg->pd_gate_work);
 
 	del_timer_sync(&chg->apsd_timer);
