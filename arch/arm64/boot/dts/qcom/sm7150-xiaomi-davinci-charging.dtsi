@@ -3,10 +3,10 @@
  * davinci charging: the PM6150 charger (SMB5) and QG fuel gauge, driven by
  * the CLO 5.4 drivers. The nodes and every charging value are those of the
  * device tree davinci's 4.14 kernel boots with, mapped to the 6.12 ADC nodes;
- * SMB5 and QG are linked through IIO as on raphael. Not yet described: the
- * USB PD PHY / policy engine and the BCL; SMB5 handles Type-C itself, so the
- * upstream PMIC Type-C, VBUS, charger and QG nodes are disabled and dwc3 is
- * a peripheral for now.
+ * SMB5 and QG are linked through IIO as on raphael, and so are SMB5 and the
+ * USB PD PHY / policy engine, which own Type-C and tell dwc3 the VBUS
+ * session and data role through extcon. The upstream PMIC Type-C, VBUS,
+ * charger and QG nodes are therefore disabled. Not yet described: the BCL.
  */
 
 #include <dt-bindings/iio/qti_power_supply_iio.h>
@@ -27,8 +27,24 @@
 	status = "disabled";
 };
 
+&usb_1 {
+	/*
+	 * VBUS session from the PD policy engine (EXTCON_USB), as on raphael
+	 * and davinci's 4.14 kernel: it only reports USB for SDP/CDP/float.
+	 */
+	extcon = <&pm6150_pdphy>;
+};
+
 &usb_1_dwc3 {
-	dr_mode = "peripheral";
+	/*
+	 * Dual role as on 4.14 (dr_mode "otg"): the PD policy engine registers
+	 * the Type-C port (the USB HAL reads it from /sys/class/typec) and
+	 * reports the data role through EXTCON_USB_HOST when a Type-C sink
+	 * (OTG adapter) attaches, after enabling the smb5 OTG boost on VBUS;
+	 * the dwc3 core switches between gadget and xHCI on it.
+	 */
+	dr_mode = "otg";
+	extcon = <&pm6150_pdphy>;
 	/delete-property/ usb-role-switch;
 };
 
@@ -181,6 +197,63 @@
 		pm6150_smb5_vconn: qcom,smb5-vconn {
 			regulator-name = "smb5-vconn";
 		};
+	};
+
+	/* PD PHY and policy engine, as on raphael (pm8150b) and davinci's 4.14 DT */
+	pm6150_pdphy: qcom,usb-pdphy@1700 {
+		compatible = "qcom,qpnp-pdphy";
+		reg = <0x1700>;
+		vdd-pdphy-supply = <&vdda_usb_hs_3p1>;
+		vbus-supply = <&pm6150_smb5_vbus>;
+		vconn-supply = <&pm6150_smb5_vconn>;
+		interrupts = <0x00 0x17 0x00 0x01>,
+			     <0x00 0x17 0x01 0x01>,
+			     <0x00 0x17 0x02 0x01>,
+			     <0x00 0x17 0x03 0x01>,
+			     <0x00 0x17 0x04 0x01>,
+			     <0x00 0x17 0x05 0x01>,
+			     <0x00 0x17 0x06 0x01>,
+			     <0x00 0x17 0x07 0x01>;
+		interrupt-names = "sig-tx",
+				  "sig-rx",
+				  "msg-tx",
+				  "msg-rx",
+				  "msg-tx-failed",
+				  "msg-tx-discarded",
+				  "msg-rx-discarded",
+				  "fr-swap";
+
+		/* 5 V / 3 A, 9 V / 3 A, 12 V / 2.25 A, as on 4.14 */
+		qcom,default-sink-caps = <5000 3000 9000 3000 12000 2250>;
+
+		io-channels = <&pm6150_smb5 PSY_IIO_PD_ACTIVE>,
+			      <&pm6150_smb5 PSY_IIO_TYPEC_CC_ORIENTATION>,
+			      <&pm6150_smb5 PSY_IIO_CONNECTOR_TYPE>,
+			      <&pm6150_smb5 PSY_IIO_TYPEC_POWER_ROLE>,
+			      <&pm6150_smb5 PSY_IIO_PD_USB_SUSPEND_SUPPORTED>,
+			      <&pm6150_smb5 PSY_IIO_TYPEC_SRC_RP>,
+			      <&pm6150_smb5 PSY_IIO_PD_IN_HARD_RESET>,
+			      <&pm6150_smb5 PSY_IIO_PD_CURRENT_MAX>,
+			      <&pm6150_smb5 PSY_IIO_PR_SWAP>,
+			      <&pm6150_smb5 PSY_IIO_PD_VOLTAGE_MIN>,
+			      <&pm6150_smb5 PSY_IIO_PD_VOLTAGE_MAX>,
+			      <&pm6150_smb5 PSY_IIO_USB_REAL_TYPE>,
+			      <&pm6150_smb5 PSY_IIO_TYPEC_MODE>,
+			      <&pm6150_smb5 PSY_IIO_PE_START>;
+		io-channel-names = "pd_active",
+				   "typec_cc_orientation",
+				   "connector_type",
+				   "typec_power_role",
+				   "pd_usb_suspend_supported",
+				   "typec_src_rp",
+				   "pd_in_hard_reset",
+				   "pr_current_max",
+				   "pr_swap",
+				   "pd_voltage_min",
+				   "pd_voltage_max",
+				   "real_type",
+				   "typec_mode",
+				   "pe_start";
 	};
 
 	pm6150_qg: qpnp,qg {
