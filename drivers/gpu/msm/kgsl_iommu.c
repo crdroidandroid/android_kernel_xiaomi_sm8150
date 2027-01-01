@@ -779,7 +779,7 @@ static bool kgsl_iommu_suppress_pagefault(uint64_t faultaddr, int write,
 
 static struct kgsl_process_private *kgsl_iommu_get_process(u64 ptbase)
 {
-	struct kgsl_process_private *p = NULL;
+	struct kgsl_process_private *p;
 	struct kgsl_iommu_pt *iommu_pt;
 
 	spin_lock(&kgsl_driver.proclist_lock);
@@ -794,7 +794,7 @@ static struct kgsl_process_private *kgsl_iommu_get_process(u64 ptbase)
 	}
 
 	spin_unlock(&kgsl_driver.proclist_lock);
-	return p;
+	return NULL;
 }
 
 static int kgsl_iommu_fault_handler(struct iommu_domain *domain,
