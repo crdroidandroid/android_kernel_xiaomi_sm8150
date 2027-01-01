@@ -2063,8 +2063,8 @@ static int adreno_stop(struct kgsl_device *device)
 			gmu_dev_ops->oob_clear(adreno_dev, oob_gpu);
 			if (gmu_core_regulator_isenabled(device)) {
 				/* GPU is on. Try recovery */
-				set_bit(GMU_FAULT, &device->gmu_core.flags);
 				gmu_core_snapshot(device);
+				set_bit(GMU_FAULT, &device->gmu_core.flags);
 				error = -EINVAL;
 			} else {
 				return error;
@@ -2103,8 +2103,8 @@ static int adreno_stop(struct kgsl_device *device)
 	if (!error && GMU_DEV_OP_VALID(gmu_dev_ops, wait_for_lowest_idle) &&
 			gmu_dev_ops->wait_for_lowest_idle(adreno_dev)) {
 
-		set_bit(GMU_FAULT, &device->gmu_core.flags);
 		gmu_core_snapshot(device);
+		set_bit(GMU_FAULT, &device->gmu_core.flags);
 		/*
 		 * Assume GMU hang after 10ms without responding.
 		 * It shall be relative safe to clear vbif and stop
